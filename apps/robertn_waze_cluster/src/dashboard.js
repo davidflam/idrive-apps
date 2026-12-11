@@ -85,7 +85,7 @@ function batteryText(r) {
 /* The electric power, estimated from the cluster's eDRIVE needle (a share
  * of the most, vehicle_data.js powerOf) and the iX3's (G08) most: 210 kW
  * driving (its motor's rating) and 134 kW recuperating (as spec databases
- * give it, not measured). "~85 kW" driving, "~-40 kW" (green, powerRegen)
+ * give it, not measured). "84 kW" driving, "-40 kW" (green, powerRegen)
  * recuperating; nothing on a car that sends no needle. The car sends no
  * power in kW itself: the battery's own reading needs a diagnostic request. */
 const POWER_DRIVE_KW = 210;
@@ -98,7 +98,7 @@ function powerKw(r) {
 }
 function powerText(r) {
     const kw = powerKw(r);
-    return kw === null ? ' ' : '~' + (kw < 0 ? '-' : '') + Math.abs(kw) + ' kW';
+    return kw === null ? ' ' : (kw < 0 ? '-' : '') + Math.abs(kw) + ' kW';
 }
 function powerRegen(r) {
     const kw = powerKw(r);

@@ -178,10 +178,10 @@ test('power: the eDRIVE needle as one share, in kW as the iX3 gives at most, rec
     assert.strictEqual(powerKw({ value: 0 }), 0);
     assert.strictEqual(powerKw(null), null);
     assert.strictEqual(powerKw({ value: NaN }), null);
-    assert.strictEqual(powerText({ value: 40 }), '~84 kW');
-    assert.strictEqual(powerText({ value: -30 }), '~-40 kW');
-    assert.strictEqual(powerText({ value: 0 }), '~0 kW');
-    assert.strictEqual(powerText({ value: -0.2 }), '~0 kW', 'no minus on a zero');
+    assert.strictEqual(powerText({ value: 40 }), '84 kW');
+    assert.strictEqual(powerText({ value: -30 }), '-40 kW');
+    assert.strictEqual(powerText({ value: 0 }), '0 kW');
+    assert.strictEqual(powerText({ value: -0.2 }), '0 kW', 'no minus on a zero');
     assert.strictEqual(powerText(null), ' ', 'a car without the needle: nothing');
     assert.ok(powerRegen({ value: -18 }) && !powerRegen({ value: 35 }) && !powerRegen({ value: 0 }) && !powerRegen(null));
     const it = ITEMS.find((i) => i.key === 'power');
