@@ -169,13 +169,18 @@ function findWith(v, key, depth) {
 
 /* statusPowerRelativHybrid -> the eDRIVE needle as one share: the drive's
  * (0 to 254), or minus the recuperation's while it recuperates; null with
- * either missing or not a value (255). */
+ * either missing or not a value (255), and with both above 0, which the
+ * needle cannot be: an iX3 parked, ready, with the air conditioning on sent
+ * 15 and 15 (its log, 2026-12-11), as it seems for no reading. */
 const SHARE_MAX = 254;
 function powerOf(v) {
     const e = findWith(v, 'displayActualValuePowerRelativeDrivingElectric');
     const d = e && e.displayActualValuePowerRelativeDrivingElectric;
     const r = e && e.displayActualValuePowerRelativeRecuperation;
     if (!isNum(d) || !isNum(r) || d < 0 || r < 0 || d > SHARE_MAX || r > SHARE_MAX) {
+        return null;
+    }
+    if (r > 0 && d > 0) {
         return null;
     }
     return r > 0 ? -r : d;

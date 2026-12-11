@@ -160,7 +160,8 @@ test('power: the eDRIVE needle as one share, in kW as the iX3 gives at most, rec
     assert.strictEqual(vd.powerOf(e(35, 0)), 35);
     assert.strictEqual(vd.powerOf(e(0, 18)), -18);
     assert.strictEqual(vd.powerOf(e(0, 0)), 0);
-    assert.strictEqual(vd.powerOf(e(5, 18)), -18, 'recuperating wins');
+    assert.strictEqual(vd.powerOf(e(5, 18)), null, 'both at once: no reading');
+    assert.strictEqual(vd.powerOf(e(15, 15)), null, 'the iX3 parked: 15 and 15, no reading');
     assert.strictEqual(vd.powerOf([e(40, 0)]), 40, 'in a list');
     assert.strictEqual(vd.powerOf({ a: { b: e(7, 0) } }), 7, 'nested');
     assert.strictEqual(vd.powerOf(e(255, 0)), null, '255 no value');
