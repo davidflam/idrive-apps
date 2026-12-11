@@ -77,6 +77,7 @@ const { WazeClusterControl, ZOOM_STEP, SHOWN_ON } = require('./waze_cluster_cont
 const { LogsControl, ROWS: LOGS_ROWS } = require('./logs_control.js');
 const { ProfileSync, sessionReader } = require('./profile_sync.js');
 const { VehicleData } = require('./vehicle_data.js');
+const { EdriveShare } = require('./edrive_share.js');
 const { Dashboard } = require('./dashboard.js');
 
 let qrPngFn = null;
@@ -178,7 +179,8 @@ class WazeClusterApp extends OnlineApp {
         /* the readouts over the map on the whole cluster (dashboard.js),
          * page shown or not */
         this._dashboard = new Dashboard({ control: this._control, log: logger, language: i18n.language,
-            vehicle: new VehicleData({ someip: someipBuilders, log: logger, note: (line) => this._control.sendNote(line) }) });
+            vehicle: new VehicleData({ someip: someipBuilders, log: logger, note: (line) => this._control.sendNote(line),
+                edrive: new EdriveShare({ log: logger }) }) });
         this._control.on('refused', () => this._profiles.load());
         this._control.patch.on('connect', () => this._profiles.load());
 

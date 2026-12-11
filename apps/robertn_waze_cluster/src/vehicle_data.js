@@ -17,10 +17,13 @@
  *   temperature  de.bmw.infrastructure.EnvironmentalInformation
  *                ExteriorTemperature.temperatureExterior: C = raw x 0.5 - 40,
  *                255 no value
- *   range        de.bmw.infotainment.KombiIF (instance 1)
- *                statusRangeTankStatus.range: km, 0-4094 (4095 no value)
- *   battery      the high-voltage battery's charge, 0-100 %: not known yet
- *                where the car sends it (hvChargeOf). CDS statusBattery2
+ *   range        the eDrive app's range (edrive_share.js), while it shares
+ *                one (it is open); else de.bmw.infotainment.KombiIF
+ *                (instance 1) statusRangeTankStatus.range: km, 0-4094 (4095
+ *                no value), the car's own
+ *   battery      the high-voltage battery's charge, 0-100 %, as the eDrive
+ *                app shares it (edrive_share.js; options.edrive): not known
+ *                yet where the car sends it itself (hvChargeOf). CDS statusBattery2
  *                .conditionBatteryChargingCondition, shown before, is the
  *                12 V battery's (an iX3 showed 92 % with its high-voltage
  *                battery at 87 %, 2026-12-11). Vehicle2
@@ -292,6 +295,7 @@ class VehicleData extends EventEmitter {
         this._someip = o.someip;
         this._log = o.log || { info() {}, warn() {} };
         this._note = typeof o.note === 'function' ? o.note : null;
+        this._edrive = o.edrive || null;   /* EdriveShare: the battery's charge and the range */
         this._noted = {};       /* reading -> { text, at } of the last note */
         this._now = o.now || Date.now;
         this._timers = {
@@ -329,7 +333,25 @@ class VehicleData extends EventEmitter {
         if (name === 'gear') {
             return this._readings.gear || this._readings.gear2;
         }
+        if (name === 'battery') {
+            return (this._edrive && this._edrive.soc()) || this._readings.battery || null;
+        }
+        if (name === 'range') {
+            return (this._edrive && this._edrive.range()) || this._readings.range || null;
+        }
         return this._readings[name] || null;
+    }
+
+    /* Each tick of the readouts: eDrive asked for the battery's charge while
+     * ask (the map on the whole cluster), what it shares read. */
+    poll(ask) {
+        if (this._edrive) {
+            try {
+                this._edrive.poll(!!ask && this._running);
+            } catch (e) {
+                /* never thrown out */
+            }
+        }
     }
 
     /* The time now (ms), as the readings are timed. */

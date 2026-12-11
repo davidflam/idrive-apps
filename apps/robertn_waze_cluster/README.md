@@ -109,9 +109,12 @@ The app is in the head unit's display language.
   driving, `-40 kW` in green recuperating; nothing on a car without the
   needle; on another car the kW are off by its own most against these),
   and in a band at the bottom of the cluster the
-  battery's charge (`-- %` for now: where the car sends the high-voltage
-  battery's charge is not known yet, and the log's notes have what it sends
-  where it may be) and the range on the left, then the trip's average
+  high-voltage battery's charge and the range on the left, both from the
+  [eDrive](https://github.com/cauliflowermossgrape/idrive7-apps) app when it
+  is installed (its charge read from the battery's own unit, and its range,
+  learned from how the car is driven, while eDrive is open; otherwise the
+  car's own range, and `-- %` for the charge: where the car sends it itself
+  is not known yet, and the log's notes have what it sends where it may be), then the trip's average
   consumption in kWh/100 km (the board computer's, as the cluster's BC
   shows it and reset there; `17,8 kWh/100 km`, with the display language's
   decimal mark; the log's notes have what the car sends, to compare), the date and time (the
@@ -269,6 +272,7 @@ Enter starts or stops a fake CarPlay stream.
 | `src/waze_cluster_control.js` | the render and patch socket clients and the status logic |
 | `src/logs_control.js` | the logs socket client |
 | `src/profile_sync.js` | the driver profile in use and its own map settings |
+| `src/edrive_share.js` | the battery's charge and the range as the eDrive app shares them (`/tmp/mgu-edrive.json`, asked for in `/tmp/mgu-edrive-wanted.json`) |
 | `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption over SOME/IP |
 | `src/dashboard.js`, `src/dash_font.js`, `src/dash_font_inter.js` | the readouts over the map on the whole cluster, and their fonts: Inter Display, drawn ahead of time by `tools/make_dash_font.py` (OFL 1.1, `package/LICENSE-OFL-1.1.txt`) |
 | `src/cluster_render_client.js`, `src/cluster_render_text.js` | copies of cluster-render's Node client (MPL-2.0) and text helper (`native/cluster-render/js/`) |

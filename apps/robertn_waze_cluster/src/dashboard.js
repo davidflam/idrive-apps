@@ -248,6 +248,9 @@ class Dashboard {
         try {
             const rs = this._control.connectedRender() ? this._control.renderStatus : null;
             const panel = !!rs && rs.target === 'panel';
+            if (typeof this._vehicle.poll === 'function') {
+                this._vehicle.poll(panel);   /* eDrive asked for the charge while on the panel */
+            }
             if (panel && !this._cr) {
                 this._draw();
             } else if (!panel && this._cr) {

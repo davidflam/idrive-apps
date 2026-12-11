@@ -507,6 +507,62 @@ function dashRig(render) {
     return { control, vehicle, crs, d, dash, timers: t };
 }
 
+test('eDrive: asked while on the panel (its other askers kept), its charge and range used while fresh', () => {
+    const { EdriveShare, FRESH_MS } = require('../src/edrive_share.js');
+    const dir = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'edrive-'));
+    const shared = dir + '/shared.json', wanted = dir + '/wanted.json';
+    let now = 100000;
+    const infos = [];
+    const e = new EdriveShare({ now: () => now, shared, wanted, log: { info: (m) => infos.push(m), warn: (m) => infos.push(m) } });
+    e.poll(false);
+    assert.ok(!fs.existsSync(wanted), 'not asked off the panel');
+    assert.strictEqual(e.soc(), null);
+    assert.ok(infos.some((m) => /nothing shared by eDrive/.test(m)), 'no eDrive: said once');
+    /* Cluster functions asking for the power: kept */
+    fs.writeFileSync(wanted, JSON.stringify({ t: now - 1000, power: true }));
+    now += 1000;
+    e.poll(true);
+    const w = JSON.parse(fs.readFileSync(wanted, 'utf8'));
+    assert.deepStrictEqual(w, { t: now, power: true, soc: true }, 'asked, the other ask kept');
+    assert.strictEqual(fs.statSync(wanted).mode & 0o777, 0o644, 'eDrive can read it');
+    fs.writeFileSync(wanted, JSON.stringify({ t: now - 5000, power: true }));
+    now += 1000;
+    e.poll(true);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(wanted, 'utf8')), { t: now, soc: true }, 'a stale ask not kept');
+    /* eDrive started with the car: the charge, no range */
+    fs.writeFileSync(shared, JSON.stringify({ t: now, kw: null, soc: 87.4, rangeKm: null }));
+    now += 1000;
+    e.poll(true);
+    assert.deepStrictEqual(e.soc(), { value: 87.4, at: now - 1000 });
+    assert.strictEqual(e.range(), null);
+    /* opened: the range too */
+    fs.writeFileSync(shared, JSON.stringify({ t: now, soc: 87, rangeKm: 310 }));
+    now += 1000;
+    e.poll(true);
+    assert.strictEqual(e.range().value, 310);
+    now += FRESH_MS + 1;
+    assert.strictEqual(e.soc(), null, 'stale: none');
+    fs.writeFileSync(shared, JSON.stringify({ t: now, soc: 140, rangeKm: -3 }));
+    now += 1000;
+    e.poll(true);
+    assert.ok(e.soc() === null && e.range() === null, 'out of range: none');
+    fs.writeFileSync(shared, '{"t":');
+    now += 1000;
+    e.poll(true);
+    assert.strictEqual(e.soc(), null, 'half written: nothing thrown');
+    /* VehicleData: eDrive's charge as the battery, its range before the car's */
+    const v = new vd.VehicleData({ someip: fakeSomeip({}), edrive: { poll() {}, soc: () => ({ value: 87, at: 1 }), range: () => null } });
+    v._readings.range = { value: 229, at: 1 };
+    assert.strictEqual(v.reading('battery').value, 87);
+    assert.strictEqual(v.reading('range').value, 229, "the car's range while eDrive has none");
+    const v2 = new vd.VehicleData({ someip: fakeSomeip({}), edrive: { poll() {}, soc: () => null, range: () => ({ value: 310, at: 1 }) } });
+    v2._readings.range = { value: 229, at: 1 };
+    assert.strictEqual(v2.reading('range').value, 310, "eDrive's range first");
+    assert.strictEqual(v2.reading('battery'), null);
+    assert.strictEqual(batteryText(v.reading('battery')), '\u25AE 87 %');
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('dashboard: nothing drawn or sent while the map is not on the panel; the render held while the page is hidden',
     async (render) => {
         render._set('showing', 'map', 'p', null);
