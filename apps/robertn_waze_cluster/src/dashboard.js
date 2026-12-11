@@ -11,7 +11,7 @@
  *     the selector's position lit;
  *   - the electric power in kW, estimated from the eDRIVE needle
  *     (recuperating negative, in green), on an electric car or hybrid,
- *     small at the box's top right, over a graduated bar as the eDrive
+ *     small at the box's top right, centred over a graduated bar as the eDrive
  *     app's upright on the box's right, from the speed down to the stages;
  *   - in a dark band at the bottom, on the left: the range and the
  *     battery's charge over a bar as the eDrive app's, this drive's average consumption
@@ -52,11 +52,13 @@ const SMALL = 60;
  * built round it, black as it is, so they read as one: the speed and km/h
  * above it, the selector's stages (the one in use lit) and the power below
  * it. */
-/* 20 px wider each side than the readouts need, for the power's bar on
- * its right (the cluster's black area to x 1605), from y 124 for the
- * power above that bar, down to just under the stages */
-const BOX_W = 280, BOX_R = 26;
-const BOXES = [{ x: 1368, y: 124, w: BOX_W, h: 396 }];
+/* The readouts centred on the cluster's black area (CONTENT); the box
+ * further right for the power's bar and the power above it, centred
+ * between that area (to x 1605) and the box's edge; from y 124 for the
+ * power, down to just under the stages */
+const CONTENT = { x: 1388, w: 240 };
+const BOX_R = 26;
+const BOXES = [{ x: 1388, y: 124, w: 342, h: 396 }];
 const BOX = BOXES[0];
 const SPEED_Y = 160, UNIT_Y = 280, STAGE_Y = 452;
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
@@ -93,17 +95,18 @@ const CONS_UNIT_RECT = { x: CONS_X + CONS_W + 5, y: Math.round(footOf(BAND_TEXT_
  * its end. */
 const RANGE_BAR = { x: BAND_IN, y: Math.round(footOf(BAND_TEXT_Y, BAND_TEXT_H)) + 6, w: BATT_X + 104 - BAND_IN, h: 7 };
 /* The power's bar, as the eDrive app's "Live battery usage" and on its
- * scale (-50 to 100 kW, beyond clamped), upright on the box's right, right
- * of the cluster's black area (to x 1605), from the speed's top down to
- * above the selector's stages: 8 px wide, 8 px in from the box's edge,
+ * scale (-50 to 100 kW, beyond clamped), upright on the box's right,
+ * midway between the cluster's black area (to x 1605) and the box's edge,
+ * from the speed's top down to above the selector's stages: 8 px wide,
  * graduated every 25 kW on its left (longer at -50, 0, 50 and 100, 0
  * brightest), filled from 0 up to the power driving (blue to magenta) or
  * down to it recuperating (green), a white mark at the power. The power in
- * kW above it, small, its right on the bar's. */
+ * kW above it, small, centred on it. */
 const POWER_BAR_MIN = -50, POWER_BAR_MAX = 100;
 const POWER_BAR_W = 8;
-const POWER_BAR = { x: 1368 + 280 - 8 - 28, y: 176, w: 28, h: 268 };
-const POWER_TEXT = { x: POWER_BAR.x + POWER_BAR.w - 130, y: 132, w: 130, h: 26 };
+const POWER_BAR_MID = Math.round((1605 + 1388 + 342) / 2);
+const POWER_BAR = { x: POWER_BAR_MID + POWER_BAR_W / 2 - 28, y: 176, w: 28, h: 268 };
+const POWER_TEXT = { x: POWER_BAR_MID - 62, y: 132, w: 124, h: 26 };
 /* B (the iX3's D with the most recuperation) after D, as on its selector */
 const STAGES = ['P', 'R', 'N', 'D', 'B'];
 const STAGE_W = 44;
@@ -257,13 +260,13 @@ function centred(box, y, h) {
     return { x: box.x, y: y, w: box.w, h: h };
 }
 const ITEMS = [
-    { key: 'speed', font: 'big', rect: centred(BOX, SPEED_Y, BIG), text: (v) => speedText(v.reading('speed')) },
-    { key: 'speedUnit', font: 'small', rect: centred(BOX, UNIT_Y, 36), text: () => 'km/h', color: () => DIM },
-    { key: 'power', font: 'small', align: 'right', rect: POWER_TEXT, text: (v) => powerText(v.reading('power'), v.reading('powerKw')),
+    { key: 'speed', font: 'big', rect: centred(CONTENT, SPEED_Y, BIG), text: (v) => speedText(v.reading('speed')) },
+    { key: 'speedUnit', font: 'small', rect: centred(CONTENT, UNIT_Y, 36), text: () => 'km/h', color: () => DIM },
+    { key: 'power', font: 'small', rect: POWER_TEXT, text: (v) => powerText(v.reading('power'), v.reading('powerKw')),
         color: (v) => (powerRegen(v.reading('power'), v.reading('powerKw')) ? REGEN : WHITE) }
 ].concat(STAGES.map((st, i) => ({
     key: 'stage' + st, font: 'small',
-    rect: { x: BOX.x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: STAGE_Y, w: STAGE_W, h: 48 },
+    rect: { x: CONTENT.x + (CONTENT.w - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: STAGE_Y, w: STAGE_W, h: 48 },
     text: () => st, color: (v) => (stageOf(v.reading('gear')) === st ? WHITE : DIM)
 }))).concat([
     { key: 'battery', font: 'small', align: 'left', rect: { x: BATT_X, y: BAND_TEXT_Y, w: 112, h: BAND_TEXT_H }, text: (v) => batteryText(v.reading('battery')) },

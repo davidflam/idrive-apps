@@ -76,16 +76,18 @@ test('power bar: upright on the box\'s right, from the speed to the stages, clea
     const box = BOXES[0];
     const barX = POWER_BAR.x + POWER_BAR.w - POWER_BAR_W, ticksX = barX - 3 - 12;
     assert.ok(POWER_BAR.h > POWER_BAR.w * 5, 'upright');
-    assert.strictEqual(box.x + box.w - (barX + POWER_BAR_W), 8, '8 px in from the box\'s right');
-    assert.ok(ticksX >= 1605 + 8, 'its ticks right of the cluster\'s black area (to x 1605)');
+    const mid = barX + POWER_BAR_W / 2;
+    assert.ok(Math.abs(mid - (1605 + box.x + box.w) / 2) <= 1, 'midway between the cluster\'s black area (to x 1605) and the box\'s edge');
+    assert.ok(ticksX >= 1605 + 30, 'its ticks well right of the cluster\'s black area');
     assert.ok(Math.abs(POWER_BAR.y - (at('speed').y + 15)) <= 4, 'from the speed\'s top');
     assert.ok(POWER_BAR.y + POWER_BAR.h <= at('stageP').y && POWER_BAR.y + POWER_BAR.h >= at('stageP').y - 12, 'down to the stages');
     assert.ok(POWER_BAR.y >= box.y + 26 && POWER_BAR.y + POWER_BAR.h <= box.y + box.h - 26, 'clear of the box\'s corners');
-    /* the readouts as centred as before the box grew: on the cluster's black area's middle */
-    assert.strictEqual(box.x * 2 + box.w, 1410 * 2 + 195 + 1);
+    /* the readouts centred on the cluster's black area's middle */
+    ['speed', 'speedUnit', 'stageN'].forEach((k) => assert.ok(Math.abs(at(k).x + at(k).w / 2 - (1410 + 195 / 2)) <= 1, `${k} centred`));
     /* the power above the bar, its right on the bar's, above the speed's ink (15 px into its line) */
     const p = at('power');
-    assert.strictEqual(p.x + p.w, barX + POWER_BAR_W, 'the power\'s right on the bar\'s');
+    assert.strictEqual(p.x + p.w / 2, mid, 'the power centred on the bar');
+    assert.strictEqual(ITEMS.find((i) => i.key === 'power').align, undefined, 'centred');
     assert.ok(p.y + p.h <= at('speed').y && p.y + p.h <= POWER_BAR.y - 12, 'above the speed and the bar');
     assert.ok(p.y >= box.y + 6, 'inside the box');
     assert.ok(p.h < at('speedUnit').h, 'small');
@@ -96,7 +98,7 @@ test('power bar: upright on the box\'s right, from the speed to the stages, clea
     ['188', '199', '111'].forEach((t) => {
         const w = Array.from(t).reduce((n, c) => n + g[c].advance * k, 0);
         const inkEnd = at('speed').x + (at('speed').w + w) / 2;
-        assert.ok(inkEnd <= ticksX - 6, `${t} km/h clear of the power's bar`);
+        assert.ok(inkEnd <= ticksX - 30, `${t} km/h well clear of the power's bar`);
     });
     assert.strictEqual(powerLevel(0), 0.333);
     assert.strictEqual(powerLevel(-50), 0);
