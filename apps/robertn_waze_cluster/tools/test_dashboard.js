@@ -148,8 +148,10 @@ test('the readouts\' texts: a value, or -- with no value', () => {
     assert.strictEqual(temperatureText(null), '-- °C');
     assert.strictEqual(rangeText({ value: 412 }), '412 km');
     assert.strictEqual(rangeText(null), '-- km');
-    assert.strictEqual(batteryText({ value: 84.6 }), '\u25AE 85 %');
-    assert.strictEqual(batteryText(null), '\u25AE -- %');
+    assert.strictEqual(rangeText({ value: 999.4 }), '999 km');
+    assert.strictEqual(rangeText({ value: 4094 }), '-- km', '1000 km or more: none on an iX3');
+    assert.strictEqual(batteryText({ value: 84.6 }), '85 %');
+    assert.strictEqual(batteryText(null), '-- %');
     assert.deepStrictEqual(['P', 'R', 'N', 'D', 'D5', 'B'].map((g) => stageOf({ value: g })), ['P', 'R', 'N', 'D', 'D', 'B']);
     assert.strictEqual(stageOf(null), null);
 });
@@ -245,10 +247,13 @@ test('consumption: the BC\'s trip average x 0.01 (one decimal), kWh/100 km with 
     ['VERBRAUCH_IN_MPG_UK', 'VERBRAUCH_IN_MPG_US', 'VERBRAUCH_IN_KM_S_L', 2, 3, 4].forEach((u) =>
         assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, statusUnitOfMeasurementConsumptionBC: u }), null, `unit ${u}`));
     assert.strictEqual(vd.consumptionOf(null), null);
-    assert.strictEqual(consumptionText({ value: 17.8 }, ','), '17,8 kWh/100 km');
-    assert.strictEqual(consumptionText({ value: 17.8 }, '.'), '17.8 kWh/100 km');
-    assert.strictEqual(consumptionText({ value: 20 }, ','), '20,0 kWh/100 km');
-    assert.strictEqual(consumptionText(null, ','), '-- kWh/100 km');
+    assert.strictEqual(consumptionText({ value: 17.8 }, ','), '17,8 kWh');
+    assert.strictEqual(consumptionText({ value: 17.8 }, '.'), '17.8 kWh');
+    assert.strictEqual(consumptionText({ value: 20 }, ','), '20,0 kWh');
+    assert.strictEqual(consumptionText({ value: -3.2 }, ','), '-3,2 kWh', 'downhill');
+    assert.strictEqual(consumptionText({ value: 99.96 }, ','), '-- kWh', '100 or more: none');
+    assert.strictEqual(consumptionText({ value: -12 }, ','), '-- kWh', '-10 or less: none');
+    assert.strictEqual(consumptionText(null, ','), '-- kWh');
     assert.strictEqual(decimalMark('pt-BR'), ',');
     assert.strictEqual(decimalMark('de'), ',');
     assert.strictEqual(decimalMark('en'), '.');
@@ -351,16 +356,20 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     assert.ok(inkEnd('speed') <= inkTop('speedUnit'), 'km/h under the speed');
     assert.ok(stages.every((k) => inkEnd(k) <= inkTop('power')), 'the power under the stages');
     assert.ok(['temperature', 'range', 'battery', 'consumption', 'clock'].every((k) => within(at(k), BAND)), 'the rest in the band');
-    /* the consumption after the range, right of the seat-belt light the
-     * iX3's cluster shows at the bottom (about x 590-625), left of the clock */
-    assert.ok(at('consumption').x >= 625 + 16 && at('consumption').x > at('range').x + at('range').w, 'the consumption right of the seat-belt light');
-    assert.ok(at('consumption').x + at('consumption').w <= at('clock').x, 'the consumption left of the date and time');
+    /* on the left, left of the seat-belt light the iX3's cluster shows at
+     * the bottom (from about x 590): the range, its bar, the charge, the
+     * consumption; the date and time right of the cluster's own gear (P,
+     * about x 1360-1445) */
+    assert.ok(at('range').x + at('range').w <= RANGE_BAR.x && RANGE_BAR.x + RANGE_BAR.w + 10 <= at('battery').x &&
+        at('battery').x + at('battery').w <= at('consumption').x, 'the range, its bar, the charge, the consumption');
+    assert.ok(at('consumption').x + at('consumption').w <= 588, 'all left of the seat-belt light');
+    assert.ok(at('clock').x >= 1445 + 24, 'the date and time right of the cluster\'s P');
     for (let i = 0; i < ITEMS.length; i++)
         for (let j = i + 1; j < ITEMS.length; j++)
             assert.ok(!over(ITEMS[i].rect, ITEMS[j].rect), `${ITEMS[i].key} and ${ITEMS[j].key} apart`);
     assert.ok(at('speed').h >= 2 * at('temperature').h, 'the speed large');
-    /* the battery and the range together on the left, the temperature on the right */
-    assert.ok(at('battery').x < at('range').x && at('range').x + at('range').w < 960, 'the battery, then the range, on the left');
+    /* the range and the charge on the left, the temperature on the right */
+    assert.ok(at('range').x < at('battery').x && at('consumption').x + at('consumption').w < 960, 'the range, then the charge, on the left');
     assert.ok(at('temperature').x > 960, 'the temperature on the right');
     assert.ok(at('clock').x > at('range').x + at('range').w && at('clock').x + at('clock').w < at('temperature').x,
         'the date and time left of the temperature');
@@ -381,17 +390,18 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
         const f = it.font === 'big' ? big : small, line = it.font === 'big' ? 120 : 60;
         return Array.from(t).reduce((w, c) => w + f[c].advance, 0) * at(k).h / line;
     };
-    [['battery', batteryText({ value: 100 })], ['range', rangeText({ value: 4094 })],
+    [['battery', batteryText({ value: 100 })], ['range', rangeText({ value: 999 })],
         ['temperature', temperatureText({ value: -40 })], ['power', powerText({ value: -254 })], ['power', powerText({ value: 254 })],
         ['clock', clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59))], ['clock', clockText(null, 0)],
-        ['consumption', consumptionText({ value: 999.9 }, ',')], ['consumption', consumptionText(null, '.')],
+        ['consumption', consumptionText({ value: 99.9 }, ',')], ['consumption', consumptionText({ value: -9.9 }, ',')], ['consumption', consumptionText(null, '.')],
         ['speed', speedText({ value: 250 })], ['speed', speedText(null)], ['speedUnit', 'km/h']].forEach(([k, t]) =>
         assert.ok(drawn(k, t) <= at(k).w - (at(k).y < BAND.y ? 16 : 0), `${k}: ${t} fits (in a box, with a margin)`));
-    assert.ok(at('range').x - (at('battery').x + drawn('battery', batteryText({ value: 100 }))) >= 24, 'the battery and the range apart');
+    assert.ok(RANGE_BAR.x - (at('range').x + drawn('range', rangeText({ value: 999 }))) >= 10, 'the range and its bar apart');
+    assert.ok(at('consumption').x - (at('battery').x + drawn('battery', batteryText({ value: 100 }))) >= 16, 'the charge and the consumption apart');
     const tempLeft = at('temperature').x + at('temperature').w - drawn('temperature', temperatureText({ value: -40 }));
     assert.ok(tempLeft - (at('clock').x + at('clock').w) >= 32, 'the date and time and the temperature apart');
     const glyphCount = (t) => Array.from(t).length;
-    assert.ok(glyphCount(consumptionText({ value: 999.9 }, ',')) <= (item('consumption').maxGlyphs || 16), 'the consumption: its glyphs held');
+    assert.ok(glyphCount(consumptionText({ value: -9.9 }, ',')) <= (item('consumption').maxGlyphs || 16), 'the consumption: its glyphs held');
     ['battery', 'range', 'consumption', 'clock', 'temperature'].forEach((k) => assert.ok(at(k).h <= 40, `${k}: as small as the cluster's own texts`));
 });
 
@@ -668,7 +678,7 @@ test('eDrive: asked while on the panel (its other askers kept), its charge and r
     v2._readings.range = { value: 229, at: 1 };
     assert.strictEqual(v2.reading('range').value, 310, "eDrive's range first");
     assert.strictEqual(v2.reading('battery'), null);
-    assert.strictEqual(batteryText(v.reading('battery')), '\u25AE 87 %');
+    assert.strictEqual(batteryText(v.reading('battery')), '87 %');
     /* the power: eDrive's kW first, else the needle's estimate */
     assert.strictEqual(powerText({ value: 40 }, { value: -23.4 }), '-23 kW');
     assert.ok(powerRegen(null, { value: -23.4 }) && !powerRegen(null, { value: 12 }));
@@ -741,7 +751,7 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         delete vehicle.r.powerKw;
         d.tick();
         assert.deepStrictEqual(['speed', 'speedUnit', 'temperature', 'range', 'battery'].map((k) => byKey(k).text),
-            ['87', 'km/h', '-- °C', '-- km', '\u25AE -- %']);
+            ['87', 'km/h', '-- °C', '-- km', '-- %']);
         assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).text), ['P', 'R', 'N', 'D', 'B']);
         assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).color[3]), [0.3, 0.3, 0.3, 1, 0.3], 'D lit');
         vehicle.r.gear = { value: 'R' };

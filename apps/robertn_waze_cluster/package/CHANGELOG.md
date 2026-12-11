@@ -18,14 +18,15 @@ app when it is installed (its range while it is open; otherwise the car's
 range and "-- %": the value read before was the 12 V battery's, and where
 the car sends the high-voltage battery's is not known yet; the log's notes
 have what it sends where it may be), on the left of a band at
-the bottom, with a small bar after the range as the eDrive app's (filled as
-far as the battery's charge, the range over eDrive's estimate of a full
-battery's, blue to magenta), then this drive's average consumption in kWh/100 km, from
+the bottom, left of the cluster's seat-belt light: the range, a small bar
+as the eDrive app's (filled as far as the battery's charge, the range over
+eDrive's estimate of a full battery's, blue to magenta), the charge, and
+this drive's average consumption per 100 km ("17,8 kWh"), from
 eDrive's power over the distance (without eDrive, the board computer's,
-which an iX3 sends as 0, shown as --; "17,8 kWh/100 km" with the
+which an iX3 sends as 0, shown as --; with the
 display language's decimal mark; the log's notes have what the car sends,
-to compare with the BC), and the date and time and the
-outside temperature on its right; when
+to compare with the BC); on its right, after the cluster's own gear, the
+date and time next to the outside temperature; when
 the app cannot show them (no speed from the car, the app not running), the
 map stays in the centre with the gauges around it. The box keeps clear of
 the cluster's parking brake light and the date and time of its gear at

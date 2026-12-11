@@ -12,10 +12,11 @@
  *   - under the speed, the electric power in kW, estimated from the eDRIVE
  *     needle (recuperating negative, in green), on an electric car or hybrid,
  *     a bar as the eDrive app's under it;
- *   - in a dark band at the bottom: the battery's charge and the range
- *     together on the left, a bar as the eDrive app's after the range, this drive's average consumption (eDrive's power over the distance, else the board
- *     computer's, kWh/100 km) after them, the date and time and the outside temperature
- *     on the right.
+ *   - in a dark band at the bottom, on the left: the range, a bar as the
+ *     eDrive app's, the battery's charge, this drive's average consumption
+ *     (eDrive's power over the distance, else the board computer's, kWh
+ *     per 100 km); on the right, together: the date and time and the
+ *     outside temperature.
  *
  * The map covers the gauges only while these readouts are on screen: the
  * render keeps it in the centre, the gauges around it, and fills the panel
@@ -56,30 +57,33 @@ const BOXES = [{ x: 1388, y: 150, w: BOX_W, h: 434 }];
 const BOX = BOXES[0];
 const SPEED_Y = 160, UNIT_Y = 280, STAGE_Y = 452, POWER_Y = 508;
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
-/* The band's texts: the battery and the range together on the left, the
- * date and time and the temperature on the right, this far in from the panel's edges. */
+/* The band's texts: on the left, left of the cluster's seat-belt light
+ * (from about x 590-600), the range, its bar, the battery's charge and the
+ * consumption; on the right, after the cluster's own gear (P, about x
+ * 1360-1445), the date and time and the temperature together; this far in
+ * from the panel's edges. */
 const BAND_IN = 72;
 /* The band's texts as tall as the iX3 cluster's own gear (P) at the bottom
  * and on its line: the digits' foot on the P's (on a close photo of the car,
  * 2026-12-11, with the texts at y 668: the P's foot about 4 px higher than
  * the digits', its top about 8 px higher, the P about 32 px high). */
 const BAND_TEXT_H = 38, BAND_TEXT_Y = 664;
-const CLOCK_END = 1320;
-/* The range's bar, as the eDrive app's (its "Range" page), small: right of
- * the range (its text "460 km" ends about x 404), left of the cluster's
- * seat-belt light (about x 590), on the digits' middle; filled as far as
- * the battery's charge, blue to magenta, grey after it, a white mark at
- * its end. Its end clear of the seat-belt light's glow (on a photo of the
- * car, 2026-12-11: the light from about x 600, the bar to 580 looked
- * against it). */
-const RANGE_BAR = { x: 420, y: BAND_TEXT_Y + 14, w: 150, h: 10 };
+/* the date and time end this far left of the temperature at its widest */
+const CLOCK_END = 1696;
+/* the left texts' places: the range (to "999 km"), the battery's charge
+ * after its bar ("100 %"), the consumption ("99,9 kWh"), to x 584 */
+const BATT_X = 296, CONS_X = 420, CONS_W = 168;
+/* The range's bar, as the eDrive app's (its "Range" page), small: between
+ * the range (its text "999 km" ends about x 207) and the battery's charge
+ * it shows, on the digits' middle; filled as far as the charge, blue to
+ * magenta, grey after it, a white mark at its end. */
+const RANGE_BAR = { x: 220, y: BAND_TEXT_Y + 14, w: 64, h: 10 };
 /* The power's bar, as the eDrive app's "Live battery usage" and on its
  * scale (-50 to 100 kW, beyond clamped), small: under the power in the box,
  * filled from 0 to the power, green recuperating, blue to magenta driving,
  * a white mark at the power. */
 const POWER_BAR_MIN = -50, POWER_BAR_MAX = 100;
 const POWER_BAR = { x: 1388 + 32, y: 562, w: 240 - 64, h: 8 };
-const CONS_X = 650, CONS_W = 400;
 /* B (the iX3's D with the most recuperation) after D, as on its selector */
 const STAGES = ['P', 'R', 'N', 'D', 'B'];
 const STAGE_W = 44;
@@ -146,11 +150,14 @@ function gearText(r) {
 function temperatureText(r) {
     return (r ? String(Math.round(r.value)) : '--') + ' °C';
 }
+/* The range in km; none, or 1000 km or more (none on an iX3), "--". */
 function rangeText(r) {
-    return (r ? String(Math.round(r.value)) : '--') + ' km';
+    const ok = r && typeof r.value === 'number' && r.value >= 0 && Math.round(r.value) < 1000;
+    return (ok ? String(Math.round(r.value)) : '--') + ' km';
 }
+/* The battery's charge, after the range's bar. */
 function batteryText(r) {
-    return '▮ ' + (r ? String(Math.round(r.value)) : '--') + ' %';
+    return (r ? String(Math.round(r.value)) : '--') + ' %';
 }
 /* The electric power: the battery's own, in kW, as the eDrive app shares
  * it (vehicle_data.js reading('powerKw'), edrive_share.js), else estimated
@@ -179,11 +186,12 @@ function powerRegen(r, kw) {
     return k !== null && k < 0;
 }
 
-/* The trip's average consumption (vehicle_data.js consumptionOf),
- * "17,8 kWh/100 km", one decimal, with the decimal mark given ('.' or ','). */
+/* The trip's average consumption per 100 km (vehicle_data.js
+ * consumptionOf), "17,8 kWh", one decimal, with the decimal mark given ('.'
+ * or ','); 100 or more, or -10 or less, "--". */
 function consumptionText(r, mark) {
-    const ok = r && typeof r.value === 'number' && isFinite(r.value);
-    return (ok ? r.value.toFixed(1).replace('.', mark === ',' ? ',' : '.') : '--') + ' kWh/100 km';
+    const ok = r && typeof r.value === 'number' && isFinite(r.value) && r.value > -9.95 && r.value < 99.95;
+    return (ok ? r.value.toFixed(1).replace('.', mark === ',' ? ',' : '.') : '--') + ' kWh';
 }
 /* The decimal mark of a language (i18n.js language()): a point in these,
  * a comma in the rest of the app's. */
@@ -225,14 +233,13 @@ const ITEMS = [
     rect: { x: BOX.x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: STAGE_Y, w: STAGE_W, h: 48 },
     text: () => st, color: (v) => (stageOf(v.reading('gear')) === st ? WHITE : DIM)
 }))).concat([
-    { key: 'battery', font: 'small', align: 'left', rect: { x: BAND_IN, y: BAND_TEXT_Y, w: 180, h: BAND_TEXT_H }, text: (v) => batteryText(v.reading('battery')) },
-    { key: 'range', font: 'small', align: 'left', rect: { x: BAND_IN + 200, y: BAND_TEXT_Y, w: 200, h: BAND_TEXT_H }, text: (v) => rangeText(v.reading('range')) },
-    /* right of the seat-belt light the iX3's cluster shows at the bottom
-     * (about x 590-625), clear of the clock */
+    { key: 'battery', font: 'small', align: 'left', rect: { x: BATT_X, y: BAND_TEXT_Y, w: 112, h: BAND_TEXT_H }, text: (v) => batteryText(v.reading('battery')) },
+    { key: 'range', font: 'small', align: 'left', rect: { x: BAND_IN, y: BAND_TEXT_Y, w: 140, h: BAND_TEXT_H }, text: (v) => rangeText(v.reading('range')) },
+    /* left of the seat-belt light the iX3's cluster shows at the bottom (from about x 590) */
     { key: 'consumption', font: 'small', align: 'left', rect: { x: CONS_X, y: BAND_TEXT_Y, w: CONS_W, h: BAND_TEXT_H },
-        maxGlyphs: 20, text: (v, d) => consumptionText(v.reading('consumption'), d.decimal) },
-    /* ends left of the cluster's own gear (P) at the bottom, about x 1360-1445 on the iX3 */
-    { key: 'clock', font: 'small', align: 'right', rect: { x: CLOCK_END - 240, y: BAND_TEXT_Y, w: 240, h: BAND_TEXT_H },
+        text: (v, d) => consumptionText(v.reading('consumption'), d.decimal) },
+    /* right of the cluster's own gear (P) at the bottom, about x 1360-1445 on the iX3, near the temperature */
+    { key: 'clock', font: 'small', align: 'right', rect: { x: CLOCK_END - 210, y: BAND_TEXT_Y, w: 210, h: BAND_TEXT_H },
         text: (v) => clockText(v.reading('clock'), v.now ? v.now() : Date.now()) },
     { key: 'temperature', font: 'small', align: 'right', rect: { x: 1920 - BAND_IN - 140, y: BAND_TEXT_Y, w: 140, h: BAND_TEXT_H }, text: (v) => temperatureText(v.reading('temperature')) }
 ]);

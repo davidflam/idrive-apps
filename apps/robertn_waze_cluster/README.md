@@ -112,23 +112,25 @@ The app is in the head unit's display language.
   with a small bar under it as the eDrive app's "Live battery usage" (its
   scale, -50 to 100 kW, beyond held at the ends; filled from 0 to the
   power, green recuperating, blue to magenta driving),
-  and in a band at the bottom of the cluster the
-  high-voltage battery's charge and the range on the left, both from the
+  and in a band at the bottom of the cluster, on the left (left of the
+  cluster's seat-belt light), the range, a small bar, the high-voltage
+  battery's charge and the consumption, the range and the charge from the
   [eDrive](https://github.com/cauliflowermossgrape/idrive7-apps) app when it
   is installed (its charge read from the battery's own unit, and its range,
   learned from how the car is driven, while eDrive is open; otherwise the
   car's own range, and `-- %` for the charge: where the car sends it itself
   is not known yet, and the log's notes have what it sends where it may be),
-  a small bar after the range as the eDrive app's (filled as far as the
+  the bar as the eDrive app's (filled as far as the
   battery's charge, which is the range over eDrive's own estimate of a full
   battery's, so its end follows that estimate, blue to magenta, grey after it; all grey with no
   charge), then the trip's average
-  consumption in kWh/100 km (this drive's: the battery's power from eDrive
+  consumption per 100 km, shown as `17,8 kWh` (this drive's: the battery's power from eDrive
   over the distance, net of recuperation; without eDrive the board
-  computer's, which an iX3 sends as 0; `17,8 kWh/100 km`, with the display language's
-  decimal mark; the log's notes have what the car sends, to compare), the date and time (the
-  car's clock, as the head unit shows it) and the outside temperature on
-  the right. The
+  computer's, which an iX3 sends as 0; with the display language's
+  decimal mark; `--` from 100 or at -10 or less; the log's notes have what
+  the car sends, to compare), and on the right, after the cluster's own
+  gear, the date and time (the car's clock, as the head unit shows it)
+  next to the outside temperature. The
   map covers the gauges only while those are on screen: if the app is not
   running or the car gives it no speed, the map stays in the centre with
   the gauges around it, as before. The values are in km/h, °C and km
