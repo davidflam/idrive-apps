@@ -42,13 +42,18 @@ const BIG_CHARS = '0123456789-PRNDMS ';
 const SMALL = 60;
 
 /* The boxes, the band and where each readout goes on the 1920x720 panel. */
-/* 240 wide: the iX3's cluster draws an area of its own over the panel left
- * of the gear's box (about x 1405-1600, y 325-445, seen on the car), which
- * the box keeps clear of. Its parking brake light is above the gear's
- * box's right corner (about x 1850-1900, y 205-250), so the boxes start
- * below it. */
+/* The iX3's cluster draws a black area of its own over the panel left of
+ * the gear's readouts (about x 1410-1605, y 320-440, seen on the car; it
+ * goes for a moment at each change of gear), which nothing drawn here can
+ * cover. The gear's box reaches left over it, black as it is, so it shows
+ * as part of the box; the gear's readouts stay in its right part
+ * (GEAR_AREA). The cluster's parking brake light is above the box's right
+ * corner (about x 1850-1900, y 205-250), so the boxes start below it. */
 const BOX_W = 240, BOX_H = 290, BOX_R = 26, BOX_Y = 260;
-const BOXES = [{ x: 48, y: BOX_Y, w: BOX_W, h: BOX_H }, { x: 1920 - 48 - BOX_W, y: BOX_Y, w: BOX_W, h: BOX_H }];
+const GEAR_AREA = { x: 1920 - 48 - BOX_W, y: BOX_Y, w: BOX_W, h: BOX_H };
+const GEAR_BOX_X = 1380;
+const BOXES = [{ x: 48, y: BOX_Y, w: BOX_W, h: BOX_H },
+    { x: GEAR_BOX_X, y: BOX_Y, w: GEAR_AREA.x + BOX_W - GEAR_BOX_X, h: BOX_H }];
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
 /* The band's texts: the battery and the range together on the left, the
  * date and time and the temperature on the right, this far in from the panel's edges. */
@@ -65,16 +70,18 @@ const REGEN = [0.42, 0.9, 0.58, 1];
 /* the gear box's readouts lower by this, centred in the box as tall as the speed's */
 const GEAR_DOWN = 25;
 
-/* A box: rounded, black at 70 % so the map's names behind it do not mix
- * with the readouts, a faint light edge. */
-const BOX_FS = 'precision mediump float;varying vec2 v_uv;' +
-    `void main(){vec2 s=vec2(${BOX_W}.0,${BOX_H}.0);float r=${BOX_R}.0;vec2 p=v_uv*s;` +
+/* A box of w x h: rounded, black as the cluster's own areas (above), a
+ * faint light edge. */
+const boxFs = (w, h) => 'precision mediump float;varying vec2 v_uv;' +
+    `void main(){vec2 s=vec2(${w}.0,${h}.0);float r=${BOX_R}.0;vec2 p=v_uv*s;` +
     'vec2 q=abs(p-s*0.5)-(s*0.5-vec2(r));float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;' +
     'float inside=clamp(0.5-d,0.0,1.0);float edge=clamp(1.0-abs(d+1.5)/1.5,0.0,1.0);' +
-    'gl_FragColor=vec4(vec3(edge),inside*0.7+edge*0.25);}';
-/* The band: transparent at its top, dark at the bottom. */
+    'gl_FragColor=vec4(vec3(edge),inside+edge*0.25);}';
+/* The band: faint at its top, black from a third of the way down, as the
+ * area the iX3's cluster draws right of its own gear at the bottom (about
+ * x 1410-1450, y 668-702). */
 const BAND_FS = 'precision mediump float;varying vec2 v_uv;' +
-    'void main(){gl_FragColor=vec4(0.0,0.0,0.0,0.15+0.6*v_uv.y);}';
+    'void main(){gl_FragColor=vec4(0.0,0.0,0.0,clamp(0.15+2.6*v_uv.y,0.0,1.0));}';
 
 /* What each readout shows. */
 function speedText(r) {
@@ -143,10 +150,10 @@ const ITEMS = [
     { key: 'speedUnit', font: 'small', rect: centred(BOXES[0], BOX_Y + 160, 48), text: () => 'km/h', color: () => DIM },
     { key: 'power', font: 'small', rect: centred(BOXES[0], BOX_Y + 222, 48), text: (v) => powerText(v.reading('power')),
         color: (v) => (powerRegen(v.reading('power')) ? REGEN : WHITE) },
-    { key: 'gear', font: 'big', rect: centred(BOXES[1], BOX_Y + 22 + GEAR_DOWN, BIG), text: (v) => gearText(v.reading('gear')) }
+    { key: 'gear', font: 'big', rect: centred(GEAR_AREA, BOX_Y + 22 + GEAR_DOWN, BIG), text: (v) => gearText(v.reading('gear')) }
 ].concat(STAGES.map((st, i) => ({
     key: 'stage' + st, font: 'small',
-    rect: { x: BOXES[1].x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: BOX_Y + 160 + GEAR_DOWN, w: STAGE_W, h: 48 },
+    rect: { x: GEAR_AREA.x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: BOX_Y + 160 + GEAR_DOWN, w: STAGE_W, h: 48 },
     text: () => st, color: (v) => (stageOf(v.reading('gear')) === st ? WHITE : DIM)
 }))).concat([
     { key: 'battery', font: 'small', align: 'left', rect: { x: BAND_IN, y: BAND_TEXT_Y, w: 180, h: BAND_TEXT_H }, text: (v) => batteryText(v.reading('battery')) },
@@ -297,7 +304,7 @@ class Dashboard {
         this._fonts = { big: this._makeFont('BIG'), small: this._makeFont('SMALL') };
         const refs = { big: this._fonts.big.asset(cr, 'panel'), small: this._fonts.small.asset(cr, 'panel') };
         this._shapes = BOXES.map((b) => cr.effect({ target: 'panel', klass: 'overlay', x: b.x, y: b.y, w: b.w, h: b.h,
-            fs: BOX_FS, visible: false })).concat([cr.effect({ target: 'panel', klass: 'overlay', x: BAND.x, y: BAND.y,
+            fs: boxFs(b.w, b.h), visible: false })).concat([cr.effect({ target: 'panel', klass: 'overlay', x: BAND.x, y: BAND.y,
             w: BAND.w, h: BAND.h, fs: BAND_FS, visible: false })]);
         this._texts = {};
         ITEMS.forEach((it) => {
@@ -337,5 +344,5 @@ class Dashboard {
     }
 }
 
-module.exports = { Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText,
+module.exports = { Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, GEAR_AREA, BIG_CHARS, speedText, gearText, temperatureText,
     rangeText, batteryText, clockText, powerText, powerRegen, powerKw, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN };

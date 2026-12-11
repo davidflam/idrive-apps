@@ -15,8 +15,10 @@ the bottom, and the date and time and the outside temperature on its right; when
 the app cannot show them (no speed from the car, the app not running), the
 map stays in the centre with the gauges around it. The boxes keep clear of
 the iX3 cluster's own areas over the panel, the date and time of its gear at
-the bottom, and the band's texts are as small as the cluster's own; the boxes are darker
-and start below the parking brake light; no electric power is shown while the car sends
+the bottom, and the band's texts are as small as the cluster's own; the boxes are black
+and start below the parking brake light, the gear's box reaching over the
+iX3 cluster's own black area beside it, and the band black at the bottom, so
+the cluster's own black areas blend in; no electric power is shown while the car sends
 no reading for it (both shares above 0, as the iX3 parked does); Save logs has what the car sends for the electric power. Not yet
 tried on a car.
 
