@@ -660,6 +660,20 @@ test('VehicleData: the song from HmiMediaState\'s lines, the title from the phon
     clock += 1000;
     song.cb(Object.assign({}, hmiValue, { firstLineText: 'Radio Eldorado', firstLineType: 'STATION', secondLineText: '' }));
     assert.strictEqual(v.reading('song').value, 'Radio Eldorado\n\n');
+    /* the next song from the steering wheel: the head unit's changes, the phone's player not following */
+    clock += 1000;
+    player.cb([{ key: 'ARTIST', value: { stringValue: 'Azimov' } }, { key: 'TITLE', value: { stringValue: 'Deep Breath' } }]);
+    song.cb(Object.assign({}, hmiValue, { firstLineText: 'Azimov', firstLineType: 'ARTIST', secondLineText: 'Deep Breath' }));
+    assert.strictEqual(v.reading('song').value, 'Deep Breath\nAzimov\nAzimov\n');
+    clock += 60000;
+    song.cb(Object.assign({}, hmiValue, { firstLineText: 'Azimov', firstLineType: 'ARTIST', secondLineText: 'Other Album' }));
+    clock += 1000;
+    assert.strictEqual(v.reading('song').value, 'Deep Breath\nAzimov\nAzimov\n', 'the phone\'s a while: it may follow');
+    clock += 600;
+    assert.strictEqual(v.reading('song').value, 'Azimov\nOther Album\nAzimov', 'not followed: the head unit\'s');
+    /* the phone's player then sends a cover alone, long after its names: another song's, not put with them */
+    player.cb([{ key: 'COVER_FILE', value: { stringValue: dir + 'cover_MGU_MediaEngineWifi_22.jpg' } }]);
+    assert.strictEqual(v.reading('song').value, 'Azimov\nOther Album\nAzimov');
     v.stop();
 });
 
@@ -1047,7 +1061,7 @@ test('songLayout: the artist above, the title below, each cut to the room; one l
     }
     /* the cluster's bezel over the panel's top left (a photo of an iX3): y 210 at x 0, 97 at x 117, 66 at x 280, 0 at x 640 */
     const hidden = (x) => (x < 117 ? 210 - x * (113 / 117) : x < 280 ? 97 - (x - 117) * (31 / 163) : Math.max(0, 66 - (x - 280) * (66 / 360)));
-    for (let x = SONG.x; x <= SONG.x + SONG_MAX_W; x += 10) assert.ok(SONG.y >= hidden(x) + 12, 'clear of the bezel at x ' + x);
+    for (let x = SONG.x; x <= SONG.x + SONG_MAX_W; x += 10) assert.ok(SONG.y >= hidden(x) + 36, 'clear of the bezel at x ' + x + ' (a box 18 px nearer lost its corner)');
     assert.ok(SONG.x + SONG_MAX_W <= 697 - 16, 'left of the turn card');
 });
 

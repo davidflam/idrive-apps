@@ -47,14 +47,16 @@ above, dimmer, and the title below; the title and the cover from the
 phone's player (CarPlay's or Android Auto's MediaPlayer, the cover the
 JPEG the head unit writes for it under /tmp/mediaramdisk_hu/covers) while
 it plays the artist the head unit shows or changed after the head unit's
-lines (the head unit late), else the head unit's two lines and a note in
-the cover's place (one line, a radio station's, in the middle); in a dark
+lines (the head unit late), else, and when the head unit's changed and
+the phone's player did not follow within 1.5 s, the head unit's two lines
+and a note in the cover's place (one line, a radio station's, in the middle); in a dark
 box with rounded corners as wide as them, each line cut with "…" to fit;
 no box with no song, and the song never holds the map back. The cover is
 decoded at an eighth of its size (about twice as fast), and the previous
 song's cover file, not yet written again for the next, not shown for it.
 Its font has every Latin-1 letter (accents included). The log's notes
-have what the head unit and the phone's player send for the song, the
+have what the head unit and the phone's player send for the song (each
+change), the
 head unit's main menu line, in short, the head unit's coverArt, and each
 cover shown, with the time its decoding took, or why not. The JPEG
 decoder is jpeg-js's (BSD-3 and Apache-2.0, `LICENSE-jpeg-js.txt`). Not yet tried on a car.

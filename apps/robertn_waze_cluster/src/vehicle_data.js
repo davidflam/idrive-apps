@@ -86,6 +86,17 @@ const SPEED_READ_MS = 2000;
 /* A signal with noteMs: what the car sent goes to note() (the render's log,
  * which Save logs collects) when it changes, at most once in this long. */
 const NOTE_MS = 2000;
+/* the song's: each change, the head unit's lines coming in steps a song
+ * (to see which come when: the phone's player changed from the phone or
+ * from the steering wheel) */
+const SONG_NOTE_MS = 200;
+/* the phone's player not following the head unit's change after this:
+ * the head unit's song (another source, or the phone's player naming
+ * nothing of a song) */
+const SONG_FOLLOW_MS = 1500;
+/* a cover the phone's player sends alone this long after its names: the
+ * same song's, late */
+const SONG_COVER_LATE_MS = 3000;
 /* The high-voltage battery's candidates (hvChargeOf): at most this often,
  * as waze-on-cluster keeps 30 notes a minute (app_note.h). */
 const HV_NOTE_MS = 30000;
@@ -373,9 +384,10 @@ function songOf(v) {
 /* The phone's song as it is now: what came last ("title\nartist\nartist\n
  * cover"); a cover alone put with the names before it (named) while the
  * head unit still names their artist (hmiArtist: the same song, its cover
- * late), else none (another song the player names no more of: on an iX3,
- * 2026-12-11, the head unit then said "Intérprete desconhecido"). */
-function songWithCover(named, now, hmiArtist) {
+ * late: late, not false, within SONG_COVER_LATE_MS of them), else none
+ * (another song the player names no more of: on an iX3, 2026-12-11, the
+ * head unit then said "Intérprete desconhecido"). */
+function songWithCover(named, now, hmiArtist, late) {
     if (!now) {
         return null;
     }
@@ -384,7 +396,7 @@ function songWithCover(named, now, hmiArtist) {
         return now;
     }
     const b = (named || '').split('\n');
-    const same = !!b[0] && !!b[2] && !!hmiArtist && b[2].toLowerCase() === String(hmiArtist).toLowerCase();
+    const same = late !== false && !!b[0] && !!b[2] && !!hmiArtist && b[2].toLowerCase() === String(hmiArtist).toLowerCase();
     return same ? [b[0], b[1] || '', b[2], p[3] || ''].join('\n') : null;
 }
 
@@ -505,15 +517,15 @@ const SIGNALS = [
     { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusBordcomputerAverage', reading: 'consumption',
         decode: consumptionOf, read: true, noteMs: NOTE_MS },
     { iface: MEDIA_STATE, instance: 'HMI_CID', field: 'playerMetadata', reading: 'songHmi',
-        decode: hmiSongOf, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 1000, shape: shapeOf },
+        decode: hmiSongOf, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: MEDIA_STATE, instance: 'HMI_CID', field: 'mainMenuMetadata', reading: 'songMenu',
-        decode: () => null, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 1000, shape: shapeOf },
+        decode: () => null, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: MEDIA_STATE, instance: 'HMI_CID', field: 'coverArt', reading: 'cover',
         decode: () => null, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: MEDIA_PLAYER, instance: 'CarPlayMedia', field: 'currentItemMetadata', reading: 'songCarPlay',
-        decode: songOf, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 1000, shape: shapeOf },
+        decode: songOf, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: MEDIA_PLAYER, instance: 'AndroidAutoProjected', field: 'currentItemMetadata', reading: 'songAndroidAuto',
-        decode: songOf, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 1000, shape: shapeOf }
+        decode: songOf, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 1000, shape: shapeOf }
 ];
 
 class VehicleData extends EventEmitter {
@@ -582,10 +594,17 @@ class VehicleData extends EventEmitter {
         }
         if (name === 'song') {
             const r = this._readings, hmi = r.songHmi, phone = r.songCarPlay || r.songAndroidAuto;
-            if (phone && phone.value.split('\n')[0]) {
+            if (phone && phone.value.split('\n')[0] && phone.value !== this._phoneNamed) {
                 this._phoneNamed = phone.value;
+                this._phoneNamedAt = phone.since;
             }
-            const mine = phone ? songWithCover(this._phoneNamed, phone.value, songArtist(hmi && hmi.value)) : null;
+            const late = !!phone && phone.since - (this._phoneNamedAt || 0) <= SONG_COVER_LATE_MS;
+            let mine = phone ? songWithCover(this._phoneNamed, phone.value, songArtist(hmi && hmi.value), late) : null;
+            /* the head unit's changed and the phone's player did not follow
+             * (as from the steering wheel, maybe): the head unit's */
+            if (mine && hmi && hmi.since > phone.since + SONG_FOLLOW_MS && this._now() - hmi.since >= SONG_FOLLOW_MS) {
+                mine = null;
+            }
             const v = songShown(hmi && hmi.value, mine, !!mine && !!hmi && phone.since > hmi.since);
             return v ? { value: v, at: Math.max(hmi ? hmi.at : 0, phone ? phone.at : 0) } : null;
         }

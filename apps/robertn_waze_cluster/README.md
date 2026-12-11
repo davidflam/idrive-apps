@@ -140,7 +140,8 @@ The app is in the head unit's display language.
   cover, as tall as the box, then the artist, dimmer, above the title (the
   title and the cover from the phone's player, CarPlay's or Android
   Auto's, while it plays what the head unit shows or changed after it, the
-  cover the JPEG the head unit writes for it; else the head unit's two
+  cover the JPEG the head unit writes for it; else, and when the head
+  unit's changed and the phone's player did not follow, the head unit's two
   lines, such as the artist and the album, and a note in the cover's
   place), in a dark box with rounded corners as wide as them, each line cut
   with `…` to fit; no box with no song. The log's notes have what the head

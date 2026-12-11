@@ -126,10 +126,12 @@ const POWER_BAR = { x: POWER_BAR_MID - POWER_BAR_W / 2 - 10, y: POWER_BAR_TOP - 
  * middle. */
 /* The iX3's cluster hides the panel's top left corner behind its bezel
  * (on a photo of the car, 2026-12-11: nothing seen above about y 210 at x
- * 0, y 97 at x 117, y 66 at x 280, y 0 at x 640): the pill from x 128, y
- * 112, clear of it, and ending left of the turn card (from about x 697). */
-const SONG = { x: 128, y: 112, h: 84 };
-const SONG_MAX_W = 552, SONG_PAD = 18, SONG_TEXT_H = 40, SONG_R = 18;
+ * 0, y 97 at x 117, y 66 at x 280, y 0 at x 640; a box from x 128, y 112
+ * still lost its top left corner, on a photo of 2026-12-11): the pill from
+ * x 150, y 130, clear of it, and ending left of the turn card (from about
+ * x 697). */
+const SONG = { x: 150, y: 130, h: 84 };
+const SONG_MAX_W = 528, SONG_PAD = 18, SONG_TEXT_H = 40, SONG_R = 18;
 const SONG_COVER_IN = 8, SONG_COVER = SONG.h - 2 * SONG_COVER_IN, SONG_COVER_GAP = 14;
 const SONG_NOTE = '\u266a';
 /* the lines' tops: their capitals' middle at the pill's */
