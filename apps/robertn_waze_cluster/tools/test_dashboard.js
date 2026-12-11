@@ -517,7 +517,8 @@ test('VehicleData: readings from the car, none for no value; a missing service t
         'de.bmw.infotainment.KombiIF': { fields: { statusRangeTankStatus: range, statusShowTimeDate: clock } },
         'de.bmw.infotainment.lsc.LSCDataSink': { fields: { statusHighVoltageStorage: battery } },
         'de.bmw.infotainment.drivingexcitement.Efficiencytainment2': { fields: { statusPowerRelativHybrid: power } },
-        [vd.MEDIA_STATE]: { fields: { playerMetadata: {}, coverArt: {} } }
+        [vd.MEDIA_STATE]: { fields: { playerMetadata: {}, mainMenuMetadata: {}, coverArt: {} } },
+        [vd.MEDIA_PLAYER]: { fields: { currentItemMetadata: {} } }
     };
     const t = fakeTimers();
     const warns = [];
@@ -597,36 +598,63 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     assert.strictEqual(v.reading('temperature').value, 25, 'nothing taken after stop');
 });
 
-test('VehicleData: the song from HmiMediaState, title and artist by their names; its cover noted in short', async () => {
-    const song = { value: { trackTitle: '  Evidências ', artistName: 'Chitãozinho & Xororó', albumTitle: 'Ao Vivo', cover: { url: '' } } };
-    const cover = { value: { image: Array(5000).fill(255), mime: 'image/jpeg' } };
+test('VehicleData: the song from HmiMediaState\'s lines, the title from the phone\'s player while the artist matches; the cover noted in short', async () => {
+    /* as an iX3 sent it with Tidal on CarPlay (its log, 2026-12-11) */
+    const hmiValue = { sink: 'FRONT', menuEntry: '0', trackId: '0', uiType: 'TWO_LINES', firstLineText: 'Alek Human', firstLineType: 'ARTIST',
+        secondLineText: 'BLACK MAMBA', secondLineType: 'ALBUM', threeRowText: '' };
+    const song = { value: hmiValue };
+    const cover = { value: { sink: 'FRONT', menuEntry: '0', trackId: '0', coverArt: Array(5000).fill(255), coverArtId: '7', totalSize: 20000, offset: 0 } };
+    const player = {};
     const infos = [], notes = [];
     const t = fakeTimers();
-    const sip = fakeSomeip({ [vd.MEDIA_STATE]: { fields: { playerMetadata: song, coverArt: cover } } });
+    const sip = fakeSomeip({ [vd.MEDIA_STATE]: { fields: { playerMetadata: song, mainMenuMetadata: {}, coverArt: cover } },
+        [vd.MEDIA_PLAYER]: { fields: { currentItemMetadata: player } } });
     const v = new vd.VehicleData({ someip: sip, now: () => 1000, log: { info: (m) => infos.push(m), warn() {} }, note: (l) => notes.push(l),
         setTimeout: t.setTimeout, clearTimeout: t.clearTimeout, setInterval: t.setInterval, clearInterval: t.clearInterval });
     v.start();
     await until('song read', () => v.reading('song'));
-    assert.strictEqual(v.reading('song').value, 'Evidências\nChitãozinho & Xororó');
-    assert.ok(sip.built.indexOf(vd.MEDIA_STATE + '/HMI_CID') >= 0 && sip.built.indexOf(vd.MEDIA_STATE + '/HMI_FoMo_Left') >= 0, sip.built.join(' '));
+    assert.strictEqual(v.reading('song').value, 'Alek Human\nBLACK MAMBA\nAlek Human', 'the HMI\'s two lines without a title');
+    ['HMI_CID'].forEach((i) => assert.ok(sip.built.indexOf(vd.MEDIA_STATE + '/' + i) >= 0));
+    ['CarPlayMedia', 'AndroidAutoProjected'].forEach((i) => assert.ok(sip.built.indexOf(vd.MEDIA_PLAYER + '/' + i) >= 0, i));
+    assert.ok(sip.built.every((b) => !/FoMo/.test(b)), 'not the rear screens\'');
+    /* (the fake's two instances share one field: the last subscribed gets it) */
+    await until('player subscribed', () => player.cb);
+    player.cb({ title: 'Black Mamba', artist: 'Alek Human', album: 'BLACK MAMBA' });
+    assert.strictEqual(v.reading('song').value, 'Black Mamba\nAlek Human\nAlek Human', 'the phone\'s title with the same artist');
+    song.cb(Object.assign({}, hmiValue, { firstLineText: 'Radio Eldorado', firstLineType: 'STATION', secondLineText: '', secondLineType: '' }));
+    assert.strictEqual(v.reading('song').value, 'Radio Eldorado\n\n', 'another source: the HMI\'s');
+    song.cb(Object.assign({}, hmiValue, { firstLineText: '', secondLineText: '' }));
+    assert.strictEqual(v.reading('song').value, 'Black Mamba\nAlek Human\nAlek Human', 'the HMI without text: the phone\'s');
     await until('cover noted', () => notes.some((l) => /^vehicle: coverArt@HMI_CID /.test(l)));
     const c = notes.find((l) => /^vehicle: coverArt@HMI_CID /.test(l));
-    assert.ok(c.length <= 300 && c.indexOf('"image":"<5000 numbers 255,255') > 0 && c.indexOf('image/jpeg') > 0, c);
-    assert.ok(infos.some((m) => /coverArt first sent: \{"image":"<5000 numbers/.test(m)), 'logged in short');
-    assert.ok(notes.some((l) => /^vehicle: playerMetadata@HMI_CID \{"trackTitle":"  Evid\u00eancias "/.test(l)), notes.join('\n'));
+    assert.ok(c.length <= 300 && c.indexOf('"coverArt":"<5000 numbers 255,255') > 0 && c.indexOf('"totalSize":20000') > 0, c);
+    assert.ok(notes.some((l) => /^vehicle: playerMetadata@HMI_CID \{"sink":"FRONT"/.test(l)), notes.join('\n'));
+    assert.ok(notes.some((l) => /^vehicle: currentItemMetadata@(CarPlayMedia|AndroidAutoProjected) \{"title":"Black Mamba"/.test(l)), notes.join('\n'));
     assert.strictEqual(v.reading('cover'), null);
     v.stop();
 });
 
+test('hmiSongOf: a title over its artist; else the first two lines as the HMI shows them; none without text', () => {
+    assert.strictEqual(vd.hmiSongOf({ firstLineText: 'Song', firstLineType: 'TITLE', secondLineText: 'Band', secondLineType: 'ARTIST' }), 'Song\nBand\nBand');
+    assert.strictEqual(vd.hmiSongOf({ firstLineText: 'Band', firstLineType: 'ARTIST', secondLineText: 'Song', secondLineType: 'TITLE' }), 'Song\nBand\nBand');
+    assert.strictEqual(vd.hmiSongOf({ firstLineText: '  Band ', firstLineType: 'ARTIST', secondLineText: 'Album', secondLineType: 'ALBUM' }), 'Band\nAlbum\nBand');
+    assert.strictEqual(vd.hmiSongOf({ firstLineText: '', secondLineText: 'Only', secondLineType: 'X' }), 'Only\n\n');
+    assert.strictEqual(vd.hmiSongOf({ firstLineText: '', threeRowText: '' }), null);
+    assert.strictEqual(vd.hmiSongOf(null), null);
+    assert.strictEqual(vd.songShown(null, null), null);
+    assert.strictEqual(vd.songShown('A\nB\n', 'T\nX\nX'), 'A\nB\n', 'the HMI naming no artist (the radio): the HMI\'s');
+    assert.strictEqual(vd.songShown(null, 'T\nX\nX'), 'T\nX\nX', 'the phone\'s alone');
+});
+
 test('songOf: title and artist by their names or in pairs; album and others left out; none without a title', () => {
-    assert.strictEqual(vd.songOf({ title: 'A', artist: 'B', album: 'C' }), 'A\nB');
-    assert.strictEqual(vd.songOf({ items: [{ type: 'TITLE', value: 'Song' }, { type: 'ALBUM', value: 'Al' }, { type: 'ARTIST', value: 'Band' }] }), 'Song\nBand');
-    assert.strictEqual(vd.songOf({ source: { name: 'CarPlay' }, track: { title: 'T' } }), 'T\n', 'a title before a bare name');
-    assert.strictEqual(vd.songOf({ name: 'Radio Eldorado' }), 'Radio Eldorado\n', 'a bare name without a title');
+    assert.strictEqual(vd.songOf({ title: 'A', artist: 'B', album: 'C' }), 'A\nB\nB');
+    assert.strictEqual(vd.songOf({ items: [{ type: 'TITLE', value: 'Song' }, { type: 'ALBUM', value: 'Al' }, { type: 'ARTIST', value: 'Band' }] }), 'Song\nBand\nBand');
+    assert.strictEqual(vd.songOf({ source: { name: 'CarPlay' }, track: { title: 'T' } }), 'T\n\n', 'a title before a bare name');
+    assert.strictEqual(vd.songOf({ name: 'Radio Eldorado' }), 'Radio Eldorado\n\n', 'a bare name without a title');
     assert.strictEqual(vd.songOf({ albumTitle: 'X', artist: 'B' }), null);
     assert.strictEqual(vd.songOf({ title: '   ' }), null);
     assert.strictEqual(vd.songOf(null), null);
-    assert.strictEqual(vd.songOf({ title: 'a\n  b' + 'c'.repeat(300) }).length, 201, 'one line, at most 200 characters');
+    assert.strictEqual(vd.songOf({ title: 'a\n  b' + 'c'.repeat(300) }).length, 202, 'one line, at most 200 characters');
 });
 
 test('VehicleData: a decoder that throws or a subscribe that fails never throws out', async () => {
@@ -802,12 +830,12 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         d.tick();
         await until('live', () => dash().length === 1);
         assert.strictEqual(d.live, true, 'live without a song');
-        vehicle.r.song = { value: 'Evidências\nChitãozinho & Xororó' };
+        vehicle.r.song = { value: 'Evidências\nChitãozinho & Xororó\nChitãozinho & Xororó' };
         d.tick();
         assert.ok(songRefs.every((r) => cr.layers[r].visible === true), 'shown with a song');
-        assert.strictEqual(title.text, 'Evidências');
-        assert.strictEqual(artist.text, '  \u00b7  Chitãozinho & Xororó');
         const lay = songLayout(vehicle.r.song);
+        assert.strictEqual(title.text, 'Evidências');
+        assert.ok(artist.text === lay.artist && artist.text.indexOf('  \u00b7  Chit') === 0, artist.text);
         assert.strictEqual(artist.x, Math.round(lay.artistX));
         assert.deepStrictEqual(pill.uniforms.u_level, [lay.w / SONG_MAX_W]);
         d.tick();
@@ -844,7 +872,11 @@ test('songLayout: inside the room, the title cut first with "...", the artist in
     assert.strictEqual(songLayout({ value: 3 }), null);
     const c = songLayout({ value: 'A\nB' });
     assert.strictEqual(c.artistX, SONG_TITLE_X + songWidth('A'));
-    assert.ok(SONG.x >= 60 && SONG.y >= 30 && SONG_TEXT_Y + SONG_TEXT_H <= SONG.y + SONG.h, 'clear of the panel\'s rounded corner, the text inside the pill');
+    assert.ok(SONG_TEXT_Y >= SONG.y && SONG_TEXT_Y + SONG_TEXT_H <= SONG.y + SONG.h, 'the text inside the pill');
+    /* the cluster's bezel over the panel's top left (a photo of an iX3): y 210 at x 0, 97 at x 117, 66 at x 280, 0 at x 640 */
+    const hidden = (x) => (x < 117 ? 210 - x * (113 / 117) : x < 280 ? 97 - (x - 117) * (31 / 163) : Math.max(0, 66 - (x - 280) * (66 / 360)));
+    for (let x = SONG.x; x <= SONG.x + SONG_MAX_W; x += 10) assert.ok(SONG.y >= hidden(x) + 12, 'clear of the bezel at x ' + x);
+    assert.ok(SONG.x + SONG_MAX_W <= 697 - 16, 'left of the turn card');
 });
 
 test('dashboard: live 1 only with the map shown on the panel, every readout shown and the speed fresh; live 0 once each time it ends',

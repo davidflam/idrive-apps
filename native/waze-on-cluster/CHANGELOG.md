@@ -7,7 +7,7 @@ interface database, the interfaces for media, audio, the radio, a phone,
 CarPlay and Android Auto, and those offering an album's picture, with their
 instances, fields, broadcasts and methods, so the app can show the song
 playing and its cover over the map; and `someip-interfaces.txt`, every
-interface with its instances. The database is only read.
+interface the same way, at most 6 MB. The database is only read.
 
 Experimental: the CarPlay map on the whole cluster. With the app's new "Map
 on the whole cluster (experimental)" ticked, patchd keeps the choice, plans

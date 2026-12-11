@@ -483,7 +483,7 @@ the radio, a phone or a projection, and any other with a member speaking
 of a picture (an album's cover), each with its instances, fields (`r`
 getter, `w` setter, `s` notifier), broadcasts and methods: where an app
 can read the song playing and its cover. `someip-interfaces.txt` lists
-every interface with its instances. Both only read the database.
+every interface the same way. Both only read the database.
 `incidents.txt` lists the tools' `INCIDENT` lines (each time the map was
 lost), the boots and the time of the export, oldest first. Every file is
 scrubbed before it goes in: VINs, MAC addresses, IP addresses outside the

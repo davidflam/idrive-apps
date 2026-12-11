@@ -38,13 +38,18 @@ gear and its seat-belt light at the bottom, and the band is black at the bottom,
 own black area there blends in; the log's notes have what the car sends
 for the gear, for B; no electric power is shown while the car sends
 no reading for it (both shares above 0, as the iX3 parked does); Save logs has what the car sends for the electric power; a value the car sends is noted again only when more than its counters changed. At
-the top left, the song playing as the head unit shows it, from any source
-(HmiMediaState's playerMetadata): a note, the title and the artist, dimmer,
-in a dark rounded pill as wide as them, cut with "…" to fit, the title
-first; no pill with no song, and the song never holds the map back. Its
-font has every Latin-1 letter (accents included). The log's notes have
-what the head unit sends for the song and, in short, for the album's
-cover. Not yet tried on a car.
+the top left, clear of the iX3 cluster's bezel over the panel's corner and
+left of the turn card, the song playing as the head unit shows it, from
+any source (HmiMediaState's playerMetadata, its lines with their types: on
+an iX3 with CarPlay, the artist and the album): a note, the title and the
+artist, dimmer, the title from the phone's player (CarPlay's or Android
+Auto's MediaPlayer) while it plays the artist the head unit shows, else
+the head unit's two lines; in a dark rounded pill as wide as them, cut
+with "…" to fit, the first line first; no pill with no song, and the song
+never holds the map back. Its font has every Latin-1 letter (accents
+included). The log's notes have what the head unit and the phone's player
+send for the song, the head unit's main menu line and, in short, the
+album's cover. Not yet tried on a car.
 
 ## 0.7.1
 

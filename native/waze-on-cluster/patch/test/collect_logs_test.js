@@ -214,8 +214,12 @@ assert.strictEqual(get('someip-media.txt'), '-- /etc/oap/someip/someip-interface
     '  fields     volume(w), playerMetadata(rs), coverArt(r)\n  broadcasts trackChanged\n  methods    next\n\n' +
     '-- 1 more with a member speaking of a picture (cover, artwork, album, picture, image, thumbnail)\n\n' +
     'de.bmw.x.Resources\n  instances  -\n  fields     -\n  broadcasts -\n  methods    getCoverImage\n');
-assert.strictEqual(get('someip-interfaces.txt'), 'de.bmw.infotainment.KombiIF 1=1\n' +
-    'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState HMI_CID=1,HMI_FoMo_Left=2\nde.bmw.x.Base -\nde.bmw.x.Resources -\n');
+assert.strictEqual(get('someip-interfaces.txt'), '-- /etc/oap/someip/someip-interfaces.json: 4 interfaces\n\n' +
+    'de.bmw.infotainment.KombiIF\n  instances  1=1\n  fields     statusShowTimeDate(r)\n  broadcasts -\n  methods    -\n\n' +
+    'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState extends de.bmw.x.Base\n  instances  HMI_CID=1,HMI_FoMo_Left=2\n' +
+    '  fields     volume(w), playerMetadata(rs), coverArt(r)\n  broadcasts trackChanged\n  methods    next\n\n' +
+    'de.bmw.x.Base\n  instances  -\n  fields     volume(w)\n  broadcasts -\n  methods    -\n\n' +
+    'de.bmw.x.Resources\n  instances  -\n  fields     -\n  broadcasts -\n  methods    getCoverImage\n');
 assert.strictEqual(get('restartInfo-recmgr.xml'), '<RestartInfo><name>carplay</name><crashID><VIN>-carplay</crashID>' +
     '<vin7><VIN></vin7><resets>3</resets></RestartInfo>\n');
 var big = fs.statSync(path.join(A, 'restartInfo-crashhandler.xml')).size;

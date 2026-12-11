@@ -56,13 +56,19 @@
  *                40,9; 2026-12-11), so x 0.01; what the car sends is logged
  *                (noteMs) to compare with its BC. An iX3 driving sends 0
  *                there (its log, 2026-12-11), taken as no value.
- *   song         de.bmw.infotainment.hmi.hmimediastate.HmiMediaState
- *                playerMetadata (instance HMI_CID, the central display's;
- *                else HMI_FoMo_Left's): what the HMI shows as playing,
- *                from any source; its title and artist found by their
- *                names (songOf), as "title\nartist". Its shape is not
- *                known yet: what it sends is logged and noted, and its
- *                coverArt (the album's picture) noted in short (shapeOf),
+ *   song         what the HMI shows as playing, from any source:
+ *                de.bmw.infotainment.hmi.hmimediastate.HmiMediaState
+ *                (instance HMI_CID, the central display's) playerMetadata,
+ *                lines of text each with its type (hmiSongOf: on an iX3
+ *                with CarPlay, 2026-12-11, the artist and the album, no
+ *                title); the title from the phone's player while it plays
+ *                the same artist: de.bmw.infotainment.entertainment.
+ *                mediaplayer.MediaPlayer currentItemMetadata (instances
+ *                CarPlayMedia, AndroidAutoProjected; its shape not known
+ *                yet: by its names, songOf). Each as "first\nsecond\nartist"
+ *                (song). Noted for the render's log: those, HmiMediaState's
+ *                mainMenuMetadata and, in short (shapeOf), its coverArt
+ *                (the album's picture, sent in parts: offset, totalSize),
  *                for a picture beside the song later.
  *
  * Each reading is { value, at } (at: Date.now() when it came) or null while
@@ -306,7 +312,7 @@ class TripEnergy {
     }
 }
 
-/* playerMetadata -> "title\nartist" (either may be empty), or null with no
+/* A player's metadata -> "title\nartist\nartist" (the artist may be empty), or null with no
  * title. Its shape is not known: the strings in it (at most 6 deep) by
  * their names (title, artist; album's left out), or by the name next to
  * them in a { type|key|name|id, value|text|string } pair. */
@@ -348,7 +354,42 @@ function songOf(v) {
     };
     walk(v, '', 0);
     const title = found.title || found.name;   /* a bare "name" only without a title */
-    return title ? title + '\n' + (found.artist || '') : null;
+    return title ? title + '\n' + (found.artist || '') + '\n' + (found.artist || '') : null;
+}
+
+/* HmiMediaState playerMetadata: its lines (firstLine..., secondLine...,
+ * threeRow...: Text and Type, ARTIST, ALBUM, TITLE...) -> "first\nsecond\n
+ * artist": the title over the artist when it has a title, else its first
+ * two lines as the HMI shows them; null with no text. */
+function hmiSongOf(v) {
+    if (!v || typeof v !== 'object') {
+        return null;
+    }
+    const lines = ['firstLine', 'secondLine', 'threeRow', 'thirdLine'].map((k) => ({
+        text: typeof v[k + 'Text'] === 'string' ? v[k + 'Text'].trim().replace(/\s+/g, ' ').slice(0, SONG_MAX) : '',
+        type: String(v[k + 'Type'] || '').toUpperCase()
+    })).filter((l) => l.text);
+    if (!lines.length) {
+        return null;
+    }
+    const of = (re) => (lines.find((l) => re.test(l.type)) || {}).text || '';
+    const title = of(/TITLE|TRACK|SONG/), artist = of(/ARTIST|INTERPRET/);
+    if (title) {
+        return title + '\n' + artist + '\n' + artist;
+    }
+    return lines[0].text + '\n' + (lines[1] ? lines[1].text : '') + '\n' + artist;
+}
+
+/* The song shown: the phone's player's title and artist (songOf) while
+ * the HMI's (hmiSongOf) names the same artist, else the HMI's (another
+ * source, the radio, names none); either alone; each "first\nsecond\nartist". */
+function songShown(hmi, phone) {
+    const artistOf = (x) => (x ? (x.split('\n')[2] !== undefined ? x.split('\n')[2] : x.split('\n')[1]) || '' : '');
+    if (phone && hmi) {
+        const a = artistOf(hmi).toLowerCase(), b = artistOf(phone).toLowerCase();
+        return a && a === b ? phone : hmi;
+    }
+    return hmi || phone || null;
 }
 
 /* A value in short, for a note: byte arrays and long arrays as their
@@ -401,6 +442,7 @@ function withoutCounters(v) {
 }
 
 const MEDIA_STATE = 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState';
+const MEDIA_PLAYER = 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer';
 
 /* Each signal: where it comes from, which reading it gives and how; read:
  * the field may also be read (getValue), not only subscribed to. */
@@ -425,12 +467,16 @@ const SIGNALS = [
         decode: clockOffsetOf, read: true },
     { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusBordcomputerAverage', reading: 'consumption',
         decode: consumptionOf, read: true, noteMs: NOTE_MS },
-    { iface: MEDIA_STATE, instance: 'HMI_CID', field: 'playerMetadata', reading: 'song',
-        decode: songOf, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 1000, shape: shapeOf },
-    { iface: MEDIA_STATE, instance: 'HMI_FoMo_Left', field: 'playerMetadata', reading: 'songCluster',
-        decode: songOf, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 1000, shape: shapeOf },
+    { iface: MEDIA_STATE, instance: 'HMI_CID', field: 'playerMetadata', reading: 'songHmi',
+        decode: hmiSongOf, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 1000, shape: shapeOf },
+    { iface: MEDIA_STATE, instance: 'HMI_CID', field: 'mainMenuMetadata', reading: 'songMenu',
+        decode: () => null, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: MEDIA_STATE, instance: 'HMI_CID', field: 'coverArt', reading: 'cover',
-        decode: () => null, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 600, shape: shapeOf }
+        decode: () => null, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 600, shape: shapeOf },
+    { iface: MEDIA_PLAYER, instance: 'CarPlayMedia', field: 'currentItemMetadata', reading: 'songCarPlay',
+        decode: songOf, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 1000, shape: shapeOf },
+    { iface: MEDIA_PLAYER, instance: 'AndroidAutoProjected', field: 'currentItemMetadata', reading: 'songAndroidAuto',
+        decode: songOf, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 1000, shape: shapeOf }
 ];
 
 class VehicleData extends EventEmitter {
@@ -453,7 +499,7 @@ class VehicleData extends EventEmitter {
             setInterval: o.setInterval || setInterval, clearInterval: o.clearInterval || clearInterval
         };
         this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null, power: null, clock: null, consumption: null, hvStorage: null,
-            song: null, songCluster: null, cover: null };
+            songHmi: null, songMenu: null, cover: null, songCarPlay: null, songAndroidAuto: null };
         this._logged = {};      /* the readings whose first value was logged (logFirst) */
         this._proxies = {};     /* iface -> Promise<proxy> */
         this._pollers = [];
@@ -498,7 +544,9 @@ class VehicleData extends EventEmitter {
             return (this._edrive && this._edrive.range()) || this._readings.range || null;
         }
         if (name === 'song') {
-            return this._readings.song || this._readings.songCluster || null;
+            const r = this._readings, hmi = r.songHmi, phone = r.songCarPlay || r.songAndroidAuto;
+            const v = songShown(hmi && hmi.value, phone && phone.value);
+            return v ? { value: v, at: Math.max(hmi ? hmi.at : 0, phone ? phone.at : 0) } : null;
         }
         return this._readings[name] || null;
     }
@@ -655,6 +703,6 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
-    songOf, shapeOf, MEDIA_STATE,
+    songOf, hmiSongOf, songShown, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
     speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
 };

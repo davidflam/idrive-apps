@@ -118,8 +118,12 @@ const POWER_BAR = { x: POWER_BAR_MID - POWER_BAR_W / 2 - 10, y: POWER_BAR_TOP - 
  * the title and the artist (after SONG_SEP), in the TEXT font (a line
  * SONG_TEXT_H high, the letters 30 px, make_dash_font.py), its padding
  * SONG_PAD each side. */
-const SONG = { x: BAND_IN, y: 40, h: 56 };
-const SONG_MAX_W = 600, SONG_PAD = 20, SONG_NOTE_W = 34, SONG_TEXT_H = 40;
+/* The iX3's cluster hides the panel's top left corner behind its bezel
+ * (on a photo of the car, 2026-12-11: nothing seen above about y 210 at x
+ * 0, y 97 at x 117, y 66 at x 280, y 0 at x 640): the pill from x 150, y
+ * 112, clear of it, and ending left of the turn card (from about x 697). */
+const SONG = { x: 150, y: 112, h: 56 };
+const SONG_MAX_W = 520, SONG_PAD = 20, SONG_NOTE_W = 34, SONG_TEXT_H = 40;
 const SONG_SEP = '  \u00b7  ';
 const SONG_NOTE = '\u266a';
 const SONG_TEXT_Y = SONG.y + (SONG.h - SONG_TEXT_H) / 2;

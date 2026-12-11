@@ -68,12 +68,21 @@
     "de.bmw.infotainment.drivingexcitement.Efficiencytainment2": "*",
     "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": {
       "instances": [
-        "HMI_CID",
-        "HMI_FoMo_Left"
+        "HMI_CID"
       ],
       "attributes": {
         "playerMetadata": "rs",
+        "mainMenuMetadata": "rs",
         "coverArt": "rs"
+      }
+    },
+    "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": {
+      "instances": [
+        "CarPlayMedia",
+        "AndroidAutoProjected"
+      ],
+      "attributes": {
+        "currentItemMetadata": "rs"
       }
     },
     "de.bmw.infotainment.vehicle.CDS": "*",

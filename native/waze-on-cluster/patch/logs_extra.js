@@ -40,8 +40,10 @@
  *                          (someipMediaText); for an app readout of the song
  *                          playing and its cover
  *       someip-interfaces.txt
- *                          every interface of it with its instances, one a
- *                          line (someipListText)
+ *                          every interface of it, as someip-media.txt
+ *                          gives them (someipListText), at most
+ *                          SOMEIP_ALL_CAP: where the cluster's own song may
+ *                          come from, and any later readout
  *
  *   node logs_extra.js snapshot [dir]
  *       as root (waze-on-cluster-logs-fw.service before the logs service
@@ -277,7 +279,7 @@ function report(dir) {
             if (i === 0) db = someipDb();
             text = db === null ? null : p[1]();
         } catch (e) { text = i === 0 ? '(failed: ' + (e.code || e.message) + ')\n' : null; }
-        if (text !== null) fs.writeFileSync(path.join(dir, p[0]), redact(text, SOMEIP_CAP, false), { mode: 0o640 });
+        if (text !== null) fs.writeFileSync(path.join(dir, p[0]), redact(text, i === 0 ? SOMEIP_CAP : SOMEIP_ALL_CAP, false), { mode: 0o640 });
     });
 }
 
@@ -286,6 +288,7 @@ function report(dir) {
 var SOMEIP_DB = '/etc/oap/someip/someip-interfaces.json';
 var SOMEIP_DB_MAX = 32 * 1024 * 1024;
 var SOMEIP_CAP = 512 * 1024;
+var SOMEIP_ALL_CAP = 6 * 1024 * 1024;
 var MEDIA_NAME = /media|entertain|audio|player|music|tuner|radio|multimedia|carplay|projection|phone|telephon|cover|track|song|title|sound|album|artwork/i;
 var ART_MEMBER = /cover|artwork|album|picture|image|thumbnail/i;
 
@@ -348,7 +351,9 @@ function someipMediaText(db) {
 
 /* someip-interfaces.txt (report) */
 function someipListText(db) {
-    return Object.keys(db.interfaces).sort().map(function (id) { return id + ' ' + instancesText(db, id); }).join('\n') + '\n';
+    var all = Object.keys(db.interfaces).sort();
+    return '-- ' + SOMEIP_DB + ': ' + all.length + ' interfaces\n\n' +
+        all.map(function (id) { return describeInterface(db, id); }).join('\n\n') + '\n';
 }
 
 /* ---- snapshot -------------------------------------------------------------- */
