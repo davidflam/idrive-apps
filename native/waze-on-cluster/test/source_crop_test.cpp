@@ -99,6 +99,21 @@ int main()
     expect(!rr.restart(false), "a picture that fits");
     expect(rr.restart(true), "then a size change restarts again (android auto, carplay, android auto)");
 
+    /* The crop fitted to the whole panel's shape (cluster_target = panel). */
+    SourceCrop fc;
+    parse_source_crop("1280x720:0,0,1280,564", &fc);
+    expect(fit_crop_shape(&fc, 1920, 720) && fc.x == 0 && fc.y == 42 && fc.w == 1280 && fc.h == 480,
+           "android auto's UI cut to the panel's shape, about its centre");
+    expect(!fit_crop_shape(&fc, 1920, 720), "a crop of the panel's shape is left as it is");
+    parse_source_crop("1280x720:4,160,1270,560", &fc);
+    expect(fit_crop_shape(&fc, 1920, 720) && fc.y == 202 && fc.w == 1270 && fc.h == 476 && fc.x == 4,
+           "the card-hidden crop cut likewise, every number even");
+    parse_source_crop("1280x720:0,0,1280,564", &fc);
+    expect(fit_crop_shape(&fc, 1088, 480) && fc.w == 1278 && fc.h == 564 && fc.x == 0,
+           "the map area's shape: one pair of columns off (as the decoder's scale rounds)");
+    SourceCrop no_crop;
+    expect(!fit_crop_shape(&no_crop, 1920, 720), "no crop: nothing to fit");
+
     if (failures)
         return 1;
     printf("source_crop_test: ok\n");

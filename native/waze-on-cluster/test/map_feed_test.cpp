@@ -1424,6 +1424,120 @@ static void renderer_hud_resized()
        extent(r.layer_op(), &right, &bottom) && right == 352 && bottom == 179);
 }
 
+/* cluster_target = panel (full_panel): the map in the centred map area,
+ * the gauges shown around it, until the app's readouts are live
+ * (full_live); then the same layer moved to the whole panel, no new
+ * texture; their heartbeat gone, back in the centre. A reconnect makes the
+ * layer where it is now; MapFeeds keeps it for a feed made later; the HUD's
+ * never fills anything. */
+static void full_panel_live()
+{
+    OldRenderer r;
+    r.targets = "map:1088x480,panel:1920x720,hud:800x480";
+    FeedConfig fc;
+    fc.socket = r.path;
+    fc.target = "panel";
+    fc.full_panel = true;
+    fc.video.w = 1920;
+    fc.video.h = 720;
+    MapFeed feed(fc);
+    feed.set_stream(true, false, Picture::Shown);
+    int64_t now = 100000;
+    auto run = [&] {
+        for (int i = 0; i < 400; i++) {
+            now += 5;
+            r.poll();
+            feed.poll(now);
+            r.poll();
+        }
+    };
+    auto rect = [](const std::string &op, unsigned *x, unsigned *y, unsigned *w, unsigned *h) {
+        cr::Json j;
+        if (op.empty() || !cr::parse_json(op, &j))
+            return false;
+        *x = (unsigned)std::strtoul(j["x"].c_str(), nullptr, 10);
+        *y = (unsigned)std::strtoul(j["y"].c_str(), nullptr, 10);
+        *w = (unsigned)std::strtoul(j["w"].c_str(), nullptr, 10);
+        *h = (unsigned)std::strtoul(j["h"].c_str(), nullptr, 10);
+        return true;
+    };
+    auto last_set = [&] {
+        for (auto o = r.ops.rbegin(); o != r.ops.rend(); ++o)
+            if (o->find("\"op\":\"set\"") != std::string::npos)
+                return *o;
+        return std::string();
+    };
+    auto layers = [&] {
+        return std::count_if(r.ops.begin(), r.ops.end(), [](const std::string &o) {
+            return o.find("\"layer\"") != std::string::npos && o.find("\"kind\"") != std::string::npos;
+        });
+    };
+    run();
+    unsigned x = 0, y = 0, w = 0, h = 0;
+    ok("full panel, readouts not live: the map made in the centred map area (1088x408 at 416,156), the gauges "
+       "around it",
+       rect(r.layer_op(), &x, &y, &w, &h) && x == 416 && y == 156 && w == 1088 && h == 408);
+    feed.set_full_live(true);
+    run();
+    ok("readouts live: the same layer moved to the whole panel (1920x720 at 0,0), no new layer",
+       layers() == 1 && rect(last_set(), &x, &y, &w, &h) && x == 0 && y == 0 && w == 1920 && h == 720 &&
+           feed.placed().w == 1920);
+    const size_t sets = r.ops.size();
+    feed.set_full_live(true);
+    run();
+    ok("live again: nothing sent", r.ops.size() == sets);
+    feed.set_full_live(false);
+    run();
+    ok("readouts gone: back in the centre (1088x408 at 416,156), still one layer",
+       layers() == 1 && rect(last_set(), &x, &y, &w, &h) && x == 416 && y == 156 && w == 1088 && h == 408);
+    feed.set_full_live(true);
+    r.hang_up();
+    run();
+    ok("a reconnect while live: the layer made on the whole panel",
+       rect(r.layer_op(), &x, &y, &w, &h) && x == 0 && y == 0 && w == 1920 && h == 720);
+    feed.set_full_live(false);
+    r.hang_up();
+    run();
+    ok("a reconnect after: made in the centre",
+       rect(r.layer_op(), &x, &y, &w, &h) && x == 416 && y == 156 && w == 1088 && h == 408);
+
+    /* without full_panel (cluster_target = map) live changes nothing */
+    OldRenderer m;
+    m.targets = "map:1088x480,panel:1920x720,hud:800x480";
+    FeedConfig mc;
+    mc.socket = m.path;
+    mc.video.w = 1088;
+    mc.video.h = 480;
+    MapFeed mf(mc);
+    mf.set_stream(true, false, Picture::Shown);
+    for (int i = 0; i < 400; i++) {
+        now += 5;
+        m.poll();
+        mf.poll(now);
+        m.poll();
+    }
+    const size_t before = m.ops.size();
+    mf.set_full_live(true);
+    for (int i = 0; i < 50; i++) {
+        now += 5;
+        m.poll();
+        mf.poll(now);
+        m.poll();
+    }
+    ok("cluster_target = map: live moves nothing", m.ops.size() == before && mf.placed().w == 1088);
+
+    /* MapFeeds: kept for the cluster feed made later, never the HUD's */
+    FeedConfig bc = fc;
+    MapFeeds feeds(bc, false, true, 10);
+    feeds.set_full_live(true);
+    ok("MapFeeds: live kept with no cluster feed", feeds.full_live());
+    feeds.set_cluster(true);
+    ok("MapFeeds: the cluster feed made later is live",
+       feeds.cluster() && feeds.cluster()->target() == "panel" && feeds.full_live());
+    feeds.set_full_live(false);
+    ok("MapFeeds: and back", !feeds.full_live());
+}
+
 /* An exclusive alert of another app over a target: every layer under it
  * suspended, still written by the renderer. */
 static uint32_t alert_over(cr::Client *c, const char *target)
@@ -1758,6 +1872,7 @@ int main()
     renderer_changed();
     renderer_fresh_changed();
     renderer_hud_resized();
+    full_panel_live();
     unseen_map();
     turn_card();
     Rig r;

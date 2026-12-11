@@ -10,6 +10,7 @@ void define_keys(cld::Config *cfg)
     cfg->define("avb_stream", "media_transport.avb_streaming.15");
     cfg->define("drm_device", "/dev/dri/renderD128");
     cfg->define("tex_size", "1088x480");
+    cfg->define("cluster_target", "map");
     cfg->define("src_crop", "");
     cfg->define("map_rect", "");
     cfg->define("dirty_threshold", "8");

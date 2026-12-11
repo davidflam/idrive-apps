@@ -94,6 +94,10 @@ std::string status_line(const FeedStatus &s, const char *turn_card, const char *
            (s.hosted ? ",\"hosted\":1" : "") + "}";
 }
 
+/* The app sends "dash" live 1 every half second while its readouts are
+ * drawn; this long without one, the map goes back to the centre. */
+const int64_t kDashLiveMs = 1500;
+
 class Server : public Control::Handler {
 public:
     Server(MapFeeds *feeds, GuideSetting *guide, TurnCardSetting *card) : feeds_(feeds), guide_(guide), card_(card) {}
@@ -133,6 +137,17 @@ public:
                 choice_.set_example(m, now_ms());
                 show_maneuver();
             }
+        } else if (cmd == "dash" && msg.count("live") && (msg.at("live") == "0" || msg.at("live") == "1")) {
+            /* The app's readouts drawn over the panel: the map on the whole
+             * panel (cluster_target = panel) only while this comes every
+             * kDashLiveMs at least; otherwise back in the centre, the
+             * gauges shown (tick). */
+            const bool live = msg.at("live") == "1";
+            if (live)
+                dash_at_ = now_ms();
+            if (live != feeds_->full_live())
+                log_info("dash: the app's readouts %s", live ? "shown" : "gone");
+            feeds_->set_full_live(live);
         } else if (cmd == "cluster" && on != msg.end() && (on->second == "0" || on->second == "1")) {
             feeds_->set_cluster(on->second == "1");
         } else if (cmd == "hud" && (on != msg.end() || pct != msg.end() || hx != msg.end() || hy != msg.end() ||
@@ -181,7 +196,13 @@ public:
     }
     /* The map does not depend on the app: it stays while CarPlay is on the
      * CID and the app's page is hidden. */
-    void on_owner_gone() override {}
+    void on_owner_gone() override
+    {
+        /* but the whole panel needs the app's readouts over it */
+        if (feeds_->full_live())
+            log_info("dash: the app is gone; the map back in the centre");
+        feeds_->set_full_live(false);
+    }
 
     /* The navigation's next manoeuvre (guidance_link.h); none while it
      * does not guide. */
@@ -195,6 +216,11 @@ public:
      * up, whether or not the app's own end came. */
     void tick(int64_t now)
     {
+        if (feeds_->full_live() && now - dash_at_ > kDashLiveMs) {
+            log_warn("dash: no word from the app's readouts for %lld ms; the map back in the centre",
+                     (long long)(now - dash_at_));
+            feeds_->set_full_live(false);
+        }
         if (choice_.expire(now)) {
             log_info("turn card: the app's example ends");
             show_maneuver();
@@ -232,6 +258,7 @@ private:
     TurnCardSetting *card_;
     CardChoice choice_;
     Control *control_ = nullptr;
+    int64_t dash_at_ = 0;   /* the app's last "dash" live 1 */
     uint64_t log_seq_ = 0;
     std::string last_;
 };
@@ -254,12 +281,26 @@ int serve(Config cfg)
         log_error("tex_size must be WxH");
         return 1;
     }
-    if (const char *e = texture_size_error(vc.tex_width, vc.tex_height)) {
+    /* The cluster's map in its central map area (map, the default) or on the
+     * whole panel (panel, experimental: the phone renders at the panel's
+     * size, CarPlay's IC_MID geometry). */
+    const std::string cluster_target = cfg.str("cluster_target");
+    if (cluster_target != "map" && cluster_target != "panel") {
+        log_error("cluster_target must be map or panel");
+        return 1;
+    }
+    const bool full_panel = cluster_target == "panel";
+    if (const char *e = texture_size_error(vc.tex_width, vc.tex_height, full_panel)) {
         log_error("tex_size %ux%u: %s", vc.tex_width, vc.tex_height, e);
         return 1;
     }
     if (const char *why = parse_source_crop(cfg.str("src_crop"), &vc.src_crop))
         log_warn("src_crop = %s is ignored: %s; the whole picture is the map", cfg.str("src_crop").c_str(), why);
+    if (full_panel && fit_crop_shape(&vc.src_crop, vc.tex_width, vc.tex_height))
+        log_info("cluster_target panel: src_crop cut to %u,%u,%u,%u of %ux%u, the panel's shape", vc.src_crop.x,
+                 vc.src_crop.y, vc.src_crop.w, vc.src_crop.h, vc.src_crop.seq_w, vc.src_crop.seq_h);
+    if (full_panel)
+        log_info("cluster_target panel: the map on the whole cluster, %ux%u (experimental)", vc.tex_width, vc.tex_height);
     struct Range { const char *key; long lo, hi; } ranges[] = {
         {"dirty_threshold", 0, 64}, {"dirty_settle_ms", 0, 3600000}, {"tex_level_bits", 0, 3},
         {"target_fps", 0, 60},      {"picture_fps", 0, 60},          {"pan_blocks", 0, 1},
@@ -308,6 +349,8 @@ int serve(Config cfg)
 
     FeedConfig fc;
     fc.socket = cfg.str("render_socket");
+    fc.target = cluster_target;
+    fc.full_panel = full_panel;
     if (const char *why = parse_map_rect(cfg.str("map_rect"), &fc.rect))
         log_warn("map_rect = %s is ignored: %s; the map area instead", cfg.str("map_rect").c_str(), why);
     fc.hud_width_pct = (unsigned)cfg.num("hud_width_pct");
@@ -418,7 +461,9 @@ int serve(Config cfg)
          * every 250 ms while active or disconnected, and every 1000 ms while
          * idle and connected. */
         const int64_t wake = feed.wake_in_ms(now_ms());
-        const int base_poll = (!active && feed.connected()) ? 1000 : 250;
+        /* and every 250 ms while the map fills the panel, so it goes back
+         * to the centre soon after the app's readouts go (Server::tick) */
+        const int base_poll = (!active && feed.connected() && !feed.full_live()) ? 1000 : 250;
         int n = poll(p.data(), p.size(), wake >= 0 && wake < base_poll ? (int)wake : base_poll);
         if (n < 0 && errno != EINTR)
             break;

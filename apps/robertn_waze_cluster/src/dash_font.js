@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Robert Nisipeanu
+/**
+ * The readouts' font (dashboard.js), drawn here as strokes: no font file
+ * ships with the app. Each glyph is a few polylines on a 10 x 16 grid (the
+ * line's top at 0, the baseline at 14), stroked with a soft edge into an R8
+ * bitmap, for cluster_render_text.js's Font.fromGlyphs. Only the
+ * characters the readouts use: digits, - . / °, C, D, M, N, P, R, S, h, k,
+ * m and the space.
+ */
+'use strict';
+
+/* the glyphs: their strokes, each a polyline of [x, y], and their advance
+ * in grid units (12 by default) */
+const STROKES = {
+    '0': [[[2, 2], [8, 2], [8, 14], [2, 14], [2, 2]]],
+    '1': [[[3, 4], [5.5, 2], [5.5, 14]], [[3, 14], [8, 14]]],
+    '2': [[[2, 2], [8, 2], [8, 8], [2, 8], [2, 14], [8, 14]]],
+    '3': [[[2, 2], [8, 2], [8, 14], [2, 14]], [[3, 8], [8, 8]]],
+    '4': [[[2, 2], [2, 8], [8, 8]], [[8, 2], [8, 14]]],
+    '5': [[[8, 2], [2, 2], [2, 8], [8, 8], [8, 14], [2, 14]]],
+    '6': [[[8, 2], [2, 2], [2, 14], [8, 14], [8, 8], [2, 8]]],
+    '7': [[[2, 2], [8, 2], [8, 14]]],
+    '8': [[[2, 2], [8, 2], [8, 14], [2, 14], [2, 2]], [[2, 8], [8, 8]]],
+    '9': [[[8, 8], [2, 8], [2, 2], [8, 2], [8, 14], [2, 14]]],
+    '-': [[[2.5, 8], [7.5, 8]]],
+    '.': [[[2, 13.6], [2.4, 13.6]]],
+    '/': [[[8, 2], [2, 14]]],
+    '°': [[[2, 2], [5, 2], [5, 5], [2, 5], [2, 2]]],
+    'C': [[[8, 2], [2, 2], [2, 14], [8, 14]]],
+    'D': [[[2, 2], [6, 2], [8, 4], [8, 12], [6, 14], [2, 14], [2, 2]]],
+    'M': [[[2, 14], [2, 2], [5, 8], [8, 2], [8, 14]]],
+    'N': [[[2, 14], [2, 2], [8, 14], [8, 2]]],
+    'P': [[[2, 14], [2, 2], [8, 2], [8, 8], [2, 8]]],
+    'R': [[[2, 14], [2, 2], [8, 2], [8, 8], [2, 8]], [[5, 8], [8, 14]]],
+    'S': [[[8, 2], [2, 2], [2, 8], [8, 8], [8, 14], [2, 14]]],
+    'h': [[[2, 2], [2, 14]], [[2, 7], [8, 7], [8, 14]]],
+    'k': [[[2, 2], [2, 14]], [[7.5, 7], [2, 11]], [[4.4, 9.7], [8, 14]]],
+    'm': [[[2, 14], [2, 7], [8, 7], [8, 14]], [[5, 7], [5, 14]]],
+    ' ': []
+};
+const ADVANCE = { '.': 5, '°': 7, ' ': 6, '/': 10, '1': 11 };
+const GRID_H = 16;
+const STROKE = 1.7;   /* the stroke's width, in grid units */
+
+function segDist(px, py, a, b) {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const len = dx * dx + dy * dy;
+    let t = len ? ((px - a[0]) * dx + (py - a[1]) * dy) / len : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const x = a[0] + t * dx - px, y = a[1] + t * dy - py;
+    return Math.sqrt(x * x + y * y);
+}
+
+/* The glyphs at lineHeight pixels: [{ char, w, h, top, advance, pixels }]. */
+function glyphs(lineHeight) {
+    const s = lineHeight / GRID_H;   /* pixels per grid unit */
+    const half = STROKE * s / 2;
+    return Object.keys(STROKES).map((c) => {
+        const adv = Math.round((ADVANCE[c] || 12) * s);
+        const w = Math.max(1, Math.ceil(10 * s)), h = lineHeight;
+        const px = Buffer.alloc(w * h);
+        const lines = STROKES[c];
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                const gx = (x + 0.5) / s, gy = (y + 0.5) / s;
+                let d = Infinity;
+                lines.forEach((pl) => {
+                    for (let i = 0; i + 1 < pl.length; i++) {
+                        d = Math.min(d, segDist(gx, gy, pl[i], pl[i + 1]) * s);
+                    }
+                });
+                const a = half - d + 0.5;
+                px[y * w + x] = a <= 0 ? 0 : a >= 1 ? 255 : Math.round(a * 255);
+            }
+        }
+        return { char: c, w: w, h: h, left: 0, top: 0, advance: adv, pixels: px };
+    });
+}
+
+module.exports = { glyphs, CHARS: Object.keys(STROKES).join('') };

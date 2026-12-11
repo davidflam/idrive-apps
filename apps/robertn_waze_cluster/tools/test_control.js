@@ -163,6 +163,66 @@ test('A unit on the older mid-panel patch is prompted to CarPlay\'s Patch button
     c.close();
 });
 
+test('the cluster map size: unticked by default; ticked, saved by patchd and the patch planned on the mid panel; unticked again, back to the centre', async (render, patch) => {
+    patch.clusterSize = 'center';
+    patch.announce('patched', 'high', null);
+    patch.res = '1088x480';
+    const c = control();
+    c.open();
+    await until('patched', () => c.statusText() === 'Status: Patched');
+    assert.strictEqual(c.clusterSize(), 'center', 'the default: the centre');
+    assert.strictEqual(c.canSetClusterSize(), true);
+    assert.strictEqual(c.clusterSizeText(), 'Map on the whole cluster (experimental)');
+    c.toggleClusterSize();
+    assert.strictEqual(c.clusterSize(), 'full', 'ticked at once, as asked');
+    assert.strictEqual(c.canSetClusterSize(), false, 'greyed while it runs');
+    await until('saved', () => patch.clusterSize === 'full' && c.patchStatus.cluster_size === 'full' && !c.busy());
+    assert.deepStrictEqual(patch.received.filter((m) => m.cmd === 'cluster-size'), [{ cmd: 'cluster-size', value: 'full' }]);
+    assert.strictEqual(c.clusterSize(), 'full');
+    assert.strictEqual(c.clusterSizeText(), 'Map on the whole cluster (experimental) (after restart)', 'the render still on the map slot');
+    assert.strictEqual(c.statusText(), 'Status: Patched after restart', 'the mid panel waits for the next head-unit start');
+    /* that start: the mid panel is the patch this size wants, no Update needed */
+    patch.pending = null;
+    patch.announce('patched', 'mid', null);
+    await until('patched on mid', () => c.patchStatus.panel === 'mid' && !c.patchStatus.pending);
+    assert.strictEqual(c.statusText(), 'Status: Patched');
+    render.target = 'panel';
+    render.announce('idle');
+    await until('the render on the panel', () => c.renderStatus && c.renderStatus.target === 'panel');
+    assert.strictEqual(c.clusterSizeText(), 'Map on the whole cluster (experimental)', 'the render runs the size chosen');
+    /* back to the default */
+    c.toggleClusterSize();
+    await until('centre again', () => patch.clusterSize === 'center' && !c.busy() && c.clusterSize() === 'center');
+    assert.deepStrictEqual(patch.received.filter((m) => m.cmd === 'cluster-size').map((m) => m.value), ['full', 'center']);
+    c.close();
+});
+
+test('the cluster map size: Patch plans the size\'s panel; the high panel with the whole cluster chosen is an update', async (render, patch) => {
+    patch.clusterSize = 'full';
+    const c = control();
+    c.open();
+    await until('original', () => c.statusText() === 'Status: Not patched');
+    c.enableMap();
+    await until('apply mid', () => patch.count('apply') === 1);
+    assert.deepStrictEqual(patch.received.filter((m) => m.cmd === 'apply'), [{ cmd: 'apply', panel: 'mid', mode: 'avb' }]);
+    await until('patched', () => c.statusText() === 'Status: Patched');
+    patch.announce('patched', 'high', null);
+    await until('update needed', () => c.statusText() === 'Status: Update needed');
+    c.close();
+});
+
+test('the cluster map size from a patchd without it: not known, greyed, Patch on the high panel', async (render, patch) => {
+    const c = control();
+    c.open();
+    await until('original', () => c.statusText() === 'Status: Not patched');
+    assert.strictEqual(c.clusterSize(), null);
+    assert.strictEqual(c.canSetClusterSize(), false);
+    c.toggleClusterSize();
+    await sleep(50);
+    assert.strictEqual(patch.count('cluster-size'), 0, 'nothing sent');
+    c.close();
+});
+
 test('the map follows the stream; the app sends the render nothing for it', async (render, patch) => {
     const c = control();
     const seen = [];

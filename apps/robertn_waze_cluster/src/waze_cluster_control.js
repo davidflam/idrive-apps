@@ -13,6 +13,7 @@
  *   Render control socket (RENDER_PATH)
  *     app  -> tool  {"cmd":"guide","hide":0|1}  BMW's turn box hidden while the map shows, or not
  *                   {"cmd":"cluster"|"hud","on":"0"|"1"}, {"cmd":"hud","hud_width_pct"|"hud_x","hud_y"|"hud_keep_shown"}
+ *                   {"cmd":"dash","live":"0"|"1"}  the readouts over the map on screen (dashboard.js)
  *                    the map's settings (patchd saves them)
  *     tool -> app   {"ev":"status","state":"idle"|"starting"|"showing"|"frozen"|"error"|"unsupported",
  *                    "target","page","reason","hide_bmw_guidance","guide_disabled","cluster","hud",
@@ -372,6 +373,9 @@ function renderShows(rs, s) {
 }
 
 /* After a zoom or turn-card value that waits for the next head-unit start. */
+/* The cluster map's sizes patchd takes (clusterSize). */
+const CLUSTER_SIZES = ['center', 'full'];
+
 function afterRestart(waits) {
     return waits ? ` ${t('(after restart)')}` : '';
 }
@@ -402,6 +406,7 @@ class WazeClusterControl extends EventEmitter {
         this._stored = null;        /* map settings to show once the render has said what it shows */
         this._storedWaits = [];     /* showStored's, until the render shows them */
         this._isOpen = false;
+        this._holdRender = false;   /* holdRender */
         this.writes = 0;            /* map settings written to patchd */
 
         this.render = new LineSocket({
@@ -542,12 +547,32 @@ class WazeClusterControl extends EventEmitter {
         this._isOpen = false;
         this._storedShown(null, true);
         this._clearAskedHud();
-        this.render.close();
+        /* the readouts over the map (dashboard.js) keep the render's */
+        if (!this._holdRender) {
+            this.render.close();
+            this.renderStatus = null;
+        }
         this.patch.close();
-        this.renderStatus = null;
         this._forget();
         clearTimeout(this._wakeTimer);
         this.emit('change');
+    }
+
+    /* The render's socket kept open while the page is hidden too (the
+     * readouts over the map need its status), or not any more. */
+    holdRender(on) {
+        this._holdRender = !!on;
+        if (on) {
+            this.render.open();
+        } else if (!this._isOpen) {
+            this.render.close();
+            this.renderStatus = null;
+        }
+    }
+
+    /* The readouts over the map on screen or gone (the render's "dash"). */
+    sendDash(live) {
+        this.render.send({ cmd: 'dash', live: live ? '1' : '0' });
     }
 
     connectedRender() {
@@ -570,8 +595,9 @@ class WazeClusterControl extends EventEmitter {
     enableMap() {
         if (this.canEnable()) {
             this._lastPatchCmd = 'apply';
-            /* The stock media-bus sink: the capture path the render joins. */
-            this.patch.send({ cmd: 'apply', panel: 'high', mode: 'avb' });
+            /* The stock media-bus sink: the capture path the render joins;
+             * the panel of the cluster map size chosen. */
+            this.patch.send({ cmd: 'apply', panel: this._panel(), mode: 'avb' });
         }
     }
 
@@ -912,8 +938,57 @@ class WazeClusterControl extends EventEmitter {
      * panel or size, a safe area other than the daemon's default (which it reports as
      * none), or the URLs the phone is asked for in a form an earlier release wrote. */
     _outdated(ps) {
-        return !!((ps.mode && ps.mode !== 'avb') || (ps.panel && ps.panel !== 'high') ||
+        return !!((ps.mode && ps.mode !== 'avb') || (ps.panel && ps.panel !== this._panel()) ||
             (ps.res && ps.res !== SIZE) || ps.safe || ps.mapurl === 'outdated');
+    }
+
+    /* ---- the cluster map's size ---- */
+    /* 'center' (the default: the central map area, under the gauges) or
+     * 'full' (experimental: the whole cluster, over the gauges; CarPlay's
+     * IC_MID geometry has the phone render at 1920x720): as a change asked
+     * while it runs, else as patchd last said; null from a patchd without
+     * it. */
+    clusterSize() {
+        if (this._sizeAsked) {
+            return this._sizeAsked;
+        }
+        const v = this.patchStatus && this.patchStatus.cluster_size;
+        return CLUSTER_SIZES.includes(v) ? v : null;
+    }
+
+    /* CarPlay's panel for the size patchd holds: the whole cluster takes
+     * IC_MID, the central map area IC_HIGH (and a patchd without sizes). */
+    _panel() {
+        return this.patchStatus && this.patchStatus.cluster_size === 'full' ? 'mid' : 'high';
+    }
+
+    /* While patchd takes the size and runs no other operation; never where
+     * CarPlay's patch cannot be planned on this car. */
+    canSetClusterSize() {
+        const ps = this.patchStatus;
+        return this.connectedPatch() && !!ps && !this.busy() && !this._sizeAsked &&
+            CLUSTER_SIZES.includes(ps.cluster_size) && !unsupported(ps.conflict);
+    }
+
+    /* Flips it: patchd saves it and, with CarPlay's patch on, plans the
+     * patch again on the size's panel; both take effect at the next
+     * head-unit start. */
+    toggleClusterSize() {
+        if (this.canSetClusterSize()) {
+            this._sizeAsked = this.clusterSize() === 'full' ? 'center' : 'full';
+            this.patch.send({ cmd: 'cluster-size', value: this._sizeAsked });
+            this.emit('change');
+        }
+    }
+
+    /* The checkbox's text, marked while the render runs another size than
+     * the one chosen (its target: panel for the whole cluster, map for its
+     * centre) or the patch waits for the next head-unit start. */
+    clusterSizeText() {
+        const size = this.clusterSize(), rs = this.renderStatus;
+        const running = rs && (rs.target === 'panel' || rs.target === 'map') ? (rs.target === 'panel' ? 'full' : 'center') : null;
+        return t('Map on the whole cluster (experimental)') +
+            afterRestart(!!size && ((running !== null && running !== size) || (this.pending() === 'apply' && size === 'full')));
     }
 
     /* ---- the turn card over the map ---- */
@@ -1312,6 +1387,7 @@ class WazeClusterControl extends EventEmitter {
         this.patchStatus = null;     /* the patch daemon's last status while connected */
         this._inEffect = { carplay: false, androidAuto: false };
         this._cardAsked = null;      /* the turn card an aa-card change asked for, while it runs */
+        this._sizeAsked = null;      /* the cluster map size a cluster-size change asked for, while it runs */
     }
 
     /* From a status outside a change (neither busy nor an error): which
@@ -1369,6 +1445,10 @@ class WazeClusterControl extends EventEmitter {
             this.patchStatus = !status.aa && prev && prev.aa ? Object.assign({}, status, { aa: prev.aa }) : status;
             this._noteInEffect();
             this._noteCardAsked(msg);
+            /* the asked size goes when its change ends */
+            if (msg.busy !== 'carplay' && msg.state !== 'busy') {
+                this._sizeAsked = null;
+            }
             this._wake();
             this.emit('change');
         } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown)-reply$/.test(msg.ev)) {
@@ -1399,6 +1479,10 @@ class WazeClusterControl extends EventEmitter {
             this._log.info(`patchd refused ${msg.cmd}: ${msg.reason}`);
             if (msg.cmd === 'aa-card') {
                 this._cardAsked = null;
+                this.emit('change');
+            }
+            if (msg.cmd === 'cluster-size') {
+                this._sizeAsked = null;
                 this.emit('change');
             }
         }

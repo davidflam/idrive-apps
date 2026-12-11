@@ -108,6 +108,7 @@
     "Own settings for this driver": "Lastne nastavitve za tega voznika",
     "Driver profile can't be read": "Profila voznika ni mogoče prebrati",
     "Keep HUD map over BMW's pop-ups": "Ohrani zemljevid na HUD nad pojavnimi okni BMW",
-    "Instrument cluster › Central display area: Map view or Route preview": "Kombinirani zaslon › Osrednje prikazno območje: Pogled zemljevida ali Predogled poti"
+    "Instrument cluster › Central display area: Map view or Route preview": "Kombinirani zaslon › Osrednje prikazno območje: Pogled zemljevida ali Predogled poti",
+    "Map on the whole cluster (experimental)": "Zemljevid na celotni armaturi (eksperimentalno)"
   }
 }

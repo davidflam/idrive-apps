@@ -22,6 +22,10 @@ means no limit.
 `/run/cluster-render/counters.txt` holds what the layers have uploaded since
 the start, so Maps on cluster's Save logs can show the upload of each
 second.
+The map kit can fill the whole 1920x720 cluster panel with a map up to
+1920x720 (`map_quad` and `texture_size_error` with `full_panel`), for
+waze-on-cluster's experimental map on the whole cluster. Nothing changes
+for producers that do not ask for it.
 
 ## 0.9.4
 

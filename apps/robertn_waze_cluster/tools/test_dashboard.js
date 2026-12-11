@@ -1,0 +1,490 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Robert Nisipeanu
+'use strict';
+/**
+ * The readouts over the map on the whole cluster: src/vehicle_data.js and
+ * src/dashboard.js.
+ *
+ *   node tools/test_dashboard.js [cluster-render's build/host/host_service]
+ *
+ * The car's values decoded, no value and out of range read as none; the
+ * readings from a fake oap-sdk, a service the car does not have tried
+ * again, a field it lacks given up, the speed read again on a timer, and
+ * nothing after stop. The dashboard against tools/fakes.js's render and a
+ * fake cluster-render: nothing drawn or sent while the map is not on the
+ * panel; drawn, and the render told "dash" live 1 only once the map shows,
+ * every readout layer is shown and the speed is fresh; a stale speed, the
+ * map not shown, a layer not shown, a failure, the map back on its slot or
+ * the app stopping each tell live 0 once and nothing after; the render's
+ * socket kept while the page is hidden. With host_service (cluster-render
+ * on the host, fake display), the real font and text layers drawn on the
+ * panel and shown, the heartbeat going.
+ */
+const assert = require('assert');
+const EventEmitter = require('events');
+const fs = require('fs');
+const vd = require('../src/vehicle_data.js');
+const { Dashboard, speedText, gearText, temperatureText, rangeText } = require('../src/dashboard.js');
+const { glyphs, CHARS } = require('../src/dash_font.js');
+const { WazeClusterControl } = require('../src/waze_cluster_control.js');
+const { FakeRender, FakePatch } = require('./fakes.js');
+
+const RSOCK = `/tmp/woc-dr-${process.pid}.sock`;
+const PSOCK = `/tmp/woc-dp-${process.pid}.sock`;
+
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function until(what, check, ms) {
+    const deadline = Date.now() + (ms || 1500);
+    return new Promise((resolve, reject) => {
+        const poll = () => {
+            if (check()) resolve();
+            else if (Date.now() > deadline) reject(new Error(`timed out waiting for ${what}`));
+            else setTimeout(poll, 10);
+        };
+        poll();
+    });
+}
+
+const tests = [];
+function test(name, fn) {
+    tests.push({ name, fn });
+}
+
+/* ---- decoding ---- */
+test('speed: raw x 0.015625; 65535, negative and non-numbers none', () => {
+    assert.strictEqual(vd.speedOf({ speedVehicleCentreOfGravity: 6400 }), 100);
+    assert.strictEqual(vd.speedOf({ speedVehicleCentreOfGravity: 0 }), 0);
+    assert.strictEqual(vd.speedOf({ speedVehicleCentreOfGravity: 65535 }), null);
+    assert.strictEqual(vd.speedOf({ speedVehicleCentreOfGravity: -1 }), null);
+    assert.strictEqual(vd.speedOf({ speedVehicleCentreOfGravity: '12' }), null);
+    assert.strictEqual(vd.speedOf(null), null);
+    assert.strictEqual(vd.speedOf(undefined), null);
+});
+
+test('gear: stage and gear, by number and by name', () => {
+    assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 1, statusActualGearDrive: 2 }), 'P');
+    assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 'R', statusActualGearDrive: 1 }), 'R');
+    assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 3 }), 'N');
+    assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 4, statusActualGearDrive: 5 }), 'D3');
+    assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 'D', statusActualGearDrive: 'G8' }), 'D8');
+    assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 4, statusActualGearDrive: 2 }), 'D');
+    assert.strictEqual(vd.gearboxText({ statusActualGearDrive: 1 }), 'R');
+    assert.strictEqual(vd.gearboxText({ statusActualGearDrive: 6 }), 'D4');
+    assert.strictEqual(vd.gearboxText({ statusActualGearDrive: 2 }), null, 'N or P alone: not told apart');
+    assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 9, statusActualGearDrive: 99 }), null);
+    assert.strictEqual(vd.gearboxText({}), null);
+    assert.strictEqual(vd.gearboxText(null), null);
+    assert.strictEqual(vd.gearboxText('x'), null);
+    assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 'toString' }), null, 'no prototype names');
+});
+
+test('gear from DataPowerTrain2: N 1, R 2, P 3, NP none, 5..13 D1..D9, names too', () => {
+    const t = (x) => vd.selectionText({ statusGearSelectionDrive: x });
+    assert.deepStrictEqual([1, 2, 3, 4, 5, 13, 14, 0].map(t), ['N', 'R', 'P', null, 'D1', 'D9', null, null]);
+    assert.deepStrictEqual(['N', 'R', 'P', 'NP', '_1', '_9', '7', 'x'].map(t), ['N', 'R', 'P', null, 'D1', 'D9', 'D7', null]);
+    assert.strictEqual(vd.selectionText(null), null);
+});
+
+test('outside temperature: raw x 0.5 - 40; 255 none', () => {
+    assert.strictEqual(vd.temperatureOf({ temperatureExterior: 120 }), 20);
+    assert.strictEqual(vd.temperatureOf({ temperatureExterior: 0 }), -40);
+    assert.strictEqual(vd.temperatureOf({ temperatureExterior: 75 }), -2.5);
+    assert.strictEqual(vd.temperatureOf({ temperatureExterior: 255 }), null);
+    assert.strictEqual(vd.temperatureOf({}), null);
+});
+
+test('range: km 0..4094; 4095 and beyond none', () => {
+    assert.strictEqual(vd.rangeOf({ range: 412 }), 412);
+    assert.strictEqual(vd.rangeOf({ range: 0 }), 0);
+    assert.strictEqual(vd.rangeOf({ range: 4094 }), 4094);
+    assert.strictEqual(vd.rangeOf({ range: 4095 }), null);
+    assert.strictEqual(vd.rangeOf({ range: -3 }), null);
+    assert.strictEqual(vd.rangeOf({ range: NaN }), null);
+});
+
+test('the readouts\' texts: a value, or -- with no value', () => {
+    assert.strictEqual(speedText({ value: 99.6 }), '100 km/h');
+    assert.strictEqual(speedText(null), '-- km/h');
+    assert.strictEqual(gearText({ value: 'D3' }), 'D3');
+    assert.strictEqual(gearText(null), '-');
+    assert.strictEqual(temperatureText({ value: -2.5 }), '-2 °C');
+    assert.strictEqual(temperatureText({ value: 21.5 }), '22 °C');
+    assert.strictEqual(temperatureText(null), '-- °C');
+    assert.strictEqual(rangeText({ value: 412 }), '412 km');
+    assert.strictEqual(rangeText(null), '-- km');
+});
+
+test('the font has every character a readout can show', () => {
+    const texts = [speedText({ value: 188 }), speedText(null), temperatureText({ value: -40 }), rangeText({ value: 4094 }),
+        'P', 'R', 'N', 'D9', '-'];
+    texts.forEach((t) => Array.from(t).forEach((c) => assert.ok(CHARS.indexOf(c) >= 0, `font lacks ${c}`)));
+    const g = glyphs(60);
+    assert.ok(g.every((x) => x.h === 60 && x.pixels.length === x.w * x.h), 'every glyph its own size');
+    assert.ok(g.filter((x) => x.char !== ' ').every((x) => x.pixels.some((p) => p > 200)), 'every glyph has ink');
+    assert.ok(g.find((x) => x.char === ' ').pixels.every((p) => p === 0), 'the space none');
+});
+
+/* ---- VehicleData from a fake oap-sdk ---- */
+function fakeSomeip(services) {
+    const built = [];
+    return {
+        built,
+        buildTypedProxy(iface, instance) {
+            built.push(iface + '/' + instance);
+            const s = services[iface];
+            if (!s) return Promise.reject(new Error('no such interface'));
+            if (s.fail && s.fail-- > 0) return Promise.reject(new Error('not yet'));
+            const proxy = { init: () => Promise.resolve(), waitUntilAvailable: () => Promise.resolve() };
+            Object.keys(s.fields || {}).forEach((f) => {
+                const field = s.fields[f];
+                proxy[f] = {
+                    subscribe(cb) { field.cb = cb; return Promise.resolve(); },
+                    getValue() { field.reads = (field.reads || 0) + 1; return field.value === undefined ? Promise.reject(new Error('no value')) : Promise.resolve(field.value); }
+                };
+            });
+            return Promise.resolve(proxy);
+        }
+    };
+}
+function fakeTimers() {
+    const t = { timeouts: [], intervals: [] };
+    t.setTimeout = (fn, ms) => { const h = { fn, ms }; t.timeouts.push(h); return h; };
+    t.clearTimeout = (h) => { t.timeouts = t.timeouts.filter((x) => x !== h); };
+    t.setInterval = (fn, ms) => { const h = { fn, ms }; t.intervals.push(h); return h; };
+    t.clearInterval = (h) => { t.intervals = t.intervals.filter((x) => x !== h); };
+    return t;
+}
+
+test('VehicleData: readings from the car, none for no value; a missing service tried again, a missing field given up', async () => {
+    let now = 1000;
+    const speed = { value: { speedVehicleCentreOfGravity: 3200 } };
+    const gearbox = {}, pt2 = {}, temp = {}, range = { value: { range: 500 } };
+    const services = {
+        'de.bmw.infotainment.vehicle.Vehicle2': { fields: { statusCarSpeed2: speed } },
+        'de.bmw.infrastructure.VehicleInformation': { fields: { statusGearboxDrive: gearbox } },   /* no DataPowerTrain2 */
+        'de.bmw.infrastructure.EnvironmentalInformation': { fail: 1, fields: { ExteriorTemperature: temp } },
+        'de.bmw.infotainment.KombiIF': { fields: { statusRangeTankStatus: range } }
+    };
+    const t = fakeTimers();
+    const warns = [];
+    const v = new vd.VehicleData({ someip: fakeSomeip(services), now: () => now, log: { info() {}, warn: (m) => warns.push(m) },
+        setTimeout: t.setTimeout, clearTimeout: t.clearTimeout, setInterval: t.setInterval, clearInterval: t.clearInterval });
+    let changes = 0;
+    v.on('change', () => changes++);
+    v.start();
+    await until('speed read', () => v.reading('speed'));
+    await until('range read', () => v.reading('range'));
+    assert.strictEqual(v.reading('speed').value, 50);
+    assert.strictEqual(v.reading('range').value, 500);
+    assert.strictEqual(v.reading('gear'), null);
+    assert.strictEqual(v.reading('temperature'), null);
+    assert.ok(v.fresh('speed', 3000));
+    now += 3001;
+    assert.ok(!v.fresh('speed', 3000), 'stale after 3 s');
+    /* the speed's re-read every 2 s */
+    const poll = t.intervals.find((x) => x.ms === vd.SPEED_READ_MS);
+    assert.ok(poll, 'the speed is read again');
+    speed.value = { speedVehicleCentreOfGravity: 65535 };
+    poll.fn();
+    await until('speed gone', () => v.reading('speed') === null);
+    speed.value = { speedVehicleCentreOfGravity: 0 };
+    poll.fn();
+    await until('standing still', () => v.reading('speed') && v.reading('speed').value === 0);
+    /* notifications */
+    gearbox.cb({ statusActualStageDrive: 4, statusActualGearDrive: 4 });
+    assert.strictEqual(v.reading('gear').value, 'D2');
+    gearbox.cb({ garbage: true });
+    assert.strictEqual(v.reading('gear'), null);
+    /* the temperature's service failed once: tried again */
+    await until('retry planned', () => t.timeouts.length === 1);
+    assert.ok(warns.some((w) => /ExteriorTemperature unavailable: not yet/.test(w)));
+    assert.ok(warns.some((w) => /DataPowerTrain2 unavailable: no field/.test(w)), 'a missing field logged');
+    const retry = t.timeouts.shift();
+    retry.fn();
+    await until('temperature subscribed', () => temp.cb);
+    temp.cb({ temperatureExterior: 130 });
+    assert.strictEqual(v.reading('temperature').value, 25);
+    assert.strictEqual(t.timeouts.length, 0, 'a missing field is not tried again');
+    assert.ok(changes > 0);
+    v.stop();
+    assert.strictEqual(t.intervals.length, 0, 'stop ends the re-reads');
+    temp.cb({ temperatureExterior: 0 });
+    assert.strictEqual(v.reading('temperature').value, 25, 'nothing taken after stop');
+});
+
+test('VehicleData: a decoder that throws or a subscribe that fails never throws out', async () => {
+    const t = fakeTimers();
+    const someip = { buildTypedProxy: () => { throw new Error('sdk broken'); } };
+    const v = new vd.VehicleData({ someip, setTimeout: t.setTimeout, clearTimeout: t.clearTimeout,
+        setInterval: t.setInterval, clearInterval: t.clearInterval });
+    v.start();
+    await until('retries planned', () => t.timeouts.length === vd.SIGNALS.length);
+    assert.strictEqual(v.reading('speed'), null);
+    v.stop();
+    assert.strictEqual(t.timeouts.length, 0);
+});
+
+/* ---- Dashboard ---- */
+class FakeCr extends EventEmitter {
+    constructor() {
+        super();
+        this.ready = false;
+        this.texts = false;
+        this.next = 1;
+        this.layers = {};
+        this.closed = false;
+        this.connects = 0;
+    }
+    connect() { this.connects++; this.ready = true; this.texts = true; }
+    close() { this.closed = true; this.ready = false; }
+    effect(o) { const r = this.next++; this.layers[r] = Object.assign({ kind: 'effect' }, o); return r; }
+    text(o) { const r = this.next++; this.layers[r] = Object.assign({ kind: 'text' }, o); return r; }
+    set(r, o) { Object.assign(this.layers[r], o); }
+    /* cluster-render says each visible layer is shown */
+    showAll(state) { Object.keys(this.layers).forEach((r) => this.emit('layer', Number(r), this.layers[r].visible ? state || 'shown' : 'hidden')); }
+}
+function fakeFont() {
+    return { asset: () => 99 };
+}
+function fakeText(cr, font, ref, opts) {
+    return { ref: cr.text(Object.assign({ font: ref }, opts)), set(t) { cr.layers[this.ref].text = t; return true; } };
+}
+function fakeVehicle() {
+    const v = { r: {}, started: 0, stopped: 0, freshSpeed: true };
+    v.start = () => v.started++;
+    v.stop = () => v.stopped++;
+    v.reading = (n) => v.r[n] || null;
+    v.fresh = (n) => n === 'speed' && v.freshSpeed && !!v.r.speed;
+    return v;
+}
+
+function dashRig(render) {
+    const control = new WazeClusterControl({ renderPath: RSOCK, patchPath: PSOCK, retryMs: 100 });
+    const vehicle = fakeVehicle();
+    const crs = [];
+    const t = fakeTimers();
+    const d = new Dashboard({ control, vehicle, makeRender: () => { const c = new FakeCr(); crs.push(c); return c; },
+        makeFont: fakeFont, makeText: fakeText, setInterval: t.setInterval, clearInterval: t.clearInterval });
+    const dash = () => render.received.filter((m) => m.cmd === 'dash').map((m) => m.live);
+    return { control, vehicle, crs, d, dash, timers: t };
+}
+
+test('dashboard: nothing drawn or sent while the map is not on the panel; the render held while the page is hidden',
+    async (render) => {
+        render._set('showing', 'map', 'p', null);
+        const { control, vehicle, crs, d, dash } = dashRig(render);
+        d.start();
+        assert.strictEqual(vehicle.started, 1);
+        await until('render held', () => control.connectedRender() && control.renderStatus);
+        d.tick();
+        assert.strictEqual(crs.length, 0, 'nothing drawn');
+        assert.deepStrictEqual(dash(), [], 'nothing sent');
+        /* the page opens and closes: the render's socket stays */
+        control.open();
+        control.close();
+        assert.ok(control.connectedRender(), 'still connected');
+        assert.ok(control.renderStatus, 'its status kept');
+        d.stop();
+        assert.ok(!control.connectedRender(), 'stop lets it go');
+        assert.strictEqual(vehicle.stopped, 1);
+    });
+
+test('dashboard: live 1 only with the map shown on the panel, every readout shown and the speed fresh; live 0 once each time it ends',
+    async (render) => {
+        render._set('starting', 'panel', null, null);
+        const { control, vehicle, crs, d, dash } = dashRig(render);
+        d.start();
+        await until('status', () => control.renderStatus && control.renderStatus.target === 'panel');
+        d.tick();
+        assert.strictEqual(crs.length, 1, 'drawn');
+        const cr = crs[0];
+        assert.strictEqual(cr.connects, 1);
+        const refs = Object.keys(cr.layers);
+        assert.strictEqual(refs.length, 5, 'the band and four readouts');
+        assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));
+        assert.ok(refs.every((r) => cr.layers[r].visible === false), 'hidden while the map is not shown');
+        assert.ok(refs.every((r) => { const l = cr.layers[r]; return l.x >= 0 && l.y >= 0 && l.x + l.w <= 1920 && l.y + l.h <= 720; }),
+            'inside the panel');
+        assert.deepStrictEqual(dash(), []);
+        /* the map shows: visible, but not shown yet */
+        render._set('showing', 'panel', 'p', null);
+        await until('showing', () => control.renderStatus.state === 'showing');
+        vehicle.r.speed = { value: 87.4 };
+        vehicle.r.gear = { value: 'D5' };
+        d.tick();
+        assert.ok(refs.every((r) => cr.layers[r].visible === true));
+        assert.deepStrictEqual(dash(), [], 'no layer shown yet');
+        assert.deepStrictEqual(refs.slice(1).map((r) => cr.layers[r].text), ['87 km/h', 'D5', '-- °C', '-- km']);
+        cr.showAll('waiting');
+        d.tick();
+        assert.deepStrictEqual(dash(), [], 'waiting is not shown');
+        cr.showAll();
+        d.tick();
+        await until('live', () => dash().length === 1);
+        assert.deepStrictEqual(dash(), ['1']);
+        assert.strictEqual(d.live, true);
+        d.tick();
+        await until('again', () => dash().length === 2);
+        /* the speed stale: live 0, once */
+        vehicle.freshSpeed = false;
+        d.tick();
+        d.tick();
+        await sleep(50);
+        assert.deepStrictEqual(dash(), ['1', '1', '0']);
+        vehicle.freshSpeed = true;
+        d.tick();
+        await until('back', () => dash().length === 4);
+        /* one layer suspended (another app's alert over it) */
+        cr.emit('layer', Number(refs[2]), 'suspended');
+        d.tick();
+        await until('off', () => dash().length === 5);
+        assert.strictEqual(dash()[4], '0');
+        cr.showAll();
+        d.tick();
+        await until('on', () => dash().length === 6);
+        /* cluster-render restarts: nothing shown until it says so again */
+        cr.emit('disconnected');
+        d.tick();
+        await until('off after reconnect', () => dash().length === 7);
+        assert.strictEqual(dash()[6], '0');
+        cr.showAll();
+        d.tick();
+        await until('on again', () => dash().length === 8);
+        /* the map stops: hidden, live 0 */
+        render._set('idle', 'panel', null, '');
+        await until('idle', () => control.renderStatus.state === 'idle');
+        d.tick();
+        await until('off when idle', () => dash().length === 9);
+        assert.strictEqual(dash()[8], '0');
+        assert.ok(refs.every((r) => cr.layers[r].visible === false), 'hidden');
+        cr.showAll();   /* cluster-render says so */
+        /* shown again, then the map back on its own slot: the readouts go */
+        render._set('showing', 'panel', 'p', null);
+        await until('showing again', () => control.renderStatus.state === 'showing');
+        d.tick();
+        cr.showAll();
+        d.tick();
+        await until('on 3', () => dash().length === 10);
+        render._set('showing', 'map', 'p', null);
+        await until('map', () => control.renderStatus.target === 'map');
+        d.tick();
+        await until('off on map', () => dash().length === 11);
+        assert.strictEqual(dash()[10], '0');
+        assert.ok(cr.closed, 'the readouts\' connection closed: their layers go');
+        d.tick();
+        await sleep(50);
+        assert.strictEqual(dash().length, 11, 'nothing more');
+        d.stop();
+    });
+
+test('dashboard: the render gone, a failure while drawing, and the app stopping: never live, never thrown', async (render) => {
+    render._set('showing', 'panel', 'p', null);
+    const r = dashRig(render);
+    r.vehicle.r.speed = { value: 10 };
+    r.d.start();
+    await until('status', () => r.control.renderStatus);
+    r.d.tick();
+    r.crs[0].showAll();
+    r.d.tick();
+    await until('live', () => r.dash().length >= 1);
+    /* the app stops: live 0 */
+    const before = r.dash().length;
+    r.d.stop();
+    await sleep(50);
+    assert.ok(r.crs[0].closed);
+    /* sent before the socket closed, or the render's own owner-gone puts the map back */
+    assert.ok(r.dash().length === before || r.dash()[before] === '0');
+
+    /* a dashboard whose drawing throws */
+    const control = new WazeClusterControl({ renderPath: RSOCK, patchPath: PSOCK, retryMs: 100 });
+    const t = fakeTimers();
+    const logs = [];
+    const d = new Dashboard({ control, vehicle: fakeVehicle(), makeRender: () => new FakeCr(),
+        makeFont: () => { throw new Error('no font'); }, makeText: fakeText, setInterval: t.setInterval,
+        clearInterval: t.clearInterval, log: { info: (m) => logs.push(m), warn() {} } });
+    d.start();
+    await until('status', () => control.renderStatus);
+    assert.doesNotThrow(() => d.tick());
+    assert.strictEqual(d.live, false);
+    assert.ok(logs.some((l) => /no font/.test(l)), 'the reason logged');
+    d.stop();
+
+    /* the render's socket closes under it */
+    const r2 = dashRig(render);
+    r2.vehicle.r.speed = { value: 10 };
+    r2.d.start();
+    await until('status', () => r2.control.renderStatus);
+    r2.d.tick();
+    r2.crs[0].showAll();
+    r2.d.tick();
+    await until('live', () => r2.dash().length >= 1);
+    r2.control.render.close();
+    assert.doesNotThrow(() => r2.d.tick());
+    assert.strictEqual(r2.d.live, false);
+    r2.d.stop();
+});
+
+/* ---- with cluster-render on the host ---- */
+async function withHostService(bin) {
+    const { spawn } = require('child_process');
+    const crSock = `/tmp/woc-crs-${process.pid}.sock`;
+    const scenes = fs.mkdtempSync('/tmp/woc-crs-scenes-');
+    const p = spawn(bin, [crSock, scenes], { stdio: ['pipe', 'pipe', 'ignore'] });
+    await new Promise((resolve) => p.stdout.once('data', resolve));
+    const render = new FakeRender(RSOCK);
+    const patch = new FakePatch(PSOCK);
+    await Promise.all([render.listen(), patch.listen()]);
+    try {
+        render._set('showing', 'panel', 'p', null);
+        const control = new WazeClusterControl({ renderPath: RSOCK, patchPath: PSOCK, retryMs: 100 });
+        const { ClusterRender } = require('../src/cluster_render_client.js');
+        let cr = null;
+        const vehicle = fakeVehicle();
+        vehicle.r = { speed: { value: 123 }, gear: { value: 'D4' }, temperature: { value: 18 }, range: { value: 456 } };
+        const d = new Dashboard({ control, vehicle, makeRender: () => { cr = new ClusterRender('robertn_waze_cluster', crSock); return cr; } });
+        d.start();
+        const dash = () => render.received.filter((m) => m.cmd === 'dash').map((m) => m.live);
+        await until('live with the real service', () => dash().indexOf('1') >= 0, 8000);
+        assert.ok(cr.texts, 'the service takes text');
+        d.stop();
+        console.log('ok   with host_service: the font and text layers drawn on the panel and shown, live 1 sent');
+    } finally {
+        p.kill();
+        render.close();
+        patch.close();
+        fs.rmSync ? fs.rmSync(scenes, { recursive: true, force: true }) : null;
+    }
+}
+
+(async () => {
+    let failed = 0;
+    for (const t of tests) {
+        const render = new FakeRender(RSOCK);
+        const patch = new FakePatch(PSOCK);
+        await Promise.all([render.listen(), patch.listen()]);
+        try {
+            await t.fn(render, patch);
+            console.log(`ok   ${t.name}`);
+        } catch (e) {
+            failed++;
+            console.log(`FAIL ${t.name}\n     ${e && e.stack}`);
+        } finally {
+            render.close();
+            patch.close();
+            await sleep(20);
+        }
+    }
+    const bin = process.argv[2];
+    if (bin) {
+        try {
+            await withHostService(bin);
+        } catch (e) {
+            failed++;
+            console.log(`FAIL with host_service\n     ${e && e.stack}`);
+        }
+    }
+    console.log(failed ? `${failed} failed` : `all ${tests.length + (bin ? 1 : 0)} passed`);
+    process.exit(failed ? 1 : 0);
+})();

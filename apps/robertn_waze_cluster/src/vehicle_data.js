@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Robert Nisipeanu
+/**
+ * The car's speed, gear, outside temperature and range, read over SOME/IP
+ * for the readouts drawn over the map when it fills the cluster
+ * (dashboard.js).
+ *
+ *   speed        de.bmw.infotainment.vehicle.Vehicle2 statusCarSpeed2
+ *                .speedVehicleCentreOfGravity: km/h = raw x 0.015625,
+ *                65535 no value; read again every SPEED_READ_MS, as a car
+ *                standing still may notify nothing
+ *   gear         de.bmw.infrastructure.VehicleInformation statusGearboxDrive
+ *                (.statusActualStageDrive P/R/N/D, .statusActualGearDrive
+ *                the gear) or, for cars that never send it, DataPowerTrain2
+ *                .statusGearSelectionDrive
+ *   temperature  de.bmw.infrastructure.EnvironmentalInformation
+ *                ExteriorTemperature.temperatureExterior: C = raw x 0.5 - 40,
+ *                255 no value
+ *   range        de.bmw.infotainment.KombiIF (instance 1)
+ *                statusRangeTankStatus.range: km, 0-4094 (4095 no value)
+ *
+ * Each reading is { value, at } (at: Date.now() when it came) or null while
+ * none came or its last one had no value. Nothing here throws: a service
+ * the car does not have only leaves its reading null, and is logged once.
+ * Units are the car's raw ones (km/h, C, km), whatever the car is set to
+ * show.
+ */
+'use strict';
+
+const EventEmitter = require('events');
+
+const SPEED_READ_MS = 2000;
+/* A service that is not there yet is asked again this often. */
+const RETRY_MS = 15000;
+
+const SPEED_FACTOR = 0.015625;
+const SPEED_INVALID = 65535;
+const TEMP_INVALID = 255;
+const RANGE_MAX = 4094;
+
+function isNum(x) {
+    return typeof x === 'number' && isFinite(x);
+}
+
+/* statusCarSpeed2 -> km/h, or null */
+function speedOf(v) {
+    const raw = v && v.speedVehicleCentreOfGravity;
+    if (!isNum(raw) || raw < 0 || raw >= SPEED_INVALID) {
+        return null;
+    }
+    return raw * SPEED_FACTOR;
+}
+
+/* the gear (statusActualGearDrive): 3..12 gears 1..10, 1 reverse, 2 none
+ * (N or P); or its name */
+const GEAR_NAMES = { G1: 1, G2: 2, G3: 3, G4: 4, G5: 5, G6: 6, G7: 7, G8: 8, G9: 9, G10: 10, R: -1, N_OR_P: 0 };
+function gearOf(x) {
+    if (isNum(x)) {
+        return x >= 3 && x <= 12 ? x - 2 : x === 1 ? -1 : x === 2 ? 0 : null;
+    }
+    return typeof x === 'string' && x in GEAR_NAMES ? GEAR_NAMES[x] : null;
+}
+
+/* the selector (statusActualStageDrive): names, or P 1, R 2, N 3, D 4 */
+const STAGES = { P: 'P', R: 'R', N: 'N', D: 'D', 1: 'P', 2: 'R', 3: 'N', 4: 'D' };
+function stageOf(x) {
+    return (isNum(x) || typeof x === 'string') && Object.prototype.hasOwnProperty.call(STAGES, x) ? STAGES[x] : null;
+}
+
+/* What the gear readout shows: P, R, N, D, or D and the gear (D3); null
+ * when neither says anything. */
+function gearText(stage, gear) {
+    if (stage === 'D') {
+        return gear > 0 ? 'D' + gear : 'D';
+    }
+    if (stage) {
+        return stage;
+    }
+    if (gear === -1) {
+        return 'R';
+    }
+    return gear > 0 ? 'D' + gear : null;
+}
+
+/* statusGearboxDrive -> the readout's text, or null */
+function gearboxText(v) {
+    if (!v || typeof v !== 'object') {
+        return null;
+    }
+    return gearText(stageOf(v.statusActualStageDrive), gearOf(v.statusActualGearDrive));
+}
+
+/* DataPowerTrain2.statusGearSelectionDrive: N 1, R 2, P 3, N or P 4, the
+ * gears 1..9 in D 5..13; or its name (_1.._9, N, R, P, NP) */
+function selectionText(v) {
+    let x = v && v.statusGearSelectionDrive;
+    if (typeof x === 'string') {
+        const m = /^_?([1-9])$/.exec(x);
+        x = m ? Number(m[1]) + 4 : ({ N: 1, R: 2, P: 3, NP: 4 })[x];
+    }
+    if (!isNum(x)) {
+        return null;
+    }
+    if (x === 1) return 'N';
+    if (x === 2) return 'R';
+    if (x === 3) return 'P';
+    if (x >= 5 && x <= 13) return 'D' + (x - 4);
+    return null;   /* 4: N or P, not told apart */
+}
+
+/* ExteriorTemperature -> C, or null */
+function temperatureOf(v) {
+    const raw = v && v.temperatureExterior;
+    if (!isNum(raw) || raw < 0 || raw >= TEMP_INVALID) {
+        return null;
+    }
+    return raw * 0.5 - 40;
+}
+
+/* statusRangeTankStatus -> km, or null */
+function rangeOf(v) {
+    const r = v && v.range;
+    return isNum(r) && r >= 0 && r <= RANGE_MAX ? r : null;
+}
+
+/* Each signal: where it comes from, which reading it gives and how; read:
+ * the field may also be read (getValue), not only subscribed to. */
+const SIGNALS = [
+    { iface: 'de.bmw.infotainment.vehicle.Vehicle2', instance: '1', field: 'statusCarSpeed2', reading: 'speed',
+        decode: speedOf, read: true, pollMs: SPEED_READ_MS },
+    { iface: 'de.bmw.infrastructure.VehicleInformation', instance: '1', field: 'statusGearboxDrive', reading: 'gear',
+        decode: gearboxText },
+    { iface: 'de.bmw.infrastructure.VehicleInformation', instance: '1', field: 'DataPowerTrain2', reading: 'gear2',
+        decode: selectionText },
+    { iface: 'de.bmw.infrastructure.EnvironmentalInformation', instance: '1', field: 'ExteriorTemperature',
+        reading: 'temperature', decode: temperatureOf },
+    { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusRangeTankStatus', reading: 'range',
+        decode: rangeOf, read: true }
+];
+
+class VehicleData extends EventEmitter {
+    /* options: someip (oap-sdk's someipBuilders: buildTypedProxy), log
+     * ({info, warn}), now (() => ms), setTimeout/clearTimeout/setInterval/
+     * clearInterval (for the tests). Emits 'change' when a reading does. */
+    constructor(options) {
+        super();
+        const o = options || {};
+        this._someip = o.someip;
+        this._log = o.log || { info() {}, warn() {} };
+        this._now = o.now || Date.now;
+        this._timers = {
+            setTimeout: o.setTimeout || setTimeout, clearTimeout: o.clearTimeout || clearTimeout,
+            setInterval: o.setInterval || setInterval, clearInterval: o.clearInterval || clearInterval
+        };
+        this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null };
+        this._proxies = {};     /* iface -> Promise<proxy> */
+        this._pollers = [];
+        this._retries = [];
+        this._running = false;
+    }
+
+    start() {
+        if (this._running) {
+            return;
+        }
+        this._running = true;
+        SIGNALS.forEach((s) => this._watch(s));
+    }
+
+    stop() {
+        this._running = false;
+        this._pollers.forEach((t) => this._timers.clearInterval(t));
+        this._retries.forEach((t) => this._timers.clearTimeout(t));
+        this._pollers = [];
+        this._retries = [];
+    }
+
+    /* The reading (speed, temperature, range: numbers; gear: text) and when
+     * it came, or null. The gear from statusGearboxDrive, else from
+     * DataPowerTrain2. */
+    reading(name) {
+        if (name === 'gear') {
+            return this._readings.gear || this._readings.gear2;
+        }
+        return this._readings[name] || null;
+    }
+
+    /* The speed came within ms. */
+    fresh(name, ms) {
+        const r = this.reading(name);
+        return !!r && this._now() - r.at <= ms;
+    }
+
+    _put(s, raw) {
+        let value = null;
+        try {
+            value = s.decode(raw);
+        } catch (e) {
+            value = null;
+        }
+        const before = this._readings[s.reading];
+        this._readings[s.reading] = value === null ? null : { value: value, at: this._now() };
+        if (!before !== (value === null) || (before && before.value !== value)) {
+            this.emit('change', s.reading);
+        }
+    }
+
+    _proxy(s) {
+        const key = s.iface + '/' + s.instance;
+        if (!this._proxies[key]) {
+            let proxy;
+            this._proxies[key] = Promise.resolve()
+                .then(() => this._someip.buildTypedProxy(s.iface, s.instance))
+                .then((p) => { proxy = p; return proxy.init(); })
+                .then(() => proxy.waitUntilAvailable())
+                .then(() => proxy);
+            /* a failure is tried again from the start next time */
+            this._proxies[key].catch(() => { delete this._proxies[key]; });
+        }
+        return this._proxies[key];
+    }
+
+    _watch(s) {
+        const name = s.iface.split('.').pop() + '.' + s.field;
+        this._proxy(s)
+            .then((proxy) => {
+                const f = proxy && proxy[s.field];
+                if (!f || typeof f.subscribe !== 'function') {
+                    const e = new Error('no field ' + s.field + ' on this car');
+                    e.permanent = true;
+                    throw e;
+                }
+                return Promise.resolve(f.subscribe((v) => { if (this._running) this._put(s, v); }))
+                    .then(() => f);
+            })
+            .then((f) => {
+                if (!this._running) {
+                    return;
+                }
+                this._log.info(`vehicle: ${name} subscribed`);
+                if (s.read && typeof f.getValue === 'function') {
+                    const read = () => Promise.resolve()
+                        .then(() => f.getValue())
+                        .then((v) => { if (this._running) this._put(s, v); })
+                        .catch(() => { /* the next notification or read */ });
+                    read();
+                    if (s.pollMs) {
+                        this._pollers.push(this._timers.setInterval(read, s.pollMs));
+                    }
+                }
+            })
+            .catch((err) => {
+                if (!this._running) {
+                    return;
+                }
+                if (err && err.permanent) {
+                    this._log.warn(`vehicle: ${name} unavailable: ${err.message}`);
+                    return;
+                }
+                this._log.warn(`vehicle: ${name} unavailable: ${err && err.message}; tried again in ${RETRY_MS / 1000} s`);
+                const t = this._timers.setTimeout(() => {
+                    this._retries = this._retries.filter((x) => x !== t);
+                    if (this._running) {
+                        this._watch(s);
+                    }
+                }, RETRY_MS);
+                this._retries.push(t);
+            });
+    }
+}
+
+module.exports = {
+    VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS,
+    speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf
+};

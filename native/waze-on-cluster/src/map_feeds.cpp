@@ -12,7 +12,8 @@ namespace woc {
 MapFeeds::MapFeeds(const FeedConfig &base, bool cluster, bool hud, unsigned hud_fps)
     : base_(base), hud_fps_(hud_fps), cluster_on_(cluster), hud_on_(hud)
 {
-    base_.target = "map";
+    if (base_.target.empty())
+        base_.target = "map";   /* the cluster's: map, or panel (cluster_target) */
     if (base_.hud_width_pct > kHudMaxPct)
         base_.hud_width_pct = kHudMaxPct;
     follow();
@@ -25,6 +26,8 @@ void MapFeeds::follow()
     if (hud_on_ && !hud_) {
         FeedConfig fc = base_;
         fc.target = "hud";
+        fc.full_panel = false;
+        fc.full_live = false;
         fc.rect = MapRect();   /* map_rect is the cluster's */
         fc.video.fps = hud_fps_;
         /* pan_blocks as the cluster's: while the cluster's writes wait for
@@ -109,6 +112,13 @@ void MapFeeds::set_hud_offset(int dx, int dy)
     if (!hud_)
         return;
     hud_->set_hud_offset(dx, dy);
+}
+
+void MapFeeds::set_full_live(bool on)
+{
+    base_.full_live = on;
+    if (cluster_)
+        cluster_->set_full_live(on);
 }
 
 void MapFeeds::set_hud_keep_shown(bool keep)

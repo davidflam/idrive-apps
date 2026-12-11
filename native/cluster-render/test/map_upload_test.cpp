@@ -82,6 +82,15 @@ static void test_geometry()
     ok("odd size is refused", texture_size_error(1087, 480) != nullptr);
     ok("width not a multiple of 4 is refused", texture_size_error(750, 330) != nullptr);
     ok("smaller than 64x32 is refused", texture_size_error(60, 30) != nullptr);
+
+    /* full_panel: the map covers the whole panel */
+    ok("full panel, 1920x720 texture: fills the panel 1:1", quad_is(map_quad(1920, 720, 1920, 720, true), 0, 0, 1920, 720));
+    ok("full panel, 1088x480 texture: height-limited, centred", quad_is(map_quad(1920, 720, 1088, 480, true), 144, 0, 1632, 720));
+    ok("full panel on the map slot: as without it", quad_is(map_quad(1088, 480, 1088, 480, true), 0, 0, 1088, 480));
+    ok("full panel on the HUD: as without it", quad_is(map_quad(800, 480, 1088, 480, true), 173, 140, 453, 200));
+    ok("full panel: 1920x720 is a valid texture", texture_size_error(1920, 720, true) == nullptr);
+    ok("full panel: larger than the panel is refused", texture_size_error(1924, 720, true) != nullptr);
+    ok("map area: 1920x720 is still refused", texture_size_error(1920, 720) != nullptr);
 }
 
 static void test_plan()

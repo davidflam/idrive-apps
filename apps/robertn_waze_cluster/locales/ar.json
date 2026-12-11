@@ -108,6 +108,7 @@
     "Own settings for this driver": "إعدادات خاصة لهذا السائق",
     "Driver profile can't be read": "تعذّرت قراءة ملف السائق",
     "Keep HUD map over BMW's pop-ups": "إبقاء خريطة HUD فوق النوافذ المنبثقة من BMW",
-    "Instrument cluster › Central display area: Map view or Route preview": "شاشة العدادات والبيانات › مجال البيان المركزي: عرض الخريطة أو عرض مسبق للطريق"
+    "Instrument cluster › Central display area: Map view or Route preview": "شاشة العدادات والبيانات › مجال البيان المركزي: عرض الخريطة أو عرض مسبق للطريق",
+    "Map on the whole cluster (experimental)": "الخريطة على لوحة العدادات كاملة (تجريبي)"
   }
 }
