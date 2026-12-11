@@ -8,12 +8,12 @@ head-unit start; unticked, the default, it stays in the centre of the
 cluster as before. While it fills the cluster, the app shows, in the Inter
 Display font, in one black box on the right built round the iX3 cluster's
 own black area there, the speed, large, above that area, and below it P R N
-D B (the selector's position lit) and, on an electric car or a plug-in
+D B (the selector's position lit); on an electric car or a plug-in
 hybrid, the electric power in kW, the battery's own from the eDrive app once it
 was opened, else estimated from the cluster's eDRIVE needle and
 the iX3's most (210 kW driving, 134 kW recuperating; recuperating negative,
-in green), with an upright bar as the eDrive app's "Live battery usage"
-on the box's left, from the speed down to the stages (-50 to 100 kW,
+in green), small at the box's top right over an upright bar as the eDrive
+app's "Live battery usage" on the box's right, from the speed down to the stages (-50 to 100 kW,
 graduated every 25 kW, green down from 0 recuperating, blue to magenta up
 driving); the high-voltage battery's charge and the range, from the eDrive
 app when it is installed (its range while it is open; otherwise the car's

@@ -71,27 +71,32 @@ test('range bar: under the range and the charge, under the digits\' foot, inside
     assert.strictEqual(rangeLevel({ value: '87' }), -1);
 });
 
-test('power bar: upright on the box\'s left, from the speed to the stages, clear of the cluster\'s black area; on the eDrive app\'s scale, -50 to 100 kW', () => {
+test('power bar: upright on the box\'s right, from the speed to the stages, clear of the cluster\'s black area, the power above it; on the eDrive app\'s scale, -50 to 100 kW', () => {
     const at = (k) => ITEMS.find((i) => i.key === k).rect;
     const box = BOXES[0];
+    const barX = POWER_BAR.x + POWER_BAR.w - POWER_BAR_W, ticksX = barX - 3 - 12;
     assert.ok(POWER_BAR.h > POWER_BAR.w * 5, 'upright');
-    assert.ok(POWER_BAR.x >= box.x + 6 && POWER_BAR.x + POWER_BAR.w <= 1410, 'inside the box, left of the cluster\'s black area (x 1410)');
+    assert.strictEqual(box.x + box.w - (barX + POWER_BAR_W), 8, '8 px in from the box\'s right');
+    assert.ok(ticksX >= 1605 + 8, 'its ticks right of the cluster\'s black area (to x 1605)');
     assert.ok(Math.abs(POWER_BAR.y - (at('speed').y + 15)) <= 4, 'from the speed\'s top');
-    assert.ok(POWER_BAR.y + POWER_BAR.h <= at('stageP').y + 5 * 48 / 48, 'down to the stages');
-    assert.ok(POWER_BAR.y + POWER_BAR.h >= at('stageP').y - 12, 'near them');
+    assert.ok(POWER_BAR.y + POWER_BAR.h <= at('stageP').y && POWER_BAR.y + POWER_BAR.h >= at('stageP').y - 12, 'down to the stages');
     assert.ok(POWER_BAR.y >= box.y + 26 && POWER_BAR.y + POWER_BAR.h <= box.y + box.h - 26, 'clear of the box\'s corners');
     /* the readouts as centred as before the box grew: on the cluster's black area's middle */
     assert.strictEqual(box.x * 2 + box.w, 1410 * 2 + 195 + 1);
-    assert.ok(['speed', 'speedUnit', 'power'].every((k) => at(k).x >= POWER_BAR.x + POWER_BAR.w || at(k).x + at(k).w <= POWER_BAR.x ||
-        at(k).y >= POWER_BAR.y + POWER_BAR.h || at(k).y + at(k).h <= POWER_BAR.y || k === 'speed' || k === 'speedUnit'), 'the power under it');
+    /* the power above the bar, its right on the bar's, above the speed's ink (15 px into its line) */
+    const p = at('power');
+    assert.strictEqual(p.x + p.w, barX + POWER_BAR_W, 'the power\'s right on the bar\'s');
+    assert.ok(p.y + p.h <= at('speed').y && p.y + p.h <= POWER_BAR.y - 12, 'above the speed and the bar');
+    assert.ok(p.y >= box.y + 6, 'inside the box');
+    assert.ok(p.h < at('speedUnit').h, 'small');
     /* the speed up to 199 km/h (an iX3's most is 180) clear of the bar and its ticks */
     const big = interGlyphs('BIG'), g = {};
     big.glyphs.forEach((x) => { g[x.char] = x; });
     const k = at('speed').h / big.line;
     ['188', '199', '111'].forEach((t) => {
         const w = Array.from(t).reduce((n, c) => n + g[c].advance * k, 0);
-        const ink = at('speed').x + (at('speed').w - w) / 2 + g[t[0]].left * k;
-        assert.ok(ink >= POWER_BAR.x + POWER_BAR_W + 3 + 12 + 6, `${t} km/h clear of the power's bar`);
+        const inkEnd = at('speed').x + (at('speed').w + w) / 2;
+        assert.ok(inkEnd <= ticksX - 6, `${t} km/h clear of the power's bar`);
     });
     assert.strictEqual(powerLevel(0), 0.333);
     assert.strictEqual(powerLevel(-50), 0);
@@ -369,9 +374,8 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     const inkEnd = (k) => at(k).y + (ITEMS.find((i) => i.key === k).font === 'big' ? 105 : 42 * at(k).h / 48);
     assert.ok(within(kombi, box), "the iX3 cluster's own black area inside the box");
     assert.ok(['speed', 'speedUnit'].every((k) => inkEnd(k) <= kombi.y - 8), 'the speed and km/h above it');
-    assert.ok(stages.concat(['power']).every((k) => inkTop(k) >= kombi.y + kombi.h + 8), 'the stages and the power below it');
+    assert.ok(stages.every((k) => inkTop(k) >= kombi.y + kombi.h + 8), 'the stages below it');
     assert.ok(inkEnd('speed') <= inkTop('speedUnit'), 'km/h under the speed');
-    assert.ok(stages.every((k) => inkEnd(k) <= inkTop('power')), 'the power under the stages');
     assert.ok(['temperature', 'range', 'battery', 'consumption', 'clock'].every((k) => within(at(k), BAND)), 'the rest in the band');
     /* on the left, left of the seat-belt light the iX3's cluster shows at
      * the bottom (from about x 590): the range, its bar, the charge, the

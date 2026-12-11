@@ -102,15 +102,15 @@ The app is in the head unit's display language.
   head-unit restart. The app then shows, in one black box on the right
   built round the iX3 cluster's own black area there, the speed, large,
   with km/h above that area, and below it P R N D B (the selector's
-  position lit) and, on an electric car or a plug-in hybrid, the
+  position lit); on an electric car or a plug-in hybrid, the
   electric power in kW: the battery's own as the eDrive app shares it, once
   eDrive was opened, else estimated from the cluster's eDRIVE needle
   (a share of the most) and the iX3's (G08) most: 210 kW driving, 134 kW
   recuperating (as spec databases give it, not measured): `84 kW`
   driving, `-40 kW` in green recuperating; nothing on a car without the
   needle; on another car the kW are off by its own most against these),
-  with an upright bar as the eDrive app's "Live battery usage" on the
-  box's left, from the speed down to P R N D B (its scale, -50 to 100 kW,
+  small at the box's top right, over an upright bar as the eDrive app's
+  "Live battery usage" on the box's right, from the speed down to P R N D B (its scale, -50 to 100 kW,
   beyond held at the ends, graduated every 25 kW; filled from 0 up to the
   power driving, blue to magenta, or down to it recuperating, green),
   and in a band at the bottom of the cluster, on the left (left of the

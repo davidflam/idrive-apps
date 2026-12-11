@@ -9,10 +9,10 @@
  *     under it;
  *   - the gear, large, in the same box on the right, P R N D under it with
  *     the selector's position lit;
- *   - under the speed, the electric power in kW, estimated from the eDRIVE
- *     needle (recuperating negative, in green), on an electric car or hybrid,
- *     and a graduated bar as the eDrive app's upright on the box's left,
- *     from the speed down to the stages;
+ *   - the electric power in kW, estimated from the eDRIVE needle
+ *     (recuperating negative, in green), on an electric car or hybrid,
+ *     small at the box's top right, over a graduated bar as the eDrive
+ *     app's upright on the box's right, from the speed down to the stages;
  *   - in a dark band at the bottom, on the left: the range and the
  *     battery's charge over a bar as the eDrive app's, this drive's average consumption
  *     (eDrive's power over the distance, else the board computer's, kWh
@@ -53,11 +53,12 @@ const SMALL = 60;
  * above it, the selector's stages (the one in use lit) and the power below
  * it. */
 /* 20 px wider each side than the readouts need, for the power's bar on
- * its left (the cluster's black area from x 1410) */
+ * its right (the cluster's black area to x 1605), from y 124 for the
+ * power above that bar, down to just under the stages */
 const BOX_W = 280, BOX_R = 26;
-const BOXES = [{ x: 1368, y: 150, w: BOX_W, h: 420 }];
+const BOXES = [{ x: 1368, y: 124, w: BOX_W, h: 396 }];
 const BOX = BOXES[0];
-const SPEED_Y = 160, UNIT_Y = 280, STAGE_Y = 452, POWER_Y = 508;
+const SPEED_Y = 160, UNIT_Y = 280, STAGE_Y = 452;
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
 /* The band's texts: on the left, left of the cluster's seat-belt light
  * (from about x 590-600), the range, its bar, the battery's charge and the
@@ -92,15 +93,17 @@ const CONS_UNIT_RECT = { x: CONS_X + CONS_W + 5, y: Math.round(footOf(BAND_TEXT_
  * its end. */
 const RANGE_BAR = { x: BAND_IN, y: Math.round(footOf(BAND_TEXT_Y, BAND_TEXT_H)) + 6, w: BATT_X + 104 - BAND_IN, h: 7 };
 /* The power's bar, as the eDrive app's "Live battery usage" and on its
- * scale (-50 to 100 kW, beyond clamped), upright on the box's left, left of
- * the cluster's black area (from x 1410), from the speed's top down to
- * above the selector's stages: 8 px wide, graduated every 25 kW on its
- * right (longer at -50, 0, 50 and 100, 0 brightest), filled from 0 up to
- * the power driving (blue to magenta) or down to it recuperating (green),
- * a white mark at the power. */
+ * scale (-50 to 100 kW, beyond clamped), upright on the box's right, right
+ * of the cluster's black area (to x 1605), from the speed's top down to
+ * above the selector's stages: 8 px wide, 8 px in from the box's edge,
+ * graduated every 25 kW on its left (longer at -50, 0, 50 and 100, 0
+ * brightest), filled from 0 up to the power driving (blue to magenta) or
+ * down to it recuperating (green), a white mark at the power. The power in
+ * kW above it, small, its right on the bar's. */
 const POWER_BAR_MIN = -50, POWER_BAR_MAX = 100;
-const POWER_BAR = { x: 1376, y: 176, w: 28, h: 268 };
 const POWER_BAR_W = 8;
+const POWER_BAR = { x: 1368 + 280 - 8 - 28, y: 176, w: 28, h: 268 };
+const POWER_TEXT = { x: POWER_BAR.x + POWER_BAR.w - 130, y: 132, w: 130, h: 26 };
 /* B (the iX3's D with the most recuperation) after D, as on its selector */
 const STAGES = ['P', 'R', 'N', 'D', 'B'];
 const STAGE_W = 44;
@@ -127,12 +130,12 @@ const stripTail = 'c=mix(c,vec4(1.0),mark);gl_FragColor=vec4(c.rgb,c.a*inside);}
 const rangeBarFs = (w, h) => stripHead(w, h) +
     'float filled=u_level<0.0?0.0:clamp(e-u+0.5,0.0,1.0);' +
     'c=mix(c,vec4(blue(clamp(u/max(e,1.0),0.0,1.0)),1.0),filled);' + stripTail;
-/* The power's bar, upright: u from its foot, 0 a third of the way up (-50
- * to 100), u_level the power's place (0-1), none below 0; filled from 0 to
- * it; a tick every 25 kW right of it. */
+/* The power's bar, upright, at its layer's right: u from its foot, 0 a
+ * third of the way up (-50 to 100), u_level the power's place (0-1), none
+ * below 0; filled from 0 to it; a tick every 25 kW left of it. */
 const powerBarFs = (w, h) => 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
     'vec3 blue(float t){return mix(mix(vec3(0.16,0.38,0.95),vec3(0.33,0.66,1.0),smoothstep(0.0,0.55,t)),vec3(0.86,0.33,0.94),smoothstep(0.7,1.0,t));}' +
-    `void main(){vec2 s=vec2(${w}.0,${h}.0);vec2 p=v_uv*s;float m=2.0;float L=s.y-2.0*m;float bw=${POWER_BAR_W}.0;` +
+    `void main(){vec2 s=vec2(${w}.0,${h}.0);vec2 p=v_uv*s;p.x=s.x-p.x;float m=2.0;float L=s.y-2.0*m;float bw=${POWER_BAR_W}.0;` +
     'float u=s.y-p.y-m;float along=clamp(u+0.5,0.0,1.0)*clamp(L-u+0.5,0.0,1.0);' +
     'float bar=clamp(p.x+0.5,0.0,1.0)*clamp(bw-p.x+0.5,0.0,1.0)*along;' +
     'float z=L/3.0;float e=u_level*L;' +
@@ -256,7 +259,7 @@ function centred(box, y, h) {
 const ITEMS = [
     { key: 'speed', font: 'big', rect: centred(BOX, SPEED_Y, BIG), text: (v) => speedText(v.reading('speed')) },
     { key: 'speedUnit', font: 'small', rect: centred(BOX, UNIT_Y, 36), text: () => 'km/h', color: () => DIM },
-    { key: 'power', font: 'small', rect: centred(BOX, POWER_Y, 44), text: (v) => powerText(v.reading('power'), v.reading('powerKw')),
+    { key: 'power', font: 'small', align: 'right', rect: POWER_TEXT, text: (v) => powerText(v.reading('power'), v.reading('powerKw')),
         color: (v) => (powerRegen(v.reading('power'), v.reading('powerKw')) ? REGEN : WHITE) }
 ].concat(STAGES.map((st, i) => ({
     key: 'stage' + st, font: 'small',
