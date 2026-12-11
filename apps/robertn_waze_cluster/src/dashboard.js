@@ -11,7 +11,8 @@
  *     the selector's position lit;
  *   - under the speed, the electric power in kW, estimated from the eDRIVE
  *     needle (recuperating negative, in green), on an electric car or hybrid,
- *     a bar as the eDrive app's under it;
+ *     and a graduated bar as the eDrive app's upright on the box's left,
+ *     from the speed down to the stages;
  *   - in a dark band at the bottom, on the left: the range and the
  *     battery's charge over a bar as the eDrive app's, this drive's average consumption
  *     (eDrive's power over the distance, else the board computer's, kWh
@@ -51,9 +52,10 @@ const SMALL = 60;
  * built round it, black as it is, so they read as one: the speed and km/h
  * above it, the selector's stages (the one in use lit) and the power below
  * it. */
-const BOX_W = 240, BOX_R = 26;
-/* down to y 584: room for the power's bar under the power */
-const BOXES = [{ x: 1388, y: 150, w: BOX_W, h: 434 }];
+/* 20 px wider each side than the readouts need, for the power's bar on
+ * its left (the cluster's black area from x 1410) */
+const BOX_W = 280, BOX_R = 26;
+const BOXES = [{ x: 1368, y: 150, w: BOX_W, h: 420 }];
 const BOX = BOXES[0];
 const SPEED_Y = 160, UNIT_Y = 280, STAGE_Y = 452, POWER_Y = 508;
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
@@ -90,11 +92,15 @@ const CONS_UNIT_RECT = { x: CONS_X + CONS_W + 5, y: Math.round(footOf(BAND_TEXT_
  * its end. */
 const RANGE_BAR = { x: BAND_IN, y: Math.round(footOf(BAND_TEXT_Y, BAND_TEXT_H)) + 6, w: BATT_X + 104 - BAND_IN, h: 7 };
 /* The power's bar, as the eDrive app's "Live battery usage" and on its
- * scale (-50 to 100 kW, beyond clamped), small: under the power in the box,
- * filled from 0 to the power, green recuperating, blue to magenta driving,
+ * scale (-50 to 100 kW, beyond clamped), upright on the box's left, left of
+ * the cluster's black area (from x 1410), from the speed's top down to
+ * above the selector's stages: 8 px wide, graduated every 25 kW on its
+ * right (longer at -50, 0, 50 and 100, 0 brightest), filled from 0 up to
+ * the power driving (blue to magenta) or down to it recuperating (green),
  * a white mark at the power. */
 const POWER_BAR_MIN = -50, POWER_BAR_MAX = 100;
-const POWER_BAR = { x: 1388 + 32, y: 562, w: 240 - 64, h: 8 };
+const POWER_BAR = { x: 1376, y: 176, w: 28, h: 268 };
+const POWER_BAR_W = 8;
 /* B (the iX3's D with the most recuperation) after D, as on its selector */
 const STAGES = ['P', 'R', 'N', 'D', 'B'];
 const STAGE_W = 44;
@@ -121,13 +127,24 @@ const stripTail = 'c=mix(c,vec4(1.0),mark);gl_FragColor=vec4(c.rgb,c.a*inside);}
 const rangeBarFs = (w, h) => stripHead(w, h) +
     'float filled=u_level<0.0?0.0:clamp(e-u+0.5,0.0,1.0);' +
     'c=mix(c,vec4(blue(clamp(u/max(e,1.0),0.0,1.0)),1.0),filled);' + stripTail;
-/* The power's bar: 0 a third of the way along (-50 to 100), u_level the
- * power's place (0-1), none below 0; filled from 0 to it. */
-const powerBarFs = (w, h) => stripHead(w, h) +
-    'float z=L/3.0;float zero=clamp(1.0-abs(u-z),0.0,1.0)*0.6;' +
+/* The power's bar, upright: u from its foot, 0 a third of the way up (-50
+ * to 100), u_level the power's place (0-1), none below 0; filled from 0 to
+ * it; a tick every 25 kW right of it. */
+const powerBarFs = (w, h) => 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
+    'vec3 blue(float t){return mix(mix(vec3(0.16,0.38,0.95),vec3(0.33,0.66,1.0),smoothstep(0.0,0.55,t)),vec3(0.86,0.33,0.94),smoothstep(0.7,1.0,t));}' +
+    `void main(){vec2 s=vec2(${w}.0,${h}.0);vec2 p=v_uv*s;float m=2.0;float L=s.y-2.0*m;float bw=${POWER_BAR_W}.0;` +
+    'float u=s.y-p.y-m;float along=clamp(u+0.5,0.0,1.0)*clamp(L-u+0.5,0.0,1.0);' +
+    'float bar=clamp(p.x+0.5,0.0,1.0)*clamp(bw-p.x+0.5,0.0,1.0)*along;' +
+    'float z=L/3.0;float e=u_level*L;' +
     'float filled=u_level<0.0?0.0:clamp(u-min(z,e)+0.5,0.0,1.0)*clamp(max(z,e)-u+0.5,0.0,1.0);' +
     `vec3 fill=e<z?vec3(${REGEN.slice(0, 3).map((v) => v.toFixed(2)).join(',')}):blue(clamp((u-z)/(L-z),0.0,1.0));` +
-    'c=mix(c,vec4(1.0),zero);c=mix(c,vec4(fill,1.0),filled);' + stripTail;
+    'float mark=u_level<0.0?0.0:clamp(1.5-abs(u-e),0.0,1.0)*clamp(p.x+2.5,0.0,1.0)*clamp(bw+2.0-p.x+0.5,0.0,1.0);' +
+    'vec4 c=vec4(vec3(0.6),0.5*bar);c=mix(c,vec4(fill,1.0),filled*bar);' +
+    'float n=floor(u/(L/6.0)+0.5);float d=abs(u-n*L/6.0);float major=mod(n,2.0)<0.5?1.0:0.0;' +
+    'float len=major>0.5?12.0:7.0;float x0=bw+3.0;' +
+    'float tick=(n>=0.0&&n<=6.0?1.0:0.0)*clamp(1.5-d,0.0,1.0)*clamp(p.x-x0+0.5,0.0,1.0)*clamp(x0+len-p.x+0.5,0.0,1.0);' +
+    'float ta=abs(n-2.0)<0.5?0.95:(major>0.5?0.6:0.4);' +
+    'c=mix(c,vec4(1.0,1.0,1.0,ta),tick);c=mix(c,vec4(1.0),mark);gl_FragColor=c;}';
 
 /* Where the power's bar puts the power: 0-1 along it (0 kW a third of the
  * way), -1 with none. */
@@ -460,5 +477,5 @@ class Dashboard {
     }
 }
 
-module.exports = { Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs, POWER_BAR, powerLevel, powerBarFs, BIG_CHARS, speedText, gearText, temperatureText,
+module.exports = { POWER_BAR_W, Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs, POWER_BAR, powerLevel, powerBarFs, BIG_CHARS, speedText, gearText, temperatureText,
     rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN };

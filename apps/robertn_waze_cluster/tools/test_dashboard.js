@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { POWER_BAR_W, Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -71,13 +71,28 @@ test('range bar: under the range and the charge, under the digits\' foot, inside
     assert.strictEqual(rangeLevel({ value: '87' }), -1);
 });
 
-test('power bar: under the power, inside the box; on the eDrive app\'s scale, -50 to 100 kW', () => {
-    const power = ITEMS.find((i) => i.key === 'power').rect;
+test('power bar: upright on the box\'s left, from the speed to the stages, clear of the cluster\'s black area; on the eDrive app\'s scale, -50 to 100 kW', () => {
+    const at = (k) => ITEMS.find((i) => i.key === k).rect;
     const box = BOXES[0];
-    assert.ok(POWER_BAR.y >= power.y + power.h, 'under the power');
-    assert.ok(POWER_BAR.y + POWER_BAR.h <= box.y + box.h - 8, 'inside the box, clear of its corners');
-    assert.ok(POWER_BAR.x >= box.x + 26 && POWER_BAR.x + POWER_BAR.w <= box.x + box.w - 26);
-    assert.strictEqual(POWER_BAR.x * 2 + POWER_BAR.w, box.x * 2 + box.w, 'centred');
+    assert.ok(POWER_BAR.h > POWER_BAR.w * 5, 'upright');
+    assert.ok(POWER_BAR.x >= box.x + 6 && POWER_BAR.x + POWER_BAR.w <= 1410, 'inside the box, left of the cluster\'s black area (x 1410)');
+    assert.ok(Math.abs(POWER_BAR.y - (at('speed').y + 15)) <= 4, 'from the speed\'s top');
+    assert.ok(POWER_BAR.y + POWER_BAR.h <= at('stageP').y + 5 * 48 / 48, 'down to the stages');
+    assert.ok(POWER_BAR.y + POWER_BAR.h >= at('stageP').y - 12, 'near them');
+    assert.ok(POWER_BAR.y >= box.y + 26 && POWER_BAR.y + POWER_BAR.h <= box.y + box.h - 26, 'clear of the box\'s corners');
+    /* the readouts as centred as before the box grew: on the cluster's black area's middle */
+    assert.strictEqual(box.x * 2 + box.w, 1410 * 2 + 195 + 1);
+    assert.ok(['speed', 'speedUnit', 'power'].every((k) => at(k).x >= POWER_BAR.x + POWER_BAR.w || at(k).x + at(k).w <= POWER_BAR.x ||
+        at(k).y >= POWER_BAR.y + POWER_BAR.h || at(k).y + at(k).h <= POWER_BAR.y || k === 'speed' || k === 'speedUnit'), 'the power under it');
+    /* the speed up to 199 km/h (an iX3's most is 180) clear of the bar and its ticks */
+    const big = interGlyphs('BIG'), g = {};
+    big.glyphs.forEach((x) => { g[x.char] = x; });
+    const k = at('speed').h / big.line;
+    ['188', '199', '111'].forEach((t) => {
+        const w = Array.from(t).reduce((n, c) => n + g[c].advance * k, 0);
+        const ink = at('speed').x + (at('speed').w - w) / 2 + g[t[0]].left * k;
+        assert.ok(ink >= POWER_BAR.x + POWER_BAR_W + 3 + 12 + 6, `${t} km/h clear of the power's bar`);
+    });
     assert.strictEqual(powerLevel(0), 0.333);
     assert.strictEqual(powerLevel(-50), 0);
     assert.strictEqual(powerLevel(-90), 0, 'clamped');
