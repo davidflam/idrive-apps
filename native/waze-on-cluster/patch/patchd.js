@@ -248,7 +248,13 @@ var REBOOTS_FILE = path.join(STATE_DIR, 'reboots.json');
 var CLUSTER_SIZE_FILE = path.join(STATE_DIR, 'cluster-size');
 var CLUSTER_ENV = path.join(STATE_DIR, 'cluster-size.env');
 var CLUSTER_SIZES = ['center', 'full'];
-var CLUSTER_FULL_ARGS = 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1920x720\n';
+/* The map on the whole cluster is 1536x576, scaled up 1.25x by the
+ * cluster's GPU: 1,327,104 B a whole picture, against 2,073,600 B at
+ * 1920x720, which the shared upload budget (cluster-render, about 5.5 MB/s
+ * at most) could write only two or three times a second while the map
+ * moves. (1280x480, 1.5x, was faster and softer.) The phone
+ * still renders 1920x720; the decoder's VPP scales it down on the GPU. */
+var CLUSTER_FULL_ARGS = 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1536x576\n';
 /* The targets the HIGH F reset is done with (highfReset): { carplay, aa },
  * each "applied", "left" or "user". */
 var HIGHF_MARKER = path.join(STATE_DIR, 'highf-repatched');
@@ -2107,6 +2113,17 @@ function writeClusterEnv() {
     return true;
 }
 
+/* CLUSTER_ENV brought up to this version's arguments (an install, an
+ * update, each start of patchd): one an earlier version wrote for the same
+ * choice is written anew. Never throws. */
+function refreshClusterEnv() {
+    try {
+        if (writeClusterEnv()) log('cluster map size: ' + clusterSize() + ', the render\'s arguments written anew');
+    } catch (e) {
+        log('cluster map size: writing the render\'s arguments failed: ' + e.message);
+    }
+}
+
 /* The plan's arguments for the patcher: the panel and the sink of the
  * mode (avb: the stock sink; udp: the stream sink this tool receives;
  * fifo: the file:// FIFO). */
@@ -3091,6 +3108,7 @@ function oneShot(which) {
         unlinkQuiet(CLUSTER_ENV);
     } else {
         moveMapSettings();
+        refreshClusterEnv();
     }
     highfInstall = which === 'activate' && headUnit.variant() === 'HIGHF';
     try { ensureDir(path.dirname(SOCK)); } catch (e) { result.status = e.message; finish(1); return; }
@@ -3144,6 +3162,7 @@ function main() {
     ensureDir(dir);
     moveFeatures();
     moveMapSettings();
+    refreshClusterEnv();
     loadProfiles();
     try { if (fs.lstatSync(SOCK)) fs.unlinkSync(SOCK); } catch (e) {}
 

@@ -1430,16 +1430,19 @@ static void renderer_hud_resized()
  * texture; their heartbeat gone, back in the centre. A reconnect makes the
  * layer where it is now; MapFeeds keeps it for a feed made later; the HUD's
  * never fills anything. */
-static void full_panel_live()
+/* tw x th: the map's texture, 1920x720, the 1536x576 patchd sets or 1280x480 (scaled
+ * up by the cluster); the quads are the same. */
+static void full_panel_live(unsigned tw, unsigned th)
 {
+    std::printf("-- full panel, a %ux%u map\n", tw, th);
     OldRenderer r;
     r.targets = "map:1088x480,panel:1920x720,hud:800x480";
     FeedConfig fc;
     fc.socket = r.path;
     fc.target = "panel";
     fc.full_panel = true;
-    fc.video.w = 1920;
-    fc.video.h = 720;
+    fc.video.w = tw;
+    fc.video.h = th;
     MapFeed feed(fc);
     feed.set_stream(true, false, Picture::Shown);
     int64_t now = 100000;
@@ -1859,6 +1862,66 @@ static void turn_card()
        !card_layer(&r) && !r.feed->card_drawn() && r.st().state == "showing");
 }
 
+/* The turn card over the map on the panel (cluster_target = panel): its
+ * own size, centred over the map, below the hood at the panel's top
+ * centre; in the centre with the gauges and on the whole panel alike. */
+static void turn_card_full_panel()
+{
+    const std::vector<uint8_t> f = atlas(21);
+    Rig r;
+    FeedConfig fc;
+    fc.socket = r.path;
+    fc.video.level_bits = 0;
+    fc.video.stall_ms = 6000;
+    fc.target = "panel";
+    fc.full_panel = true;
+    r.feed.reset(new MapFeed(fc));
+    r.feed->set_stream(true, false, Picture::Shown);
+    r.pump(1500, &f);
+    Maneuver m;
+    m.kind = Maneuver::Left;
+    m.distance = "300 m";
+    m.road = "Av. Paulista";
+    std::vector<uint8_t> card;
+    render_turn_card(m, &card);
+    r.feed->set_card(&card, kTurnCardW, kTurnCardH, kTurnCardX, kTurnCardTopY);
+    r.pump(500, &f);
+    const crs::Layer *c = card_layer(&r);
+    const int mid = (1920 - (int)kTurnCardW) / 2;
+    ok("turn card on the panel, the map in the centre: shown at its size, centred, below the hood",
+       c && c->params.visible && c->params.rect.x == mid && c->params.rect.y >= 150 &&
+           c->params.rect.w == (int)kTurnCardW && c->params.rect.h == (int)kTurnCardH && r.feed->card_drawn());
+    ok("turn card: not the whole panel yet", !r.feed->whole_panel());
+    r.feed->set_full_live(true);
+    ok("turn card: the whole panel", r.feed->whole_panel());
+    /* MapFeeds draws it large there (turn_card.h) */
+    std::vector<uint8_t> large;
+    render_turn_card(m, &large, false, true);
+    r.feed->set_card(&large, kTurnCardLargeW, kTurnCardLargeH, kTurnCardX, kTurnCardTopY);
+    r.pump(500, &f);
+    c = card_layer(&r);
+    const int bw = (int)kTurnCardLargeW;
+    ok("turn card on the whole panel: the large one at its own size, centred, at y 150",
+       c && c->params.visible && c->params.rect.w == bw && c->params.rect.h == (int)kTurnCardLargeH &&
+           c->params.rect.x == (1920 - bw) / 2 && c->params.rect.y == 150 && r.feed->card_drawn());
+    std::vector<uint8_t> low;
+    render_turn_card(m, &low, true, true);
+    r.feed->set_card(&low, kTurnCardLargeW, kTurnCardLargeCompactH, kTurnCardX, kTurnCardBottomY);
+    r.pump(300, &f);
+    c = card_layer(&r);
+    ok("turn card on the whole panel: the compact one at the top too, clear of the band",
+       c && c->params.visible && c->params.rect.y == 150 && c->params.rect.h == (int)kTurnCardLargeCompactH &&
+           c->params.rect.w == bw);
+    r.feed->set_full_live(false);
+    render_turn_card(m, &low, true);
+    r.feed->set_card(&low, kTurnCardW, kTurnCardCompactH, kTurnCardX, kTurnCardBottomY);
+    r.pump(300, &f);
+    c = card_layer(&r);
+    ok("turn card: the map back in the centre, the card with it, at its size",
+       c && c->params.visible && c->params.rect.x == mid && c->params.rect.w == (int)kTurnCardW &&
+           c->params.rect.h == (int)kTurnCardCompactH && !r.feed->whole_panel());
+}
+
 int main()
 {
     signal(SIGPIPE, SIG_IGN);
@@ -1872,7 +1935,10 @@ int main()
     renderer_changed();
     renderer_fresh_changed();
     renderer_hud_resized();
-    full_panel_live();
+    full_panel_live(1920, 720);
+    full_panel_live(1536, 576);
+    full_panel_live(1280, 480);
+    turn_card_full_panel();
     unseen_map();
     turn_card();
     Rig r;

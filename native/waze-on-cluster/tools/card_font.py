@@ -5,6 +5,7 @@ drawn once so the tool needs no font file or rasteriser on the car.
 
     python3 tools/card_font.py Roboto-Bold.ttf Roboto-Regular.ttf > src/card_font_data.cpp
     python3 tools/card_font.py packs <font folder> fonts
+    python3 tools/card_font.py large Roboto-Bold.ttf Roboto-Regular.ttf > src/card_font_large_data.cpp
 
 src/card_font_data.cpp has the two fonts built into the program, from Roboto
 (Apache License 2.0, LICENSES/Apache-2.0.txt): the distance's has ASCII and
@@ -12,6 +13,11 @@ the ellipsis; the road's adds Latin-1, Latin Extended-A (the letters of
 European road names), Greek, Cyrillic, dashes and quotes; other accented
 Latin letters fold to their base letter (card_fold). Roboto 2.137 (2017)
 made the committed file.
+
+`large` writes src/card_font_large_data.cpp: the same two fonts LARGE times
+as large (DISTANCE_PX and ROAD_PX times it, rounded), for the large card
+(turn_card.h) over the map on the whole cluster panel; Roboto 2.137 (Ubuntu's
+fonts-roboto-unhinted 2:0~20170802) made the committed file.
 
 `packs` writes the road font's other scripts, one file each (fonts/card-<tag>
 .font, card_pack.h), from the Noto fonts in the folder (SIL Open Font
@@ -33,6 +39,8 @@ from PIL import ImageFont
 
 DISTANCE_PX = 26
 ROAD_PX = 18
+# the large card's fonts (turn_card.h kTurnCardLarge): 36 and 25 px
+LARGE = 1.4
 
 ASCII = list(range(0x20, 0x7F))
 EXTRA = [0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2026]
@@ -215,13 +223,32 @@ def write_packs(src, out):
         print(f'card-{tag}.font: {len(set(chars))} glyphs, {len(data)} bytes', file=sys.stderr)
 
 
+def write_large(bold, regular):
+    w = sys.stdout.write
+    w('// SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0\n')
+    w('/* Written by tools/card_font.py large: the large turn card\'s fonts,\n'
+      ' * drawn from Roboto (Copyright 2011 Google Inc., Apache License 2.0,\n'
+      ' * LICENSES/Apache-2.0.txt). Do not edit by hand. */\n')
+    w('#include "card_font.h"\n\nnamespace woc {\n\nnamespace {\n\n')
+    emit('LargeDistance', bold, round(DISTANCE_PX * LARGE), DISTANCE_CHARS, w)
+    emit('LargeRoad', regular, round(ROAD_PX * LARGE), ROAD_CHARS, w)
+    w('}  // namespace\n\n')
+    w('const CardFont &card_font_distance_large() { return kLargeDistanceFont; }\n')
+    w('const CardFont &card_font_road_large() { return kLargeRoadFont; }\n\n')
+    w('}  // namespace woc\n')
+
+
 def main():
     if len(sys.argv) == 4 and sys.argv[1] == 'packs':
         write_packs(sys.argv[2], sys.argv[3])
         return
+    if len(sys.argv) == 4 and sys.argv[1] == 'large':
+        write_large(sys.argv[2], sys.argv[3])
+        return
     if len(sys.argv) != 3:
         sys.exit('usage: card_font.py Roboto-Bold.ttf Roboto-Regular.ttf > src/card_font_data.cpp\n'
-                 '       card_font.py packs <font folder> fonts')
+                 '       card_font.py packs <font folder> fonts\n'
+                 '       card_font.py large Roboto-Bold.ttf Roboto-Regular.ttf > src/card_font_large_data.cpp')
     w = sys.stdout.write
     w('// SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0\n')
     w('/* Written by tools/card_font.py: the turn card\'s fonts, drawn from\n'

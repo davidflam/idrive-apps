@@ -42,6 +42,11 @@ struct CardFont {
 
 const CardFont &card_font_distance();
 const CardFont &card_font_road();
+/* The same, 1.4 times as large (36 and 25 px; card_font_large_data.cpp),
+ * for the large card (turn_card.h). The large road font draws the packs'
+ * scripts from the same packs, their pictures scaled to it (CardRun::k). */
+const CardFont &card_font_distance_large();
+const CardFont &card_font_road_large();
 
 /* The glyph of cp in f, or nullptr. */
 const CardGlyph *card_glyph(const CardFont &f, uint32_t cp);
@@ -55,13 +60,15 @@ uint8_t card_glyph_px(const CardFont &f, const CardGlyph &g, int x, int y);
 std::vector<uint32_t> utf8_points(const std::string &utf8);
 
 /* One glyph of a laid-out line, its pen at x16 (1/16 px) from the line's
- * start, from font f (the line's, or a pack's), dy px below the baseline
- * (a Thai tone mark raised over a vowel: negative). */
+ * start, from font f (the line's, or a pack's), dy px of f below the
+ * baseline (a Thai tone mark raised over a vowel: negative), drawn k times
+ * its picture's size (a pack's glyph in the large road font; else 1). */
 struct CardRun {
     const CardGlyph *g;
     int x16;
     const CardFont *f;
     int dy;
+    float k = 1;
 };
 
 /* utf8 as one line of f: control characters as spaces, a run of spaces as

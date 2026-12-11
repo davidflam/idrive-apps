@@ -4,6 +4,7 @@
 #include "card_pack.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace woc {
 
@@ -346,7 +347,8 @@ void bidi_reorder(std::vector<T> *items, const std::vector<int> &level)
 /* the ink's right edge or the pen's, whichever is further, in 1/16 px */
 int right16(const CardRun &r)
 {
-    const int pen = r.x16 + r.g->adv16, ink = r.g->w ? r.x16 + (r.g->x + r.g->w) * 16 : pen;
+    const int pen = r.x16 + (int)std::lround(r.g->adv16 * r.k);
+    const int ink = r.g->w ? r.x16 + (int)std::lround((r.g->x + r.g->w) * 16 * r.k) : pen;
     return ink > pen ? ink : pen;
 }
 
@@ -406,7 +408,9 @@ struct Layout {
                 if (below && below->h && g->h)
                     dy = std::min(0, below->y - 1 - (g->y + g->h));
             }
-            runs.push_back({g, 0, gf, dy});
+            /* a pack's glyph in a font of another size: scaled to it */
+            const float k = gf != &f && gf->px > 0 && gf->px != f.px ? (float)f.px / gf->px : 1.0f;
+            runs.push_back({g, 0, gf, dy, k});
             shown.push_back(text[i]);
         }
         if (ell) {
@@ -429,13 +433,14 @@ struct Layout {
                     if (const CardGlyph *m = card_glyph(f, mirror(shown[i]))) {
                         runs[i].g = m;
                         runs[i].f = &f;
+                        runs[i].k = 1;
                     }
             bidi_reorder(&runs, level);
         }
         int x16 = 0;
         for (CardRun &r : runs) {
             r.x16 = x16;
-            x16 += r.g->adv16;
+            x16 += (int)std::lround(r.g->adv16 * r.k);
         }
         return runs;
     }
@@ -474,7 +479,7 @@ std::vector<CardRun> card_line(const CardFont &f, const std::string &utf8, int m
     while (!cps.empty() && (cps.back() == ' ' || cps.back() == 0x200C))
         cps.pop_back();
 
-    Layout lay{f, &f == &card_font_road(), {CardPack::ZhHans, CardPack::ZhHant, CardPack::Ja}};
+    Layout lay{f, &f == &card_font_road() || &f == &card_font_road_large(), {CardPack::ZhHans, CardPack::ZhHant, CardPack::Ja}};
     if (lay.packs) {
         std::vector<uint32_t> line_cjk;
         for (uint32_t cp : cps)

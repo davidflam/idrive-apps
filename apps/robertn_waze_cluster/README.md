@@ -99,8 +99,42 @@ The app is in the head unit's display language.
   [above](#do-i-need-to-press-patch-or-remove-patch).
 - **Map on the whole cluster (experimental)** (CarPlay only): ticked, the
   map fills the whole instrument cluster, over the gauges, from the next
-  head-unit restart. The app then shows the speed, the gear, the outside
-  temperature and the range in a band at the bottom of the cluster. The
+  head-unit restart. The app then shows, in one black box on the right
+  built round the iX3 cluster's own black area there, the speed, large,
+  with km/h above that area, and below it P R N D B (the selector's
+  position lit); on an electric car or a plug-in hybrid, the
+  electric power in kW: the battery's own as the eDrive app shares it, once
+  eDrive was opened, else estimated from the cluster's eDRIVE needle
+  (a share of the most) and the iX3's (G08) most: 210 kW driving, 134 kW
+  recuperating (as spec databases give it, not measured): `84 kW`
+  driving, `-40 kW` in green recuperating; nothing on a car without the
+  needle; on another car the kW are off by its own most against these),
+  small, on the line of P R N D B, centred under a rounded upright bar as
+  the eDrive app's "Live battery usage" on the box's right (the box wider
+  to the right for it, the bar midway between the cluster's black area and
+  the box's edge; its scale -50 to 100 kW, beyond held at the ends, a white
+  line at 0; filled from 0 up to the power driving, blue, magenta near
+  100 kW, or down to it recuperating, green, darker at 0 and brighter at
+  the power, with a glow),
+  and in a band at the bottom of the cluster, on the left (left of the
+  cluster's seat-belt light), the range and the high-voltage battery's
+  charge over a bar, and the consumption, the range and the charge from the
+  [eDrive](https://github.com/cauliflowermossgrape/idrive7-apps) app when it
+  is installed (its charge read from the battery's own unit, and its range,
+  learned from how the car is driven, while eDrive is open; otherwise the
+  car's own range, and `-- %` for the charge: where the car sends it itself
+  is not known yet, and the log's notes have what it sends where it may be),
+  the bar under them as the eDrive app's (filled as far as the
+  battery's charge, which is the range over eDrive's own estimate of a full
+  battery's, so its end follows that estimate, blue to magenta, grey after it; all grey with no
+  charge), then the trip's average
+  consumption, `17,8 kWh/100km`, the unit smaller (this drive's: the battery's power from eDrive
+  over the distance, net of recuperation; without eDrive the board
+  computer's, which an iX3 sends as 0; with the display language's
+  decimal mark; `--` from 100 or at -10 or less; the log's notes have what
+  the car sends, to compare), and on the right, after the cluster's own
+  gear, the date and time (`11/12/26 14:41`: the car's clock, as the head unit shows it)
+  next to the outside temperature. The
   map covers the gauges only while those are on screen: if the app is not
   running or the car gives it no speed, the map stays in the centre with
   the gauges around it, as before. The values are in km/h, °C and km
@@ -154,7 +188,9 @@ want first, then restart once.
    [github.com/robertnisipeanu/idrive-apps/issues](https://github.com/robertnisipeanu/idrive-apps/issues):
    say what you saw, what you expected, your car model, and attach the file.
 
-The file holds the map's logs and the head unit's recent messages. Your
+The file holds the map's logs and the head unit's recent messages, and,
+while the map fills the whole cluster, what the car sends for the electric
+power (`app: vehicle: statusPowerRelativHybrid ...` lines). Your
 car's VIN, network and device names and addresses are removed from it.
 
 If you are asked for a capture: press **Start capture**, reconnect your
@@ -251,8 +287,9 @@ Enter starts or stops a fake CarPlay stream.
 | `src/waze_cluster_control.js` | the render and patch socket clients and the status logic |
 | `src/logs_control.js` | the logs socket client |
 | `src/profile_sync.js` | the driver profile in use and its own map settings |
-| `src/vehicle_data.js` | the car's speed, gear, outside temperature and range over SOME/IP |
-| `src/dashboard.js`, `src/dash_font.js` | the readouts over the map on the whole cluster, and their font |
+| `src/edrive_share.js` | the battery's charge and the range as the eDrive app shares them and the battery's power (`/tmp/mgu-edrive.json`, asked for in `/tmp/mgu-edrive-wanted.json`) |
+| `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption over SOME/IP; this drive's average consumption from eDrive's power |
+| `src/dashboard.js`, `src/dash_font.js`, `src/dash_font_inter.js` | the readouts over the map on the whole cluster, and their fonts: Inter Display, drawn ahead of time by `tools/make_dash_font.py` (OFL 1.1, `package/LICENSE-OFL-1.1.txt`) |
 | `src/cluster_render_client.js`, `src/cluster_render_text.js` | copies of cluster-render's Node client (MPL-2.0) and text helper (`native/cluster-render/js/`) |
 | `src/qr.js`, `src/qrcodegen.js` | the QR code PNG; Project Nayuki's generator (MIT, `LICENSE-qrcodegen.txt`) |
 | `tools/` | build, fakes, tests, icon |

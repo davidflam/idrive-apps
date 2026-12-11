@@ -26,6 +26,11 @@
 namespace woc {
 
 const unsigned kTurnCardW = 360, kTurnCardH = 56, kTurnCardCompactH = 34;
+/* The large card: the same 1.4 times as large, drawn at that size (its
+ * arrow, plate and text in the large fonts, card_font.h), for the map on
+ * the whole cluster panel, where the card at its own size read small (on a
+ * photo of an iX3's cluster, 2026-12-11). */
+const unsigned kTurnCardLargeW = 504, kTurnCardLargeH = 78, kTurnCardLargeCompactH = 48;
 /* Where the card goes in the 1088x480 map, by its top-left corner: centred
  * on the part the cluster shows in full (x 306-782). On photos of a car's
  * cluster (iDrive 7, Google Maps over CarPlay, 2026-11-21) the map shows
@@ -85,9 +90,13 @@ struct Maneuver {
  * false for another name. */
 bool maneuver_kind(const std::string &name, Maneuver::Kind *out);
 
-/* The card for m as kTurnCardW * kTurnCardH * 4 bytes of RGBA; compact,
- * kTurnCardW * kTurnCardCompactH, all on one line. */
-void render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compact = false);
+/* The card's size: kTurnCardW x kTurnCardH, compact kTurnCardCompactH
+ * high; large, the kTurnCardLarge ones. */
+void turn_card_size(bool compact, bool large, unsigned *w, unsigned *h);
+
+/* The card for m as w * h * 4 bytes of RGBA (turn_card_size); compact, all
+ * on one line; large, drawn 1.4 times as large. */
+void render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compact = false, bool large = false);
 
 }  // namespace woc
 

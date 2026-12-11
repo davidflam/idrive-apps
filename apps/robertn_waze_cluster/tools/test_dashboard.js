@@ -24,8 +24,10 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { Dashboard, speedText, gearText, temperatureText, rangeText } = require('../src/dashboard.js');
-const { glyphs, CHARS } = require('../src/dash_font.js');
+const { POWER_BAR_W, Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+    require('../src/dashboard.js');
+const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
+const { Font } = require('../src/cluster_render_text.js');
 const { WazeClusterControl } = require('../src/waze_cluster_control.js');
 const { FakeRender, FakePatch } = require('./fakes.js');
 
@@ -53,6 +55,64 @@ function test(name, fn) {
 }
 
 /* ---- decoding ---- */
+test('range bar: under the range and the charge, under the digits\' foot, inside the band; filled as far as the charge', () => {
+    const range = ITEMS.find((i) => i.key === 'range').rect;
+    const batt = ITEMS.find((i) => i.key === 'battery').rect;
+    const cons = ITEMS.find((i) => i.key === 'consumption').rect;
+    const foot = range.y + range.h * 1.74 / 2;
+    assert.strictEqual(RANGE_BAR.x, range.x, 'from the range\'s start');
+    assert.ok(RANGE_BAR.x + RANGE_BAR.w >= batt.x + 87 && RANGE_BAR.x + RANGE_BAR.w < cons.x, 'to the charge\'s end');
+    assert.ok(RANGE_BAR.y >= foot + 4 && RANGE_BAR.y + RANGE_BAR.h <= 714, 'under the digits, above the panel\'s edge');
+    assert.strictEqual(rangeLevel({ value: 87 }), 0.87);
+    assert.strictEqual(rangeLevel({ value: 0 }), 0);
+    assert.strictEqual(rangeLevel({ value: 100 }), 1);
+    assert.strictEqual(rangeLevel(null), -1);
+    assert.strictEqual(rangeLevel({ value: 140 }), -1);
+    assert.strictEqual(rangeLevel({ value: '87' }), -1);
+});
+
+test('power bar: rounded, upright on the box\'s right, the power under it on the stages\' foot, clear of the cluster\'s black area; on the eDrive app\'s scale, -50 to 100 kW', () => {
+    const at = (k) => ITEMS.find((i) => i.key === k).rect;
+    const box = BOXES[0];
+    const foot = (k) => at(k).y + at(k).h * 1.74 / 2;
+    /* the bar 10 px in from its layer's sides, 8 px from its ends */
+    const bar = { x: POWER_BAR.x + 10, y: POWER_BAR.y + 8, w: POWER_BAR.w - 20, h: POWER_BAR.h - 16 };
+    assert.deepStrictEqual(bar, { x: 1660, y: 164, w: 16, h: 299 }, 'as drawn: x 1660-1676, y 164-463');
+    const mid = bar.x + bar.w / 2;
+    assert.ok(Math.abs(mid - (1605 + box.x + box.w) / 2) <= 1, 'midway between the cluster\'s black area (to x 1605) and the box\'s edge');
+    assert.ok(POWER_BAR.y >= box.y + 26 && POWER_BAR.x + POWER_BAR.w <= box.x + box.w - 8, 'inside the box');
+    ['speed', 'speedUnit', 'stageN'].forEach((k) => assert.ok(Math.abs(at(k).x + at(k).w / 2 - (1410 + 195 / 2)) <= 1, `${k} centred on the cluster's black area`));
+    /* the power under it, centred, on the stages' foot */
+    const p = at('power');
+    assert.strictEqual(p.x + p.w / 2, mid, 'the power centred on the bar');
+    assert.strictEqual(ITEMS.find((i) => i.key === 'power').align, undefined, 'centred');
+    assert.ok(Math.abs(foot('power') - foot('stageB')) <= 0.5, 'on the stages\' foot');
+    assert.ok(p.y >= bar.y + bar.h + 6, 'under the bar');
+    assert.ok(p.y + p.h <= box.y + box.h - 16 && p.x + p.w <= box.x + box.w - 4, 'inside the box');
+    assert.ok(p.h < at('speedUnit').h, 'small');
+    /* its widest (-340 kW, the needle's most) clear of B\'s ink */
+    const small = interGlyphs('SMALL'), sg = {};
+    small.glyphs.forEach((x) => { sg[x.char] = x; });
+    const width = (t, h) => Array.from(t).reduce((n, c) => n + sg[c].advance, 0) * h / small.line;
+    const bEnd = at('stageB').x + (at('stageB').w + width('B', at('stageB').h)) / 2;
+    assert.ok(mid - width('-340 kW', p.h) / 2 >= bEnd + 4, 'the power clear of B');
+    /* the speed up to 199 km/h (an iX3's most is 180) well clear of the bar */
+    const big = interGlyphs('BIG'), g = {};
+    big.glyphs.forEach((x) => { g[x.char] = x; });
+    const k = at('speed').h / big.line;
+    ['188', '199', '111'].forEach((t) => {
+        const w = Array.from(t).reduce((n, c) => n + g[c].advance * k, 0);
+        assert.ok(at('speed').x + (at('speed').w + w) / 2 <= POWER_BAR.x - 30, `${t} km/h well clear of the power's bar`);
+    });
+    assert.strictEqual(powerLevel(0), 0.333);
+    assert.strictEqual(powerLevel(-50), 0);
+    assert.strictEqual(powerLevel(-90), 0, 'clamped');
+    assert.strictEqual(powerLevel(100), 1);
+    assert.strictEqual(powerLevel(210), 1, 'clamped');
+    assert.strictEqual(powerLevel(25), 0.5);
+    assert.strictEqual(powerLevel(null), -1);
+});
+
 test('speed: raw x 0.015625; 65535, negative and non-numbers none', () => {
     assert.strictEqual(vd.speedOf({ speedVehicleCentreOfGravity: 6400 }), 100);
     assert.strictEqual(vd.speedOf({ speedVehicleCentreOfGravity: 0 }), 0);
@@ -69,6 +129,7 @@ test('gear: stage and gear, by number and by name', () => {
     assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 3 }), 'N');
     assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 4, statusActualGearDrive: 5 }), 'D3');
     assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 'D', statusActualGearDrive: 'G8' }), 'D8');
+    assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 'B' }), 'B', 'B by its name');
     assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 4, statusActualGearDrive: 2 }), 'D');
     assert.strictEqual(vd.gearboxText({ statusActualGearDrive: 1 }), 'R');
     assert.strictEqual(vd.gearboxText({ statusActualGearDrive: 6 }), 'D4');
@@ -105,8 +166,8 @@ test('range: km 0..4094; 4095 and beyond none', () => {
 });
 
 test('the readouts\' texts: a value, or -- with no value', () => {
-    assert.strictEqual(speedText({ value: 99.6 }), '100 km/h');
-    assert.strictEqual(speedText(null), '-- km/h');
+    assert.strictEqual(speedText({ value: 99.6 }), '100');
+    assert.strictEqual(speedText(null), '--');
     assert.strictEqual(gearText({ value: 'D3' }), 'D3');
     assert.strictEqual(gearText(null), '-');
     assert.strictEqual(temperatureText({ value: -2.5 }), '-2 °C');
@@ -114,15 +175,297 @@ test('the readouts\' texts: a value, or -- with no value', () => {
     assert.strictEqual(temperatureText(null), '-- °C');
     assert.strictEqual(rangeText({ value: 412 }), '412 km');
     assert.strictEqual(rangeText(null), '-- km');
+    assert.strictEqual(rangeText({ value: 999.4 }), '999 km');
+    assert.strictEqual(rangeText({ value: 4094 }), '-- km', '1000 km or more: none on an iX3');
+    assert.strictEqual(batteryText({ value: 84.6 }), '85 %');
+    assert.strictEqual(batteryText(null), '-- %');
+    assert.deepStrictEqual(['P', 'R', 'N', 'D', 'D5', 'B'].map((g) => stageOf({ value: g })), ['P', 'R', 'N', 'D', 'D', 'B']);
+    assert.strictEqual(stageOf(null), null);
+});
+
+test('battery: the 12 V one not shown; the high-voltage one not known yet, its candidates noted', () => {
+    const b = vd.SIGNALS.filter((x) => x.reading === 'battery');
+    assert.strictEqual(b.length, 1);
+    assert.ok(b[0].field === 'highVoltageStorageInfoToExternal' && b[0].noteMs >= 30000 && b[0].logFirst, 'the candidate noted, seldom');
+    assert.ok(!vd.SIGNALS.some((x) => x.field === 'statusBattery2'), 'the 12 V battery not read');
+    assert.ok(vd.SIGNALS.some((x) => x.field === 'statusHighVoltageStorage' && x.reading !== 'battery' && x.noteMs >= 30000));
+    assert.strictEqual(vd.hvChargeOf({ anything: 87 }), null);
+});
+
+test('battery (12 V): 0..100 %; anything else none', () => {
+    assert.strictEqual(vd.batteryOf({ conditionBatteryChargingCondition: 85 }), 85);
+    assert.strictEqual(vd.batteryOf({ conditionBatteryChargingCondition: 0 }), 0);
+    assert.strictEqual(vd.batteryOf({ conditionBatteryChargingCondition: 101 }), null);
+    assert.strictEqual(vd.batteryOf({ conditionBatteryChargingCondition: 255 }), null);
+    assert.strictEqual(vd.batteryOf({}), null);
+    assert.strictEqual(vd.batteryOf(null), null);
+});
+
+test('clock: the minutes the HMI\'s clock is ahead of UTC, signed; the date and time it shows', () => {
+    const at = Date.UTC(2026, 11, 11, 17, 32, 10);
+    const show = (h, m, s, st) => ({ statusDisplayClockTimeDate: st === undefined ? 1 : st, displayHour: h, displayMinute: m, displaySecond: s });
+    assert.strictEqual(vd.clockOffsetOf(show(14, 32, 9), at), -180, 'Brasilia');
+    assert.strictEqual(vd.clockOffsetOf(show(17, 32, 10), at), 0, 'UTC');
+    assert.strictEqual(vd.clockOffsetOf(show(23, 2, 10), at), 330, 'India, half hours');
+    assert.strictEqual(vd.clockOffsetOf(show(7, 32, 10), at), 840, 'Kiribati, +14');
+    assert.strictEqual(vd.clockOffsetOf(show(5, 32, 10), at), 720, 'New Zealand, +12 (-12 shows the same time)');
+    assert.strictEqual(vd.clockOffsetOf(show(6, 17, 10), at), 765, 'Chatham Islands, +12:45');
+    assert.strictEqual(vd.clockOffsetOf(show(14, 31, 59), at + 20000), -180, 'a notification late or early by seconds');
+    assert.strictEqual(vd.clockOffsetOf(show(14, 32, 9, 2), at), null, 'even: the HMI shows --:--');
+    assert.strictEqual(vd.clockOffsetOf(show(14, 32, 9, 15), at), undefined, 'unfilled: kept');
+    assert.strictEqual(vd.clockOffsetOf(show(24, 0, 0), at), null);
+    assert.strictEqual(vd.clockOffsetOf(show(12, 60, 0), at), null);
+    assert.strictEqual(vd.clockOffsetOf(show(14, 32, 99), at), -180, 'a bad second taken as 0');
+    assert.strictEqual(vd.clockOffsetOf({}, at), null);
+    assert.strictEqual(vd.clockOffsetOf(null, at), null);
+    assert.strictEqual(clockText({ value: -180 }, at), '11/12/26 14:32');
+    assert.strictEqual(clockText({ value: -180 }, Date.UTC(2027, 0, 1, 2, 5)), '31/12/26 23:05', 'the day before, in the year before');
+    assert.strictEqual(clockText({ value: 330 }, Date.UTC(2026, 1, 28, 20, 0)), '01/03/26 01:30', 'the day after');
+    assert.strictEqual(clockText(null, at), '--/--/-- --:--');
+    assert.strictEqual(clockText({ value: -180 }, NaN), '--/--/-- --:--');
+});
+
+test('power: the eDRIVE needle as one share, in kW as the iX3 gives at most, recuperation negative and green; nothing without it', () => {
+    const e = (d, r) => ({ displayActualValuePowerRelativeDrivingElectric: d, displayActualValuePowerRelativeRecuperation: r });
+    assert.strictEqual(vd.powerOf(e(35, 0)), 35);
+    assert.strictEqual(vd.powerOf(e(0, 18)), -18);
+    assert.strictEqual(vd.powerOf(e(0, 0)), 0);
+    assert.strictEqual(vd.powerOf(e(5, 18)), null, 'both at once: no reading');
+    assert.strictEqual(vd.powerOf(e(15, 15)), null, 'the iX3 parked: 15 and 15, no reading');
+    assert.strictEqual(vd.powerOf([e(40, 0)]), 40, 'in a list');
+    assert.strictEqual(vd.powerOf({ a: { b: e(7, 0) } }), 7, 'nested');
+    assert.strictEqual(vd.powerOf(e(255, 0)), null, '255 no value');
+    assert.strictEqual(vd.powerOf(e(10, 255)), null);
+    assert.strictEqual(vd.powerOf(e(-1, 0)), null);
+    assert.strictEqual(vd.powerOf(e(10)), null, 'the recuperation missing');
+    assert.strictEqual(vd.powerOf({}), null);
+    assert.strictEqual(vd.powerOf(null), null);
+    assert.strictEqual(POWER_DRIVE_KW, 210);
+    assert.strictEqual(POWER_REGEN_KW, 134);
+    assert.strictEqual(powerKw({ value: 100 }), 210, 'a full needle driving: the motor\'s 210 kW');
+    assert.strictEqual(powerKw({ value: -100 }), -134, 'a full needle recuperating: 134 kW');
+    assert.strictEqual(powerKw({ value: 40 }), 84);
+    assert.strictEqual(powerKw({ value: -30 }), -40);
+    assert.strictEqual(powerKw({ value: 0 }), 0);
+    assert.strictEqual(powerKw(null), null);
+    assert.strictEqual(powerKw({ value: NaN }), null);
+    assert.strictEqual(powerText({ value: 40 }), '84 kW');
+    assert.strictEqual(powerText({ value: -30 }), '-40 kW');
+    assert.strictEqual(powerText({ value: 0 }), '0 kW');
+    assert.strictEqual(powerText({ value: -0.2 }), '0 kW', 'no minus on a zero');
+    assert.strictEqual(powerText(null), ' ', 'a car without the needle: nothing');
+    assert.ok(powerRegen({ value: -18 }) && !powerRegen({ value: 35 }) && !powerRegen({ value: 0 }) && !powerRegen(null));
+    const it = ITEMS.find((i) => i.key === 'power');
+    const car = (value) => ({ reading: (n) => (n === 'power' && value !== null ? { value } : null) });
+    assert.strictEqual(it.color(car(-18)), REGEN);
+    assert.strictEqual(it.color(car(35))[1], 1);
+});
+
+test('consumption: the BC\'s trip average x 0.01 (one decimal), kWh/100 km with the language\'s decimal mark; 65535 and mpg or km/l none', () => {
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, consumptionAverage2BC2: 2010 }), 17.8);
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 4093 }), 40.9, 'the iX3: 4093 for the BC\'s 40,9');
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1786 }), 17.9);
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 0 }), null, 'an iX3 driving sends 0: none');
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, statusUnitOfMeasurementConsumptionBC: 'VERBRAUCH_IN_L_S_100KM' }), 17.8);
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, statusUnitOfMeasurementConsumptionBC: 1 }), 17.8);
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, statusUnitOfMeasurementConsumptionBC: 'SOMETHING_NEW' }), 17.8);
+    [65535, 70000, -1, 'x', null, undefined].forEach((raw) =>
+        assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: raw }), null, `raw ${raw}`));
+    ['VERBRAUCH_IN_MPG_UK', 'VERBRAUCH_IN_MPG_US', 'VERBRAUCH_IN_KM_S_L', 2, 3, 4].forEach((u) =>
+        assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, statusUnitOfMeasurementConsumptionBC: u }), null, `unit ${u}`));
+    assert.strictEqual(vd.consumptionOf(null), null);
+    assert.strictEqual(consumptionText({ value: 17.8 }, ','), '17,8');
+    assert.strictEqual(consumptionText({ value: 17.8 }, '.'), '17.8');
+    assert.strictEqual(consumptionText({ value: 20 }, ','), '20,0');
+    assert.strictEqual(consumptionText({ value: -3.2 }, ','), '-3,2', 'downhill');
+    assert.strictEqual(consumptionText({ value: 99.96 }, ','), '--', '100 or more: none');
+    assert.strictEqual(consumptionText({ value: -12 }, ','), '--', '-10 or less: none');
+    assert.strictEqual(consumptionText(null, ','), '--');
+    assert.strictEqual(CONS_UNIT, 'kWh/100km');
+    assert.strictEqual(decimalMark('pt-BR'), ',');
+    assert.strictEqual(decimalMark('de'), ',');
+    assert.strictEqual(decimalMark('en'), '.');
+    assert.strictEqual(decimalMark('zh-CN'), '.');
+    const sig = vd.SIGNALS.find((x) => x.reading === 'consumption');
+    assert.ok(sig && sig.iface === 'de.bmw.infotainment.KombiIF' && sig.field === 'statusBordcomputerAverage' && sig.noteMs > 0,
+        'from the board computer, what it sends logged');
+});
+
+test('consumption: this drive\'s average from eDrive\'s power over the distance, else the BC\'s', () => {
+    const t = new vd.TripEnergy();
+    let now = 0;
+    /* 36 km/h at 18 kW for 100 s: 1 km, 0.5 kWh */
+    for (let i = 0; i <= 200; i++, now += 500)
+        t.add(18, 36, now);
+    assert.ok(Math.abs(t.km - 1) < 1e-9 && Math.abs(t.kwh - 0.5) < 1e-9);
+    assert.strictEqual(t.average(), 50);
+    /* recuperating counts against it */
+    for (let i = 0; i < 20; i++, now += 500)
+        t.add(-36, 36, now);
+    assert.ok(Math.abs(t.kwh - 0.4) < 1e-6 && Math.abs(t.km - 1.1) < 1e-6);
+    assert.strictEqual(t.average(), 36.4);
+    /* a gap, or a missing reading: not counted */
+    const km = t.km;
+    t.add(18, 36, now + 10000);
+    t.add(null, 36, now + 10500);
+    t.add(18, 36, now + 11000);
+    assert.strictEqual(t.km, km, 'no step over a gap or a missing reading');
+    const few = new vd.TripEnergy();
+    few.add(18, 36, 0);
+    few.add(18, 36, 1000);
+    assert.strictEqual(few.average(), null, 'under 0.5 km: none');
+    /* VehicleData: poll() sums eDrive's power and the speed */
+    let clock = 0;
+    const v = new vd.VehicleData({ someip: fakeSomeip({}), now: () => clock,
+        edrive: { poll() {}, soc: () => null, range: () => null, power: () => ({ value: 18, at: clock }) } });
+    v._readings.consumption = { value: 12.3, at: 0 };
+    assert.strictEqual(v.reading('consumption').value, 12.3, "the BC's until this drive has 0.5 km");
+    for (let i = 0; i <= 120; i++, clock += 500) {
+        v._readings.speed = { value: 36, at: clock };
+        v.poll(true);
+    }
+    assert.strictEqual(v.reading('consumption').value, 50, "this drive's from eDrive");
+});
+
+test('notes: a value noted again only when more than its counters changed', () => {
+    assert.deepStrictEqual(vd.withoutCounters({ cRCStatusGearboxDrive: 3, alivStatusGearboxDrive: 1, statusActualStageDrive: 'D', list: [{ cRCx: 1, y: 2 }] }),
+        { statusActualStageDrive: 'D', list: [{ y: 2 }] });
+    const notes = [];
+    let now = 0;
+    const v = new vd.VehicleData({ someip: fakeSomeip({}), now: () => now, note: (l) => notes.push(l) });
+    const s = vd.SIGNALS.find((x) => x.field === 'statusGearboxDrive');
+    v._put(s, { cRCStatusGearboxDrive: 1, alivStatusGearboxDrive: 1, statusActualStageDrive: 'D', x: 'z'.repeat(300) });
+    now += 5000;
+    v._put(s, { cRCStatusGearboxDrive: 9, alivStatusGearboxDrive: 2, statusActualStageDrive: 'D', x: 'z'.repeat(300) });
+    assert.strictEqual(notes.length, 2, 'noted once, in two parts; the counters alone not again');
+    assert.ok(/\[1\/2\]/.test(notes[0]) && notes.every((l) => l.length <= 300));
+    now += 5000;
+    v._put(s, { cRCStatusGearboxDrive: 4, alivStatusGearboxDrive: 3, statusActualStageDrive: 'B', x: 'z'.repeat(300) });
+    assert.strictEqual(notes.length, 4, 'a change noted');
+});
+
+test('mgu-app.json lists every module the app requires (the head unit builds only those)', () => {
+    const path = require('path');
+    const root = path.join(__dirname, '..');
+    const app = JSON.parse(fs.readFileSync(path.join(root, 'mgu-app.json'), 'utf8'));
+    const listed = new Set(app.modules.concat(app.onDemand || []).map((m) => path.basename(m)));
+    app.modules.forEach((m) => {
+        const src = fs.readFileSync(path.join(root, m), 'utf8');
+        const re = /require\(\s*'\.\/([^']+)'\s*\)/g;
+        let x;
+        while ((x = re.exec(src)))
+            assert.ok(listed.has(x[1]), `${m} requires ./${x[1]}, not in mgu-app.json's modules`);
+    });
+    fs.readdirSync(path.join(root, 'src')).filter((f) => f.endsWith('.js')).forEach((f) =>
+        assert.ok(listed.has(f), `src/${f} not in mgu-app.json's modules`));
+});
+
+test('the layout: one box round the cluster\'s own black area, the band at the bottom, nothing overlapping, all inside the panel', () => {
+    const inside = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= 1920 && r.y + r.h <= 720;
+    const over = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    const within = (a, b) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+    assert.strictEqual(BOXES.length, 1, 'one box');
+    const box = BOXES[0];
+    assert.ok(BOXES.concat([BAND]).every(inside));
+    assert.ok(!over(box, BAND));
+    const at = (k) => ITEMS.find((i) => i.key === k).rect;
+    const stages = ['stageP', 'stageR', 'stageN', 'stageD', 'stageB'];
+    assert.ok(['speed', 'speedUnit', 'power'].concat(stages).every((k) => within(at(k), box)), 'every readout but the band in the box');
+    assert.deepStrictEqual(stages.map((k) => at(k).x), stages.map((k) => at(k).x).slice().sort((a, b) => a - b), 'P R N D B, in that order');
+    /* the cluster's own black area inside the box, the speed and km/h above
+     * it, the stages and the power below it (a big glyph's ink is within
+     * 15-105 of its 120 px line, a small one's within 5-42 of 48: scaled) */
+    const kombi = { x: 1410, y: 320, w: 195, h: 120 };
+    const inkTop = (k) => at(k).y + (ITEMS.find((i) => i.key === k).font === 'big' ? 15 : 5 * at(k).h / 48);
+    const inkEnd = (k) => at(k).y + (ITEMS.find((i) => i.key === k).font === 'big' ? 105 : 42 * at(k).h / 48);
+    assert.ok(within(kombi, box), "the iX3 cluster's own black area inside the box");
+    assert.ok(['speed', 'speedUnit'].every((k) => inkEnd(k) <= kombi.y - 8), 'the speed and km/h above it');
+    assert.ok(stages.every((k) => inkTop(k) >= kombi.y + kombi.h + 8), 'the stages below it');
+    assert.ok(inkEnd('speed') <= inkTop('speedUnit'), 'km/h under the speed');
+    assert.ok(['temperature', 'range', 'battery', 'consumption', 'clock'].every((k) => within(at(k), BAND)), 'the rest in the band');
+    /* on the left, left of the seat-belt light the iX3's cluster shows at
+     * the bottom (from about x 590): the range, its bar, the charge, the
+     * consumption; the date and time right of the cluster's own gear (P,
+     * about x 1360-1445) */
+    assert.ok(at('range').x + at('range').w <= at('battery').x && at('battery').x + at('battery').w <= at('consumption').x &&
+        at('consumption').x + at('consumption').w < at('consumptionUnit').x, 'the range, the charge, the consumption and its unit');
+    assert.ok(at('consumptionUnit').x + at('consumptionUnit').w <= 588, 'all left of the seat-belt light');
+    /* the unit on the number's foot (the digits CAP_SHARE 0.74 of the line, centred) */
+    const footAt = (k) => at(k).y + at(k).h * 1.74 / 2;
+    assert.ok(Math.abs(footAt('consumptionUnit') - footAt('consumption')) <= 0.6, 'the unit on the number\'s line');
+    assert.ok(at('consumptionUnit').h < at('consumption').h, 'the unit smaller');
+    assert.ok(at('clock').x >= 1445 + 12, 'the date and time right of the cluster\'s P');
+    for (let i = 0; i < ITEMS.length; i++)
+        for (let j = i + 1; j < ITEMS.length; j++)
+            /* the power and B: their texts apart (the power bar's test) */
+            assert.ok(!over(ITEMS[i].rect, ITEMS[j].rect) || [ITEMS[i].key, ITEMS[j].key].sort().join() === 'power,stageB',
+                `${ITEMS[i].key} and ${ITEMS[j].key} apart`);
+    assert.ok(at('speed').h >= 2 * at('temperature').h, 'the speed large');
+    /* the range and the charge on the left, the temperature on the right */
+    assert.ok(at('range').x < at('battery').x && at('consumption').x + at('consumption').w < 960, 'the range, then the charge, on the left');
+    assert.ok(at('temperature').x > 960, 'the temperature on the right');
+    assert.ok(at('clock').x > at('range').x + at('range').w && at('clock').x + at('clock').w < at('temperature').x,
+        'the date and time left of the temperature');
+    const item = (k) => ITEMS.find((i) => i.key === k);
+    assert.strictEqual(item('battery').align, 'left');
+    assert.strictEqual(item('range').align, 'left');
+    assert.strictEqual(item('consumption').align, 'right', 'the number against its unit');
+    assert.strictEqual(item('consumptionUnit').align, 'left');
+    assert.strictEqual(item('temperature').align, 'right');
+    assert.strictEqual(item('clock').align, 'right');
+    /* the widest text each can show fits its rect, in the font the panel shows */
+    const small = {};
+    interGlyphs('SMALL').glyphs.forEach((g) => { small[g.char] = g; });
+    const big = {};
+    interGlyphs('BIG').glyphs.forEach((g) => { big[g.char] = g; });
+    /* at the line height the font was drawn at (60 and 120 px); drawn at h, scaled */
+    const drawn = (k, t) => {
+        const it = item(k);
+        const f = it.font === 'big' ? big : small, line = it.font === 'big' ? 120 : 60;
+        return Array.from(t).reduce((w, c) => w + f[c].advance, 0) * at(k).h / line;
+    };
+    [['battery', batteryText({ value: 100 })], ['range', rangeText({ value: 999 })],
+        ['temperature', temperatureText({ value: -40 })], ['power', powerText({ value: -254 })], ['power', powerText({ value: 254 })],
+        ['clock', clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59))], ['clock', clockText(null, 0)],
+        ['consumption', consumptionText({ value: 99.9 }, ',')], ['consumption', consumptionText({ value: -9.9 }, ',')], ['consumption', consumptionText(null, '.')],
+        ['consumptionUnit', CONS_UNIT],
+        ['speed', speedText({ value: 250 })], ['speed', speedText(null)], ['speedUnit', 'km/h']].forEach(([k, t]) =>
+        assert.ok(drawn(k, t) <= at(k).w - (at(k).y < BAND.y ? (k === 'power' ? 8 : 16) : 0), `${k}: ${t} fits (in a box, with a margin)`));
+    assert.ok(at('battery').x - (at('range').x + drawn('range', rangeText({ value: 999 }))) >= 12, 'the range and the charge apart');
+    assert.ok(at('consumption').x + at('consumption').w - drawn('consumption', consumptionText({ value: 99.9 }, ',')) -
+        (at('battery').x + drawn('battery', batteryText({ value: 100 }))) >= 16, 'the charge and the consumption apart');
+    assert.ok(at('consumption').x - (at('battery').x + drawn('battery', batteryText({ value: 100 }))) >= 16, 'the charge and the consumption apart');
+    const tempLeft = at('temperature').x + at('temperature').w - drawn('temperature', temperatureText({ value: -40 }));
+    assert.ok(tempLeft - (at('clock').x + at('clock').w) >= 20, 'the date and time and the temperature apart');
+    const glyphCount = (t) => Array.from(t).length;
+    assert.ok(glyphCount(consumptionText({ value: -9.9 }, ',')) <= (item('consumption').maxGlyphs || 16), 'the consumption: its glyphs held');
+    ['battery', 'range', 'consumption', 'clock', 'temperature'].forEach((k) => assert.ok(at(k).h <= 40, `${k}: as small as the cluster's own texts`));
 });
 
 test('the font has every character a readout can show', () => {
-    const texts = [speedText({ value: 188 }), speedText(null), temperatureText({ value: -40 }), rangeText({ value: 4094 }),
-        'P', 'R', 'N', 'D9', '-'];
+    const texts = [temperatureText({ value: -40 }), rangeText({ value: 4094 }), batteryText({ value: 100 }), batteryText(null),
+        clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59)), clockText(null, 0), '0123456789',
+        powerText({ value: 254 }), powerText({ value: -254 }), powerText(null),
+        consumptionText({ value: 17.8 }, ','), consumptionText({ value: 17.8 }, '.'), consumptionText(null, ','),
+        'km/h', 'P', 'R', 'N', 'D'];
     texts.forEach((t) => Array.from(t).forEach((c) => assert.ok(CHARS.indexOf(c) >= 0, `font lacks ${c}`)));
+    /* the large font: the speed and the gear */
+    [speedText({ value: 188 }), speedText(null), 'P', 'R', 'N', 'D9', '-'].forEach((t) =>
+        Array.from(t).forEach((c) => assert.ok(BIG_CHARS.indexOf(c) >= 0, `the large font lacks ${c}`)));
+    /* Inter, the fonts the panel shows: every character, each glyph its pictures */
+    const big = interGlyphs('BIG'), small = interGlyphs('SMALL');
+    assert.strictEqual(big.line, 120);
+    assert.strictEqual(small.line, 60);
+    assert.deepStrictEqual(big.glyphs.map((x) => x.char).sort(), Array.from(BIG_CHARS).sort(), 'the large font: its characters');
+    texts.forEach((t) => Array.from(t).forEach((c) => assert.ok(small.glyphs.some((x) => x.char === c), `Inter lacks ${c}`)));
+    [big, small].forEach((f) => {
+        assert.ok(f.glyphs.every((x) => x.pixels.length === x.w * x.h && x.h <= f.line && x.advance > 0), 'every glyph its own size');
+        assert.ok(f.glyphs.filter((x) => x.char !== ' ').every((x) => x.pixels.some((p) => p > 200)), 'every glyph has ink');
+    });
+    assert.ok(Font.fromGlyphs(big.line, big.glyphs) && Font.fromGlyphs(small.line, small.glyphs), 'the fonts made');
+    /* the stroked fallback */
     const g = glyphs(60);
-    assert.ok(g.every((x) => x.h === 60 && x.pixels.length === x.w * x.h), 'every glyph its own size');
-    assert.ok(g.filter((x) => x.char !== ' ').every((x) => x.pixels.some((p) => p > 200)), 'every glyph has ink');
+    assert.ok(g.every((x) => x.h === 60 && x.pixels.length === x.w * x.h), 'every stroked glyph its own size');
     assert.ok(g.find((x) => x.char === ' ').pixels.every((p) => p === 0), 'the space none');
 });
 
@@ -160,16 +503,24 @@ function fakeTimers() {
 test('VehicleData: readings from the car, none for no value; a missing service tried again, a missing field given up', async () => {
     let now = 1000;
     const speed = { value: { speedVehicleCentreOfGravity: 3200 } };
-    const gearbox = {}, pt2 = {}, temp = {}, range = { value: { range: 500 } };
+    const gearbox = {}, temp = {}, range = { value: { range: 500 } };
+    const battery = { value: { actualValueVoltageHighVoltageStorage: 3871, x: 'y'.repeat(400) } };
+    /* now 1000 ms is 00:00:01 UTC; the cluster shows 21:00 the day before: 3 h behind */
+    const power = { value: [{ displayActualValuePowerRelativeDrivingElectric: 12, displayActualValuePowerRelativeRecuperation: 0 }] };
+    const infos = [];
+    const notes = [];
+    const clock = { value: { statusDisplayClockTimeDate: 1, displayHour: 21, displayMinute: 0, displaySecond: 1 } };
     const services = {
         'de.bmw.infotainment.vehicle.Vehicle2': { fields: { statusCarSpeed2: speed } },
         'de.bmw.infrastructure.VehicleInformation': { fields: { statusGearboxDrive: gearbox } },   /* no DataPowerTrain2 */
         'de.bmw.infrastructure.EnvironmentalInformation': { fail: 1, fields: { ExteriorTemperature: temp } },
-        'de.bmw.infotainment.KombiIF': { fields: { statusRangeTankStatus: range } }
+        'de.bmw.infotainment.KombiIF': { fields: { statusRangeTankStatus: range, statusShowTimeDate: clock } },
+        'de.bmw.infotainment.lsc.LSCDataSink': { fields: { statusHighVoltageStorage: battery } },
+        'de.bmw.infotainment.drivingexcitement.Efficiencytainment2': { fields: { statusPowerRelativHybrid: power } }
     };
     const t = fakeTimers();
     const warns = [];
-    const v = new vd.VehicleData({ someip: fakeSomeip(services), now: () => now, log: { info() {}, warn: (m) => warns.push(m) },
+    const v = new vd.VehicleData({ someip: fakeSomeip(services), now: () => now, log: { info: (m) => infos.push(m), warn: (m) => warns.push(m) }, note: (l) => notes.push(l),
         setTimeout: t.setTimeout, clearTimeout: t.clearTimeout, setInterval: t.setInterval, clearInterval: t.clearInterval });
     let changes = 0;
     v.on('change', () => changes++);
@@ -178,11 +529,42 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     await until('range read', () => v.reading('range'));
     assert.strictEqual(v.reading('speed').value, 50);
     assert.strictEqual(v.reading('range').value, 500);
+    await until('HV storage noted', () => notes.some((l) => /^vehicle: statusHighVoltageStorage \[3\/3\]/.test(l)));
+    const hv = notes.filter((l) => /^vehicle: statusHighVoltageStorage /.test(l));
+    assert.ok(hv.length === 3 && hv.every((l) => l.length <= 300) && /^vehicle: statusHighVoltageStorage \[1\/3\] \{"actualValueVoltageHighVoltageStorage":3871/.test(hv[0]) &&
+        / speed (50|--)$/.test(hv[2]), 'a long value noted in parts, each within a log line');
+    assert.ok(infos.some((m) => /statusHighVoltageStorage first sent: \{"actualValueVoltageHighVoltageStorage":3871,"x":"y{400}"\}/.test(m)), 'logged whole first');
+    assert.strictEqual(v.reading('battery'), null, 'no battery charge shown');
+    for (let i = notes.length - 1; i >= 0; i--)
+        if (/^vehicle: statusHighVoltageStorage /.test(notes[i]))
+            notes.splice(i, 1);
+    await until('power read', () => v.reading('power'));
+    assert.strictEqual(v.reading('power').value, 12);
+    power.cb([{ displayActualValuePowerRelativeDrivingElectric: 0, displayActualValuePowerRelativeRecuperation: 30 }]);
+    assert.strictEqual(v.reading('power').value, -30, 'recuperating');
+    assert.strictEqual(infos.filter((m) => /statusPowerRelativHybrid first sent: \[\{"displayActualValuePowerRelativeDrivingElectric":12/.test(m)).length, 1,
+        'the first value logged as sent, once');
+    assert.strictEqual(notes.filter((l) => /^vehicle: statusPowerRelativHybrid \[\{"displayActualValuePowerRelativeDrivingElectric":12.*speed (50|--)$/.test(l)).length, 1,
+        'what the car sent noted for the render\'s log, with the speed');
+    assert.strictEqual(notes.length, 1, 'a change within NOTE_MS not noted');
+    await until('clock read', () => v.reading('clock'));
+    assert.strictEqual(v.reading('clock').value, -180);
+    assert.strictEqual(v.now(), now);
+    clock.cb({ statusDisplayClockTimeDate: 15 });
+    assert.strictEqual(v.reading('clock').value, -180, 'unfilled: the clock kept');
+    clock.cb({ statusDisplayClockTimeDate: 2, displayHour: 21, displayMinute: 0 });
+    assert.strictEqual(v.reading('clock'), null, 'the HMI showing --:--: none');
+    clock.cb({ statusDisplayClockTimeDate: 1, displayHour: 21, displayMinute: 0, displaySecond: 1 });
     assert.strictEqual(v.reading('gear'), null);
     assert.strictEqual(v.reading('temperature'), null);
     assert.ok(v.fresh('speed', 3000));
     now += 3001;
     assert.ok(!v.fresh('speed', 3000), 'stale after 3 s');
+    power.cb([{ displayActualValuePowerRelativeDrivingElectric: 0, displayActualValuePowerRelativeRecuperation: 30 }]);
+    assert.strictEqual(notes.length, 2, 'noted again after NOTE_MS');
+    now += 3001;
+    power.cb([{ displayActualValuePowerRelativeDrivingElectric: 0, displayActualValuePowerRelativeRecuperation: 30 }]);
+    assert.strictEqual(notes.length, 2, 'the same again: not noted');
     /* the speed's re-read every 2 s */
     const poll = t.intervals.find((x) => x.ms === vd.SPEED_READ_MS);
     assert.ok(poll, 'the speed is read again');
@@ -242,6 +624,7 @@ class FakeCr extends EventEmitter {
     effect(o) { const r = this.next++; this.layers[r] = Object.assign({ kind: 'effect' }, o); return r; }
     text(o) { const r = this.next++; this.layers[r] = Object.assign({ kind: 'text' }, o); return r; }
     set(r, o) { Object.assign(this.layers[r], o); }
+    uniform(r, name, v) { (this.layers[r].uniforms = this.layers[r].uniforms || {})[name] = v; }
     /* cluster-render says each visible layer is shown */
     showAll(state) { Object.keys(this.layers).forEach((r) => this.emit('layer', Number(r), this.layers[r].visible ? state || 'shown' : 'hidden')); }
 }
@@ -249,7 +632,8 @@ function fakeFont() {
     return { asset: () => 99 };
 }
 function fakeText(cr, font, ref, opts) {
-    return { ref: cr.text(Object.assign({ font: ref }, opts)), set(t) { cr.layers[this.ref].text = t; return true; } };
+    return { ref: cr.text(Object.assign({ font: ref }, opts)), set(t) { cr.layers[this.ref].text = t; return true; },
+        color(c) { cr.layers[this.ref].color = c; } };
 }
 function fakeVehicle() {
     const v = { r: {}, started: 0, stopped: 0, freshSpeed: true };
@@ -270,6 +654,79 @@ function dashRig(render) {
     const dash = () => render.received.filter((m) => m.cmd === 'dash').map((m) => m.live);
     return { control, vehicle, crs, d, dash, timers: t };
 }
+
+test('eDrive: asked while on the panel (its other askers kept), its charge and range used while fresh', () => {
+    const { EdriveShare, FRESH_MS } = require('../src/edrive_share.js');
+    const dir = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'edrive-'));
+    const shared = dir + '/shared.json', wanted = dir + '/wanted.json';
+    let now = 100000;
+    const infos = [];
+    const e = new EdriveShare({ now: () => now, shared, wanted, log: { info: (m) => infos.push(m), warn: (m) => infos.push(m) } });
+    e.poll(false);
+    assert.ok(!fs.existsSync(wanted), 'not asked off the panel');
+    assert.strictEqual(e.soc(), null);
+    assert.ok(infos.some((m) => /nothing shared by eDrive/.test(m)), 'no eDrive: said once');
+    /* Cluster functions asking for the power: kept */
+    fs.writeFileSync(wanted, JSON.stringify({ t: now - 1000, power: true }));
+    now += 1000;
+    e.poll(true);
+    const w = JSON.parse(fs.readFileSync(wanted, 'utf8'));
+    assert.deepStrictEqual(w, { t: now, power: true, soc: true }, 'asked for the charge and the power, the other ask kept');
+    assert.strictEqual(fs.statSync(wanted).mode & 0o777, 0o644, 'eDrive can read it');
+    fs.writeFileSync(wanted, JSON.stringify({ t: now - 5000, power: true }));
+    now += 1000;
+    e.poll(true);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(wanted, 'utf8')), { t: now, soc: true, power: true }, 'a stale ask not kept');
+    /* eDrive started with the car: the charge, no range */
+    fs.writeFileSync(shared, JSON.stringify({ t: now, kw: null, soc: 87.4, rangeKm: null }));
+    now += 1000;
+    e.poll(true);
+    assert.deepStrictEqual(e.soc(), { value: 87.4, at: now - 1000 });
+    assert.strictEqual(e.range(), null);
+    /* opened: the range too */
+    fs.writeFileSync(shared, JSON.stringify({ t: now, soc: 87, rangeKm: 310 }));
+    now += 1000;
+    e.poll(true);
+    assert.strictEqual(e.range().value, 310);
+    assert.strictEqual(e.power(), null, 'no power shared: none');
+    fs.writeFileSync(shared, JSON.stringify({ t: now, soc: 87, rangeKm: 310, kw: -23.4 }));
+    now += 1000;
+    e.poll(true);
+    assert.strictEqual(e.power().value, -23.4, 'recuperating');
+    now += 2500;
+    assert.strictEqual(e.power(), null, 'the power stale after 3 s');
+    assert.strictEqual(e.soc().value, 87, 'the charge still fresh');
+    now += FRESH_MS + 1;
+    assert.strictEqual(e.soc(), null, 'stale: none');
+    fs.writeFileSync(shared, JSON.stringify({ t: now, soc: 140, rangeKm: -3 }));
+    now += 1000;
+    e.poll(true);
+    assert.ok(e.soc() === null && e.range() === null, 'out of range: none');
+    fs.writeFileSync(shared, '{"t":');
+    now += 1000;
+    e.poll(true);
+    assert.strictEqual(e.soc(), null, 'half written: nothing thrown');
+    /* VehicleData: eDrive's charge as the battery, its range before the car's */
+    const v = new vd.VehicleData({ someip: fakeSomeip({}), edrive: { poll() {}, soc: () => ({ value: 87, at: 1 }), range: () => null } });
+    v._readings.range = { value: 229, at: 1 };
+    assert.strictEqual(v.reading('battery').value, 87);
+    assert.strictEqual(v.reading('range').value, 229, "the car's range while eDrive has none");
+    const v2 = new vd.VehicleData({ someip: fakeSomeip({}), edrive: { poll() {}, soc: () => null, range: () => ({ value: 310, at: 1 }) } });
+    v2._readings.range = { value: 229, at: 1 };
+    assert.strictEqual(v2.reading('range').value, 310, "eDrive's range first");
+    assert.strictEqual(v2.reading('battery'), null);
+    assert.strictEqual(batteryText(v.reading('battery')), '87 %');
+    /* the power: eDrive's kW first, else the needle's estimate */
+    assert.strictEqual(powerText({ value: 40 }, { value: -23.4 }), '-23 kW');
+    assert.ok(powerRegen(null, { value: -23.4 }) && !powerRegen(null, { value: 12 }));
+    assert.strictEqual(powerText(null, { value: 0.4 }), '0 kW');
+    assert.strictEqual(powerText({ value: 40 }, null), '84 kW');
+    assert.strictEqual(powerText(null, null), ' ');
+    const v3 = new vd.VehicleData({ someip: fakeSomeip({}), edrive: { poll() {}, soc: () => null, range: () => null, power: () => ({ value: 55, at: 1 }) } });
+    assert.strictEqual(v3.reading('powerKw').value, 55);
+    assert.strictEqual(new vd.VehicleData({ someip: fakeSomeip({}) }).reading('powerKw'), null);
+    fs.rmSync(dir, { recursive: true, force: true });
+});
 
 test('dashboard: nothing drawn or sent while the map is not on the panel; the render held while the page is hidden',
     async (render) => {
@@ -302,7 +759,7 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, 5, 'the band and four readouts');
+        assert.strictEqual(refs.length, BOXES.length + 3 + ITEMS.length, 'the box, the band, the two bars and every readout');
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));
         assert.ok(refs.every((r) => cr.layers[r].visible === false), 'hidden while the map is not shown');
         assert.ok(refs.every((r) => { const l = cr.layers[r]; return l.x >= 0 && l.y >= 0 && l.x + l.w <= 1920 && l.y + l.h <= 720; }),
@@ -316,7 +773,31 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         d.tick();
         assert.ok(refs.every((r) => cr.layers[r].visible === true));
         assert.deepStrictEqual(dash(), [], 'no layer shown yet');
-        assert.deepStrictEqual(refs.slice(1).map((r) => cr.layers[r].text), ['87 km/h', 'D5', '-- °C', '-- km']);
+        const byKey = (k) => cr.layers[refs[BOXES.length + 3 + ITEMS.findIndex((i) => i.key === k)]];
+        const bar = cr.layers[refs[BOXES.length + 1]];
+        assert.deepStrictEqual(bar.uniforms.u_level, [-1], 'the range bar empty with no charge');
+        vehicle.r.battery = { value: 84.6 };
+        d.tick();
+        assert.deepStrictEqual(bar.uniforms.u_level, [0.85], 'filled as far as the charge');
+        delete vehicle.r.battery;
+        const pbar = cr.layers[refs[BOXES.length + 2]];
+        assert.deepStrictEqual(pbar.uniforms.u_level, [-1], 'the power bar empty with no power');
+        vehicle.r.powerKw = { value: -25 };
+        d.tick();
+        assert.deepStrictEqual(pbar.uniforms.u_level, [0.167], 'recuperating 25 kW: left of 0');
+        delete vehicle.r.powerKw;
+        d.tick();
+        assert.deepStrictEqual(['speed', 'speedUnit', 'temperature', 'range', 'battery'].map((k) => byKey(k).text),
+            ['87', 'km/h', '-- °C', '-- km', '-- %']);
+        assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).text), ['P', 'R', 'N', 'D', 'B']);
+        assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).color[3]), [0.3, 0.3, 0.3, 1, 0.3], 'D lit');
+        vehicle.r.gear = { value: 'R' };
+        d.tick();
+        assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).color[3]), [0.3, 1, 0.3, 0.3, 0.3], 'R lit');
+        vehicle.r.gear = { value: 'B' };
+        d.tick();
+        assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).color[3]), [0.3, 0.3, 0.3, 0.3, 1], 'B lit');
+        vehicle.r.gear = { value: 'D5' };
         cr.showAll('waiting');
         d.tick();
         assert.deepStrictEqual(dash(), [], 'waiting is not shown');
@@ -442,7 +923,8 @@ async function withHostService(bin) {
         const { ClusterRender } = require('../src/cluster_render_client.js');
         let cr = null;
         const vehicle = fakeVehicle();
-        vehicle.r = { speed: { value: 123 }, gear: { value: 'D4' }, temperature: { value: 18 }, range: { value: 456 } };
+        vehicle.r = { speed: { value: 123 }, gear: { value: 'D4' }, temperature: { value: 18 }, range: { value: 456 },
+            battery: { value: 85 } };
         const d = new Dashboard({ control, vehicle, makeRender: () => { cr = new ClusterRender('robertn_waze_cluster', crSock); return cr; } });
         d.start();
         const dash = () => render.received.filter((m) => m.cmd === 'dash').map((m) => m.live);

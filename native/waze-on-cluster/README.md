@@ -150,7 +150,12 @@ the arrival time and the time left as an image layer over the cluster map
 (`src/turn_card.h`): at the top of the map, on two lines (the default);
 below the phone's position arrow and the street name it writes there,
 compact (all on one line); or none. It shows and hides with the map, on
-the map slot only (not while hosted, not on the HUD). The app's **Turn
+the map slot only (not while hosted, not on the HUD). Over the map on the
+panel (`cluster_target = panel`), scaled there, the card is drawn at its own
+size (while the map fills the whole panel, the large card: drawn 1.4 times
+as large, in fonts of that size, `turn_card.h`),
+centred over the map at y 150, below the cluster's hood at the top
+centre, whichever of the two is chosen. The app's **Turn
 card** sets where, kept in `turn_card_state_file`. Where the carplay
 build allows it, CarPlay's patch asks the phone for the map alone, so the phone draws no turn card or arrival
 time of its own there, and centres its car arrow in a narrow safe area
@@ -414,26 +419,35 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
   its stock 1920x720 display, so the phone renders the map at that size
   (PATCH.md, "Edit 4"). It writes `cluster-size.env`, which
   `waze-on-cluster.service` passes to the render: `cluster_target = panel`
-  and `tex_size = 1920x720`, the map drawn 1:1 on cluster-render's `panel`
-  target. Both take effect at the next head-unit start; the checkbox says
+  and `tex_size = 1536x576`, the phone's 1920x720 picture scaled down by
+  the decoder's VPP and drawn on the whole of cluster-render's `panel`
+  target, scaled up 1.25x by the cluster's GPU (below, "What to expect").
+  patchd writes the file anew at each start and install, so one an earlier
+  version wrote takes this version's size. Both take effect at the next head-unit start; the checkbox says
   `(after restart)` until then. Unticking it goes back to the IC_HIGH
   patch and the map area the same way.
 - **Android Auto** keeps its 1280x720 stream: its picture is cut to the
-  panel's shape about its centre and scaled up 1.5x.
+  panel's shape about its centre (1280x480), scaled to 1536x576 and up
+  1.25x by the cluster.
 - **Only with the readouts.** The render starts the map in the centre, the
   gauges shown around it, and fills the panel only while the app draws its
-  own readouts over it (speed, gear, outside temperature and range, a band
-  at the bottom of the panel) and says so with `{"cmd":"dash","live":"1"}`
+  own readouts over it (speed, the selector's position and the electric
+  power in kW in one box on the right; battery charge, range and the trip's average consumption (kWh/100 km) on the left of a band at the bottom,
+  date and time and outside temperature on its right) and says so with `{"cmd":"dash","live":"1"}`
   at least every 1.5 s (`control.h`). Without that word for 1.5 s, the
   app's connection gone, or the app not running, the map goes back to the
   centre and the gauges show again. With `cluster_target = map` the word
   changes nothing.
 - **What to expect.** While the map fills the panel the gauges are hidden
   and the app's readouts show in their place; the cluster's warnings still
-  take it off screen. A 1920x720
-  frame is 2.6 times the map area's bytes: a moving map is written less
-  often within the same upload budget (cluster-render README, "Upload
-  budget"); `always_packed = 1` in `features.conf` sends about a third.
+  take it off screen. The map is sent at 1536x576 for its frame rate: a
+  whole picture is then 1,327,104 B, 1.7 times the central map's, where
+  1920x720 (2,073,600 B, 2.6 times) would let the shared upload budget
+  (cluster-render README, "Upload budget") write a moving map only two or
+  three times a second. The cost is a slightly softer picture; at 1280x480
+  (1.5x) a moving map was smoother and softer still.
+  `always_packed = 1` in `features.conf` sends about a third of the bytes
+  again, softer still.
 - **Not yet tried on a car.** IC_MID's geometry has only been measured as
   BMW ships it, not on this tool's `KI_KOMBI_VARIANT` 7 clusters.
 - **Removing it.** Untick the checkbox and restart the head unit; removing
@@ -456,7 +470,10 @@ writes `woc-logs-<UTC date and time>.tar.gz` into the folder (`/tmp` by
 default) and prints its path. The archive holds both tools' logs, the kept
 journal, the samples of each second (`samples.log`), patchd's CarPlay, DLT
 and audio lines and the DLT capture's own log (`patchd-logs.json`), the
-status files, the patchers' state and the head unit's restart records.
+status files, the patchers' state and the head unit's restart records. The
+app's notes (`{"cmd":"note"}`, `control.h`) are in waze-on-cluster's log as
+`app:` lines, at most 30 a minute: what the car sends for the readouts on
+the whole cluster, such as the eDRIVE needle's raw shares.
 `kombi-net.txt` shows the head unit's link to the cluster (KOMBI), whose
 display service the map needs, as it is when you press Save logs:
 strongSwan's IPsec associations (`ipsec statusall`) and journal, the

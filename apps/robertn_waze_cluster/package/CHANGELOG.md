@@ -5,10 +5,40 @@
 New checkbox under CarPlay: "Map on the whole cluster (experimental)". Ticked,
 the map fills the whole instrument cluster, over the gauges, from the next
 head-unit start; unticked, the default, it stays in the centre of the
-cluster as before. While it fills the cluster, the app shows the speed, the
-gear, the outside temperature and the range in a band at the bottom; when
+cluster as before. While it fills the cluster, the app shows, in the Inter
+Display font, in one black box on the right built round the iX3 cluster's
+own black area there, the speed, large, above that area, and below it P R N
+D B (the selector's position lit); on an electric car or a plug-in
+hybrid, the electric power in kW, the battery's own from the eDrive app once it
+was opened, else estimated from the cluster's eDRIVE needle and
+the iX3's most (210 kW driving, 134 kW recuperating; recuperating negative,
+in green), small, on the stages' line, centred under a rounded upright
+bar as the eDrive app's "Live battery usage" on the box's right (the box
+wider to the right for it; -50 to 100 kW, a white line at 0, green down
+from 0 recuperating, blue up driving, magenta near 100 kW, with a glow); the high-voltage battery's charge and the range, from the eDrive
+app when it is installed (its range while it is open; otherwise the car's
+range and "-- %": the value read before was the 12 V battery's, and where
+the car sends the high-voltage battery's is not known yet; the log's notes
+have what it sends where it may be), on the left of a band at
+the bottom, left of the cluster's seat-belt light: the range and the
+charge over a bar as the eDrive app's (filled as far as the battery's
+charge, the range over eDrive's estimate of a full battery's, blue to
+magenta), and this drive's average consumption ("17,8 kWh/100km", the
+unit smaller), from
+eDrive's power over the distance (without eDrive, the board computer's,
+which an iX3 sends as 0, shown as --; with the
+display language's decimal mark; the log's notes have what the car sends,
+to compare with the BC); on its right, after the cluster's own gear, the
+date and time ("11/12/26 14:41") next to the outside temperature; when
 the app cannot show them (no speed from the car, the app not running), the
-map stays in the centre with the gauges around it. Not yet tried on a car.
+map stays in the centre with the gauges around it. The box keeps clear of
+the cluster's parking brake light and the date and time of its gear at
+the bottom; the band's texts are as small as the cluster's own and on the line of its
+gear and its seat-belt light at the bottom, and the band is black at the bottom, so the cluster's
+own black area there blends in; the log's notes have what the car sends
+for the gear, for B; no electric power is shown while the car sends
+no reading for it (both shares above 0, as the iX3 parked does); Save logs has what the car sends for the electric power; a value the car sends is noted again only when more than its counters changed. Not yet
+tried on a car.
 
 ## 0.7.1
 
