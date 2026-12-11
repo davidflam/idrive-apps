@@ -397,6 +397,32 @@ Not yet measured on a car: the unit's VPP with a part, the packed picture
 and the CPU and GPU cost. `waze-on-cluster.conf` has the details for each
 key.
 
+### Experimental: the map on the whole cluster
+
+The app's **Map on the whole cluster (experimental)** (CarPlay's rows)
+draws the map on the whole 1920x720 cluster, over the gauges, in place of
+the central 1088x480 map area. Unticked, the default, nothing changes.
+
+- **What it does.** patchd keeps the choice (`cluster-size`, `center` or
+  `full`, in `/var/opt/waze-on-cluster/`) and, with CarPlay's patch on,
+  plans it again on the IC_MID geometry (`--panel mid`): CarPlay advertises
+  its stock 1920x720 display, so the phone renders the map at that size
+  (PATCH.md, "Edit 4"). It writes `cluster-size.env`, which
+  `waze-on-cluster.service` passes to the render: `cluster_target = panel`
+  and `tex_size = 1920x720`, the map drawn 1:1 on cluster-render's `panel`
+  target. Both take effect at the next head-unit start; the checkbox says
+  `(after restart)` until then. Unticking it goes back to the IC_HIGH
+  patch and the map area the same way.
+- **Android Auto** keeps its 1280x720 stream: its picture is cut to the
+  panel's shape about its centre and scaled up 1.5x.
+- **What to expect.** The gauges, the speed included, are hidden while the
+  map shows; the cluster's warnings still take it off screen. A 1920x720
+  frame is 2.6 times the map area's bytes: a moving map is written less
+  often within the same upload budget (cluster-render README, "Upload
+  budget"); `always_packed = 1` in `features.conf` sends about a third.
+- **Not yet tried on a car.** IC_MID's geometry has only been measured as
+  BMW ships it, not on this tool's `KI_KOMBI_VARIANT` 7 clusters.
+
 ### Logs
 
 For a report, use the app's **Logs** page (Maps on cluster README, "Logs

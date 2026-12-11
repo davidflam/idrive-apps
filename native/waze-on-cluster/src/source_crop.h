@@ -51,6 +51,30 @@ inline const char *parse_source_crop(const std::string &text, SourceCrop *out)
     return nullptr;
 }
 
+/* The crop narrowed, about its centre, to the shape of a tw x th map, so the
+ * map is not stretched: with the map on the whole panel (cluster_target =
+ * panel, 1920x720) Android Auto's 1280x564 UI is cut to 1280x480. A crop
+ * already of that shape, or none, is left as it is. Every number stays even.
+ * Returns whether it changed. */
+inline bool fit_crop_shape(SourceCrop *c, uint32_t tw, uint32_t th)
+{
+    if (!c->enabled() || !tw || !th)
+        return false;
+    const uint64_t cw = c->w, ch = c->h;
+    uint32_t w = c->w, h = c->h;
+    if (cw * th > ch * tw)
+        w = (uint32_t)((ch * tw / th) & ~1ull);      /* too wide: narrower */
+    else if (cw * th < ch * tw)
+        h = (uint32_t)((cw * th / tw) & ~1ull);      /* too tall: lower */
+    if (w < 16 || h < 16 || (w == c->w && h == c->h))
+        return false;
+    c->x += ((c->w - w) / 2) & ~1u;
+    c->y += ((c->h - h) / 2) & ~1u;
+    c->w = w;
+    c->h = h;
+    return true;
+}
+
 /* One decoded picture's visible rect, *x,*y,*w,*h as the decoder set it:
  * replaced by the crop's rect inside it when the picture is SW x SH, else
  * left as it is. Decided per picture, so a stream of another size that

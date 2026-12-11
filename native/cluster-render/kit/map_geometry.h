@@ -14,7 +14,12 @@
  * A scene at least the map area's size in both dimensions is a panel scene;
  * a smaller one (the Map slot) is itself the map area. The 800x480 HUD uses
  * a smaller centred map. The texture is fitted with its aspect kept, in whole
- * pixels. */
+ * pixels.
+ *
+ * A producer may instead fill a whole-panel scene (full_panel): the map
+ * covers the panel, gauges included, and the texture may be up to the
+ * panel's 1920x720. Experimental: the phone then has to render at that size
+ * (waze-on-cluster's cluster_target = panel). */
 #ifndef CRK_MAP_GEOMETRY_H
 #define CRK_MAP_GEOMETRY_H
 
@@ -24,6 +29,8 @@ namespace crk {
 
 constexpr uint32_t kMapAreaWidth = 1088;
 constexpr uint32_t kMapAreaHeight = 480;
+constexpr uint32_t kPanelWidth = 1920;
+constexpr uint32_t kPanelHeight = 720;
 
 /* Scene pixels. The quad is centred on both axes, so y is the same measured
  * from the top or (as the scene's camera does) from the bottom. */
@@ -31,14 +38,17 @@ struct QuadRect {
     uint32_t x, y, w, h;
 };
 
-QuadRect map_quad(uint32_t scene_w, uint32_t scene_h, uint32_t tex_w, uint32_t tex_h);
+/* full_panel: a whole-panel scene is all map, not only its centred map
+ * area; other scenes are as without it. */
+QuadRect map_quad(uint32_t scene_w, uint32_t scene_h, uint32_t tex_w, uint32_t tex_h, bool full_panel = false);
 
 /* Why a tex_w x tex_h frame cannot be the map texture (its 4:2:0 atlas,
  * yuv_atlas.h), or null. Both sides even (the H.264 4:2:0 picture the phone
- * sends), at least 64x32, and at most the map area: more pixels than the area
- * shows are only scaled away. The width is a multiple of 4, so every atlas
- * row is a whole number of 4-byte words (GL's default unpack alignment). */
-const char *texture_size_error(uint32_t tex_w, uint32_t tex_h);
+ * sends), at least 64x32, and at most the map area (with full_panel, the
+ * 1920x720 panel): more pixels than the area shows are only scaled away. The
+ * width is a multiple of 4, so every atlas row is a whole number of 4-byte
+ * words (GL's default unpack alignment). */
+const char *texture_size_error(uint32_t tex_w, uint32_t tex_h, bool full_panel = false);
 
 }  // namespace crk
 

@@ -108,6 +108,7 @@
     "Own settings for this driver": "Omat asetukset tälle kuljettajalle",
     "Driver profile can't be read": "Kuljettajaprofiilia ei voi lukea",
     "Keep HUD map over BMW's pop-ups": "Pidä HUD-kartta BMW:n ponnahdusikkunoiden päällä",
-    "Instrument cluster › Central display area: Map view or Route preview": "Mittaristo › Näytön keskiosa: Karttanäkymä tai Reitin esikatselu"
+    "Instrument cluster › Central display area: Map view or Route preview": "Mittaristo › Näytön keskiosa: Karttanäkymä tai Reitin esikatselu",
+    "Map on the whole cluster (experimental)": "Kartta koko mittaristossa (kokeellinen)"
   }
 }

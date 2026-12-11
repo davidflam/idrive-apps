@@ -391,7 +391,7 @@ void MapFeed::remake_layer()
 crk::QuadRect MapFeed::quad(uint32_t tw, uint32_t th) const
 {
     if (cfg_.target != "hud" || !cfg_.video.w || !cfg_.video.h)
-        return crk::map_quad(tw, th, cfg_.video.w, cfg_.video.h);
+        return crk::map_quad(tw, th, cfg_.video.w, cfg_.video.h, cfg_.full_panel);
     crk::QuadRect q;
     const bool f_series = tw == kFSeriesHudWidth && th == kFSeriesHudHeight;
     const unsigned pct = !cfg_.hud_width_pct && f_series ? kHudStandardPct : cfg_.hud_width_pct;

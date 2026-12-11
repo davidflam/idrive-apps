@@ -262,6 +262,7 @@ class FakePatch extends LineServer {
         this.holdAa = false;       /* an Android Auto change stays busy until releaseAa(failure) */
         this.releaseAa = null;
         this.map = { cluster: 1, hud: 0, hud_width_pct: 0, hud_offset_x: 0, hud_offset_y: 0, hud_keep_shown: 0 };
+        this.clusterSize = undefined;   /* 'center' | 'full'; undefined: a daemon without cluster-size */
         this.shared = null;
         this.own = {};
         this.active = null;
@@ -317,7 +318,7 @@ class FakePatch extends LineServer {
             pending: this.pending, conflict: this.conflict, recovered: this.recovered, removed: this.removed, aa: this.aa,
             removable: this.removable !== null ? this.removable : this.pending === 'apply' || (!this.pending && ['patched', 'unknown', 'error'].includes(this.state)),
             busy: this.busy ? 'carplay' : this.aa.state === 'busy' ? 'aa' : this._rebooting ? 'restart' : null,
-            restart: this.restart, wifi: this.wifi, own_settings: this._ownSettings() };
+            restart: this.restart, wifi: this.wifi, own_settings: this._ownSettings(), cluster_size: this.clusterSize };
     }
 
     _ownSettings() {
@@ -453,6 +454,25 @@ class FakePatch extends LineServer {
                 if (this.mapurl !== undefined) this.mapurl = 'map';
                 this.reason = 'restarted';
                 this.log('apply done');
+                this._broadcast(this._status());
+            }, STEP_MS);
+        } else if (msg.cmd === 'cluster-size') {
+            /* saved; with CarPlay's patch on, planned again on the size's
+             * panel, waiting for the next head-unit start */
+            this.busy = true;
+            this.reason = msg.value === 'full' ? 'map on the whole cluster' : 'map in the centre of the cluster';
+            this._broadcast(this._status());
+            this._timer = setTimeout(() => {
+                this.busy = false;
+                this.clusterSize = msg.value;
+                if (this.state === 'patched') {
+                    this.panel = msg.value === 'full' ? 'mid' : 'high';
+                    this.res = msg.value === 'full' ? null : '1088x480';
+                    this.pending = 'apply';
+                    this.carplay = 'deferred';
+                }
+                this.reason = null;
+                this.log('cluster-size done');
                 this._broadcast(this._status());
             }, STEP_MS);
         } else if (msg.cmd === 'revert') {

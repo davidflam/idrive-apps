@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+The map kit can fill the whole 1920x720 cluster panel with a map up to
+1920x720 (`map_quad` and `texture_size_error` with `full_panel`), for
+waze-on-cluster's experimental map on the whole cluster. Nothing changes
+for producers that do not ask for it.
+
 ## 0.9.4
 
 On iDrive 7, the cluster map no longer stays black after a head-unit restart: when BMW's navigation map fails to load into the map area, which makes the cluster hide that area, the map is mapped again and shows.

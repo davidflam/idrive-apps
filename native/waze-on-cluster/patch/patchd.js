@@ -33,6 +33,11 @@
  *                    stream sink (the bridge accepts a stream where it rejects a
  *                    file); fifo = file:// FIFO sink
  *                  {"cmd":"revert"}
+ *                  {"cmd":"cluster-size","value":"center"|"full"}
+ *                                   the cluster map's size (clusterSizeCmd):
+ *                                   saved, and CarPlay's patch, when on,
+ *                                   planned again on its panel (full: mid);
+ *                                   the status carries it as cluster_size
  *                  {"cmd":"aa-apply"} | {"cmd":"aa-revert"}   the Android Auto patch
  *                  {"cmd":"aa-density","value":n} | {"cmd":"aa-card","value":"shown"|"hidden"}
  *                                   save the choice and, with the patch on,
@@ -229,6 +234,16 @@ var AA_CARD_FILE = path.join(STATE_DIR, 'aa-card');
  * shipped waze-on-cluster.conf holds the crop for the card shown. */
 var AA_CROP_ENV = path.join(STATE_DIR, 'aa-crop.env');
 var REBOOTS_FILE = path.join(STATE_DIR, 'reboots.json');
+/* The size of the cluster's map the owner chose: "center" (the default:
+ * the central map area, CarPlay's patched IC_HIGH geometry at 1088x480) or
+ * "full" (experimental: the whole 1920x720 cluster, CarPlay's stock IC_MID
+ * geometry, which has the phone render at 1920x720). With "full",
+ * CLUSTER_ENV holds the render's arguments for it, which
+ * waze-on-cluster.service passes (EnvironmentFile) at its next start. */
+var CLUSTER_SIZE_FILE = path.join(STATE_DIR, 'cluster-size');
+var CLUSTER_ENV = path.join(STATE_DIR, 'cluster-size.env');
+var CLUSTER_SIZES = ['center', 'full'];
+var CLUSTER_FULL_ARGS = 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1920x720\n';
 /* The targets the HIGH F reset is done with (highfReset): { carplay, aa },
  * each "applied", "left" or "user". */
 var HIGHF_MARKER = path.join(STATE_DIR, 'highf-repatched');
@@ -1226,6 +1241,7 @@ function status(extra, aaExtra, opts) {
         if (aaExtra) Object.keys(aaExtra).forEach(function (k) { msg.aa[k] = aaExtra[k]; });
         msg.wifi = wifi ? wifi.current() : null;
         msg.own_settings = ownSettings();
+        msg.cluster_size = clusterSize();
         if (sock) reply(sock, msg); else send(msg);
     }
     readState(function (s) { st = s; done(); }, fresh);
@@ -1952,6 +1968,29 @@ function revert(noRestart, dropBackup, done) { revertFile(CP, noRestart, dropBac
  * with the error in the status, and is tried again at the next head-unit
  * start (its boot step, the watcher) or by its Patch button. */
 
+/* The owner's cluster map size (CLUSTER_SIZES), "center" when none is
+ * saved or the file holds another word. */
+function clusterSize() {
+    var v = (readText(CLUSTER_SIZE_FILE) || '').trim();
+    return CLUSTER_SIZES.indexOf(v) >= 0 ? v : 'center';
+}
+
+/* CarPlay's panel for the chosen size: the whole cluster takes IC_MID's
+ * stock 1920x720 geometry, the central map area IC_HIGH patched to
+ * 1088x480. */
+function clusterPanel() {
+    return clusterSize() === 'full' ? 'mid' : 'high';
+}
+
+/* CLUSTER_ENV as the chosen size wants it: the render's arguments for the
+ * whole cluster, or no file. Returns whether it changed. */
+function writeClusterEnv() {
+    var want = clusterSize() === 'full' ? CLUSTER_FULL_ARGS : null;
+    if (readText(CLUSTER_ENV) === want) return false;
+    if (want === null) unlinkQuiet(CLUSTER_ENV); else saveFile(CLUSTER_ENV, want);
+    return true;
+}
+
 /* The plan's arguments for the patcher: the panel and the sink of the
  * mode (avb: the stock sink; udp: the stream sink this tool receives;
  * fifo: the file:// FIFO). */
@@ -2220,7 +2259,7 @@ function inmemHook(which, cb) {
          * whose sites the patcher finds and verifies is planned, on trial
          * until it ran healthy on this car. */
         var keep = rec && rec.enabled === true && Array.isArray(rec.args) && rec.args.length ? rec.args : null;
-        inmemApply(CP, keep || planArgs('high', 'avb'), true, function (err, roErr, activation, conflict2, why) {
+        inmemApply(CP, keep || planArgs(clusterPanel(), 'avb'), true, function (err, roErr, activation, conflict2, why) {
             if (roErr) log('WARNING: ' + roErr.message + ' — the next head-unit start mounts / read-only again');
             if (conflict2) { out(0, 'carplay left as it is: ' + conflict2, conflict2); return; }
             if (err) { out(1, 'applying the map patch failed: ' + err.message); return; }
@@ -2503,6 +2542,31 @@ function rebootCmd(sock) {
     });
 }
 
+/* {"cmd":"cluster-size","value":"center"|"full"}: saves the owner's choice
+ * and the render's arguments for it (CLUSTER_ENV), and, with CarPlay's patch
+ * on (planned, or waiting for the next start), plans it again on the panel
+ * the size takes, which, as any apply, takes effect at CarPlay's next
+ * start; the render takes the size at its next start. Without the patch the
+ * choice waits for the next Patch. */
+function clusterSizeCmd(msg, refuse) {
+    var v = String(msg.value);
+    if (CLUSTER_SIZES.indexOf(v) < 0) { refuse('value must be ' + CLUSTER_SIZES.join(' or ')); return; }
+    operate('carplay', v === 'full' ? 'map on the whole cluster' : 'map in the centre of the cluster', function (cb) {
+        try {
+            saveFile(CLUSTER_SIZE_FILE, v + '\n');
+            writeClusterEnv();
+        } catch (e) { cb(new Error('saving the cluster map size failed: ' + e.message)); return; }
+        log('cluster map size: ' + v + ' (CarPlay panel ' + clusterPanel() + ')');
+        readState(function (st) {
+            var on = st.pending ? st.pending === 'apply' : st.binary === 'patched' || st.state === 'patched';
+            if (!on) { cb(null); return; }
+            inmemApply(CP, planArgs(clusterPanel(), st.mode || 'avb'), false, function (e, r, a, conflict, why) {
+                cb(e || (conflict || why ? new Error(conflict || why) : null), r, a);
+            });
+        }, true);
+    });
+}
+
 /* Runs one user operation for target ('carplay' | 'aa') under the shared
  * remount lock; busy is set before anything asynchronous, so no second
  * operation or reboot starts meanwhile. Without the lock within
@@ -2692,6 +2756,8 @@ function handle(line, sock) {
                 if (panel !== 'high' && panel !== 'mid') { cb(new Error('panel must be high or mid')); return; }
                 inmemApply(CP, planArgs(panel, mode), false, function (e, r, a, conflict, why) { cb(e || (conflict || why ? new Error(conflict || why) : null), r, a); });
             } : function (cb) { inmemRevert(CP, false, false, cb); });
+    } else if (msg.cmd === 'cluster-size') {
+        clusterSizeCmd(msg, refuse);
     } else if (msg.cmd === 'aa-apply') {
         operate('aa', 'applying', aaEnable);
     } else if (msg.cmd === 'aa-revert') {

@@ -107,6 +107,9 @@ const unsigned kHudStandardPct = 57;
 struct FeedConfig {
     std::string socket = "/dev/shm/cluster-render/render.sock";
     std::string target = "map";
+    /* The map fills a whole-panel target (cluster_target = panel), not only
+     * its centred map area (kit/map_geometry.h). */
+    bool full_panel = false;
     cr::VideoOptions video;   /* w and h are the decoded frame's */
     MapRect rect;             /* where in the target; unset: the map area */
     bool guide_hold = true;   /* the layer's guide_hold: BMW's turn box hidden while the map shows */

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+New checkbox under CarPlay: "Map on the whole cluster (experimental)". Ticked,
+the map fills the whole instrument cluster, over the gauges, from the next
+head-unit start; unticked, the default, it stays in the centre of the
+cluster as before. Not yet tried on a car.
+
 ## 0.7.1
 
 While the turn card is on and the navigation guides with the map on the

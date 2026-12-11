@@ -254,12 +254,26 @@ int serve(Config cfg)
         log_error("tex_size must be WxH");
         return 1;
     }
-    if (const char *e = texture_size_error(vc.tex_width, vc.tex_height)) {
+    /* The cluster's map in its central map area (map, the default) or on the
+     * whole panel (panel, experimental: the phone renders at the panel's
+     * size, CarPlay's IC_MID geometry). */
+    const std::string cluster_target = cfg.str("cluster_target");
+    if (cluster_target != "map" && cluster_target != "panel") {
+        log_error("cluster_target must be map or panel");
+        return 1;
+    }
+    const bool full_panel = cluster_target == "panel";
+    if (const char *e = texture_size_error(vc.tex_width, vc.tex_height, full_panel)) {
         log_error("tex_size %ux%u: %s", vc.tex_width, vc.tex_height, e);
         return 1;
     }
     if (const char *why = parse_source_crop(cfg.str("src_crop"), &vc.src_crop))
         log_warn("src_crop = %s is ignored: %s; the whole picture is the map", cfg.str("src_crop").c_str(), why);
+    if (full_panel && fit_crop_shape(&vc.src_crop, vc.tex_width, vc.tex_height))
+        log_info("cluster_target panel: src_crop cut to %u,%u,%u,%u of %ux%u, the panel's shape", vc.src_crop.x,
+                 vc.src_crop.y, vc.src_crop.w, vc.src_crop.h, vc.src_crop.seq_w, vc.src_crop.seq_h);
+    if (full_panel)
+        log_info("cluster_target panel: the map on the whole cluster, %ux%u (experimental)", vc.tex_width, vc.tex_height);
     struct Range { const char *key; long lo, hi; } ranges[] = {
         {"dirty_threshold", 0, 64}, {"dirty_settle_ms", 0, 3600000}, {"tex_level_bits", 0, 3},
         {"target_fps", 0, 60},      {"picture_fps", 0, 60},          {"pan_blocks", 0, 1},
@@ -308,6 +322,8 @@ int serve(Config cfg)
 
     FeedConfig fc;
     fc.socket = cfg.str("render_socket");
+    fc.target = cluster_target;
+    fc.full_panel = full_panel;
     if (const char *why = parse_map_rect(cfg.str("map_rect"), &fc.rect))
         log_warn("map_rect = %s is ignored: %s; the map area instead", cfg.str("map_rect").c_str(), why);
     fc.hud_width_pct = (unsigned)cfg.num("hud_width_pct");

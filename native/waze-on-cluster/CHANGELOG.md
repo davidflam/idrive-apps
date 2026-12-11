@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+Experimental: the CarPlay map on the whole cluster. With the app's new "Map
+on the whole cluster (experimental)" ticked, patchd keeps the choice, plans
+CarPlay's patch on the IC_MID geometry, so the phone renders the map at
+1920x720, and the render draws it on the whole 1920x720 panel over the
+gauges (`cluster_target = panel`), from the next head-unit start. Unticked,
+the default, the map stays in the central map area as before. Android
+Auto's picture is cut to the panel's shape and scaled up. Not yet tried on
+a car.
+
 ## 0.16.1
 
 Reading CarPlay's guidance for the turn card cannot crash CarPlay. On a

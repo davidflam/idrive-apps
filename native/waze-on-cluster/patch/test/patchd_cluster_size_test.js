@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Robert Nisipeanu
+/* patchd's cluster map size ({"cmd":"cluster-size"}): "full" is saved in
+ * cluster-size with the render's arguments for the whole cluster in
+ * cluster-size.env (waze-on-cluster.service's EnvironmentFile); "center",
+ * the default, removes that file again; another value is refused and
+ * nothing written. The status carries the choice as cluster_size. Without
+ * CarPlay's patch on, nothing is planned: the choice waits for the next
+ * Patch. */
+'use strict';
+var cp = require('child_process');
+var fs = require('fs');
+var net = require('net');
+var path = require('path');
+var tmp = require('./tmp.js');
+
+var PATCHD = path.join(__dirname, '..', 'patchd.js');
+var dir = tmp.dir();
+var SOCK = path.join(dir, 'sock', 'patch.sock');
+var SIZE = path.join(dir, 'cluster-size');
+var ENVF = path.join(dir, 'cluster-size.env');
+
+var ENV = Object.assign({}, process.env, {
+        WOC_PATCH_SOCK: SOCK,
+        WOC_PATCH_GROUP: '',
+        WOC_LOCAL_CONF: path.join(dir, 'waze-on-cluster.local.conf'),
+        WOC_STATE_DIR: dir,
+        WOC_CARPLAY: path.join(dir, 'no-carplay'),
+        WOC_STREAM_STATE: path.join(dir, 'no-stream.json'),
+        WOC_RESYNC_FILE: path.join(dir, 'resync.json'),
+        WOC_RECMGR_CONF: path.join(dir, 'no-recmgr'),
+        WOC_RECMGR_AT_BOOT: path.join(dir, 'no-recmgr-at-boot.json'),
+        WOC_PROC_STAT: path.join(dir, 'no-stat'),
+        WOC_BOOT_ID: path.join(dir, 'no-boot-id'),
+        WOC_MOUNT: path.join(dir, 'no-mount'),
+        WOC_PROC_MOUNTS: path.join(dir, 'no-mounts'),
+        WOC_CAPTURE_SOCK: path.join(dir, 'no-capture.sock'),
+        WOC_DLT_RECEIVE: path.join(dir, 'no-dlt-receive'),
+        WOC_DLT_RETRY_MS: '600000',
+        WOC_REMOUNT_LOCK: path.join(dir, 'remount.lock'),
+});
+var out = '';
+var p = cp.spawn(process.execPath, [PATCHD], { env: ENV, stdio: ['ignore', 'pipe', 'pipe'] });
+p.stdout.on('data', function (d) { out += d; });
+p.stderr.on('data', function (d) { out += d; });
+
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+/* One request on a fresh connection; resolves to the first message that
+ * done() takes. */
+function ask(obj, done) {
+    return new Promise(function (resolve, reject) {
+        var s = net.connect(SOCK), buf = '';
+        s.setEncoding('utf8');
+        s.on('connect', function () { s.write(JSON.stringify(obj) + '\n'); });
+        s.on('data', function (d) {
+            buf += d;
+            var lines = buf.split('\n');
+            buf = lines.pop();
+            lines.forEach(function (l) {
+                var m = null;
+                try { m = JSON.parse(l); } catch (e) {}
+                if (m && done(m)) { s.end(); resolve(m); }
+            });
+        });
+        s.on('error', reject);
+        setTimeout(function () { reject(new Error('no reply to ' + JSON.stringify(obj))); }, 8000);
+    });
+}
+/* A size change: the status after the operation (not busy). */
+function size(value) {
+    return ask({ cmd: 'cluster-size', value: value }, function (m) {
+        return m.ev === 'refused' || (m.ev === 'status' && m.busy !== 'carplay');
+    });
+}
+function status() {
+    return ask({ cmd: 'status' }, function (m) { return m.ev === 'status'; });
+}
+function read(f) { try { return fs.readFileSync(f, 'utf8'); } catch (e) { return null; } }
+
+var passed = 0, total = 0;
+function ok(name, cond, detail) {
+    total++;
+    if (cond) passed++;
+    process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (detail !== undefined && !cond ? '  — ' + detail : '') + '\n');
+}
+
+(async function () {
+    for (var t = 0; t < 5000 && out.split('patchd listening').length < 2; t += 50) await sleep(50);
+    var r = await status();
+    ok('no choice saved: the centre, the default', r.cluster_size === 'center', JSON.stringify(r));
+
+    r = await size('huge');
+    ok('another value: refused, nothing written', r.ev === 'refused' && /center or full/.test(r.reason) && read(SIZE) === null && read(ENVF) === null,
+        JSON.stringify(r));
+
+    r = await size('full');
+    ok('full: saved, the status says so', read(SIZE) === 'full\n' && r.cluster_size === 'full', JSON.stringify(r));
+    ok('full: the render\'s arguments for the whole cluster', read(ENVF) === 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1920x720\n', read(ENVF));
+    ok('full: both readable by the render (0644)', [SIZE, ENVF].every(function (f) { return (fs.statSync(f).mode & 0o777) === 0o644; }));
+    ok('full: without the patch on, CarPlay is not planned', !/applying the map patch|inmem/.test(out.split('cluster map size: full')[1] || ''), out);
+
+    r = await size('center');
+    ok('center: saved, the render\'s arguments gone', read(SIZE) === 'center\n' && read(ENVF) === null && r.cluster_size === 'center', JSON.stringify(r));
+
+    fs.writeFileSync(SIZE, 'sideways\n');
+    r = await status();
+    ok('a file with another word: the centre', r.cluster_size === 'center', JSON.stringify(r));
+})().catch(function (e) {
+    ok('no error: ' + e.message, false);
+}).then(function () {
+    p.kill();
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
+    process.stdout.write(passed + '/' + total + ' passed\n');
+    if (passed !== total) { process.stdout.write(out); process.exitCode = 1; }
+});
