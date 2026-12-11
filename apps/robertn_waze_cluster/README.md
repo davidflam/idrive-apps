@@ -109,12 +109,13 @@ The app is in the head unit's display language.
   recuperating (as spec databases give it, not measured): `84 kW`
   driving, `-40 kW` in green recuperating; nothing on a car without the
   needle; on another car the kW are off by its own most against these),
-  small at the box's top right, centred over an upright bar as the eDrive
-  app's "Live battery usage" on the box's right (the box wider to the
-  right for it, the bar midway between the cluster's black area and the
-  box's edge), from just under the kW down to the foot of P R N D B (its
-  scale, -50 to 100 kW, beyond held at the ends; filled from 0 up to the
-  power driving, blue to magenta, or down to it recuperating, green),
+  small, on the line of P R N D B, centred under a rounded upright bar as
+  the eDrive app's "Live battery usage" on the box's right (the box wider
+  to the right for it, the bar midway between the cluster's black area and
+  the box's edge; its scale -50 to 100 kW, beyond held at the ends, a white
+  line at 0; filled from 0 up to the power driving, blue, magenta near
+  100 kW, or down to it recuperating, green, darker at 0 and brighter at
+  the power, with a glow),
   and in a band at the bottom of the cluster, on the left (left of the
   cluster's seat-belt light), the range and the high-voltage battery's
   charge over a bar, and the consumption, the range and the charge from the

@@ -71,27 +71,32 @@ test('range bar: under the range and the charge, under the digits\' foot, inside
     assert.strictEqual(rangeLevel({ value: '87' }), -1);
 });
 
-test('power bar: upright on the box\'s right, from the stages\' foot up to under the power, clear of the cluster\'s black area; on the eDrive app\'s scale, -50 to 100 kW', () => {
+test('power bar: rounded, upright on the box\'s right, the power under it on the stages\' foot, clear of the cluster\'s black area; on the eDrive app\'s scale, -50 to 100 kW', () => {
     const at = (k) => ITEMS.find((i) => i.key === k).rect;
     const box = BOXES[0];
     const foot = (k) => at(k).y + at(k).h * 1.74 / 2;
-    /* the bar 2 px in from its layer's edges */
-    const bar = { x: POWER_BAR.x + 2, y: POWER_BAR.y + 2, w: POWER_BAR.w - 4, h: POWER_BAR.h - 4 };
-    assert.strictEqual(bar.w, POWER_BAR_W);
-    assert.ok(bar.h > 300, 'tall');
+    /* the bar 10 px in from its layer's sides, 8 px from its ends */
+    const bar = { x: POWER_BAR.x + 10, y: POWER_BAR.y + 8, w: POWER_BAR.w - 20, h: POWER_BAR.h - 16 };
+    assert.deepStrictEqual(bar, { x: 1660, y: 164, w: 16, h: 299 }, 'as drawn: x 1660-1676, y 164-463');
     const mid = bar.x + bar.w / 2;
     assert.ok(Math.abs(mid - (1605 + box.x + box.w) / 2) <= 1, 'midway between the cluster\'s black area (to x 1605) and the box\'s edge');
-    assert.ok(Math.abs(bar.y + bar.h - foot('stageP')) <= 0.5, 'from the stages\' foot');
-    assert.ok(bar.y >= foot('power') + 6 && bar.y <= foot('power') + 12, 'up to just under the power');
-    assert.ok(POWER_BAR.y + POWER_BAR.h <= box.y + box.h - 16, 'inside the box');
+    assert.ok(POWER_BAR.y >= box.y + 26 && POWER_BAR.x + POWER_BAR.w <= box.x + box.w - 8, 'inside the box');
     ['speed', 'speedUnit', 'stageN'].forEach((k) => assert.ok(Math.abs(at(k).x + at(k).w / 2 - (1410 + 195 / 2)) <= 1, `${k} centred on the cluster's black area`));
+    /* the power under it, centred, on the stages' foot */
     const p = at('power');
     assert.strictEqual(p.x + p.w / 2, mid, 'the power centred on the bar');
     assert.strictEqual(ITEMS.find((i) => i.key === 'power').align, undefined, 'centred');
-    assert.ok(p.y + p.h <= at('speed').y, 'above the speed');
-    assert.ok(p.y >= box.y + 6, 'inside the box');
+    assert.ok(Math.abs(foot('power') - foot('stageB')) <= 0.5, 'on the stages\' foot');
+    assert.ok(p.y >= bar.y + bar.h + 6, 'under the bar');
+    assert.ok(p.y + p.h <= box.y + box.h - 16 && p.x + p.w <= box.x + box.w - 4, 'inside the box');
     assert.ok(p.h < at('speedUnit').h, 'small');
-    /* the speed up to 199 km/h (an iX3's most is 180) and the stages well clear of the bar */
+    /* its widest (-340 kW, the needle's most) clear of B\'s ink */
+    const small = interGlyphs('SMALL'), sg = {};
+    small.glyphs.forEach((x) => { sg[x.char] = x; });
+    const width = (t, h) => Array.from(t).reduce((n, c) => n + sg[c].advance, 0) * h / small.line;
+    const bEnd = at('stageB').x + (at('stageB').w + width('B', at('stageB').h)) / 2;
+    assert.ok(mid - width('-340 kW', p.h) / 2 >= bEnd + 4, 'the power clear of B');
+    /* the speed up to 199 km/h (an iX3's most is 180) well clear of the bar */
     const big = interGlyphs('BIG'), g = {};
     big.glyphs.forEach((x) => { g[x.char] = x; });
     const k = at('speed').h / big.line;
@@ -99,7 +104,6 @@ test('power bar: upright on the box\'s right, from the stages\' foot up to under
         const w = Array.from(t).reduce((n, c) => n + g[c].advance * k, 0);
         assert.ok(at('speed').x + (at('speed').w + w) / 2 <= POWER_BAR.x - 30, `${t} km/h well clear of the power's bar`);
     });
-    assert.ok(at('stageB').x + at('stageB').w <= POWER_BAR.x - 30, 'B clear of it');
     assert.strictEqual(powerLevel(0), 0.333);
     assert.strictEqual(powerLevel(-50), 0);
     assert.strictEqual(powerLevel(-90), 0, 'clamped');
@@ -393,7 +397,9 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     assert.ok(at('clock').x >= 1445 + 12, 'the date and time right of the cluster\'s P');
     for (let i = 0; i < ITEMS.length; i++)
         for (let j = i + 1; j < ITEMS.length; j++)
-            assert.ok(!over(ITEMS[i].rect, ITEMS[j].rect), `${ITEMS[i].key} and ${ITEMS[j].key} apart`);
+            /* the power and B: their texts apart (the power bar's test) */
+            assert.ok(!over(ITEMS[i].rect, ITEMS[j].rect) || [ITEMS[i].key, ITEMS[j].key].sort().join() === 'power,stageB',
+                `${ITEMS[i].key} and ${ITEMS[j].key} apart`);
     assert.ok(at('speed').h >= 2 * at('temperature').h, 'the speed large');
     /* the range and the charge on the left, the temperature on the right */
     assert.ok(at('range').x < at('battery').x && at('consumption').x + at('consumption').w < 960, 'the range, then the charge, on the left');
@@ -424,7 +430,7 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
         ['consumption', consumptionText({ value: 99.9 }, ',')], ['consumption', consumptionText({ value: -9.9 }, ',')], ['consumption', consumptionText(null, '.')],
         ['consumptionUnit', CONS_UNIT],
         ['speed', speedText({ value: 250 })], ['speed', speedText(null)], ['speedUnit', 'km/h']].forEach(([k, t]) =>
-        assert.ok(drawn(k, t) <= at(k).w - (at(k).y < BAND.y ? 16 : 0), `${k}: ${t} fits (in a box, with a margin)`));
+        assert.ok(drawn(k, t) <= at(k).w - (at(k).y < BAND.y ? (k === 'power' ? 8 : 16) : 0), `${k}: ${t} fits (in a box, with a margin)`));
     assert.ok(at('battery').x - (at('range').x + drawn('range', rangeText({ value: 999 }))) >= 12, 'the range and the charge apart');
     assert.ok(at('consumption').x + at('consumption').w - drawn('consumption', consumptionText({ value: 99.9 }, ',')) -
         (at('battery').x + drawn('battery', batteryText({ value: 100 }))) >= 16, 'the charge and the consumption apart');
