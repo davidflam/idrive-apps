@@ -704,8 +704,10 @@ async function main() {
             'a switch moves the render to the other profile\'s or the shared settings; unticked, the shared ones back; empty reads grey the page under the line until the profile reads again');
 
         byName.ST_OnlineApps_WazeCluster.emit('visible', { visible: false });
-        await until('sockets closed', () => render._clients.size === 0 && patch._clients.size === 0);
-        console.log('ok   hiding the page closes both sockets');
+        await until('patchd\'s socket closed', () => patch._clients.size === 0);
+        await sleep(100);
+        assert.strictEqual(render._clients.size, 1, 'the render\'s kept for the readouts over the map (dashboard.js)');
+        console.log('ok   hiding the page closes patchd\'s socket and keeps the render\'s, for the readouts over the map');
 
         render.stream(false);
         patch.announce('patched', 'high', null);
@@ -714,6 +716,9 @@ async function main() {
          * moved to them */
         render.cluster = 0;
         render.hud = 1;
+        /* the render's status goes out on each change, to the app the
+         * readouts keep connected while the page is hidden */
+        render.announce(render.state, render.reason);
         render.received.length = 0;
         byName.ST_OnlineApps_WazeCluster.emit('visible', { visible: true });
         await until('page reads the current state', () => status.text === 'Status: Patched' && byName.wocMap.text === 'Cluster map: Waiting for the phone');
@@ -727,7 +732,7 @@ async function main() {
         const B = 'a1b2c3d4-0000-4000-8000-000000000002';
         patch.own[B] = { cluster: 0, hud: 1, hud_width_pct: 0, hud_offset_x: 0, hud_offset_y: 0, hud_keep_shown: 0 };
         byName.ST_OnlineApps_WazeCluster.emit('visible', { visible: false });
-        await until('hidden', () => render._clients.size === 0 && patch._clients.size === 0);
+        await until('hidden', () => patch._clients.size === 0);
         sync._pollMs = 600000;
         await until('no read on its way', () => !sync._polling);
         clearTimeout(sync._timer);

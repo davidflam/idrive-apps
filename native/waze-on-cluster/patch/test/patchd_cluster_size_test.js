@@ -7,7 +7,7 @@
  * the default, removes that file again; another value is refused and
  * nothing written. The status carries the choice as cluster_size. Without
  * CarPlay's patch on, nothing is planned: the choice waits for the next
- * Patch. */
+ * Patch. The deactivate hook (the tool's removal) removes both files. */
 'use strict';
 var cp = require('child_process');
 var fs = require('fs');
@@ -107,6 +107,15 @@ function ok(name, cond, detail) {
     fs.writeFileSync(SIZE, 'sideways\n');
     r = await status();
     ok('a file with another word: the centre', r.cluster_size === 'center', JSON.stringify(r));
+
+    /* the tool removed: its deactivate hook takes the choice away with it */
+    r = await size('full');
+    ok('full again', read(SIZE) === 'full\n' && read(ENVF) !== null, JSON.stringify(r));
+    p.kill();
+    await sleep(200);
+    var d = cp.spawnSync(process.execPath, [PATCHD, 'deactivate'], { env: ENV, encoding: 'utf8', timeout: 60000 });
+    ok('deactivate: cluster-size and cluster-size.env gone, whatever else it did', read(SIZE) === null && read(ENVF) === null,
+        (d.stdout || '') + (d.stderr || ''));
 })().catch(function (e) {
     ok('no error: ' + e.message, false);
 }).then(function () {

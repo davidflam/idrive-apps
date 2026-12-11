@@ -76,6 +76,8 @@ const i18n = require('./i18n.js');
 const { WazeClusterControl, ZOOM_STEP, SHOWN_ON } = require('./waze_cluster_control.js');
 const { LogsControl, ROWS: LOGS_ROWS } = require('./logs_control.js');
 const { ProfileSync, sessionReader } = require('./profile_sync.js');
+const { VehicleData } = require('./vehicle_data.js');
+const { Dashboard } = require('./dashboard.js');
 
 let qrPngFn = null;
 function getQrPng() {
@@ -173,6 +175,10 @@ class WazeClusterApp extends OnlineApp {
         this._profiles.on('change', () => this._render());
         this._control.setWriteTarget(() => this._profiles.writeTarget(), (w) => this._profiles.confirmWrite(w),
             () => this._profiles.loading());
+        /* the readouts over the map on the whole cluster (dashboard.js),
+         * page shown or not */
+        this._dashboard = new Dashboard({ control: this._control, log: logger,
+            vehicle: new VehicleData({ someip: someipBuilders, log: logger }) });
         this._control.on('refused', () => this._profiles.load());
         this._control.patch.on('connect', () => this._profiles.load());
 
@@ -193,6 +199,11 @@ class WazeClusterApp extends OnlineApp {
     _appInitialized() {
         logger.info(`robertn_waze_cluster ${this.getAppId()} v${this._packageJson.version} starting`);
         this._profiles.start();
+        try {
+            this._dashboard.start();
+        } catch (err) {
+            logger.warn(`readouts failed to start: ${err && err.message}`);
+        }
         if (!this.rhmiApplication) {
             logger.info('no RhmiApplication for this start reason; initializing without a screen');
             return this.initialized();
@@ -733,6 +744,11 @@ class WazeClusterApp extends OnlineApp {
         }
         logger.info(`robertn_waze_cluster shutdown: ${JSON.stringify(reason)}`);
         clearTimeout(this._hideTimer);
+        try {
+            this._dashboard.stop();
+        } catch (err) {
+            logger.warn(`readouts failed to stop: ${err && err.message}`);
+        }
         this._control.close();
         this._logs.close();
         this._profiles.stop();

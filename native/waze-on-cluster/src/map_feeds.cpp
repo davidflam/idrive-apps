@@ -26,6 +26,7 @@ void MapFeeds::follow()
         FeedConfig fc = base_;
         fc.target = "hud";
         fc.full_panel = false;
+        fc.full_live = false;
         fc.rect = MapRect();   /* map_rect is the cluster's */
         fc.video.fps = hud_fps_;
         /* pan_blocks as the cluster's: while the cluster's writes wait for
@@ -110,6 +111,13 @@ void MapFeeds::set_hud_offset(int dx, int dy)
     if (!hud_)
         return;
     hud_->set_hud_offset(dx, dy);
+}
+
+void MapFeeds::set_full_live(bool on)
+{
+    base_.full_live = on;
+    if (cluster_)
+        cluster_->set_full_live(on);
 }
 
 void MapFeeds::set_hud_keep_shown(bool keep)

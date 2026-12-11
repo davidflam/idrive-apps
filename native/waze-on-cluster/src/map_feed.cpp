@@ -391,7 +391,7 @@ void MapFeed::remake_layer()
 crk::QuadRect MapFeed::quad(uint32_t tw, uint32_t th) const
 {
     if (cfg_.target != "hud" || !cfg_.video.w || !cfg_.video.h)
-        return crk::map_quad(tw, th, cfg_.video.w, cfg_.video.h, cfg_.full_panel);
+        return crk::map_quad(tw, th, cfg_.video.w, cfg_.video.h, cfg_.full_panel && cfg_.full_live);
     crk::QuadRect q;
     const bool f_series = tw == kFSeriesHudWidth && th == kFSeriesHudHeight;
     const unsigned pct = !cfg_.hud_width_pct && f_series ? kHudStandardPct : cfg_.hud_width_pct;
@@ -431,6 +431,27 @@ void MapFeed::set_hud_offset(int dx, int dy)
     lo_.y = (int)q.y;
     client_.set(layer_, lo_);
     log_info("render: HUD map moved to %u,%u (offset %+d,%+d)", q.x, q.y, placed_x_, placed_y_);
+}
+
+void MapFeed::set_full_live(bool on)
+{
+    if (on == cfg_.full_live)
+        return;
+    cfg_.full_live = on;
+    uint32_t tw, th;
+    /* a map_rect or a host places it; the HUD's is never on the panel */
+    if (!cfg_.full_panel || cfg_.target == "hud" || !layer_ || hosted() || cfg_.rect.set() ||
+        !target_size(client_.targets, cfg_.target, &tw, &th))
+        return;
+    const crk::QuadRect q = quad(tw, th);
+    lo_.x = (int)q.x;
+    lo_.y = (int)q.y;
+    lo_.w = q.w;
+    lo_.h = q.h;
+    client_.set(layer_, lo_);
+    log_info("render: map %s, quad %ux%u at %u,%u", on ? "on the whole panel" : "back in the centre, the gauges shown",
+             q.w, q.h, q.x, q.y);
+    sync_card();
 }
 
 void MapFeed::set_hud_keep_shown(bool keep)

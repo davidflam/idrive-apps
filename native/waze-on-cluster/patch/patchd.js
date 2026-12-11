@@ -2960,8 +2960,16 @@ function oneShot(which) {
         process.stdout.write(JSON.stringify(result) + '\n');
         process.exit(1);
     }
-    if (which === 'deactivate') markBy = 'removal';
-    else moveMapSettings();
+    if (which === 'deactivate') {
+        markBy = 'removal';
+        /* The cluster map's size goes with the tool: an install after it
+         * starts in the centre, the default (and an older version never
+         * reads these files). */
+        unlinkQuiet(CLUSTER_SIZE_FILE);
+        unlinkQuiet(CLUSTER_ENV);
+    } else {
+        moveMapSettings();
+    }
     highfInstall = which === 'activate' && headUnit.variant() === 'HIGHF';
     try { ensureDir(path.dirname(SOCK)); } catch (e) { result.status = e.message; finish(1); return; }
     lock.acquire(20000, function (got) {

@@ -415,13 +415,32 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
   patch and the map area the same way.
 - **Android Auto** keeps its 1280x720 stream: its picture is cut to the
   panel's shape about its centre and scaled up 1.5x.
-- **What to expect.** The gauges, the speed included, are hidden while the
-  map shows; the cluster's warnings still take it off screen. A 1920x720
+- **Only with the readouts.** The render starts the map in the centre, the
+  gauges shown around it, and fills the panel only while the app draws its
+  own readouts over it (speed, gear, outside temperature and range, a band
+  at the bottom of the panel) and says so with `{"cmd":"dash","live":"1"}`
+  at least every 1.5 s (`control.h`). Without that word for 1.5 s, the
+  app's connection gone, or the app not running, the map goes back to the
+  centre and the gauges show again. With `cluster_target = map` the word
+  changes nothing.
+- **What to expect.** While the map fills the panel the gauges are hidden
+  and the app's readouts show in their place; the cluster's warnings still
+  take it off screen. A 1920x720
   frame is 2.6 times the map area's bytes: a moving map is written less
   often within the same upload budget (cluster-render README, "Upload
   budget"); `always_packed = 1` in `features.conf` sends about a third.
 - **Not yet tried on a car.** IC_MID's geometry has only been measured as
   BMW ships it, not on this tool's `KI_KOMBI_VARIANT` 7 clusters.
+- **Removing it.** Untick the checkbox and restart the head unit; removing
+  waze-on-cluster also takes the choice away (its deactivate hook removes
+  `cluster-size` and `cluster-size.env`), so an install after it starts in
+  the centre. Prefer removing and installing again over the Store's
+  update to a lower version: an older version keeps the IC_MID patch it
+  finds until **Patch** is pressed again.
+- **Until the head unit restarts** after a change, a render restarted on
+  its own (an update, a crash) already takes the new size while CarPlay
+  still sends the old one: the picture is scaled to fit, stretched, until
+  the restart.
 
 ### Logs
 

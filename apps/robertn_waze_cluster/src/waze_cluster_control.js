@@ -13,6 +13,7 @@
  *   Render control socket (RENDER_PATH)
  *     app  -> tool  {"cmd":"guide","hide":0|1}  BMW's turn box hidden while the map shows, or not
  *                   {"cmd":"cluster"|"hud","on":"0"|"1"}, {"cmd":"hud","hud_width_pct"|"hud_x","hud_y"|"hud_keep_shown"}
+ *                   {"cmd":"dash","live":"0"|"1"}  the readouts over the map on screen (dashboard.js)
  *                    the map's settings (patchd saves them)
  *     tool -> app   {"ev":"status","state":"idle"|"starting"|"showing"|"frozen"|"error"|"unsupported",
  *                    "target","page","reason","hide_bmw_guidance","guide_disabled","cluster","hud",
@@ -405,6 +406,7 @@ class WazeClusterControl extends EventEmitter {
         this._stored = null;        /* map settings to show once the render has said what it shows */
         this._storedWaits = [];     /* showStored's, until the render shows them */
         this._isOpen = false;
+        this._holdRender = false;   /* holdRender */
         this.writes = 0;            /* map settings written to patchd */
 
         this.render = new LineSocket({
@@ -545,12 +547,32 @@ class WazeClusterControl extends EventEmitter {
         this._isOpen = false;
         this._storedShown(null, true);
         this._clearAskedHud();
-        this.render.close();
+        /* the readouts over the map (dashboard.js) keep the render's */
+        if (!this._holdRender) {
+            this.render.close();
+            this.renderStatus = null;
+        }
         this.patch.close();
-        this.renderStatus = null;
         this._forget();
         clearTimeout(this._wakeTimer);
         this.emit('change');
+    }
+
+    /* The render's socket kept open while the page is hidden too (the
+     * readouts over the map need its status), or not any more. */
+    holdRender(on) {
+        this._holdRender = !!on;
+        if (on) {
+            this.render.open();
+        } else if (!this._isOpen) {
+            this.render.close();
+            this.renderStatus = null;
+        }
+    }
+
+    /* The readouts over the map on screen or gone (the render's "dash"). */
+    sendDash(live) {
+        this.render.send({ cmd: 'dash', live: live ? '1' : '0' });
     }
 
     connectedRender() {

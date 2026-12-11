@@ -4,6 +4,9 @@
  * and the tool (README.md "Using it").
  *
  *   owner -> tool  {"cmd":"cluster","on":"0"|"1"}  the map on the cluster off or on
+ *                  {"cmd":"dash","live":"0"|"1"}  the app's readouts drawn over the panel: with
+ *                  cluster_target = panel the map fills the panel only while live 1 comes
+ *                  every 1.5 s at least (main.cpp kDashLiveMs); otherwise it is in the centre
  *                  {"cmd":"hud","on":"0"|"1"}  the map on the HUD off or on
  *                  {"cmd":"hud","hud_width_pct":"0"|"20".."100"}  the HUD map's size
  *                  {"cmd":"hud","hud_x":"-800".."800","hud_y":...}  where it is, from the centre

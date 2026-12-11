@@ -110,6 +110,11 @@ struct FeedConfig {
     /* The map fills a whole-panel target (cluster_target = panel), not only
      * its centred map area (kit/map_geometry.h). */
     bool full_panel = false;
+    /* and does so now: only while the app's readouts (speed, gear,
+     * temperature, range) are drawn over it, the "dash" heartbeat
+     * (main.cpp); otherwise the map stays in the centred map area and the
+     * gauges show around it. */
+    bool full_live = false;
     cr::VideoOptions video;   /* w and h are the decoded frame's */
     MapRect rect;             /* where in the target; unset: the map area */
     bool guide_hold = true;   /* the layer's guide_hold: BMW's turn box hidden while the map shows */
@@ -223,6 +228,11 @@ public:
      * the map is at (hud_offset_x/y, the status's) then is as far as it
      * goes, and the one asked for is kept for the next size. */
     void set_hud_offset(int dx, int dy);
+    /* The whole panel (FeedConfig::full_live) on or off, at once: the layer
+     * only changes place and size, no new texture. */
+    void set_full_live(bool on);
+    /* The map's place on its target now (for the tests and the status). */
+    const cr::LayerOptions &placed() const { return lo_; }
     int hud_offset_x() const { return placed_x_; }
     int hud_offset_y() const { return placed_y_; }
     /* The HUD map kept shown over the stock HMI's pop-ups or not

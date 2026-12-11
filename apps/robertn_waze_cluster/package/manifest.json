@@ -62,6 +62,9 @@
       ]
     },
     "de.bmw.infotainment.vehicle.Vehicle": "*",
+    "de.bmw.infotainment.vehicle.Vehicle2": "*",
+    "de.bmw.infrastructure.VehicleInformation": "*",
+    "de.bmw.infotainment.KombiIF": "*",
     "de.bmw.infrastructure.EnvironmentalInformation": "*",
     "de.bmw.infotainment.certification.Certification": "*",
     "de.bmw.infotainment.personalization.SessionManager": {
