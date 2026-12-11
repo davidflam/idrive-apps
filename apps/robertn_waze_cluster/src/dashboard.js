@@ -17,7 +17,11 @@
  *     battery's charge over a bar as the eDrive app's, this drive's average consumption
  *     (eDrive's power over the distance, else the board computer's, kWh
  *     per 100 km); on the right, together: the date and time and the
- *     outside temperature.
+ *     outside temperature;
+ *   - the song playing, as the head unit shows it (HmiMediaState), at the
+ *     top left in a dark rounded pill as wide as it: a note, its title,
+ *     its artist dimmer; cut with "..." to fit, the title first; no pill
+ *     with no song. It never holds the map back.
  *
  * The map covers the gauges only while these readouts are on screen: the
  * render keeps it in the centre, the gauges around it, and fills the panel
@@ -110,6 +114,18 @@ const STAGE_FOOT = footOf(452, 48);
 const POWER_TEXT = { x: POWER_BAR_MID - 57, y: Math.round(STAGE_FOOT - 26 * 1.74 / 2), w: 114, h: 26 };
 /* its layer 10 px wider each side (the 0 line, the glow), 8 px longer each end */
 const POWER_BAR = { x: POWER_BAR_MID - POWER_BAR_W / 2 - 10, y: POWER_BAR_TOP - 8, w: POWER_BAR_W + 20, h: POWER_BAR_END - POWER_BAR_TOP + 16 };
+/* The song's pill at the top left, at most SONG_MAX_W wide: the note, then
+ * the title and the artist (after SONG_SEP), in the TEXT font (a line
+ * SONG_TEXT_H high, the letters 30 px, make_dash_font.py), its padding
+ * SONG_PAD each side. */
+const SONG = { x: BAND_IN, y: 40, h: 56 };
+const SONG_MAX_W = 600, SONG_PAD = 20, SONG_NOTE_W = 34, SONG_TEXT_H = 40;
+const SONG_SEP = '  \u00b7  ';
+const SONG_NOTE = '\u266a';
+const SONG_TEXT_Y = SONG.y + (SONG.h - SONG_TEXT_H) / 2;
+const SONG_TITLE_X = SONG.x + SONG_PAD + SONG_NOTE_W;
+const SONG_ROOM = SONG_MAX_W - 2 * SONG_PAD - SONG_NOTE_W;
+const SONG_DIM = [1, 1, 1, 0.6];
 /* B (the iX3's D with the most recuperation) after D, as on its selector */
 const STAGES = ['P', 'R', 'N', 'D', 'B'];
 const STAGE_W = 44;
@@ -124,6 +140,64 @@ const boxFs = (w, h) => 'precision mediump float;varying vec2 v_uv;' +
     'vec2 q=abs(p-s*0.5)-(s*0.5-vec2(r));float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;' +
     'float inside=clamp(0.5-d,0.0,1.0);float edge=clamp(1.0-abs(d+1.5)/1.5,0.0,1.0);' +
     'gl_FragColor=vec4(vec3(edge),inside+edge*0.25);}';
+/* The song's pill: a rounded box u_level (0-1) of the layer's width from
+ * its left, black, 85 % opaque, a faint light edge; nothing at 0. */
+const songPillFs = (w, h) => 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
+    `void main(){vec2 s=vec2(max(u_level,0.0)*${w}.0,${h}.0);float r=${h / 2}.0;vec2 p=v_uv*vec2(${w}.0,${h}.0);` +
+    'if(u_level<=0.0){gl_FragColor=vec4(0.0);return;}' +
+    'vec2 q=abs(p-s*0.5)-(s*0.5-vec2(r));float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;' +
+    'float inside=clamp(0.5-d,0.0,1.0);float edge=clamp(1.0-abs(d+1.0)/1.0,0.0,1.0);' +
+    'gl_FragColor=vec4(vec3(edge),inside*0.85+edge*0.18);}';
+
+/* The TEXT font's advances (make_dash_font.py), for fitting the song. */
+let textAdvances = null;
+function textAdvance(c) {
+    if (!textAdvances) {
+        textAdvances = new Map(require('./dash_font_inter.js').TEXT.glyphs.map((g) => [g.char, g.advance]));
+    }
+    return textAdvances.get(c);
+}
+/* text's width in the TEXT font at its own size */
+function songWidth(text) {
+    return Array.from(text).reduce((w, c) => w + (textAdvance(c) || 0), 0);
+}
+/* text with only what the TEXT font has (anything else left out), its
+ * spaces one */
+function songClean(text) {
+    return Array.from(String(text || '')).filter((c) => textAdvance(c) !== undefined).join('').replace(/\s+/g, ' ').trim();
+}
+/* text, cut with "..." to at most w wide */
+function songFit(text, w) {
+    if (songWidth(text) <= w) {
+        return text;
+    }
+    let t = Array.from(text);
+    while (t.length && songWidth(t.join('') + '\u2026') > w) {
+        t.pop();
+    }
+    return t.join('').trimEnd() + '\u2026';
+}
+/* The song reading ("title\nartist") laid out in the pill: { title,
+ * artist (after SONG_SEP, or ''), artistX (where the artist starts), w (the
+ * pill's width) }; the artist in the room the title leaves, at least half
+ * of it, the title cut first;
+ * null with no title. */
+function songLayout(r) {
+    if (!r || typeof r.value !== 'string') {
+        return null;
+    }
+    const parts = r.value.split('\n');
+    const title = songClean(parts[0]), artist = songClean(parts[1]);
+    if (!title) {
+        return null;
+    }
+    const sepW = songWidth(SONG_SEP);
+    const a = artist ? SONG_SEP + songFit(artist, Math.max(SONG_ROOM / 2, SONG_ROOM - songWidth(title)) - sepW) : '';
+    const t = songFit(title, SONG_ROOM - songWidth(a));
+    const tw = songWidth(t);
+    return { title: t, artist: a, artistX: SONG_TITLE_X + tw, w: Math.round(2 * SONG_PAD + SONG_NOTE_W + tw + songWidth(a)) };
+}
+
 /* The range's bar: a slanted strip as the eDrive app's, u_level (0-1)
  * of it filled, none and no mark below 0. */
 const stripHead = (w, h) => 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
@@ -329,6 +403,7 @@ class Dashboard {
         this._bars = {};        /* 'range' and 'power' -> their bar's layer */
         this._levels = {};      /* each bar's u_level as last set */
         this._texts = {};       /* item key -> its Text */
+        this._song = null;      /* the song's layers: { pill, note, title, artist }, its layout as last set, shown */
         this._colors = {};      /* item key -> its colour as last set */
         this._states = {};      /* layer ref -> its state, as cluster-render says */
         this._shown = null;     /* the layers asked visible */
@@ -414,8 +489,38 @@ class Dashboard {
         return this._refs().every((r) => r && this._states[r] === 'shown');
     }
 
+    /* The song's pill: its text and width from the reading now, shown
+     * while the readouts are and there is a song. Never throws. */
+    _writeSong() {
+        const s = this._song;
+        if (!s) {
+            return;
+        }
+        try {
+            const l = songLayout(this._vehicle.reading('song'));
+            const key = l ? l.title + '\n' + l.artist : '';
+            if (key !== s.key) {
+                s.key = key;
+                if (l) {
+                    s.title.set(l.title);
+                    s.artist.set(l.artist);
+                    this._cr.set(s.artist.ref, { x: Math.round(l.artistX) });
+                }
+                this._cr.uniform(s.pill, 'u_level', [l ? Math.min(1, l.w / SONG_MAX_W) : 0]);
+            }
+            const on = !!this._shown && !!l;
+            if (on !== s.shown) {
+                s.shown = on;
+                [s.pill, s.note.ref, s.title.ref, s.artist.ref].forEach((r) => { if (r) this._cr.set(r, { visible: on }); });
+            }
+        } catch (e) {
+            /* the song is never worth the readouts */
+        }
+    }
+
     /* Each readout's text and colour from the readings now. */
     _write() {
+        this._writeSong();
         const levels = { range: rangeLevel(this._vehicle.reading('battery')),
             power: powerLevel(powerKw(this._vehicle.reading('power'), this._vehicle.reading('powerKw'))) };
         Object.keys(this._bars).forEach((k) => {
@@ -449,6 +554,7 @@ class Dashboard {
         cr.on('disconnected', () => { this._states = {}; });
         this._fonts = { big: this._makeFont('BIG'), small: this._makeFont('SMALL') };
         const refs = { big: this._fonts.big.asset(cr, 'panel'), small: this._fonts.small.asset(cr, 'panel') };
+        this._song = null;
         this._shapes = BOXES.map((b) => cr.effect({ target: 'panel', klass: 'overlay', x: b.x, y: b.y, w: b.w, h: b.h,
             fs: boxFs(b.w, b.h), visible: false })).concat([cr.effect({ target: 'panel', klass: 'overlay', x: BAND.x, y: BAND.y,
             w: BAND.w, h: BAND.h, fs: BAND_FS, visible: false })]);
@@ -463,8 +569,30 @@ class Dashboard {
             this._texts[it.key] = this._makeText(cr, this._fonts[it.font], refs[it.font], Object.assign({ target: 'panel',
                 klass: 'overlay', z: 1, align: it.align || 'center', maxGlyphs: it.maxGlyphs || 16, color: c, visible: false }, it.rect));
         });
+        this._drawSong(cr);
         cr.connect();
         this._log.info('readouts: drawn on the panel');
+    }
+
+    /* The song's layers, after every readout's; none (and the readouts as
+     * they are) when its font fails. */
+    _drawSong(cr) {
+        try {
+            const font = this._makeFont('TEXT');
+            const ref = font.asset(cr, 'panel');
+            const text = (x, w, color, max) => this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2,
+                align: 'left', maxGlyphs: max, color: color, visible: false, x: x, y: SONG_TEXT_Y, w: w, h: SONG_TEXT_H });
+            const pill = cr.effect({ target: 'panel', klass: 'overlay', z: 1, x: SONG.x, y: SONG.y, w: SONG_MAX_W, h: SONG.h,
+                fs: songPillFs(SONG_MAX_W, SONG.h), visible: false });
+            const note = text(SONG.x + SONG_PAD, SONG_NOTE_W, SONG_DIM, 1);
+            note.set(SONG_NOTE);
+            this._song = { pill: pill, note: note, title: text(SONG_TITLE_X, SONG_ROOM, WHITE, 64),
+                artist: text(SONG_TITLE_X, SONG_ROOM, SONG_DIM, 64), key: null, shown: false };
+            cr.uniform(pill, 'u_level', [0]);
+        } catch (e) {
+            this._song = null;
+            this._log.warn(`readouts: no song: ${e && e.message}`);
+        }
     }
 
     _undraw() {
@@ -482,6 +610,7 @@ class Dashboard {
         this._bars = {};
         this._levels = {};
         this._texts = {};
+        this._song = null;
         this._colors = {};
         this._states = {};
         this._shown = null;
@@ -496,5 +625,5 @@ class Dashboard {
     }
 }
 
-module.exports = { POWER_BAR_W, Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs, POWER_BAR, powerLevel, powerBarFs, BIG_CHARS, speedText, gearText, temperatureText,
+module.exports = { SONG, SONG_MAX_W, SONG_TEXT_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, songPillFs, POWER_BAR_W, Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs, POWER_BAR, powerLevel, powerBarFs, BIG_CHARS, speedText, gearText, temperatureText,
     rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN };

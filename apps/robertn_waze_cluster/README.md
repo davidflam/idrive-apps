@@ -134,8 +134,13 @@ The app is in the head unit's display language.
   decimal mark; `--` from 100 or at -10 or less; the log's notes have what
   the car sends, to compare), and on the right, after the cluster's own
   gear, the date and time (`11/12/26 14:41`: the car's clock, as the head unit shows it)
-  next to the outside temperature. The
-  map covers the gauges only while those are on screen: if the app is not
+  next to the outside temperature. At the top left, the song playing, as
+  the head unit shows it whatever its source (CarPlay, the radio,
+  Bluetooth...): a note, its title and its artist, dimmer, in a dark
+  rounded pill as wide as them, cut with `…` to fit (the title first);
+  no pill with no song. The log's notes have what the head unit sends for
+  the song and, in short, for its cover, for a picture of the album later.
+  The map covers the gauges only while those are on screen: if the app is not
   running or the car gives it no speed, the map stays in the centre with
   the gauges around it, as before. The values are in km/h, °C and km
   whatever the car is set to. Untick it and restart to go back. Not yet
@@ -288,7 +293,7 @@ Enter starts or stops a fake CarPlay stream.
 | `src/logs_control.js` | the logs socket client |
 | `src/profile_sync.js` | the driver profile in use and its own map settings |
 | `src/edrive_share.js` | the battery's charge and the range as the eDrive app shares them and the battery's power (`/tmp/mgu-edrive.json`, asked for in `/tmp/mgu-edrive-wanted.json`) |
-| `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption over SOME/IP; this drive's average consumption from eDrive's power |
+| `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption, and the song playing (HmiMediaState), over SOME/IP; this drive's average consumption from eDrive's power |
 | `src/dashboard.js`, `src/dash_font.js`, `src/dash_font_inter.js` | the readouts over the map on the whole cluster, and their fonts: Inter Display, drawn ahead of time by `tools/make_dash_font.py` (OFL 1.1, `package/LICENSE-OFL-1.1.txt`) |
 | `src/cluster_render_client.js`, `src/cluster_render_text.js` | copies of cluster-render's Node client (MPL-2.0) and text helper (`native/cluster-render/js/`) |
 | `src/qr.js`, `src/qrcodegen.js` | the QR code PNG; Project Nayuki's generator (MIT, `LICENSE-qrcodegen.txt`) |

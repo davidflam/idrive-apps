@@ -66,6 +66,16 @@
     "de.bmw.infrastructure.VehicleInformation": "*",
     "de.bmw.infotainment.KombiIF": "*",
     "de.bmw.infotainment.drivingexcitement.Efficiencytainment2": "*",
+    "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": {
+      "instances": [
+        "HMI_CID",
+        "HMI_FoMo_Left"
+      ],
+      "attributes": {
+        "playerMetadata": "rs",
+        "coverArt": "rs"
+      }
+    },
     "de.bmw.infotainment.vehicle.CDS": "*",
     "de.bmw.infrastructure.EnvironmentalInformation": "*",
     "de.bmw.infotainment.certification.Certification": "*",

@@ -56,6 +56,14 @@
  *                40,9; 2026-12-11), so x 0.01; what the car sends is logged
  *                (noteMs) to compare with its BC. An iX3 driving sends 0
  *                there (its log, 2026-12-11), taken as no value.
+ *   song         de.bmw.infotainment.hmi.hmimediastate.HmiMediaState
+ *                playerMetadata (instance HMI_CID, the central display's;
+ *                else HMI_FoMo_Left's): what the HMI shows as playing,
+ *                from any source; its title and artist found by their
+ *                names (songOf), as "title\nartist". Its shape is not
+ *                known yet: what it sends is logged and noted, and its
+ *                coverArt (the album's picture) noted in short (shapeOf),
+ *                for a picture beside the song later.
  *
  * Each reading is { value, at } (at: Date.now() when it came) or null while
  * none came or its last one had no value. Nothing here throws: a service
@@ -298,6 +306,81 @@ class TripEnergy {
     }
 }
 
+/* playerMetadata -> "title\nartist" (either may be empty), or null with no
+ * title. Its shape is not known: the strings in it (at most 6 deep) by
+ * their names (title, artist; album's left out), or by the name next to
+ * them in a { type|key|name|id, value|text|string } pair. */
+const SONG_MAX = 200;
+function songOf(v) {
+    const found = {};
+    const put = (name, text) => {
+        if (typeof text !== 'string' || !text.trim() || typeof name !== 'string') {
+            return;
+        }
+        const n = name.toLowerCase();
+        const kind = /album/.test(n) ? null : /artist|interpret|performer|singer/.test(n) ? 'artist'
+            : /title|song|track/.test(n) ? 'title' : n === 'name' ? 'name' : null;
+        if (kind && !found[kind]) {
+            found[kind] = text.trim().replace(/\s+/g, ' ').slice(0, SONG_MAX);
+        }
+    };
+    const walk = (x, name, depth) => {
+        if (depth > 6 || x === null || x === undefined) {
+            return;
+        }
+        if (typeof x === 'string') {
+            put(name, x);
+            return;
+        }
+        if (typeof x !== 'object') {
+            return;
+        }
+        if (Array.isArray(x)) {
+            x.forEach((y) => walk(y, name, depth + 1));
+            return;
+        }
+        const label = ['type', 'key', 'name', 'id', 'kind'].map((k) => x[k]).find((y) => typeof y === 'string' || typeof y === 'number');
+        const val = ['value', 'text', 'string', 'data'].map((k) => x[k]).find((y) => typeof y === 'string');
+        if (label !== undefined && val !== undefined) {
+            put(String(label), val);
+        }
+        Object.keys(x).forEach((k) => walk(x[k], k, depth + 1));
+    };
+    walk(v, '', 0);
+    const title = found.title || found.name;   /* a bare "name" only without a title */
+    return title ? title + '\n' + (found.artist || '') : null;
+}
+
+/* A value in short, for a note: byte arrays and long arrays as their
+ * length and first bytes, long strings cut. */
+function shapeOf(v, depth) {
+    const d = depth || 0;
+    if (v === null || v === undefined || typeof v === 'number' || typeof v === 'boolean') {
+        return v;
+    }
+    if (typeof v === 'string') {
+        return v.length > 160 ? v.slice(0, 160) + '...(' + v.length + ' chars)' : v;
+    }
+    if (Buffer.isBuffer(v) || v instanceof Uint8Array) {
+        return '<' + v.length + ' bytes ' + Buffer.from(v.slice(0, 16)).toString('hex') + '>';
+    }
+    if (Array.isArray(v)) {
+        if (v.length > 16 && v.every((x) => typeof x === 'number')) {
+            return '<' + v.length + ' numbers ' + v.slice(0, 16).join(',') + '>';
+        }
+        return d > 5 ? '<array>' : v.slice(0, 16).map((x) => shapeOf(x, d + 1)).concat(v.length > 16 ? ['...' + v.length] : []);
+    }
+    if (typeof v === 'object') {
+        if (d > 5) {
+            return '<object>';
+        }
+        const out = {};
+        Object.keys(v).slice(0, 40).forEach((k) => { out[k] = shapeOf(v[k], d + 1); });
+        return out;
+    }
+    return String(v);
+}
+
 /* What a field's counters (a CRC, an alive counter) change each message:
  * left out when telling whether a value changed (noted). */
 const COUNTER_KEY = /^(cRC|aliv)/;
@@ -316,6 +399,8 @@ function withoutCounters(v) {
     });
     return out;
 }
+
+const MEDIA_STATE = 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState';
 
 /* Each signal: where it comes from, which reading it gives and how; read:
  * the field may also be read (getValue), not only subscribed to. */
@@ -339,7 +424,13 @@ const SIGNALS = [
     { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusShowTimeDate', reading: 'clock',
         decode: clockOffsetOf, read: true },
     { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusBordcomputerAverage', reading: 'consumption',
-        decode: consumptionOf, read: true, noteMs: NOTE_MS }
+        decode: consumptionOf, read: true, noteMs: NOTE_MS },
+    { iface: MEDIA_STATE, instance: 'HMI_CID', field: 'playerMetadata', reading: 'song',
+        decode: songOf, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 1000, shape: shapeOf },
+    { iface: MEDIA_STATE, instance: 'HMI_FoMo_Left', field: 'playerMetadata', reading: 'songCluster',
+        decode: songOf, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 1000, shape: shapeOf },
+    { iface: MEDIA_STATE, instance: 'HMI_CID', field: 'coverArt', reading: 'cover',
+        decode: () => null, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 600, shape: shapeOf }
 ];
 
 class VehicleData extends EventEmitter {
@@ -361,7 +452,8 @@ class VehicleData extends EventEmitter {
             setTimeout: o.setTimeout || setTimeout, clearTimeout: o.clearTimeout || clearTimeout,
             setInterval: o.setInterval || setInterval, clearInterval: o.clearInterval || clearInterval
         };
-        this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null, power: null, clock: null, consumption: null, hvStorage: null };
+        this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null, power: null, clock: null, consumption: null, hvStorage: null,
+            song: null, songCluster: null, cover: null };
         this._logged = {};      /* the readings whose first value was logged (logFirst) */
         this._proxies = {};     /* iface -> Promise<proxy> */
         this._pollers = [];
@@ -405,6 +497,9 @@ class VehicleData extends EventEmitter {
         if (name === 'range') {
             return (this._edrive && this._edrive.range()) || this._readings.range || null;
         }
+        if (name === 'song') {
+            return this._readings.song || this._readings.songCluster || null;
+        }
         return this._readings[name] || null;
     }
 
@@ -439,7 +534,7 @@ class VehicleData extends EventEmitter {
             this._logged[s.reading] = true;
             let text;
             try {
-                text = JSON.stringify(raw);
+                text = JSON.stringify(s.shape ? s.shape(raw) : raw);
             } catch (e) {
                 text = String(raw);
             }
@@ -468,8 +563,9 @@ class VehicleData extends EventEmitter {
      * with the speed then. Never throws. */
     _noteRaw(s, raw) {
         try {
-            const text = JSON.stringify(raw);
-            const same = JSON.stringify(withoutCounters(raw));
+            const shown = s.shape ? s.shape(raw) : raw;
+            const text = JSON.stringify(shown);
+            const same = JSON.stringify(withoutCounters(shown));
             const last = this._noted[s.reading];
             const now = this._now();
             if (last && (last.same === same || now - last.at < s.noteMs)) {
@@ -478,14 +574,15 @@ class VehicleData extends EventEmitter {
             this._noted[s.reading] = { same, at: now };
             const sp = this._readings.speed;
             const speed = ` speed ${sp ? Math.round(sp.value) : '--'}`;
-            const shown = String(text).slice(0, s.noteLen || 220);
-            if (shown.length <= 220) {
-                this._note(`vehicle: ${s.field} ${shown}${speed}`);
+            const cut = String(text).slice(0, s.noteLen || 220);
+            const field = s.field + (s.instance && !/^\d+$/.test(s.instance) ? '@' + s.instance : '');
+            if (cut.length <= 220) {
+                this._note(`vehicle: ${field} ${cut}${speed}`);
                 return;
             }
-            const n = Math.ceil(shown.length / NOTE_PART);
+            const n = Math.ceil(cut.length / NOTE_PART);
             for (let i = 0; i < n; i++) {
-                this._note(`vehicle: ${s.field} [${i + 1}/${n}] ${shown.slice(i * NOTE_PART, (i + 1) * NOTE_PART)}${i === n - 1 ? speed : ''}`);
+                this._note(`vehicle: ${field} [${i + 1}/${n}] ${cut.slice(i * NOTE_PART, (i + 1) * NOTE_PART)}${i === n - 1 ? speed : ''}`);
             }
         } catch (e) {
             /* a note is never worth an error */
@@ -558,5 +655,6 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
+    songOf, shapeOf, MEDIA_STATE,
     speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
 };

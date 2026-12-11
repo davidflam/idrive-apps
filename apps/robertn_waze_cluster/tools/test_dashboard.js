@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { POWER_BAR_W, Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { SONG, SONG_MAX_W, SONG_TEXT_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, POWER_BAR_W, Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -516,7 +516,8 @@ test('VehicleData: readings from the car, none for no value; a missing service t
         'de.bmw.infrastructure.EnvironmentalInformation': { fail: 1, fields: { ExteriorTemperature: temp } },
         'de.bmw.infotainment.KombiIF': { fields: { statusRangeTankStatus: range, statusShowTimeDate: clock } },
         'de.bmw.infotainment.lsc.LSCDataSink': { fields: { statusHighVoltageStorage: battery } },
-        'de.bmw.infotainment.drivingexcitement.Efficiencytainment2': { fields: { statusPowerRelativHybrid: power } }
+        'de.bmw.infotainment.drivingexcitement.Efficiencytainment2': { fields: { statusPowerRelativHybrid: power } },
+        [vd.MEDIA_STATE]: { fields: { playerMetadata: {}, coverArt: {} } }
     };
     const t = fakeTimers();
     const warns = [];
@@ -594,6 +595,38 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     assert.strictEqual(t.intervals.length, 0, 'stop ends the re-reads');
     temp.cb({ temperatureExterior: 0 });
     assert.strictEqual(v.reading('temperature').value, 25, 'nothing taken after stop');
+});
+
+test('VehicleData: the song from HmiMediaState, title and artist by their names; its cover noted in short', async () => {
+    const song = { value: { trackTitle: '  Evidências ', artistName: 'Chitãozinho & Xororó', albumTitle: 'Ao Vivo', cover: { url: '' } } };
+    const cover = { value: { image: Array(5000).fill(255), mime: 'image/jpeg' } };
+    const infos = [], notes = [];
+    const t = fakeTimers();
+    const sip = fakeSomeip({ [vd.MEDIA_STATE]: { fields: { playerMetadata: song, coverArt: cover } } });
+    const v = new vd.VehicleData({ someip: sip, now: () => 1000, log: { info: (m) => infos.push(m), warn() {} }, note: (l) => notes.push(l),
+        setTimeout: t.setTimeout, clearTimeout: t.clearTimeout, setInterval: t.setInterval, clearInterval: t.clearInterval });
+    v.start();
+    await until('song read', () => v.reading('song'));
+    assert.strictEqual(v.reading('song').value, 'Evidências\nChitãozinho & Xororó');
+    assert.ok(sip.built.indexOf(vd.MEDIA_STATE + '/HMI_CID') >= 0 && sip.built.indexOf(vd.MEDIA_STATE + '/HMI_FoMo_Left') >= 0, sip.built.join(' '));
+    await until('cover noted', () => notes.some((l) => /^vehicle: coverArt@HMI_CID /.test(l)));
+    const c = notes.find((l) => /^vehicle: coverArt@HMI_CID /.test(l));
+    assert.ok(c.length <= 300 && c.indexOf('"image":"<5000 numbers 255,255') > 0 && c.indexOf('image/jpeg') > 0, c);
+    assert.ok(infos.some((m) => /coverArt first sent: \{"image":"<5000 numbers/.test(m)), 'logged in short');
+    assert.ok(notes.some((l) => /^vehicle: playerMetadata@HMI_CID \{"trackTitle":"  Evid\u00eancias "/.test(l)), notes.join('\n'));
+    assert.strictEqual(v.reading('cover'), null);
+    v.stop();
+});
+
+test('songOf: title and artist by their names or in pairs; album and others left out; none without a title', () => {
+    assert.strictEqual(vd.songOf({ title: 'A', artist: 'B', album: 'C' }), 'A\nB');
+    assert.strictEqual(vd.songOf({ items: [{ type: 'TITLE', value: 'Song' }, { type: 'ALBUM', value: 'Al' }, { type: 'ARTIST', value: 'Band' }] }), 'Song\nBand');
+    assert.strictEqual(vd.songOf({ source: { name: 'CarPlay' }, track: { title: 'T' } }), 'T\n', 'a title before a bare name');
+    assert.strictEqual(vd.songOf({ name: 'Radio Eldorado' }), 'Radio Eldorado\n', 'a bare name without a title');
+    assert.strictEqual(vd.songOf({ albumTitle: 'X', artist: 'B' }), null);
+    assert.strictEqual(vd.songOf({ title: '   ' }), null);
+    assert.strictEqual(vd.songOf(null), null);
+    assert.strictEqual(vd.songOf({ title: 'a\n  b' + 'c'.repeat(300) }).length, 201, 'one line, at most 200 characters');
 });
 
 test('VehicleData: a decoder that throws or a subscribe that fails never throws out', async () => {
@@ -748,6 +781,72 @@ test('dashboard: nothing drawn or sent while the map is not on the panel; the re
         assert.strictEqual(vehicle.stopped, 1);
     });
 
+test('dashboard: the song at the top left in a pill as wide as it, shown only with a song, never holding the map back',
+    async (render) => {
+        render._set('showing', 'panel', 'p', null);
+        const { control, vehicle, crs, d, dash } = dashRig(render);
+        vehicle.r.speed = { value: 50 };
+        d.start();
+        await until('status', () => control.renderStatus && control.renderStatus.state === 'showing');
+        d.tick();
+        const cr = crs[0];
+        const refs = Object.keys(cr.layers);
+        const songRefs = refs.slice(BOXES.length + 3 + ITEMS.length);
+        assert.strictEqual(songRefs.length, 4);
+        const [pill, note, title, artist] = songRefs.map((r) => cr.layers[r]);
+        assert.strictEqual(pill.kind, 'effect');
+        assert.deepStrictEqual([pill.x, pill.y, pill.w, pill.h], [SONG.x, SONG.y, SONG_MAX_W, SONG.h]);
+        assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: no pill');
+        assert.strictEqual(note.text, '\u266a');
+        cr.showAll();
+        d.tick();
+        await until('live', () => dash().length === 1);
+        assert.strictEqual(d.live, true, 'live without a song');
+        vehicle.r.song = { value: 'Evidências\nChitãozinho & Xororó' };
+        d.tick();
+        assert.ok(songRefs.every((r) => cr.layers[r].visible === true), 'shown with a song');
+        assert.strictEqual(title.text, 'Evidências');
+        assert.strictEqual(artist.text, '  \u00b7  Chitãozinho & Xororó');
+        const lay = songLayout(vehicle.r.song);
+        assert.strictEqual(artist.x, Math.round(lay.artistX));
+        assert.deepStrictEqual(pill.uniforms.u_level, [lay.w / SONG_MAX_W]);
+        d.tick();
+        assert.strictEqual(d.live, true, 'the song layers not shown yet: still live');
+        vehicle.r.song = { value: 'Sem artista\n' };
+        d.tick();
+        assert.strictEqual(title.text, 'Sem artista');
+        assert.strictEqual(artist.text, '');
+        delete vehicle.r.song;
+        d.tick();
+        assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: hidden again');
+        assert.deepStrictEqual(pill.uniforms.u_level, [0]);
+        /* the map not shown: hidden even with a song */
+        vehicle.r.song = { value: 'A\nB' };
+        render._set('starting', 'panel', null, null);
+        await until('not showing', () => control.renderStatus.state !== 'showing');
+        d.tick();
+        assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'hidden with the readouts');
+        d.stop();
+    });
+
+test('songLayout: inside the room, the title cut first with "...", the artist in what the title leaves (at least half); what the font lacks left out; none without a title', () => {
+    const a = songLayout({ value: 'Bohemian Rhapsody - Remastered 2011 (Live at Wembley Stadium)\nQueen' });
+    assert.ok(a.title.endsWith('\u2026') && a.artist === '  \u00b7  Queen', JSON.stringify(a));
+    assert.ok(songWidth(a.title) + songWidth(a.artist) <= SONG_ROOM && a.w <= SONG_MAX_W);
+    const b = songLayout({ value: 'Song\n' + 'Very Long Artist Name '.repeat(6) });
+    assert.ok(b.artist.endsWith('\u2026') && songWidth(b.artist) + songWidth('Song') <= SONG_ROOM, JSON.stringify(b));
+    const both = songLayout({ value: 'Long Title '.repeat(8) + '\n' + 'Long Artist '.repeat(8) });
+    assert.ok(both.title.endsWith('\u2026') && both.artist.endsWith('\u2026') && songWidth(both.artist) <= SONG_ROOM / 2 + 1, 'both long: the artist half');
+    assert.strictEqual(b.title, 'Song');
+    assert.strictEqual(songLayout({ value: '\u6f22\u5b57\nX' }), null, 'a title of what the font lacks: none');
+    assert.strictEqual(songLayout({ value: 'Caf\u00e9 \ud83c\udfb5  Noir\nArtist' }).title, 'Caf\u00e9 Noir');
+    assert.strictEqual(songLayout(null), null);
+    assert.strictEqual(songLayout({ value: 3 }), null);
+    const c = songLayout({ value: 'A\nB' });
+    assert.strictEqual(c.artistX, SONG_TITLE_X + songWidth('A'));
+    assert.ok(SONG.x >= 60 && SONG.y >= 30 && SONG_TEXT_Y + SONG_TEXT_H <= SONG.y + SONG.h, 'clear of the panel\'s rounded corner, the text inside the pill');
+});
+
 test('dashboard: live 1 only with the map shown on the panel, every readout shown and the speed fresh; live 0 once each time it ends',
     async (render) => {
         render._set('starting', 'panel', null, null);
@@ -759,7 +858,9 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, BOXES.length + 3 + ITEMS.length, 'the box, the band, the two bars and every readout');
+        assert.strictEqual(refs.length, BOXES.length + 3 + ITEMS.length + 4, 'the box, the band, the two bars, every readout and the song\'s four');
+        const songRefs = refs.slice(BOXES.length + 3 + ITEMS.length);
+        const readoutRefs = refs.slice(0, BOXES.length + 3 + ITEMS.length);
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));
         assert.ok(refs.every((r) => cr.layers[r].visible === false), 'hidden while the map is not shown');
         assert.ok(refs.every((r) => { const l = cr.layers[r]; return l.x >= 0 && l.y >= 0 && l.x + l.w <= 1920 && l.y + l.h <= 720; }),
@@ -771,7 +872,8 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         vehicle.r.speed = { value: 87.4 };
         vehicle.r.gear = { value: 'D5' };
         d.tick();
-        assert.ok(refs.every((r) => cr.layers[r].visible === true));
+        assert.ok(readoutRefs.every((r) => cr.layers[r].visible === true));
+        assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: no pill');
         assert.deepStrictEqual(dash(), [], 'no layer shown yet');
         const byKey = (k) => cr.layers[refs[BOXES.length + 3 + ITEMS.findIndex((i) => i.key === k)]];
         const bar = cr.layers[refs[BOXES.length + 1]];
