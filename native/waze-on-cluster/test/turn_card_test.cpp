@@ -344,6 +344,96 @@ static void scripts_test()
     card_pack_dir(WOC_FONTS);
 }
 
+/* The rows and columns of a card w wide holding white text or arrow
+ * (r > 240, opaque) in a rectangle: their extent, as x0, y0, x1, y1 (x1, y1
+ * past the last); all 0 with none. */
+static void white_box(const std::vector<uint8_t> &c, unsigned w, unsigned x0, unsigned y0, unsigned x1, unsigned y1,
+                      unsigned box[4])
+{
+    box[0] = box[1] = ~0u;
+    box[2] = box[3] = 0;
+    for (unsigned y = y0; y < y1; y++)
+        for (unsigned x = x0; x < x1; x++) {
+            const uint8_t *p = &c[((size_t)y * w + x) * 4];
+            if (p[0] > 240 && p[3] > 240) {
+                box[0] = x < box[0] ? x : box[0];
+                box[1] = y < box[1] ? y : box[1];
+                box[2] = x + 1 > box[2] ? x + 1 : box[2];
+                box[3] = y + 1 > box[3] ? y + 1 : box[3];
+            }
+        }
+    if (box[2] == 0)
+        box[0] = box[1] = 0;
+}
+
+/* The large card (over the map on the whole panel): 1.4 times the size,
+ * drawn at it, its fonts the large ones, a pack's glyphs scaled to them. */
+static void large_test()
+{
+    unsigned w = 0, h = 0;
+    turn_card_size(false, true, &w, &h);
+    ok("large: 504 x 78", w == 504 && h == 78);
+    turn_card_size(true, true, &w, &h);
+    ok("large: compact 504 x 48", w == 504 && h == 48);
+    turn_card_size(true, false, &w, &h);
+    ok("its own size: compact 360 x 34", w == 360 && h == 34);
+    ok("large fonts: 36 and 25 px, every glyph of the small ones",
+       card_font_distance_large().px == 36 && card_font_road_large().px == 25 &&
+           card_font_distance_large().count == card_font_distance().count &&
+           card_font_road_large().count == card_font_road().count);
+
+    Maneuver m;
+    m.kind = Maneuver::Left;
+    m.distance = "300 m";
+    m.road = "Av. Paulista";
+    m.arrival = "13:34";
+    m.remaining = "19 min";
+    std::vector<uint8_t> small, large, compact;
+    render_turn_card(m, &small, false);
+    render_turn_card(m, &large, false, true);
+    render_turn_card(m, &compact, true, true);
+    ok("large: its pixels", large.size() == (size_t)504 * 78 * 4 && compact.size() == (size_t)504 * 48 * 4);
+    /* the distance: white, right of the arrow, above the road's line */
+    unsigned sb[4], lb[4];
+    white_box(small, kTurnCardW, 62, 0, 200, 30, sb);
+    white_box(large, kTurnCardLargeW, 87, 0, 280, 42, lb);
+    const float kh = (float)(lb[3] - lb[1]) / (sb[3] - sb[1]), kw = (float)(lb[2] - lb[0]) / (sb[2] - sb[0]);
+    ok("large: the distance about 1.4 times as tall and as wide", kh > 1.25f && kh < 1.55f && kw > 1.25f && kw < 1.55f);
+    unsigned ab[4], sab[4];
+    white_box(large, kTurnCardLargeW, 0, 0, 87, 78, ab);
+    white_box(small, kTurnCardW, 0, 0, 62, 56, sab);
+    const float ka = (float)(ab[3] - ab[1]) / (sab[3] - sab[1]);
+    ok("large: the arrow about 1.4 times as tall", ka > 1.3f && ka < 1.5f);
+    /* the arrival time white at the right end */
+    unsigned tb[4];
+    white_box(large, kTurnCardLargeW, 380, 0, 504, 42, tb);
+    ok("large: the arrival time at the right, inside the card", tb[2] > 440 && tb[2] <= 504 - 12);
+    unsigned cb[4];
+    white_box(compact, kTurnCardLargeW, 0, 0, 504, 48, cb);
+    ok("large compact: drawn, inside the card", cb[3] > cb[1] && cb[3] <= 48);
+    /* a pack's glyph in the large road font: scaled to it */
+    const std::vector<CardRun> ko = card_line(card_font_road_large(), u8"한국", 999, nullptr);
+    const std::vector<CardRun> ko_small = card_line(card_font_road(), u8"한국", 999, nullptr);
+    int wl = 0, ws = 0;
+    card_line(card_font_road_large(), u8"한국", 999, &wl);
+    card_line(card_font_road(), u8"한국", 999, &ws);
+    ok("large: Korean from its pack, scaled 25/18", ko.size() == 2 && ko[0].f != &card_font_road_large() &&
+                                                     ko[0].k > 1.38f && ko[0].k < 1.40f && ko_small[0].k == 1 &&
+                                                     wl > ws * 13 / 10 && wl < ws * 3 / 2);
+    ok("large: a Latin road in the large font, not scaled",
+       card_line(card_font_road_large(), "Av. Paulista", 999, nullptr)[0].k == 1);
+    m.road = u8"한국로";
+    std::vector<uint8_t> korean;
+    render_turn_card(m, &korean, false, true);
+    unsigned light_n = 0;
+    for (unsigned y = 46; y < 76; y++)
+        for (unsigned x = 87; x < 300; x++) {
+            const uint8_t *p = &korean[((size_t)y * kTurnCardLargeW + x) * 4];
+            light_n += p[0] > 150 && p[0] <= 240 && p[2] > p[0] && p[3] > 200;
+        }
+    ok("large: a Korean road name drawn on the road's line", light_n > 60);
+}
+
 int main()
 {
     Maneuver::Kind k = Maneuver::None;
@@ -392,6 +482,7 @@ int main()
     ok("text: nothing, no glyphs", card_line(road, "  ", 999, &w).empty() && w == 0);
 
     scripts_test();
+    large_test();
 
     std::vector<uint8_t> none, left, right, far;
     Maneuver m;

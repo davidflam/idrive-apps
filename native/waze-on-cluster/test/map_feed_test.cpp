@@ -1891,27 +1891,35 @@ static void turn_card_full_panel()
     ok("turn card on the panel, the map in the centre: shown at its size, centred, below the hood",
        c && c->params.visible && c->params.rect.x == mid && c->params.rect.y >= 150 &&
            c->params.rect.w == (int)kTurnCardW && c->params.rect.h == (int)kTurnCardH && r.feed->card_drawn());
+    ok("turn card: not the whole panel yet", !r.feed->whole_panel());
     r.feed->set_full_live(true);
+    ok("turn card: the whole panel", r.feed->whole_panel());
+    /* MapFeeds draws it large there (turn_card.h) */
+    std::vector<uint8_t> large;
+    render_turn_card(m, &large, false, true);
+    r.feed->set_card(&large, kTurnCardLargeW, kTurnCardLargeH, kTurnCardX, kTurnCardTopY);
     r.pump(500, &f);
     c = card_layer(&r);
-    const int bw = (int)kTurnCardW * 7 / 5, bh = (int)kTurnCardH * 7 / 5;
-    ok("turn card on the whole panel: still shown, 1.4 times as large, centred, at y 150",
-       c && c->params.visible && c->params.rect.w == bw && c->params.rect.h == bh && c->params.rect.x == (1920 - bw) / 2 &&
-           c->params.rect.y == 150 && r.feed->card_drawn());
+    const int bw = (int)kTurnCardLargeW;
+    ok("turn card on the whole panel: the large one at its own size, centred, at y 150",
+       c && c->params.visible && c->params.rect.w == bw && c->params.rect.h == (int)kTurnCardLargeH &&
+           c->params.rect.x == (1920 - bw) / 2 && c->params.rect.y == 150 && r.feed->card_drawn());
     std::vector<uint8_t> low;
+    render_turn_card(m, &low, true, true);
+    r.feed->set_card(&low, kTurnCardLargeW, kTurnCardLargeCompactH, kTurnCardX, kTurnCardBottomY);
+    r.pump(300, &f);
+    c = card_layer(&r);
+    ok("turn card on the whole panel: the compact one at the top too, clear of the band",
+       c && c->params.visible && c->params.rect.y == 150 && c->params.rect.h == (int)kTurnCardLargeCompactH &&
+           c->params.rect.w == bw);
+    r.feed->set_full_live(false);
     render_turn_card(m, &low, true);
     r.feed->set_card(&low, kTurnCardW, kTurnCardCompactH, kTurnCardX, kTurnCardBottomY);
     r.pump(300, &f);
     c = card_layer(&r);
-    ok("turn card on the whole panel: the compact one at the top too, clear of the band",
-       c && c->params.visible && c->params.rect.y == 150 && c->params.rect.h == (int)kTurnCardCompactH * 7 / 5 &&
-           c->params.rect.w == bw);
-    r.feed->set_full_live(false);
-    r.pump(300, &f);
-    c = card_layer(&r);
     ok("turn card: the map back in the centre, the card with it, at its size",
        c && c->params.visible && c->params.rect.x == mid && c->params.rect.w == (int)kTurnCardW &&
-           c->params.rect.h == (int)kTurnCardCompactH);
+           c->params.rect.h == (int)kTurnCardCompactH && !r.feed->whole_panel());
 }
 
 int main()

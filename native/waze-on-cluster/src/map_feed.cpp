@@ -40,11 +40,6 @@ const char *const kOddSize = "its size is not a multiple of 4";
  * iDrive 7 cluster's hood covers the panel's top centre down to about y 130
  * (on a car's cluster, iX3, 2026-12-11). */
 const int kPanelCardTop = 16, kPanelCardMinY = 150;
-/* While the map fills the whole panel (full_live) the card is drawn this
- * much larger (num / den, sampled bilinear): at its own size it read small
- * there (on a photo of a car's cluster, iX3, 2026-12-11). Its picture stays
- * the same. */
-const unsigned kWholeCardNum = 7, kWholeCardDen = 5;
 const char *const kNotTaken = "the cluster renderer does not take it";
 
 }  // namespace
@@ -340,9 +335,8 @@ void MapFeed::sync_card()
     lo.contend = false;
     lo.guide_hold = true;
     lo.yield = true;
-    const bool whole = on_panel && cfg_.full_live;
-    lo.w = whole ? card_w_ * kWholeCardNum / kWholeCardDen : card_w_;
-    lo.h = whole ? card_h_ * kWholeCardNum / kWholeCardDen : card_h_;
+    lo.w = card_w_;
+    lo.h = card_h_;
     if (on_panel) {
         lo.x = lo_.x + ((int)lo_.w - (int)lo.w) / 2;
         lo.y = std::max(lo_.y + kPanelCardTop, kPanelCardMinY);
@@ -355,9 +349,6 @@ void MapFeed::sync_card()
         io.w = card_w_;
         io.h = card_h_;
         io.fps = 5;
-        /* on the panel it may be drawn larger (whole); at its size,
-         * bilinear samples each pixel as it is */
-        io.bilinear = on_panel;
         card_layer_ = client_.image(lo, io);
         if (!card_layer_) {
             card_refused_ = true;
@@ -454,6 +445,11 @@ void MapFeed::set_hud_offset(int dx, int dy)
     lo_.y = (int)q.y;
     client_.set(layer_, lo_);
     log_info("render: HUD map moved to %u,%u (offset %+d,%+d)", q.x, q.y, placed_x_, placed_y_);
+}
+
+bool MapFeed::whole_panel() const
+{
+    return cfg_.full_panel && cfg_.full_live && cfg_.target == "panel";
 }
 
 void MapFeed::set_full_live(bool on)

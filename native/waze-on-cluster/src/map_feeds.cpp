@@ -115,9 +115,12 @@ void MapFeeds::set_hud_offset(int dx, int dy)
 
 void MapFeeds::set_full_live(bool on)
 {
+    const bool changed = on != base_.full_live;
     base_.full_live = on;
     if (cluster_)
         cluster_->set_full_live(on);
+    if (changed)
+        send_card();   /* large on the whole panel, else at its size */
 }
 
 void MapFeeds::set_hud_keep_shown(bool keep)
@@ -154,9 +157,13 @@ void MapFeeds::send_card()
     /* below the arrow the compact card, clear of the phone's street name
      * (turn_card.h) */
     const bool compact = !card_top_;
-    render_turn_card(maneuver_, &card_, compact);
-    cluster_->set_card(&card_, kTurnCardW, compact ? kTurnCardCompactH : kTurnCardH, kTurnCardX,
-                       card_top_ ? kTurnCardTopY : kTurnCardBottomY);
+    /* drawn large over the map on the whole panel (it is centred there,
+     * MapFeed::sync_card) */
+    const bool large = cluster_->whole_panel();
+    unsigned w, h;
+    turn_card_size(compact, large, &w, &h);
+    render_turn_card(maneuver_, &card_, compact, large);
+    cluster_->set_card(&card_, w, h, kTurnCardX, card_top_ ? kTurnCardTopY : kTurnCardBottomY);
 }
 
 void MapFeeds::set_guide_hold(bool hold)
