@@ -19,9 +19,14 @@
  *                255 no value
  *   range        de.bmw.infotainment.KombiIF (instance 1)
  *                statusRangeTankStatus.range: km, 0-4094 (4095 no value)
- *   battery      de.bmw.infotainment.vehicle.CDS statusBattery2
- *                .conditionBatteryChargingCondition: the battery's charge,
- *                0-100 %
+ *   battery      the high-voltage battery's charge, 0-100 %: not known yet
+ *                where the car sends it (hvChargeOf). CDS statusBattery2
+ *                .conditionBatteryChargingCondition, shown before, is the
+ *                12 V battery's (an iX3 showed 92 % with its high-voltage
+ *                battery at 87 %, 2026-12-11). Vehicle2
+ *                highVoltageStorageInfoToExternal and LSCDataSink
+ *                statusHighVoltageStorage, where it may be, are noted as
+ *                sent (noteMs) to find it; until then -- %
  *   power        de.bmw.infotainment.drivingexcitement.Efficiencytainment2
  *                statusPowerRelativHybrid: the cluster's eDRIVE needle on an
  *                electric car or a plug-in hybrid: the electric drive's and
@@ -58,6 +63,12 @@ const SPEED_READ_MS = 2000;
 /* A signal with noteMs: what the car sent goes to note() (the render's log,
  * which Save logs collects) when it changes, at most once in this long. */
 const NOTE_MS = 2000;
+/* The high-voltage battery's candidates (hvChargeOf): at most this often,
+ * as waze-on-cluster keeps 30 notes a minute (app_note.h). */
+const HV_NOTE_MS = 30000;
+/* A note's text, at most (app_note.h keeps 300 characters a line): longer
+ * ones (noteLen) go as parts, "[1/3]" ... */
+const NOTE_PART = 200;
 /* A service that is not there yet is asked again this often. */
 const RETRY_MS = 15000;
 
@@ -153,10 +164,17 @@ function rangeOf(v) {
     return isNum(r) && r >= 0 && r <= RANGE_MAX ? r : null;
 }
 
-/* statusBattery2 -> %, or null */
+/* statusBattery2 -> the 12 V battery's charge, %, or null (not shown) */
 function batteryOf(v) {
     const b = v && v.conditionBatteryChargingCondition;
     return isNum(b) && b >= 0 && b <= 100 ? b : null;
+}
+
+/* The high-voltage battery's charge, %, from what the car sends: the field
+ * is not known yet (the module's head), so null; what the candidates send
+ * is noted for it. */
+function hvChargeOf() {
+    return null;
 }
 
 /* The object in v (itself, or one nested in a list or struct) that has
@@ -251,8 +269,10 @@ const SIGNALS = [
         reading: 'temperature', decode: temperatureOf },
     { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusRangeTankStatus', reading: 'range',
         decode: rangeOf, read: true },
-    { iface: 'de.bmw.infotainment.vehicle.CDS', instance: '1', field: 'statusBattery2', reading: 'battery',
-        decode: batteryOf, read: true },
+    { iface: 'de.bmw.infotainment.vehicle.Vehicle2', instance: '1', field: 'highVoltageStorageInfoToExternal', reading: 'battery',
+        decode: hvChargeOf, read: true, logFirst: true, noteMs: HV_NOTE_MS, noteLen: 1000 },
+    { iface: 'de.bmw.infotainment.lsc.LSCDataSink', instance: '1', field: 'statusHighVoltageStorage', reading: 'hvStorage',
+        decode: hvChargeOf, read: true, logFirst: true, noteMs: HV_NOTE_MS, noteLen: 1000 },
     { iface: 'de.bmw.infotainment.drivingexcitement.Efficiencytainment2', instance: '1', field: 'statusPowerRelativHybrid',
         reading: 'power', decode: powerOf, read: true, logFirst: true, noteMs: NOTE_MS },
     { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusShowTimeDate', reading: 'clock',
@@ -278,7 +298,7 @@ class VehicleData extends EventEmitter {
             setTimeout: o.setTimeout || setTimeout, clearTimeout: o.clearTimeout || clearTimeout,
             setInterval: o.setInterval || setInterval, clearInterval: o.clearInterval || clearInterval
         };
-        this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null, power: null, clock: null, consumption: null };
+        this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null, power: null, clock: null, consumption: null, hvStorage: null };
         this._logged = {};      /* the readings whose first value was logged (logFirst) */
         this._proxies = {};     /* iface -> Promise<proxy> */
         this._pollers = [];
@@ -332,7 +352,7 @@ class VehicleData extends EventEmitter {
             } catch (e) {
                 text = String(raw);
             }
-            this._log.info(`vehicle: ${s.field} first sent: ${String(text).slice(0, 300)}`);
+            this._log.info(`vehicle: ${s.field} first sent: ${String(text).slice(0, Math.max(300, s.noteLen || 0))}`);
         }
         if (s.noteMs && this._note) {
             this._noteRaw(s, raw);
@@ -365,7 +385,16 @@ class VehicleData extends EventEmitter {
             }
             this._noted[s.reading] = { text, at: now };
             const sp = this._readings.speed;
-            this._note(`vehicle: ${s.field} ${String(text).slice(0, 220)} speed ${sp ? Math.round(sp.value) : '--'}`);
+            const speed = ` speed ${sp ? Math.round(sp.value) : '--'}`;
+            const shown = String(text).slice(0, s.noteLen || 220);
+            if (shown.length <= 220) {
+                this._note(`vehicle: ${s.field} ${shown}${speed}`);
+                return;
+            }
+            const n = Math.ceil(shown.length / NOTE_PART);
+            for (let i = 0; i < n; i++) {
+                this._note(`vehicle: ${s.field} [${i + 1}/${n}] ${shown.slice(i * NOTE_PART, (i + 1) * NOTE_PART)}${i === n - 1 ? speed : ''}`);
+            }
         } catch (e) {
             /* a note is never worth an error */
         }
@@ -436,6 +465,6 @@ class VehicleData extends EventEmitter {
 }
 
 module.exports = {
-    VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS, NOTE_MS,
-    speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, powerOf, clockOffsetOf, consumptionOf
+    VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
+    speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf
 };

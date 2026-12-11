@@ -123,7 +123,16 @@ test('the readouts\' texts: a value, or -- with no value', () => {
     assert.strictEqual(stageOf(null), null);
 });
 
-test('battery: 0..100 %; anything else none', () => {
+test('battery: the 12 V one not shown; the high-voltage one not known yet, its candidates noted', () => {
+    const b = vd.SIGNALS.filter((x) => x.reading === 'battery');
+    assert.strictEqual(b.length, 1);
+    assert.ok(b[0].field === 'highVoltageStorageInfoToExternal' && b[0].noteMs >= 30000 && b[0].logFirst, 'the candidate noted, seldom');
+    assert.ok(!vd.SIGNALS.some((x) => x.field === 'statusBattery2'), 'the 12 V battery not read');
+    assert.ok(vd.SIGNALS.some((x) => x.field === 'statusHighVoltageStorage' && x.reading !== 'battery' && x.noteMs >= 30000));
+    assert.strictEqual(vd.hvChargeOf({ anything: 87 }), null);
+});
+
+test('battery (12 V): 0..100 %; anything else none', () => {
     assert.strictEqual(vd.batteryOf({ conditionBatteryChargingCondition: 85 }), 85);
     assert.strictEqual(vd.batteryOf({ conditionBatteryChargingCondition: 0 }), 0);
     assert.strictEqual(vd.batteryOf({ conditionBatteryChargingCondition: 101 }), null);
@@ -347,7 +356,8 @@ function fakeTimers() {
 test('VehicleData: readings from the car, none for no value; a missing service tried again, a missing field given up', async () => {
     let now = 1000;
     const speed = { value: { speedVehicleCentreOfGravity: 3200 } };
-    const gearbox = {}, temp = {}, range = { value: { range: 500 } }, battery = { value: { conditionBatteryChargingCondition: 82 } };
+    const gearbox = {}, temp = {}, range = { value: { range: 500 } };
+    const battery = { value: { actualValueVoltageHighVoltageStorage: 3871, x: 'y'.repeat(400) } };
     /* now 1000 ms is 00:00:01 UTC; the cluster shows 21:00 the day before: 3 h behind */
     const power = { value: [{ displayActualValuePowerRelativeDrivingElectric: 12, displayActualValuePowerRelativeRecuperation: 0 }] };
     const infos = [];
@@ -358,7 +368,7 @@ test('VehicleData: readings from the car, none for no value; a missing service t
         'de.bmw.infrastructure.VehicleInformation': { fields: { statusGearboxDrive: gearbox } },   /* no DataPowerTrain2 */
         'de.bmw.infrastructure.EnvironmentalInformation': { fail: 1, fields: { ExteriorTemperature: temp } },
         'de.bmw.infotainment.KombiIF': { fields: { statusRangeTankStatus: range, statusShowTimeDate: clock } },
-        'de.bmw.infotainment.vehicle.CDS': { fields: { statusBattery2: battery } },
+        'de.bmw.infotainment.lsc.LSCDataSink': { fields: { statusHighVoltageStorage: battery } },
         'de.bmw.infotainment.drivingexcitement.Efficiencytainment2': { fields: { statusPowerRelativHybrid: power } }
     };
     const t = fakeTimers();
@@ -372,8 +382,15 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     await until('range read', () => v.reading('range'));
     assert.strictEqual(v.reading('speed').value, 50);
     assert.strictEqual(v.reading('range').value, 500);
-    await until('battery read', () => v.reading('battery'));
-    assert.strictEqual(v.reading('battery').value, 82);
+    await until('HV storage noted', () => notes.some((l) => /^vehicle: statusHighVoltageStorage \[3\/3\]/.test(l)));
+    const hv = notes.filter((l) => /^vehicle: statusHighVoltageStorage /.test(l));
+    assert.ok(hv.length === 3 && hv.every((l) => l.length <= 300) && /^vehicle: statusHighVoltageStorage \[1\/3\] \{"actualValueVoltageHighVoltageStorage":3871/.test(hv[0]) &&
+        / speed (50|--)$/.test(hv[2]), 'a long value noted in parts, each within a log line');
+    assert.ok(infos.some((m) => /statusHighVoltageStorage first sent: \{"actualValueVoltageHighVoltageStorage":3871,"x":"y{400}"\}/.test(m)), 'logged whole first');
+    assert.strictEqual(v.reading('battery'), null, 'no battery charge shown');
+    for (let i = notes.length - 1; i >= 0; i--)
+        if (/^vehicle: statusHighVoltageStorage /.test(notes[i]))
+            notes.splice(i, 1);
     await until('power read', () => v.reading('power'));
     assert.strictEqual(v.reading('power').value, 12);
     power.cb([{ displayActualValuePowerRelativeDrivingElectric: 0, displayActualValuePowerRelativeRecuperation: 30 }]);

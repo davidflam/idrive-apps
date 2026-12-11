@@ -109,7 +109,9 @@ The app is in the head unit's display language.
   driving, `-40 kW` in green recuperating; nothing on a car without the
   needle; on another car the kW are off by its own most against these),
   and in a band at the bottom of the cluster the
-  battery's charge and the range on the left, then the trip's average
+  battery's charge (`-- %` for now: where the car sends the high-voltage
+  battery's charge is not known yet, and the log's notes have what it sends
+  where it may be) and the range on the left, then the trip's average
   consumption in kWh/100 km (the board computer's, as the cluster's BC
   shows it and reset there; `17,8 kWh/100 km`, with the display language's
   decimal mark; the log's notes have what the car sends, to compare), the date and time (the
