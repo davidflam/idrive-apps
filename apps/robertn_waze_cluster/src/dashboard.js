@@ -51,6 +51,9 @@ const BAND = { x: 0, y: 624, w: 1920, h: 96 };
 /* The band's texts: the battery and the range together on the left, the
  * date and time and the temperature on the right, this far in from the panel's edges. */
 const BAND_IN = 72;
+/* The band's texts as tall as the iX3 cluster's own at the bottom (its time
+ * and temperature, seen on the car), centred in the band. */
+const BAND_TEXT_H = 40, BAND_TEXT_Y = 652;
 const CLOCK_END = 1320;
 const STAGES = ['P', 'R', 'N', 'D'];
 const STAGE_W = 56;
@@ -143,12 +146,12 @@ const ITEMS = [
     rect: { x: BOXES[1].x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: BOX_Y + 160 + GEAR_DOWN, w: STAGE_W, h: 48 },
     text: () => st, color: (v) => (stageOf(v.reading('gear')) === st ? WHITE : DIM)
 }))).concat([
-    { key: 'battery', font: 'small', align: 'left', rect: { x: BAND_IN, y: 642, w: 250, h: SMALL }, text: (v) => batteryText(v.reading('battery')) },
-    { key: 'range', font: 'small', align: 'left', rect: { x: BAND_IN + 290, y: 642, w: 260, h: SMALL }, text: (v) => rangeText(v.reading('range')) },
+    { key: 'battery', font: 'small', align: 'left', rect: { x: BAND_IN, y: BAND_TEXT_Y, w: 180, h: BAND_TEXT_H }, text: (v) => batteryText(v.reading('battery')) },
+    { key: 'range', font: 'small', align: 'left', rect: { x: BAND_IN + 200, y: BAND_TEXT_Y, w: 200, h: BAND_TEXT_H }, text: (v) => rangeText(v.reading('range')) },
     /* ends left of the cluster's own gear (P) at the bottom, about x 1360-1445 on the iX3 */
-    { key: 'clock', font: 'small', align: 'right', rect: { x: CLOCK_END - 340, y: 642, w: 340, h: SMALL },
+    { key: 'clock', font: 'small', align: 'right', rect: { x: CLOCK_END - 240, y: BAND_TEXT_Y, w: 240, h: BAND_TEXT_H },
         text: (v) => clockText(v.reading('clock'), v.now ? v.now() : Date.now()) },
-    { key: 'temperature', font: 'small', align: 'right', rect: { x: 1920 - BAND_IN - 190, y: 642, w: 190, h: SMALL }, text: (v) => temperatureText(v.reading('temperature')) }
+    { key: 'temperature', font: 'small', align: 'right', rect: { x: 1920 - BAND_IN - 140, y: BAND_TEXT_Y, w: 140, h: BAND_TEXT_H }, text: (v) => temperatureText(v.reading('temperature')) }
 ]);
 
 class Dashboard {

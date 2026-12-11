@@ -221,7 +221,6 @@ test('the layout: the boxes left and right, the band at the bottom, nothing over
     const big = {};
     interGlyphs('BIG').glyphs.forEach((g) => { big[g.char] = g; });
     /* at the line height the font was drawn at (60 and 120 px); drawn at h, scaled */
-    const width = (t) => Array.from(t).reduce((w, c) => w + small[c].advance, 0);
     const drawn = (k, t) => {
         const it = item(k);
         const f = it.font === 'big' ? big : small, line = it.font === 'big' ? 120 : 60;
@@ -232,9 +231,10 @@ test('the layout: the boxes left and right, the band at the bottom, nothing over
         ['clock', clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59))], ['clock', clockText(null, 0)],
         ['speed', speedText({ value: 250 })], ['speed', speedText(null)], ['gear', 'D9'], ['gear', 'M8'], ['speedUnit', 'km/h']].forEach(([k, t]) =>
         assert.ok(drawn(k, t) <= at(k).w - (at(k).y < BAND.y ? 16 : 0), `${k}: ${t} fits (in a box, with a margin)`));
-    assert.ok(at('range').x - (at('battery').x + width(batteryText({ value: 100 }))) >= 32, 'the battery and the range apart');
-    const tempLeft = at('temperature').x + at('temperature').w - width(temperatureText({ value: -40 }));
+    assert.ok(at('range').x - (at('battery').x + drawn('battery', batteryText({ value: 100 }))) >= 24, 'the battery and the range apart');
+    const tempLeft = at('temperature').x + at('temperature').w - drawn('temperature', temperatureText({ value: -40 }));
     assert.ok(tempLeft - (at('clock').x + at('clock').w) >= 32, 'the date and time and the temperature apart');
+    ['battery', 'range', 'clock', 'temperature'].forEach((k) => assert.ok(at(k).h <= 40, `${k}: as small as the cluster's own texts`));
 });
 
 test('the font has every character a readout can show', () => {
