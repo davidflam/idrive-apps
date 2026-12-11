@@ -58,9 +58,10 @@ const BAND = { x: 0, y: 624, w: 1920, h: 96 };
 /* The band's texts: the battery and the range together on the left, the
  * date and time and the temperature on the right, this far in from the panel's edges. */
 const BAND_IN = 72;
-/* The band's texts as tall as the iX3 cluster's own at the bottom (its time
- * and temperature, seen on the car), centred in the band. */
-const BAND_TEXT_H = 40, BAND_TEXT_Y = 652;
+/* The band's texts as tall as the iX3 cluster's own gear (P) at the bottom
+ * and on its line (on a photo of the car, 2026-12-11: its P about 6 px
+ * lower and a little smaller than these at 40 at y 652). */
+const BAND_TEXT_H = 38, BAND_TEXT_Y = 660;
 const CLOCK_END = 1320;
 const STAGES = ['P', 'R', 'N', 'D'];
 const STAGE_W = 56;
