@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { SONG, SONG_MAX_W, SONG_COVER, SONG_COVER_IN, SONG_TEXT_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, POWER_BAR_W, Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { SONG, SONG_MAX_W, SONG_R, SONG_COVER, SONG_COVER_IN, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, POWER_BAR_W, Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -609,7 +609,8 @@ test('VehicleData: the song from HmiMediaState\'s lines, the title from the phon
     const t = fakeTimers();
     const sip = fakeSomeip({ [vd.MEDIA_STATE]: { fields: { playerMetadata: song, mainMenuMetadata: {}, coverArt: cover } },
         [vd.MEDIA_PLAYER]: { fields: { currentItemMetadata: player } } });
-    const v = new vd.VehicleData({ someip: sip, now: () => 1000, log: { info: (m) => infos.push(m), warn() {} }, note: (l) => notes.push(l),
+    let clock = 1000;
+    const v = new vd.VehicleData({ someip: sip, now: () => clock, log: { info: (m) => infos.push(m), warn() {} }, note: (l) => notes.push(l),
         setTimeout: t.setTimeout, clearTimeout: t.clearTimeout, setInterval: t.setInterval, clearInterval: t.clearInterval });
     v.start();
     await until('song read', () => v.reading('song'));
@@ -641,21 +642,43 @@ test('VehicleData: the song from HmiMediaState\'s lines, the title from the phon
     player.cb([{ key: 'COVER_FILE', value: { stringValue: dir + 'cover_MGU_MediaEngineWifi_20.jpg' } }]);
     assert.strictEqual(v.reading('song').value, 'A Handful Of Darkness\nAlphaville\nAlphaville\n' + dir + 'cover_MGU_MediaEngineWifi_20.jpg',
         'a cover alone: with the names before it');
+    /* the next song: the phone's names first, the head unit's late (as on an iX3: its album a song behind) */
+    clock += 1000;
+    player.cb([{ key: 'ARTIST', value: { stringValue: 'Steven Roho' } }, { key: 'TITLE', value: { stringValue: 'Turn the Lights Off' } }]);
+    assert.strictEqual(v.reading('song').value, 'Turn the Lights Off\nSteven Roho\nSteven Roho\n', 'the phone\'s at once');
+    clock += 1000;
+    song.cb(Object.assign({}, hmiValue, { firstLineText: 'Steven Roho', secondLineText: 'Strange Attractor' }));
+    assert.strictEqual(v.reading('song').value, 'Turn the Lights Off\nSteven Roho\nSteven Roho\n', 'still the phone\'s');
+    /* a song the phone names nothing of: the head unit's */
+    clock += 1000;
+    player.cb([{ key: 'COVER_FILE', value: { stringValue: dir + 'cover_MGU_MediaEngineWifi_21.jpg' } }]);
+    song.cb(Object.assign({}, hmiValue, { firstLineText: 'Int\u00e9rprete desconhecido', secondLineText: 'Turn the Lights Off' }));
+    assert.strictEqual(v.reading('song').value, 'Int\u00e9rprete desconhecido\nTurn the Lights Off\nInt\u00e9rprete desconhecido');
+    /* the radio after the phone: the head unit's, newer */
+    clock += 1000;
+    player.cb([{ key: 'ARTIST', value: { stringValue: 'Azimov' } }, { key: 'TITLE', value: { stringValue: 'Deep Breath' } }]);
+    clock += 1000;
+    song.cb(Object.assign({}, hmiValue, { firstLineText: 'Radio Eldorado', firstLineType: 'STATION', secondLineText: '' }));
+    assert.strictEqual(v.reading('song').value, 'Radio Eldorado\n\n');
     v.stop();
 });
 
 test('songWithCover: the names and the cover as they came; a cover alone with the names before it; none without names', () => {
-    assert.strictEqual(vd.songWithCover(null, 'T\nA\nA\n/c.jpg'), 'T\nA\nA\n/c.jpg');
-    assert.strictEqual(vd.songWithCover('T\nA\nA\n/c.jpg', '\n\n\n/d.jpg'), 'T\nA\nA\n/d.jpg');
-    assert.strictEqual(vd.songWithCover(null, '\n\n\n/d.jpg'), null);
-    assert.strictEqual(vd.songWithCover('T\nA\nA\n', null), null);
+    assert.strictEqual(vd.songWithCover(null, 'T\nA\nA\n/c.jpg', ''), 'T\nA\nA\n/c.jpg');
+    assert.strictEqual(vd.songWithCover('T\nA\nA\n/c.jpg', '\n\n\n/d.jpg', 'a'), 'T\nA\nA\n/d.jpg', 'the head unit still on its artist');
+    assert.strictEqual(vd.songWithCover('T\nA\nA\n/c.jpg', '\n\n\n/d.jpg', 'Int\u00e9rprete desconhecido'), null, 'another song');
+    assert.strictEqual(vd.songWithCover(null, '\n\n\n/d.jpg', 'A'), null);
+    assert.strictEqual(vd.songWithCover('T\nA\nA\n', null, 'A'), null);
+    assert.strictEqual(vd.songShown('Band\nAlbum\nBand', 'Song\nBand\nBand\n'), 'Song\nBand\nBand\n', 'the same artist: the phone\'s');
+    assert.strictEqual(vd.songShown('Old\nAlbum\nOld', 'Song\nNew\nNew\n', false), 'Old\nAlbum\nOld', 'another artist, the HMI\'s newer');
+    assert.strictEqual(vd.songShown('Old\nAlbum\nOld', 'Song\nNew\nNew\n', true), 'Song\nNew\nNew\n', 'the phone\'s newer: the HMI late');
     assert.strictEqual(vd.songOf([{ key: 'COVER_FILE', value: { stringValue: '/x/y.jpg' } }]), '\n\n\n/x/y.jpg');
     assert.strictEqual(vd.songOf([{ key: 'COVER_FILE', value: { stringValue: 'not a path' } }]), null);
     assert.strictEqual(vd.songOf([{ key: 'TITLE', value: { stringValue: 'T' } }, { key: 'ALBUM', value: { stringValue: 'Al' } }]), 'T\n\n\n');
 });
 
 test('CoverArt: the head unit\'s covers only, read and made a rounded square; read again for another song or a changed file; failures noted once', async () => {
-    const { CoverArt, coverPath, squareOf, COVER_DIR, CHECK_MS } = require('../src/cover_art.js');
+    const { CoverArt, coverPath, squareOf, COVER_DIR, CHECK_MS, STALE_MS } = require('../src/cover_art.js');
     assert.strictEqual(coverPath(COVER_DIR + 'cover_MGU_MediaEngineWifi_18.jpg'), COVER_DIR + 'cover_MGU_MediaEngineWifi_18.jpg');
     ['/etc/passwd', COVER_DIR + '../x.jpg', COVER_DIR + 'a/b.jpg', COVER_DIR + 'x.png', '', null, 3].forEach((p) =>
         assert.strictEqual(coverPath(p), null, String(p)));
@@ -676,13 +699,15 @@ test('CoverArt: the head unit\'s covers only, read and made a rounded square; re
             : cb(Object.assign(new Error('no'), { code: 'ENOENT' })))),
         readFile: (p, cb) => setImmediate(() => { reads++; cb(null, files[p]); })
     };
-    const decode = (b) => { if (String(b) === 'bad') throw new Error('not a JPEG'); return { width: 2, height: 2, data: Buffer.alloc(16, 200) }; };
+    const decodes = [];
+    const decode = (b, o) => { decodes.push(o); if (String(b) === 'bad') throw new Error('not a JPEG'); return { width: 2, height: 2, data: Buffer.alloc(16, 200) }; };
     const c = new CoverArt({ fs: fsFake, decode, note: (l) => notes.push(l), now: () => now });
     c.want(COVER_DIR + 'a.jpg', 'song 1');
     await until('read', () => c.current());
-    assert.strictEqual(c.current().rgba.length, 44 * 44 * 4);
+    assert.strictEqual(c.current().rgba.length, 68 * 68 * 4);
     assert.strictEqual(reads, 1);
-    assert.ok(notes.some((l) => /^cover: a\.jpg shown \(2x2, 6 bytes\)$/.test(l)), notes.join('\n'));
+    assert.ok(decodes.length === 2 && decodes[0].eighth === true && !decodes[1].eighth, 'an eighth, then whole as that was too small');
+    assert.ok(notes.some((l) => /^cover: a\.jpg shown \(2x2, 6 bytes, \d+ ms\)$/.test(l)), notes.join('\n'));
     c.want(COVER_DIR + 'a.jpg', 'song 1');
     now += CHECK_MS;
     c.want(COVER_DIR + 'a.jpg', 'song 1');
@@ -691,12 +716,22 @@ test('CoverArt: the head unit\'s covers only, read and made a rounded square; re
     const v1 = c.current().version;
     c.want(COVER_DIR + 'a.jpg', 'song 2');
     assert.strictEqual(c.current(), null, 'another song: none until read');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(c.current() === null && reads === 1, 'the previous song\'s file, not written again: not shown yet');
+    now += STALE_MS;
+    c.want(COVER_DIR + 'a.jpg', 'song 2');
     await until('read again', () => c.current());
-    assert.ok(c.current().version > v1 && reads === 2, 'the same file read again for another song');
+    assert.ok(c.current().version > v1 && reads === 2, 'the same file shown for another song after a while (the same album)');
+    c.want(COVER_DIR + 'a.jpg', 'song 2b');
+    mtime = 1.5;
+    now += CHECK_MS;
+    c.want(COVER_DIR + 'a.jpg', 'song 2b');
+    await until('written again: read at once', () => reads === 3 && c.current());
+    c.want(COVER_DIR + 'a.jpg', 'song 2');
     mtime = 2;
     now += CHECK_MS;
     c.want(COVER_DIR + 'a.jpg', 'song 2');
-    await until('changed file read', () => reads === 3);
+    await until('changed file read', () => reads === 4);
     c.want(COVER_DIR + 'missing.jpg', 'song 3');
     await until('noted', () => notes.some((l) => /missing\.jpg unreadable \(ENOENT\)/.test(l)));
     now += CHECK_MS;
@@ -921,13 +956,14 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         const refs = Object.keys(cr.layers);
         const songRefs = refs.slice(BOXES.length + 3 + ITEMS.length);
         assert.strictEqual(songRefs.length, 5);
-        const [pill, note, pic, title, artist] = songRefs.map((r) => cr.layers[r]);
+        const [pill, note, pic, artist, title] = songRefs.map((r) => cr.layers[r]);
         assert.strictEqual(pill.kind, 'effect');
         assert.deepStrictEqual([pill.x, pill.y, pill.w, pill.h], [SONG.x, SONG.y, SONG_MAX_W, SONG.h]);
         assert.strictEqual(pic.kind, 'image');
         assert.deepStrictEqual([pic.x, pic.y, pic.w, pic.h, pic.iw, pic.ih], [SONG.x + SONG_COVER_IN, SONG.y + SONG_COVER_IN,
             SONG_COVER, SONG_COVER, SONG_COVER, SONG_COVER]);
-        assert.ok(pic.y + pic.h <= SONG.y + SONG.h && title.x >= pic.x + pic.w + 8, 'the cover inside the pill, before the title');
+        assert.ok(pic.y + pic.h <= SONG.y + SONG.h && title.x >= pic.x + pic.w + 8 && artist.x === title.x, 'the cover inside the pill, before the lines');
+        assert.ok(artist.y < title.y && artist.y >= SONG.y && title.y + SONG_TEXT_H <= SONG.y + SONG.h, 'the artist above the title, both inside');
         assert.ok(note.x >= pic.x && note.x + note.w <= pic.x + pic.w, 'the note in the cover\'s place');
         assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: no pill');
         assert.strictEqual(note.text, '\u266a');
@@ -955,8 +991,8 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         assert.ok(pic.visible === false && note.visible === true, 'no cover (another song): the note again');
         const lay = songLayout(vehicle.r.song);
         assert.strictEqual(title.text, 'Evidências');
-        assert.ok(artist.text === lay.artist && artist.text.indexOf('  \u00b7  Chit') === 0, artist.text);
-        assert.strictEqual(artist.x, Math.round(lay.artistX));
+        assert.strictEqual(artist.text, 'Chitãozinho & Xororó');
+        assert.strictEqual(title.y, SONG_BOTTOM_Y);
         assert.deepStrictEqual(pill.uniforms.u_level, [lay.w / SONG_MAX_W]);
         d.tick();
         assert.strictEqual(d.live, true, 'the song layers not shown yet: still live');
@@ -964,6 +1000,7 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         d.tick();
         assert.strictEqual(title.text, 'Sem artista');
         assert.strictEqual(artist.text, '');
+        assert.strictEqual(title.y, SONG_ONE_Y, 'one line: in the middle');
         delete vehicle.r.song;
         d.tick();
         assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: hidden again');
@@ -978,27 +1015,36 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         d.stop();
     });
 
-test('songLayout: inside the room, the whole title first, the artist in what it leaves or left out; what the font lacks left out; none without a title', () => {
+test('songLayout: the artist above, the title below, each cut to the room; one line alone; what the font lacks left out; none without a name', () => {
     const h = songLayout({ value: 'A Handful Of Darkness\nAlphaville\nAlphaville\n/c.jpg' });
-    assert.deepStrictEqual([h.title, h.artist, h.cover, h.song], ['A Handful Of Darkness', '  \u00b7  Alphaville', '/c.jpg',
-        'A Handful Of Darkness\nAlphaville'], 'as on an iX3 (2026-12-11): both whole');
-    assert.ok(h.w <= SONG_MAX_W);
+    assert.deepStrictEqual([h.top, h.bottom, h.cover, h.song], ['Alphaville', 'A Handful Of Darkness', '/c.jpg',
+        'A Handful Of Darkness\nAlphaville'], 'as on an iX3 (2026-12-11)');
+    assert.strictEqual(h.w, Math.round(SONG_TITLE_X - SONG.x + songWidth('A Handful Of Darkness') + 18));
+    const hmi = songLayout({ value: 'Alphaville\nStrange Attractor\nAlphaville' });
+    assert.deepStrictEqual([hmi.top, hmi.bottom], ['Alphaville', 'Strange Attractor'], 'the head unit\'s lines: the artist above');
     const a = songLayout({ value: 'Bohemian Rhapsody - Remastered 2011 (Live at Wembley Stadium)\nQueen' });
-    assert.ok(a.title.endsWith('\u2026') && a.artist === '', 'a title longer than the room: cut, no artist; ' + JSON.stringify(a));
-    assert.ok(songWidth(a.title) <= SONG_ROOM && a.w <= SONG_MAX_W);
+    assert.ok(a.bottom.endsWith('\u2026') && a.top === 'Queen' && songWidth(a.bottom) <= SONG_ROOM && a.w <= SONG_MAX_W, JSON.stringify(a));
     const b = songLayout({ value: 'Song\n' + 'Very Long Artist Name '.repeat(6) });
-    assert.ok(b.artist.endsWith('\u2026') && songWidth(b.artist) + songWidth('Song') <= SONG_ROOM, JSON.stringify(b));
-    const m = songLayout({ value: 'Medium Long Song Title Here\nSomeone Famous' });
-    assert.ok(m.title === 'Medium Long Song Title Here' && (m.artist === '' || songWidth(m.artist) >= 100), 'the title whole: ' + JSON.stringify(m));
-    assert.ok(songWidth(m.title) + songWidth(m.artist) <= SONG_ROOM);
-    assert.strictEqual(b.title, 'Song');
-    assert.strictEqual(songLayout({ value: '\u6f22\u5b57\nX' }), null, 'a title of what the font lacks: none');
-    assert.strictEqual(songLayout({ value: 'Caf\u00e9 \ud83c\udfb5  Noir\nArtist' }).title, 'Caf\u00e9 Noir');
+    assert.ok(b.top.endsWith('\u2026') && songWidth(b.top) <= SONG_ROOM && b.bottom === 'Song' && b.w <= SONG_MAX_W, JSON.stringify(b));
+    const radio = songLayout({ value: 'Radio Eldorado\n\n' });
+    assert.deepStrictEqual([radio.top, radio.bottom], ['', 'Radio Eldorado'], 'one line');
+    assert.strictEqual(songLayout({ value: '\u6f22\u5b57\n\u6f22' }), null, 'nothing the font has: none');
+    assert.strictEqual(songLayout({ value: 'Caf\u00e9 \ud83c\udfb5  Noir\nArtist' }).bottom, 'Caf\u00e9 Noir');
     assert.strictEqual(songLayout(null), null);
     assert.strictEqual(songLayout({ value: 3 }), null);
-    const c = songLayout({ value: 'A\nB' });
-    assert.strictEqual(c.artistX, SONG_TITLE_X + songWidth('A'));
-    assert.ok(SONG_TEXT_Y >= SONG.y && SONG_TEXT_Y + SONG_TEXT_H <= SONG.y + SONG.h, 'the text inside the pill');
+    /* the lines' capitals (9 to 31 px down a line) in the middle of the pill, inside it */
+    assert.strictEqual(SONG_TOP_Y + 9 + (SONG_BOTTOM_Y + 31 - SONG_TOP_Y - 9) / 2, SONG.y + SONG.h / 2);
+    assert.strictEqual(SONG_ONE_Y + 20, SONG.y + SONG.h / 2);
+    assert.ok(SONG_TOP_Y >= SONG.y && SONG_BOTTOM_Y + SONG_TEXT_H <= SONG.y + SONG.h, 'the lines inside the pill');
+    /* the cover inside the pill, its corners round the pill's: never past its edge (2 px) */
+    assert.ok(SONG_COVER_IN >= 4 && SONG_COVER === SONG.h - 2 * SONG_COVER_IN && SONG_R - SONG_COVER_IN >= 0);
+    const inPill = (x, y) => { const qx = Math.max(Math.abs(x - SONG_MAX_W / 2) - (SONG_MAX_W / 2 - SONG_R), 0), qy = Math.max(Math.abs(y - SONG.h / 2) - (SONG.h / 2 - SONG_R), 0);
+        return Math.sqrt(qx * qx + qy * qy) <= SONG_R - 2; };
+    const cr = SONG_R - SONG_COVER_IN;
+    for (let t = 0; t <= Math.PI / 2; t += 0.05) {
+        const x = SONG_COVER_IN + cr - cr * Math.cos(t), y = SONG_COVER_IN + cr - cr * Math.sin(t);
+        assert.ok(inPill(x, y) && inPill(x, SONG.h - y), 'the cover\'s corner inside at ' + t.toFixed(2));
+    }
     /* the cluster's bezel over the panel's top left (a photo of an iX3): y 210 at x 0, 97 at x 117, 66 at x 280, 0 at x 640 */
     const hidden = (x) => (x < 117 ? 210 - x * (113 / 117) : x < 280 ? 97 - (x - 117) * (31 / 163) : Math.max(0, 66 - (x - 280) * (66 / 360)));
     for (let x = SONG.x; x <= SONG.x + SONG_MAX_W; x += 10) assert.ok(SONG.y >= hidden(x) + 12, 'clear of the bezel at x ' + x);

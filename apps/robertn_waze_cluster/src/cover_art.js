@@ -14,18 +14,23 @@
  *
  * The same file name is written again for another song: a new key (the
  * song) reads it again, and while the song stays it is looked at again
- * every CHECK_MS, read when its time or size changed. Only files under
- * COVER_DIR ending in .jpg or .jpeg, at most MAX_BYTES, at most MAX_MP
- * megapixels. Everything is asynchronous but the decoding (some tens of
- * ms for the iX3's), and nothing throws; what fails is noted once a file
- * and reason (note()), the cover then none.
+ * every CHECK_MS, read when its time or size changed; the previous song's
+ * file as it was (not written again yet) is not shown for the next song
+ * for STALE_MS. Only files under COVER_DIR ending in .jpg or .jpeg, at
+ * most MAX_BYTES, at most MAX_MP megapixels. Decoded at an eighth of its
+ * size (jpeg_decoder.js eighth: a 600 x 600 cover in about half the time),
+ * whole only when that is smaller than the square. Everything is
+ * asynchronous but the decoding, and nothing throws; what fails is noted
+ * once a file and reason (note()), the cover then none, and each cover
+ * shown with its size and the time its decoding took.
  */
 'use strict';
 
 const COVER_DIR = '/tmp/mediaramdisk_hu/covers/';
-const SIZE = 44;
-const RADIUS = 8;
-const CHECK_MS = 2000;
+const SIZE = 68;
+const RADIUS = 10;
+const CHECK_MS = 500;
+const STALE_MS = 3000;
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_MP = 4;
 
@@ -84,6 +89,8 @@ class CoverArt {
         this._key = null;
         this._checked = -Infinity;
         this._stamp = null;     /* the file's mtime and size, as last read */
+        this._stale = null;     /* the previous song's: its path and stamp */
+        this._since = 0;        /* when the song changed */
         this._busy = false;
         this._cover = null;     /* { rgba, version } */
         this._version = 0;
@@ -95,6 +102,8 @@ class CoverArt {
     want(path, key) {
         const p = coverPath(path);
         if (p !== this._path || key !== this._key) {
+            this._stale = this._cover && this._path ? this._path + ' ' + this._stamp : null;
+            this._since = this._now();
             this._path = p;
             this._key = key;
             this._stamp = null;
@@ -112,6 +121,7 @@ class CoverArt {
 
     _say(path, why) {
         const k = path + ' ' + why;
+        path = path.split(' ')[0];
         if (!this._noted[k]) {
             this._noted[k] = true;
             try {
@@ -134,7 +144,7 @@ class CoverArt {
                     return done();
                 }
                 const stamp = st.mtimeMs + ':' + st.size;
-                if (stamp === this._stamp) {
+                if (stamp === this._stamp || (path + ' ' + stamp === this._stale && this._now() - this._since < STALE_MS)) {
                     return done();
                 }
                 if (!st.isFile() || st.size > MAX_BYTES || st.size === 0) {
@@ -147,10 +157,15 @@ class CoverArt {
                         return done();
                     }
                     try {
-                        const image = this._decode(bytes, { maxResolutionInMP: MAX_MP, maxMemoryUsageInMB: 64, formatAsRGBA: true });
+                        const t0 = this._now();
+                        const opts = { maxResolutionInMP: MAX_MP, maxMemoryUsageInMB: 64, formatAsRGBA: true };
+                        let image = this._decode(bytes, Object.assign({ eighth: true }, opts));
+                        if (Math.min(image.width, image.height) < this._size) {
+                            image = this._decode(bytes, opts);
+                        }
                         this._stamp = stamp;
                         this._cover = { rgba: squareOf(image, this._size, this._radius), version: ++this._version };
-                        this._say(path, `shown (${image.width}x${image.height}, ${bytes.length} bytes)`);
+                        this._say(path + ' ' + stamp, `shown (${image.width}x${image.height}, ${bytes.length} bytes, ${this._now() - t0} ms)`);
                     } catch (e) {
                         this._say(path, `not decoded (${e && e.message})`);
                     }
@@ -164,4 +179,4 @@ class CoverArt {
     }
 }
 
-module.exports = { CoverArt, coverPath, squareOf, COVER_DIR, SIZE, CHECK_MS };
+module.exports = { CoverArt, coverPath, squareOf, COVER_DIR, SIZE, RADIUS, CHECK_MS, STALE_MS };

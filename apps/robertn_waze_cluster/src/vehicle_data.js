@@ -371,18 +371,21 @@ function songOf(v) {
 }
 
 /* The phone's song as it is now: what came last ("title\nartist\nartist\n
- * cover"), a cover alone (the player sends it after the names, on an
- * iX3) put with the names before it; null for none. */
-function songWithCover(before, now) {
+ * cover"); a cover alone put with the names before it (named) while the
+ * head unit still names their artist (hmiArtist: the same song, its cover
+ * late), else none (another song the player names no more of: on an iX3,
+ * 2026-12-11, the head unit then said "Intérprete desconhecido"). */
+function songWithCover(named, now, hmiArtist) {
     if (!now) {
         return null;
     }
     const p = now.split('\n');
-    if (p[0] || !before) {
-        return p[0] ? now : null;
+    if (p[0]) {
+        return now;
     }
-    const b = before.split('\n');
-    return b[0] ? [b[0], b[1] || '', b[2] || '', p[3] || ''].join('\n') : null;
+    const b = (named || '').split('\n');
+    const same = !!b[0] && !!b[2] && !!hmiArtist && b[2].toLowerCase() === String(hmiArtist).toLowerCase();
+    return same ? [b[0], b[1] || '', b[2], p[3] || ''].join('\n') : null;
 }
 
 /* HmiMediaState playerMetadata: its lines (firstLine..., secondLine...,
@@ -408,14 +411,20 @@ function hmiSongOf(v) {
     return lines[0].text + '\n' + (lines[1] ? lines[1].text : '') + '\n' + artist;
 }
 
+/* A song's artist ("first\nsecond\nartist"), or ''. */
+function songArtist(x) {
+    return x ? (x.split('\n')[2] !== undefined ? x.split('\n')[2] : x.split('\n')[1]) || '' : '';
+}
+
 /* The song shown: the phone's player's title and artist (songOf) while
- * the HMI's (hmiSongOf) names the same artist, else the HMI's (another
- * source, the radio, names none); either alone; each "first\nsecond\nartist". */
-function songShown(hmi, phone) {
-    const artistOf = (x) => (x ? (x.split('\n')[2] !== undefined ? x.split('\n')[2] : x.split('\n')[1]) || '' : '');
+ * the HMI's (hmiSongOf) names the same artist, or when the phone's changed
+ * after the HMI's (phoneNewer: the HMI late, or naming the artist
+ * otherwise), else the HMI's (another source, the radio, names none);
+ * either alone; each "first\nsecond\nartist". */
+function songShown(hmi, phone, phoneNewer) {
     if (phone && hmi) {
-        const a = artistOf(hmi).toLowerCase(), b = artistOf(phone).toLowerCase();
-        return a && a === b ? phone : hmi;
+        const a = songArtist(hmi).toLowerCase(), b = songArtist(phone).toLowerCase();
+        return (a && a === b) || phoneNewer ? phone : hmi;
     }
     return hmi || phone || null;
 }
@@ -573,12 +582,11 @@ class VehicleData extends EventEmitter {
         }
         if (name === 'song') {
             const r = this._readings, hmi = r.songHmi, phone = r.songCarPlay || r.songAndroidAuto;
-            const was = this._phoneSong || null;
-            const mine = phone ? songWithCover(was, phone.value) : null;
-            if (mine !== was) {
-                this._phoneSong = mine;
+            if (phone && phone.value.split('\n')[0]) {
+                this._phoneNamed = phone.value;
             }
-            const v = songShown(hmi && hmi.value, mine);
+            const mine = phone ? songWithCover(this._phoneNamed, phone.value, songArtist(hmi && hmi.value)) : null;
+            const v = songShown(hmi && hmi.value, mine, !!mine && !!hmi && phone.since > hmi.since);
             return v ? { value: v, at: Math.max(hmi ? hmi.at : 0, phone ? phone.at : 0) } : null;
         }
         return this._readings[name] || null;
@@ -634,7 +642,9 @@ class VehicleData extends EventEmitter {
             return;     /* nothing new: the reading stays */
         }
         const before = this._readings[s.reading];
-        this._readings[s.reading] = value === null ? null : { value: value, at: this._now() };
+        /* since: when it changed (0 for the first value) */
+        this._readings[s.reading] = value === null ? null : { value: value, at: this._now(),
+            since: !before ? 0 : before.value === value ? before.since : this._now() };
         if (!before !== (value === null) || (before && before.value !== value)) {
             this.emit('change', s.reading);
         }
@@ -736,6 +746,6 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
-    songOf, hmiSongOf, songShown, songWithCover, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
+    songOf, hmiSongOf, songShown, songWithCover, songArtist, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
     speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
 };

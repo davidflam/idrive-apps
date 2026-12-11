@@ -4,7 +4,10 @@
  * decoding is pdf.js's: Copyright 2011 notmasteryet, Apache License 2.0
  * (LICENSE-jpeg-js.txt); jpeg-js: Copyright (c) 2014, Eugene Ware, BSD
  * 3-Clause (LICENSE-jpeg-js.txt). Changed here: the options merged with
- * Object.assign instead of an object spread, for Node 8.
+ * Object.assign instead of an object spread, for Node 8; and an option,
+ * eighth, for the picture at an eighth of its size from each block's mean
+ * (its DC coefficient) alone, without the inverse DCT and with an
+ * eighth of the colour conversion: some times faster, for a thumbnail.
  */
 /* -*- tab-width: 2; indent-tabs-mode: nil; c-basic-offset: 2 -*- /
 /* vim: set shiftwidth=2 tabstop=2 autoindent cindent expandtab: */
@@ -360,6 +363,24 @@ var JpegImage = (function jpegImage() {
     }
 
     return offset - startOffset;
+  }
+
+  /* each block's mean (its DC coefficient, as the inverse DCT gives it
+   * for every sample of a block without the others): one line a row of
+   * blocks, one sample a block */
+  function buildComponentEighth(component) {
+    var lines = [];
+    var q = component.quantizationTable[0];
+    requestMemoryAllocation(component.blocksPerLine * component.blocksPerColumn);
+    for (var blockRow = 0; blockRow < component.blocksPerColumn; blockRow++) {
+      var line = new Uint8Array(component.blocksPerLine);
+      for (var blockCol = 0; blockCol < component.blocksPerLine; blockCol++) {
+        var sample = 128 + ((component.blocks[blockRow][blockCol][0] * q * 2 + 8) >> 4);
+        line[blockCol] = sample < 0 ? 0 : sample > 0xFF ? 0xFF : sample;
+      }
+      lines.push(line);
+    }
+    return lines;
   }
 
   function buildComponentData(frame, component) {
@@ -866,15 +887,16 @@ var JpegImage = (function jpegImage() {
         }
       }
 
-      this.width = frame.samplesPerLine;
-      this.height = frame.scanLines;
+      var eighth = !!(this.opts && this.opts.eighth);
+      this.width = eighth ? Math.ceil(frame.samplesPerLine / 8) : frame.samplesPerLine;
+      this.height = eighth ? Math.ceil(frame.scanLines / 8) : frame.scanLines;
       this.jfif = jfif;
       this.adobe = adobe;
       this.components = [];
       for (var i = 0; i < frame.componentsOrder.length; i++) {
         var component = frame.components[frame.componentsOrder[i]];
         this.components.push({
-          lines: buildComponentData(frame, component),
+          lines: eighth ? buildComponentEighth(component) : buildComponentData(frame, component),
           scaleX: component.h / frame.maxH,
           scaleY: component.v / frame.maxV
         });

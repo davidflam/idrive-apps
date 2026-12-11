@@ -20,9 +20,9 @@
  *     outside temperature;
  *   - the song playing, as the head unit shows it (HmiMediaState), with
  *     the phone's title (vehicle_data.js), at the top left in a dark
- *     rounded pill as wide as it: the album's cover (cover_art.js) or a
- *     note, its title, its artist dimmer; cut with "..." to fit, the title
- *     first; no pill with no song. It never holds the map back.
+ *     rounded box as wide as it: the album's cover (cover_art.js) or a
+ *     note, then the artist, dimmer, above the title; each cut with "..."
+ *     to fit; no box with no song. It never holds the map back.
  *
  * The map covers the gauges only while these readouts are on screen: the
  * render keeps it in the centre, the gauges around it, and fills the panel
@@ -115,23 +115,25 @@ const STAGE_FOOT = footOf(452, 48);
 const POWER_TEXT = { x: POWER_BAR_MID - 57, y: Math.round(STAGE_FOOT - 26 * 1.74 / 2), w: 114, h: 26 };
 /* its layer 10 px wider each side (the 0 line, the glow), 8 px longer each end */
 const POWER_BAR = { x: POWER_BAR_MID - POWER_BAR_W / 2 - 10, y: POWER_BAR_TOP - 8, w: POWER_BAR_W + 20, h: POWER_BAR_END - POWER_BAR_TOP + 16 };
-/* The song's pill at the top left, at most SONG_MAX_W wide: the album's
- * cover (SONG_COVER square, SONG_COVER_IN in from the pill's top and left;
- * cover_art.js) or, with none, the note in its place, then the title and
- * the artist (after SONG_SEP), in the TEXT font (a line SONG_TEXT_H high,
- * the letters 30 px, make_dash_font.py), SONG_PAD after them. */
+/* The song's pill at the top left, at most SONG_MAX_W wide, its corners
+ * rounded SONG_R: the album's cover (SONG_COVER square, SONG_COVER_IN in
+ * from the pill's edges, as tall as both lines, its corners rounded
+ * SONG_R - SONG_COVER_IN: round the pill's, never past them; cover_art.js)
+ * or, with none, the note in its place; then two lines, the artist above,
+ * dimmer, the title below, in the TEXT font (a line SONG_TEXT_H high, the
+ * letters 30 px, its capitals from 9 to 31 px down, make_dash_font.py),
+ * SONG_PAD after them; a song of one line (the radio's station) in the
+ * middle. */
 /* The iX3's cluster hides the panel's top left corner behind its bezel
  * (on a photo of the car, 2026-12-11: nothing seen above about y 210 at x
  * 0, y 97 at x 117, y 66 at x 280, y 0 at x 640): the pill from x 128, y
  * 112, clear of it, and ending left of the turn card (from about x 697). */
-const SONG = { x: 128, y: 112, h: 56 };
-const SONG_MAX_W = 552, SONG_PAD = 18, SONG_TEXT_H = 40;
-/* the least of the artist shown beside a title cut short of it */
-const SONG_ARTIST_MIN = 100;
-const SONG_COVER = 44, SONG_COVER_IN = 6, SONG_COVER_GAP = 12;
-const SONG_SEP = '  \u00b7  ';
+const SONG = { x: 128, y: 112, h: 84 };
+const SONG_MAX_W = 552, SONG_PAD = 18, SONG_TEXT_H = 40, SONG_R = 18;
+const SONG_COVER_IN = 8, SONG_COVER = SONG.h - 2 * SONG_COVER_IN, SONG_COVER_GAP = 14;
 const SONG_NOTE = '\u266a';
-const SONG_TEXT_Y = SONG.y + (SONG.h - SONG_TEXT_H) / 2;
+/* the lines' tops: their capitals' middle at the pill's */
+const SONG_TOP_Y = SONG.y + 5, SONG_BOTTOM_Y = SONG.y + 39, SONG_ONE_Y = SONG.y + 22;
 const SONG_TITLE_X = SONG.x + SONG_COVER_IN + SONG_COVER + SONG_COVER_GAP;
 const SONG_ROOM = SONG_MAX_W - (SONG_TITLE_X - SONG.x) - SONG_PAD;
 const SONG_DIM = [1, 1, 1, 0.6];
@@ -149,10 +151,11 @@ const boxFs = (w, h) => 'precision mediump float;varying vec2 v_uv;' +
     'vec2 q=abs(p-s*0.5)-(s*0.5-vec2(r));float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;' +
     'float inside=clamp(0.5-d,0.0,1.0);float edge=clamp(1.0-abs(d+1.5)/1.5,0.0,1.0);' +
     'gl_FragColor=vec4(vec3(edge),inside+edge*0.25);}';
-/* The song's pill: a rounded box u_level (0-1) of the layer's width from
- * its left, black, 85 % opaque, a faint light edge; nothing at 0. */
-const songPillFs = (w, h) => 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
-    `void main(){vec2 s=vec2(max(u_level,0.0)*${w}.0,${h}.0);float r=${h / 2}.0;vec2 p=v_uv*vec2(${w}.0,${h}.0);` +
+/* The song's pill: a box u_level (0-1) of the layer's width from its left,
+ * its corners rounded r, black, 85 % opaque, a faint light edge; nothing
+ * at 0. */
+const songPillFs = (w, h, r) => 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
+    `void main(){vec2 s=vec2(max(u_level,0.0)*${w}.0,${h}.0);float r=${r}.0;vec2 p=v_uv*vec2(${w}.0,${h}.0);` +
     'if(u_level<=0.0){gl_FragColor=vec4(0.0);return;}' +
     'vec2 q=abs(p-s*0.5)-(s*0.5-vec2(r));float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;' +
     'float inside=clamp(0.5-d,0.0,1.0);float edge=clamp(1.0-abs(d+1.0)/1.0,0.0,1.0);' +
@@ -186,27 +189,29 @@ function songFit(text, w) {
     }
     return t.join('').trimEnd() + '\u2026';
 }
-/* The song reading ("title\nartist\nartist\ncover") laid out in the
- * pill: { title, artist (after SONG_SEP, or ''), artistX (where the artist
- * starts), w (the pill's width), song (its title and artist as they came),
- * cover (its cover's file, or '') }; the whole title first, the artist in
- * the room it leaves (cut with "...", left out with less than
- * SONG_ARTIST_MIN), the title cut only with no room for it alone; null
- * with no title. */
+/* The song reading ("first\nsecond\nartist\ncover": the title and the
+ * artist, or the head unit's two lines, the artist's first) laid out in
+ * the pill: { top (the artist, or ''), bottom (the title), w (the pill's
+ * width), song (its two names as they came), cover (its cover's file, or
+ * '') }, each line cut with "..." to the room; a song of one line in
+ * bottom alone; null with none. */
 function songLayout(r) {
     if (!r || typeof r.value !== 'string') {
         return null;
     }
     const parts = r.value.split('\n');
-    const title = songClean(parts[0]), artist = songClean(parts[1]);
-    if (!title) {
+    const first = songClean(parts[0]), second = songClean(parts[1]), artist = songClean(parts[2]);
+    let top = artist && first === artist ? first : second, bottom = artist && first === artist ? second : first;
+    if (!bottom) {
+        bottom = top;
+        top = '';
+    }
+    if (!bottom) {
         return null;
     }
-    const left = SONG_ROOM - songWidth(title) - songWidth(SONG_SEP);
-    const a = artist && (left >= SONG_ARTIST_MIN || left >= songWidth(artist)) ? SONG_SEP + songFit(artist, left) : '';
-    const t = songFit(title, SONG_ROOM - songWidth(a));
-    const tw = songWidth(t);
-    return { title: t, artist: a, artistX: SONG_TITLE_X + tw, w: Math.round(SONG_TITLE_X - SONG.x + tw + songWidth(a) + SONG_PAD),
+    top = songFit(top, SONG_ROOM);
+    bottom = songFit(bottom, SONG_ROOM);
+    return { top: top, bottom: bottom, w: Math.round(SONG_TITLE_X - SONG.x + Math.max(songWidth(top), songWidth(bottom)) + SONG_PAD),
         song: parts[0] + '\n' + (parts[1] || ''), cover: parts[3] || '' };
 }
 
@@ -396,7 +401,7 @@ class Dashboard {
         this._setInterval = o.setInterval || setInterval;
         this._clearInterval = o.clearInterval || clearInterval;
         this._language = typeof o.language === 'function' ? o.language : () => 'en';
-        this._cover = o.cover || new (require('./cover_art.js').CoverArt)({
+        this._cover = o.cover || new (require('./cover_art.js').CoverArt)({ size: SONG_COVER, radius: SONG_R - SONG_COVER_IN,
             note: (line) => this._control && this._control.sendNote(line) });
         this._makeRender = o.makeRender || (() => {
             const { ClusterRender } = require('./cluster_render_client.js');
@@ -518,13 +523,13 @@ class Dashboard {
                 s.coverVersion = art.version;
             }
             const pic = !!art && art.version === s.coverVersion;
-            const key = l ? l.title + '\n' + l.artist : '';
+            const key = l ? l.top + '\n' + l.bottom : '';
             if (key !== s.key) {
                 s.key = key;
                 if (l) {
-                    s.title.set(l.title);
-                    s.artist.set(l.artist);
-                    this._cr.set(s.artist.ref, { x: Math.round(l.artistX) });
+                    s.artist.set(l.top);
+                    s.title.set(l.bottom);
+                    this._cr.set(s.title.ref, { y: l.top ? SONG_BOTTOM_Y : SONG_ONE_Y });
                 }
                 this._cr.uniform(s.pill, 'u_level', [l ? Math.min(1, l.w / SONG_MAX_W) : 0]);
             }
@@ -609,12 +614,12 @@ class Dashboard {
         try {
             const font = this._makeFont('TEXT');
             const ref = font.asset(cr, 'panel');
-            const text = (x, w, color, max) => this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2,
-                align: 'left', maxGlyphs: max, color: color, visible: false, x: x, y: SONG_TEXT_Y, w: w, h: SONG_TEXT_H });
+            const text = (y, color) => this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2,
+                align: 'left', maxGlyphs: 64, color: color, visible: false, x: SONG_TITLE_X, y: y, w: SONG_ROOM, h: SONG_TEXT_H });
             const pill = cr.effect({ target: 'panel', klass: 'overlay', z: 1, x: SONG.x, y: SONG.y, w: SONG_MAX_W, h: SONG.h,
-                fs: songPillFs(SONG_MAX_W, SONG.h), visible: false });
+                fs: songPillFs(SONG_MAX_W, SONG.h, SONG_R), visible: false });
             const note = this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2, align: 'center', maxGlyphs: 1,
-                color: SONG_DIM, visible: false, x: SONG.x + SONG_COVER_IN, y: SONG_TEXT_Y, w: SONG_COVER, h: SONG_TEXT_H });
+                color: SONG_DIM, visible: false, x: SONG.x + SONG_COVER_IN, y: SONG_ONE_Y, w: SONG_COVER, h: SONG_TEXT_H });
             note.set(SONG_NOTE);
             let cover = null;
             try {
@@ -623,8 +628,8 @@ class Dashboard {
             } catch (e) {
                 this._log.warn(`readouts: no cover: ${e && e.message}`);
             }
-            this._song = { pill: pill, note: note, title: text(SONG_TITLE_X, SONG_ROOM, WHITE, 64),
-                artist: text(SONG_TITLE_X, SONG_ROOM, SONG_DIM, 64), cover: cover, coverVersion: 0,
+            this._song = { pill: pill, note: note, artist: text(SONG_TOP_Y, SONG_DIM), title: text(SONG_BOTTOM_Y, WHITE),
+                cover: cover, coverVersion: 0,
                 key: null, shown: false, pic: false, noteOn: false };
             cr.uniform(pill, 'u_level', [0]);
         } catch (e) {
@@ -663,5 +668,5 @@ class Dashboard {
     }
 }
 
-module.exports = { SONG, SONG_MAX_W, SONG_COVER, SONG_COVER_IN, SONG_TEXT_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, songPillFs, POWER_BAR_W, Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs, POWER_BAR, powerLevel, powerBarFs, BIG_CHARS, speedText, gearText, temperatureText,
+module.exports = { SONG, SONG_MAX_W, SONG_R, SONG_COVER, SONG_COVER_IN, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, songPillFs, POWER_BAR_W, Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs, POWER_BAR, powerLevel, powerBarFs, BIG_CHARS, speedText, gearText, temperatureText,
     rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN };

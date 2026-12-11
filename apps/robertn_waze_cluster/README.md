@@ -137,15 +137,15 @@ The app is in the head unit's display language.
   next to the outside temperature. At the top left, clear of the cluster's
   bezel over the panel's corner, the song playing, as the head unit shows
   it whatever its source (CarPlay, the radio, Bluetooth...): the album's
-  cover, then its title and artist (the title and the cover from the
-  phone's player, CarPlay's or Android Auto's, while it plays what the head
-  unit shows, the cover the JPEG the head unit writes for it; else the head
-  unit's two lines, such as the artist and the album, and a note in the
-  cover's place), the second dimmer, in a dark rounded pill as wide as
-  them, the whole title first, the artist cut with `…` or left out when it
-  leaves too little room; no pill with no song. The log's notes have what
-  the head unit and the phone's player send for the song and whether each
-  cover was shown or why not.
+  cover, as tall as the box, then the artist, dimmer, above the title (the
+  title and the cover from the phone's player, CarPlay's or Android
+  Auto's, while it plays what the head unit shows or changed after it, the
+  cover the JPEG the head unit writes for it; else the head unit's two
+  lines, such as the artist and the album, and a note in the cover's
+  place), in a dark box with rounded corners as wide as them, each line cut
+  with `…` to fit; no box with no song. The log's notes have what the head
+  unit and the phone's player send for the song and each cover shown, with
+  the time its decoding took, or why not.
   The map covers the gauges only while those are on screen: if the app is not
   running or the car gives it no speed, the map stays in the centre with
   the gauges around it, as before. The values are in km/h, °C and km
