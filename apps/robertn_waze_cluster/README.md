@@ -136,14 +136,16 @@ The app is in the head unit's display language.
   gear, the date and time (`11/12/26 14:41`: the car's clock, as the head unit shows it)
   next to the outside temperature. At the top left, clear of the cluster's
   bezel over the panel's corner, the song playing, as the head unit shows
-  it whatever its source (CarPlay, the radio, Bluetooth...): a note, then
-  its title and artist (the title from the phone's player, CarPlay's or
-  Android Auto's, while it plays what the head unit shows; else the head
-  unit's two lines, such as the artist and the album), the second dimmer,
-  in a dark rounded pill as wide as them, cut with `…` to fit (the first
-  line first); no pill with no song. The log's notes have what the head
-  unit and the phone's player send for the song and, in short, for its
-  cover, for a picture of the album later.
+  it whatever its source (CarPlay, the radio, Bluetooth...): the album's
+  cover, then its title and artist (the title and the cover from the
+  phone's player, CarPlay's or Android Auto's, while it plays what the head
+  unit shows, the cover the JPEG the head unit writes for it; else the head
+  unit's two lines, such as the artist and the album, and a note in the
+  cover's place), the second dimmer, in a dark rounded pill as wide as
+  them, the whole title first, the artist cut with `…` or left out when it
+  leaves too little room; no pill with no song. The log's notes have what
+  the head unit and the phone's player send for the song and whether each
+  cover was shown or why not.
   The map covers the gauges only while those are on screen: if the app is not
   running or the car gives it no speed, the map stays in the centre with
   the gauges around it, as before. The values are in km/h, °C and km
@@ -300,6 +302,7 @@ Enter starts or stops a fake CarPlay stream.
 | `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption, and the song playing (HmiMediaState, and the phone's MediaPlayer for its title), over SOME/IP; this drive's average consumption from eDrive's power |
 | `src/dashboard.js`, `src/dash_font.js`, `src/dash_font_inter.js` | the readouts over the map on the whole cluster, and their fonts: Inter Display, drawn ahead of time by `tools/make_dash_font.py` (OFL 1.1, `package/LICENSE-OFL-1.1.txt`) |
 | `src/cluster_render_client.js`, `src/cluster_render_text.js` | copies of cluster-render's Node client (MPL-2.0) and text helper (`native/cluster-render/js/`) |
+| `src/cover_art.js`, `src/jpeg_decoder.js` | the album's cover beside the song: the head unit's JPEG for the phone's player, read and made a small rounded square; jpeg-js's decoder (BSD-3 and Apache-2.0, `LICENSE-jpeg-js.txt`) |
 | `src/qr.js`, `src/qrcodegen.js` | the QR code PNG; Project Nayuki's generator (MIT, `LICENSE-qrcodegen.txt`) |
 | `tools/` | build, fakes, tests, icon |
 | `package/` | the package tree (manifest, RHMI UI, config, CHANGELOG) |

@@ -64,12 +64,13 @@
  *                title); the title from the phone's player while it plays
  *                the same artist: de.bmw.infotainment.entertainment.
  *                mediaplayer.MediaPlayer currentItemMetadata (instances
- *                CarPlayMedia, AndroidAutoProjected; its shape not known
- *                yet: by its names, songOf). Each as "first\nsecond\nartist"
+ *                CarPlayMedia, AndroidAutoProjected: songOf), with the
+ *                file of the album's cover the head unit writes for it
+ *                (songWithCover). Each as "first\nsecond\nartist[\ncover]"
  *                (song). Noted for the render's log: those, HmiMediaState's
  *                mainMenuMetadata and, in short (shapeOf), its coverArt
- *                (the album's picture, sent in parts: offset, totalSize),
- *                for a picture beside the song later.
+ *                (the album's picture, sent in parts: offset, totalSize;
+ *                empty on an iX3 with CarPlay).
  *
  * Each reading is { value, at } (at: Date.now() when it came) or null while
  * none came or its last one had no value. Nothing here throws: a service
@@ -312,10 +313,13 @@ class TripEnergy {
     }
 }
 
-/* A player's metadata -> "title\nartist\nartist" (the artist may be empty), or null with no
- * title. Its shape is not known: the strings in it (at most 6 deep) by
- * their names (title, artist; album's left out), or by the name next to
- * them in a { type|key|name|id, value|text|string } pair. */
+/* A player's metadata -> "title\nartist\nartist\ncover" (the artist and
+ * the cover's file may be empty), "\n\n\ncover" with a cover and no
+ * title, or null with neither. The strings in it (at most 6 deep) by their
+ * names (title, artist, cover; album's left out), or by the name next to
+ * them in a { type|key|name|id, value|text|string } pair, the value also
+ * as { stringValue } (CarPlay's on an iX3, 2026-12-11: [{ key: "TITLE",
+ * value: { stringValue: "..." } }, ... ARTIST, ALBUM, COVER_FILE]). */
 const SONG_MAX = 200;
 function songOf(v) {
     const found = {};
@@ -324,6 +328,12 @@ function songOf(v) {
             return;
         }
         const n = name.toLowerCase();
+        if (/cover|artwork|picture|image/.test(n)) {
+            if (!found.cover && /^\/[^\n]*$/.test(text.trim())) {
+                found.cover = text.trim().slice(0, SONG_MAX);
+            }
+            return;
+        }
         const kind = /album/.test(n) ? null : /artist|interpret|performer|singer/.test(n) ? 'artist'
             : /title|song|track/.test(n) ? 'title' : n === 'name' ? 'name' : null;
         if (kind && !found[kind]) {
@@ -346,7 +356,9 @@ function songOf(v) {
             return;
         }
         const label = ['type', 'key', 'name', 'id', 'kind'].map((k) => x[k]).find((y) => typeof y === 'string' || typeof y === 'number');
-        const val = ['value', 'text', 'string', 'data'].map((k) => x[k]).find((y) => typeof y === 'string');
+        const inner = (y) => (y && typeof y === 'object' && !Array.isArray(y)
+            ? ['stringValue', 'string', 'text', 'value'].map((k) => y[k]).find((z) => typeof z === 'string') : y);
+        const val = ['value', 'text', 'string', 'data'].map((k) => inner(x[k])).find((y) => typeof y === 'string');
         if (label !== undefined && val !== undefined) {
             put(String(label), val);
         }
@@ -354,7 +366,23 @@ function songOf(v) {
     };
     walk(v, '', 0);
     const title = found.title || found.name;   /* a bare "name" only without a title */
-    return title ? title + '\n' + (found.artist || '') + '\n' + (found.artist || '') : null;
+    const artist = found.artist || '', cover = found.cover || '';
+    return title ? title + '\n' + artist + '\n' + artist + '\n' + cover : cover ? '\n\n\n' + cover : null;
+}
+
+/* The phone's song as it is now: what came last ("title\nartist\nartist\n
+ * cover"), a cover alone (the player sends it after the names, on an
+ * iX3) put with the names before it; null for none. */
+function songWithCover(before, now) {
+    if (!now) {
+        return null;
+    }
+    const p = now.split('\n');
+    if (p[0] || !before) {
+        return p[0] ? now : null;
+    }
+    const b = before.split('\n');
+    return b[0] ? [b[0], b[1] || '', b[2] || '', p[3] || ''].join('\n') : null;
 }
 
 /* HmiMediaState playerMetadata: its lines (firstLine..., secondLine...,
@@ -545,7 +573,12 @@ class VehicleData extends EventEmitter {
         }
         if (name === 'song') {
             const r = this._readings, hmi = r.songHmi, phone = r.songCarPlay || r.songAndroidAuto;
-            const v = songShown(hmi && hmi.value, phone && phone.value);
+            const was = this._phoneSong || null;
+            const mine = phone ? songWithCover(was, phone.value) : null;
+            if (mine !== was) {
+                this._phoneSong = mine;
+            }
+            const v = songShown(hmi && hmi.value, mine);
             return v ? { value: v, at: Math.max(hmi ? hmi.at : 0, phone ? phone.at : 0) } : null;
         }
         return this._readings[name] || null;
@@ -703,6 +736,6 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
-    songOf, hmiSongOf, songShown, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
+    songOf, hmiSongOf, songShown, songWithCover, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
     speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
 };

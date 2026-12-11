@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Robert Nisipeanu
+/**
+ * The album's cover beside the song over the whole-cluster map: the JPEG
+ * the head unit writes for the phone's player (CarPlay's MediaPlayer
+ * currentItemMetadata COVER_FILE, such as
+ * /tmp/mediaramdisk_hu/covers/cover_MGU_MediaEngineWifi_18.jpg on an iX3,
+ * 2026-12-11), read and decoded (jpeg_decoder.js) into a SIZE x SIZE RGBA
+ * picture, its middle square, corners rounded.
+ *
+ *   const cover = new CoverArt({ note });
+ *   cover.want(path, key);   // each tick: the file and the song it is for
+ *   cover.current();         // { rgba, version } or null
+ *
+ * The same file name is written again for another song: a new key (the
+ * song) reads it again, and while the song stays it is looked at again
+ * every CHECK_MS, read when its time or size changed. Only files under
+ * COVER_DIR ending in .jpg or .jpeg, at most MAX_BYTES, at most MAX_MP
+ * megapixels. Everything is asynchronous but the decoding (some tens of
+ * ms for the iX3's), and nothing throws; what fails is noted once a file
+ * and reason (note()), the cover then none.
+ */
+'use strict';
+
+const COVER_DIR = '/tmp/mediaramdisk_hu/covers/';
+const SIZE = 44;
+const RADIUS = 8;
+const CHECK_MS = 2000;
+const MAX_BYTES = 4 * 1024 * 1024;
+const MAX_MP = 4;
+
+/* The path if it is one of the head unit's covers, else null. */
+function coverPath(p) {
+    return typeof p === 'string' && p.indexOf(COVER_DIR) === 0 && /^[\w.-]+\.jpe?g$/i.test(p.slice(COVER_DIR.length)) ? p : null;
+}
+
+/* An image (width x height RGBA) -> its middle square, size x size, each
+ * pixel the mean of what it covers, the corners rounded (radius, alpha
+ * smoothed). */
+function squareOf(image, size, radius) {
+    const w = image.width, h = image.height, src = image.data;
+    const side = Math.min(w, h), x0 = Math.floor((w - side) / 2), y0 = Math.floor((h - side) / 2);
+    const out = Buffer.alloc(size * size * 4);
+    for (let y = 0; y < size; y++) {
+        const sy0 = y0 + Math.floor(y * side / size), sy1 = Math.max(sy0 + 1, y0 + Math.floor((y + 1) * side / size));
+        for (let x = 0; x < size; x++) {
+            const sx0 = x0 + Math.floor(x * side / size), sx1 = Math.max(sx0 + 1, x0 + Math.floor((x + 1) * side / size));
+            let r = 0, g = 0, b = 0, n = 0;
+            for (let sy = sy0; sy < sy1; sy++) {
+                for (let sx = sx0; sx < sx1; sx++) {
+                    const i = (sy * w + sx) * 4;
+                    r += src[i];
+                    g += src[i + 1];
+                    b += src[i + 2];
+                    n++;
+                }
+            }
+            /* the distance outside the rounded square, for its edge */
+            const qx = Math.max(Math.abs(x + 0.5 - size / 2) - (size / 2 - radius), 0);
+            const qy = Math.max(Math.abs(y + 0.5 - size / 2) - (size / 2 - radius), 0);
+            const a = radius > 0 ? Math.min(1, Math.max(0, radius - Math.sqrt(qx * qx + qy * qy) + 0.5)) : 1;
+            const o = (y * size + x) * 4;
+            out[o] = Math.round(r / n);
+            out[o + 1] = Math.round(g / n);
+            out[o + 2] = Math.round(b / n);
+            out[o + 3] = Math.round(a * 255);
+        }
+    }
+    return out;
+}
+
+class CoverArt {
+    /* options: fs, decode ((bytes, opts) => { width, height, data }),
+     * note ((line) => ...), now, size, radius. */
+    constructor(options) {
+        const o = options || {};
+        this._fs = o.fs || require('fs');
+        this._decode = o.decode || ((bytes, opts) => require('./jpeg_decoder.js')(bytes, opts));
+        this._note = typeof o.note === 'function' ? o.note : () => {};
+        this._now = o.now || Date.now;
+        this._size = o.size || SIZE;
+        this._radius = o.radius === undefined ? RADIUS : o.radius;
+        this._path = null;
+        this._key = null;
+        this._checked = -Infinity;
+        this._stamp = null;     /* the file's mtime and size, as last read */
+        this._busy = false;
+        this._cover = null;     /* { rgba, version } */
+        this._version = 0;
+        this._noted = {};
+    }
+
+    /* The cover wanted now: the file (any other path, or none, is no
+     * cover) and the song it is for. */
+    want(path, key) {
+        const p = coverPath(path);
+        if (p !== this._path || key !== this._key) {
+            this._path = p;
+            this._key = key;
+            this._stamp = null;
+            this._cover = null;
+            this._checked = -Infinity;
+        }
+        if (p && !this._busy && this._now() - this._checked >= CHECK_MS) {
+            this._check(p, key);
+        }
+    }
+
+    current() {
+        return this._cover;
+    }
+
+    _say(path, why) {
+        const k = path + ' ' + why;
+        if (!this._noted[k]) {
+            this._noted[k] = true;
+            try {
+                this._note(`cover: ${path.slice(COVER_DIR.length)} ${why}`);
+            } catch (e) {
+                /* a note is never worth an error */
+            }
+        }
+    }
+
+    _check(path, key) {
+        this._busy = true;
+        this._checked = this._now();
+        const done = () => { this._busy = false; };
+        const still = () => this._path === path && this._key === key;
+        try {
+            this._fs.stat(path, (err, st) => {
+                if (err || !still()) {
+                    if (err && still()) this._say(path, `unreadable (${err.code || err.message})`);
+                    return done();
+                }
+                const stamp = st.mtimeMs + ':' + st.size;
+                if (stamp === this._stamp) {
+                    return done();
+                }
+                if (!st.isFile() || st.size > MAX_BYTES || st.size === 0) {
+                    this._say(path, `not a cover (${st.size} bytes)`);
+                    return done();
+                }
+                this._fs.readFile(path, (err2, bytes) => {
+                    if (err2 || !still()) {
+                        if (err2 && still()) this._say(path, `unreadable (${err2.code || err2.message})`);
+                        return done();
+                    }
+                    try {
+                        const image = this._decode(bytes, { maxResolutionInMP: MAX_MP, maxMemoryUsageInMB: 64, formatAsRGBA: true });
+                        this._stamp = stamp;
+                        this._cover = { rgba: squareOf(image, this._size, this._radius), version: ++this._version };
+                        this._say(path, `shown (${image.width}x${image.height}, ${bytes.length} bytes)`);
+                    } catch (e) {
+                        this._say(path, `not decoded (${e && e.message})`);
+                    }
+                    done();
+                });
+            });
+        } catch (e) {
+            this._say(path, `failed (${e && e.message})`);
+            done();
+        }
+    }
+}
+
+module.exports = { CoverArt, coverPath, squareOf, COVER_DIR, SIZE, CHECK_MS };

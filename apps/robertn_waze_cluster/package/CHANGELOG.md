@@ -41,15 +41,19 @@ no reading for it (both shares above 0, as the iX3 parked does); Save logs has w
 the top left, clear of the iX3 cluster's bezel over the panel's corner and
 left of the turn card, the song playing as the head unit shows it, from
 any source (HmiMediaState's playerMetadata, its lines with their types: on
-an iX3 with CarPlay, the artist and the album): a note, the title and the
-artist, dimmer, the title from the phone's player (CarPlay's or Android
-Auto's MediaPlayer) while it plays the artist the head unit shows, else
-the head unit's two lines; in a dark rounded pill as wide as them, cut
-with "…" to fit, the first line first; no pill with no song, and the song
-never holds the map back. Its font has every Latin-1 letter (accents
-included). The log's notes have what the head unit and the phone's player
-send for the song, the head unit's main menu line and, in short, the
-album's cover. Not yet tried on a car.
+an iX3 with CarPlay, the artist and the album): the album's cover, the
+title and the artist, dimmer, the title and the cover from the phone's
+player (CarPlay's or Android Auto's MediaPlayer, the cover the JPEG the
+head unit writes for it under /tmp/mediaramdisk_hu/covers) while it plays
+the artist the head unit shows, else the head unit's two lines and a note
+in the cover's place; in a dark rounded pill as wide as them, the whole
+title first, the artist cut with "…" or left out when it leaves too little
+room; no pill with no song, and the song never holds the map back. Its
+font has every Latin-1 letter (accents included). The log's notes have
+what the head unit and the phone's player send for the song, the head
+unit's main menu line, in short, the head unit's coverArt, and whether
+each cover was shown or why not. The JPEG decoder is jpeg-js's (BSD-3 and
+Apache-2.0, `LICENSE-jpeg-js.txt`). Not yet tried on a car.
 
 ## 0.7.1
 

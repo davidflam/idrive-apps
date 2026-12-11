@@ -18,10 +18,13 @@
     "src/dash_font.js",
     "src/cluster_render_client.js",
     "src/cluster_render_text.js",
-    "src/dash_font_inter.js"
+    "src/dash_font_inter.js",
+    "src/cover_art.js",
+    "src/jpeg_decoder.js"
   ],
   "onDemand": [
-    "src/qrcodegen.js"
+    "src/qrcodegen.js",
+    "src/jpeg_decoder.js"
   ],
   "sdk": [
     "oap-sdk/src/core/OnlineApp.js",

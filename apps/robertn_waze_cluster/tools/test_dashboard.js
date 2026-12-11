@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { SONG, SONG_MAX_W, SONG_TEXT_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, POWER_BAR_W, Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { SONG, SONG_MAX_W, SONG_COVER, SONG_COVER_IN, SONG_TEXT_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, POWER_BAR_W, Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -620,18 +620,101 @@ test('VehicleData: the song from HmiMediaState\'s lines, the title from the phon
     /* (the fake's two instances share one field: the last subscribed gets it) */
     await until('player subscribed', () => player.cb);
     player.cb({ title: 'Black Mamba', artist: 'Alek Human', album: 'BLACK MAMBA' });
-    assert.strictEqual(v.reading('song').value, 'Black Mamba\nAlek Human\nAlek Human', 'the phone\'s title with the same artist');
+    assert.strictEqual(v.reading('song').value, 'Black Mamba\nAlek Human\nAlek Human\n', 'the phone\'s title with the same artist');
     song.cb(Object.assign({}, hmiValue, { firstLineText: 'Radio Eldorado', firstLineType: 'STATION', secondLineText: '', secondLineType: '' }));
     assert.strictEqual(v.reading('song').value, 'Radio Eldorado\n\n', 'another source: the HMI\'s');
     song.cb(Object.assign({}, hmiValue, { firstLineText: '', secondLineText: '' }));
-    assert.strictEqual(v.reading('song').value, 'Black Mamba\nAlek Human\nAlek Human', 'the HMI without text: the phone\'s');
+    assert.strictEqual(v.reading('song').value, 'Black Mamba\nAlek Human\nAlek Human\n', 'the HMI without text: the phone\'s');
     await until('cover noted', () => notes.some((l) => /^vehicle: coverArt@HMI_CID /.test(l)));
     const c = notes.find((l) => /^vehicle: coverArt@HMI_CID /.test(l));
     assert.ok(c.length <= 300 && c.indexOf('"coverArt":"<5000 numbers 255,255') > 0 && c.indexOf('"totalSize":20000') > 0, c);
     assert.ok(notes.some((l) => /^vehicle: playerMetadata@HMI_CID \{"sink":"FRONT"/.test(l)), notes.join('\n'));
     assert.ok(notes.some((l) => /^vehicle: currentItemMetadata@(CarPlayMedia|AndroidAutoProjected) \{"title":"Black Mamba"/.test(l)), notes.join('\n'));
     assert.strictEqual(v.reading('cover'), null);
+    /* CarPlay's, as an iX3 sent it (its log, 2026-12-11): the title, the
+     * cover's file; then a cover alone, kept with the names before it */
+    const dir = '/tmp/mediaramdisk_hu/covers/';
+    song.cb(Object.assign({}, hmiValue, { firstLineText: 'Alphaville', secondLineText: 'Strange Attractor' }));
+    player.cb([{ key: 'ARTIST', value: { stringValue: 'Alphaville' } }, { key: 'ALBUM', value: { stringValue: 'Strange Attractor' } },
+        { key: 'TITLE', value: { stringValue: 'A Handful Of Darkness' } }, { key: 'COVER_FILE', value: { stringValue: dir + 'cover_MGU_MediaEngineWifi_19.jpg' } }]);
+    assert.strictEqual(v.reading('song').value, 'A Handful Of Darkness\nAlphaville\nAlphaville\n' + dir + 'cover_MGU_MediaEngineWifi_19.jpg');
+    player.cb([{ key: 'COVER_FILE', value: { stringValue: dir + 'cover_MGU_MediaEngineWifi_20.jpg' } }]);
+    assert.strictEqual(v.reading('song').value, 'A Handful Of Darkness\nAlphaville\nAlphaville\n' + dir + 'cover_MGU_MediaEngineWifi_20.jpg',
+        'a cover alone: with the names before it');
     v.stop();
+});
+
+test('songWithCover: the names and the cover as they came; a cover alone with the names before it; none without names', () => {
+    assert.strictEqual(vd.songWithCover(null, 'T\nA\nA\n/c.jpg'), 'T\nA\nA\n/c.jpg');
+    assert.strictEqual(vd.songWithCover('T\nA\nA\n/c.jpg', '\n\n\n/d.jpg'), 'T\nA\nA\n/d.jpg');
+    assert.strictEqual(vd.songWithCover(null, '\n\n\n/d.jpg'), null);
+    assert.strictEqual(vd.songWithCover('T\nA\nA\n', null), null);
+    assert.strictEqual(vd.songOf([{ key: 'COVER_FILE', value: { stringValue: '/x/y.jpg' } }]), '\n\n\n/x/y.jpg');
+    assert.strictEqual(vd.songOf([{ key: 'COVER_FILE', value: { stringValue: 'not a path' } }]), null);
+    assert.strictEqual(vd.songOf([{ key: 'TITLE', value: { stringValue: 'T' } }, { key: 'ALBUM', value: { stringValue: 'Al' } }]), 'T\n\n\n');
+});
+
+test('CoverArt: the head unit\'s covers only, read and made a rounded square; read again for another song or a changed file; failures noted once', async () => {
+    const { CoverArt, coverPath, squareOf, COVER_DIR, CHECK_MS } = require('../src/cover_art.js');
+    assert.strictEqual(coverPath(COVER_DIR + 'cover_MGU_MediaEngineWifi_18.jpg'), COVER_DIR + 'cover_MGU_MediaEngineWifi_18.jpg');
+    ['/etc/passwd', COVER_DIR + '../x.jpg', COVER_DIR + 'a/b.jpg', COVER_DIR + 'x.png', '', null, 3].forEach((p) =>
+        assert.strictEqual(coverPath(p), null, String(p)));
+    /* a 4 x 2 picture: its middle 2 x 2 */
+    const img = { width: 4, height: 2, data: Buffer.from([].concat(...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => [i * 10, 0, 0, 255]))) };
+    const sq = squareOf(img, 2, 0);
+    assert.deepStrictEqual(Array.from(sq).filter((x, i) => i % 4 === 0), [10, 20, 50, 60]);
+    assert.ok(Array.from(sq).filter((x, i) => i % 4 === 3).every((a) => a === 255), 'no radius: opaque');
+    const round = squareOf({ width: 44, height: 44, data: Buffer.alloc(44 * 44 * 4, 255) }, 44, 8);
+    assert.strictEqual(round[3], 0, 'a corner clear');
+    assert.strictEqual(round[(22 * 44 + 22) * 4 + 3], 255, 'the middle opaque');
+    /* reading: a fake fs */
+    let now = 0, reads = 0, mtime = 1;
+    const notes = [];
+    const files = { [COVER_DIR + 'a.jpg']: Buffer.from('jpeg-a') };
+    const fsFake = {
+        stat: (p, cb) => setImmediate(() => (files[p] ? cb(null, { mtimeMs: mtime, size: files[p].length, isFile: () => true })
+            : cb(Object.assign(new Error('no'), { code: 'ENOENT' })))),
+        readFile: (p, cb) => setImmediate(() => { reads++; cb(null, files[p]); })
+    };
+    const decode = (b) => { if (String(b) === 'bad') throw new Error('not a JPEG'); return { width: 2, height: 2, data: Buffer.alloc(16, 200) }; };
+    const c = new CoverArt({ fs: fsFake, decode, note: (l) => notes.push(l), now: () => now });
+    c.want(COVER_DIR + 'a.jpg', 'song 1');
+    await until('read', () => c.current());
+    assert.strictEqual(c.current().rgba.length, 44 * 44 * 4);
+    assert.strictEqual(reads, 1);
+    assert.ok(notes.some((l) => /^cover: a\.jpg shown \(2x2, 6 bytes\)$/.test(l)), notes.join('\n'));
+    c.want(COVER_DIR + 'a.jpg', 'song 1');
+    now += CHECK_MS;
+    c.want(COVER_DIR + 'a.jpg', 'song 1');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(reads, 1, 'unchanged: not read again');
+    const v1 = c.current().version;
+    c.want(COVER_DIR + 'a.jpg', 'song 2');
+    assert.strictEqual(c.current(), null, 'another song: none until read');
+    await until('read again', () => c.current());
+    assert.ok(c.current().version > v1 && reads === 2, 'the same file read again for another song');
+    mtime = 2;
+    now += CHECK_MS;
+    c.want(COVER_DIR + 'a.jpg', 'song 2');
+    await until('changed file read', () => reads === 3);
+    c.want(COVER_DIR + 'missing.jpg', 'song 3');
+    await until('noted', () => notes.some((l) => /missing\.jpg unreadable \(ENOENT\)/.test(l)));
+    now += CHECK_MS;
+    c.want(COVER_DIR + 'missing.jpg', 'song 3');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(notes.filter((l) => /missing/.test(l)).length, 1, 'noted once');
+    files[COVER_DIR + 'bad.jpg'] = Buffer.from('bad');
+    c.want(COVER_DIR + 'bad.jpg', 'song 4');
+    await until('bad noted', () => notes.some((l) => /bad\.jpg not decoded \(not a JPEG\)/.test(l)));
+    assert.strictEqual(c.current(), null);
+    c.want('/etc/passwd', 'song 5');
+    assert.strictEqual(c.current(), null, 'not a cover\'s path: none, nothing read');
+    /* the real decoder on a real JPEG */
+    const jpeg = require('../src/jpeg_decoder.js');
+    const tiny = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDwKiiivzI/uM//2Q==', 'base64');
+    const im = jpeg(tiny, { maxResolutionInMP: 4, maxMemoryUsageInMB: 64, formatAsRGBA: true });
+    assert.ok(im.width === 2 && im.height === 1 && im.data.length === 8 && Math.abs(im.data[0] - 200) < 12 && im.data[3] === 255,
+        JSON.stringify([im.width, im.height, Array.from(im.data)]));
 });
 
 test('hmiSongOf: a title over its artist; else the first two lines as the HMI shows them; none without text', () => {
@@ -647,14 +730,14 @@ test('hmiSongOf: a title over its artist; else the first two lines as the HMI sh
 });
 
 test('songOf: title and artist by their names or in pairs; album and others left out; none without a title', () => {
-    assert.strictEqual(vd.songOf({ title: 'A', artist: 'B', album: 'C' }), 'A\nB\nB');
-    assert.strictEqual(vd.songOf({ items: [{ type: 'TITLE', value: 'Song' }, { type: 'ALBUM', value: 'Al' }, { type: 'ARTIST', value: 'Band' }] }), 'Song\nBand\nBand');
-    assert.strictEqual(vd.songOf({ source: { name: 'CarPlay' }, track: { title: 'T' } }), 'T\n\n', 'a title before a bare name');
-    assert.strictEqual(vd.songOf({ name: 'Radio Eldorado' }), 'Radio Eldorado\n\n', 'a bare name without a title');
+    assert.strictEqual(vd.songOf({ title: 'A', artist: 'B', album: 'C' }), 'A\nB\nB\n');
+    assert.strictEqual(vd.songOf({ items: [{ type: 'TITLE', value: 'Song' }, { type: 'ALBUM', value: 'Al' }, { type: 'ARTIST', value: 'Band' }] }), 'Song\nBand\nBand\n');
+    assert.strictEqual(vd.songOf({ source: { name: 'CarPlay' }, track: { title: 'T' } }), 'T\n\n\n', 'a title before a bare name');
+    assert.strictEqual(vd.songOf({ name: 'Radio Eldorado' }), 'Radio Eldorado\n\n\n', 'a bare name without a title');
     assert.strictEqual(vd.songOf({ albumTitle: 'X', artist: 'B' }), null);
     assert.strictEqual(vd.songOf({ title: '   ' }), null);
     assert.strictEqual(vd.songOf(null), null);
-    assert.strictEqual(vd.songOf({ title: 'a\n  b' + 'c'.repeat(300) }).length, 202, 'one line, at most 200 characters');
+    assert.strictEqual(vd.songOf({ title: 'a\n  b' + 'c'.repeat(300) }).length, 203, 'one line, at most 200 characters');
 });
 
 test('VehicleData: a decoder that throws or a subscribe that fails never throws out', async () => {
@@ -684,6 +767,14 @@ class FakeCr extends EventEmitter {
     close() { this.closed = true; this.ready = false; }
     effect(o) { const r = this.next++; this.layers[r] = Object.assign({ kind: 'effect' }, o); return r; }
     text(o) { const r = this.next++; this.layers[r] = Object.assign({ kind: 'text' }, o); return r; }
+    image(o) { const r = this.next++; this.layers[r] = Object.assign({ kind: 'image' }, o); return r; }
+    pixels(r, rects, px) {
+        const l = this.layers[r];
+        if (!l || l.kind !== 'image' || rects || px.length !== l.iw * l.ih * 4) return false;
+        l.pixels = px;
+        l.sent = (l.sent || 0) + 1;
+        return true;
+    }
     set(r, o) { Object.assign(this.layers[r], o); }
     uniform(r, name, v) { (this.layers[r].uniforms = this.layers[r].uniforms || {})[name] = v; }
     /* cluster-render says each visible layer is shown */
@@ -705,15 +796,24 @@ function fakeVehicle() {
     return v;
 }
 
+/* a CoverArt: what it was asked for (wants), its cover (art) */
+function fakeCover() {
+    const c = { wants: [], art: null };
+    c.want = (path, key) => c.wants.push([path, key]);
+    c.current = () => c.art;
+    return c;
+}
+
 function dashRig(render) {
     const control = new WazeClusterControl({ renderPath: RSOCK, patchPath: PSOCK, retryMs: 100 });
     const vehicle = fakeVehicle();
     const crs = [];
     const t = fakeTimers();
+    const cover = fakeCover();
     const d = new Dashboard({ control, vehicle, makeRender: () => { const c = new FakeCr(); crs.push(c); return c; },
-        makeFont: fakeFont, makeText: fakeText, setInterval: t.setInterval, clearInterval: t.clearInterval });
+        makeFont: fakeFont, makeText: fakeText, setInterval: t.setInterval, clearInterval: t.clearInterval, cover });
     const dash = () => render.received.filter((m) => m.cmd === 'dash').map((m) => m.live);
-    return { control, vehicle, crs, d, dash, timers: t };
+    return { control, vehicle, crs, d, dash, timers: t, cover };
 }
 
 test('eDrive: asked while on the panel (its other askers kept), its charge and range used while fresh', () => {
@@ -812,7 +912,7 @@ test('dashboard: nothing drawn or sent while the map is not on the panel; the re
 test('dashboard: the song at the top left in a pill as wide as it, shown only with a song, never holding the map back',
     async (render) => {
         render._set('showing', 'panel', 'p', null);
-        const { control, vehicle, crs, d, dash } = dashRig(render);
+        const { control, vehicle, crs, d, dash, cover } = dashRig(render);
         vehicle.r.speed = { value: 50 };
         d.start();
         await until('status', () => control.renderStatus && control.renderStatus.state === 'showing');
@@ -820,19 +920,39 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         const cr = crs[0];
         const refs = Object.keys(cr.layers);
         const songRefs = refs.slice(BOXES.length + 3 + ITEMS.length);
-        assert.strictEqual(songRefs.length, 4);
-        const [pill, note, title, artist] = songRefs.map((r) => cr.layers[r]);
+        assert.strictEqual(songRefs.length, 5);
+        const [pill, note, pic, title, artist] = songRefs.map((r) => cr.layers[r]);
         assert.strictEqual(pill.kind, 'effect');
         assert.deepStrictEqual([pill.x, pill.y, pill.w, pill.h], [SONG.x, SONG.y, SONG_MAX_W, SONG.h]);
+        assert.strictEqual(pic.kind, 'image');
+        assert.deepStrictEqual([pic.x, pic.y, pic.w, pic.h, pic.iw, pic.ih], [SONG.x + SONG_COVER_IN, SONG.y + SONG_COVER_IN,
+            SONG_COVER, SONG_COVER, SONG_COVER, SONG_COVER]);
+        assert.ok(pic.y + pic.h <= SONG.y + SONG.h && title.x >= pic.x + pic.w + 8, 'the cover inside the pill, before the title');
+        assert.ok(note.x >= pic.x && note.x + note.w <= pic.x + pic.w, 'the note in the cover\'s place');
         assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: no pill');
         assert.strictEqual(note.text, '\u266a');
         cr.showAll();
         d.tick();
         await until('live', () => dash().length === 1);
         assert.strictEqual(d.live, true, 'live without a song');
-        vehicle.r.song = { value: 'Evidências\nChitãozinho & Xororó\nChitãozinho & Xororó' };
+        vehicle.r.song = { value: 'Evidências\nChitãozinho & Xororó\nChitãozinho & Xororó\n/tmp/mediaramdisk_hu/covers/c.jpg' };
         d.tick();
-        assert.ok(songRefs.every((r) => cr.layers[r].visible === true), 'shown with a song');
+        assert.ok([pill, note, title, artist].every((l) => l.visible === true), 'shown with a song');
+        assert.strictEqual(pic.visible, false, 'no cover yet: the note');
+        assert.deepStrictEqual(cover.wants[cover.wants.length - 1], ['/tmp/mediaramdisk_hu/covers/c.jpg', 'Evidências\nChitãozinho & Xororó']);
+        /* the cover read: sent once, shown in the note's place */
+        cover.art = { rgba: Buffer.alloc(SONG_COVER * SONG_COVER * 4, 7), version: 1 };
+        d.tick();
+        d.tick();
+        assert.strictEqual(pic.sent, 1, 'sent once');
+        assert.strictEqual(pic.pixels, cover.art.rgba);
+        assert.ok(pic.visible === true && note.visible === false, 'the cover, not the note');
+        cover.art = { rgba: Buffer.alloc(SONG_COVER * SONG_COVER * 4, 9), version: 2 };
+        d.tick();
+        assert.strictEqual(pic.sent, 2, 'a new cover sent');
+        cover.art = null;
+        d.tick();
+        assert.ok(pic.visible === false && note.visible === true, 'no cover (another song): the note again');
         const lay = songLayout(vehicle.r.song);
         assert.strictEqual(title.text, 'Evidências');
         assert.ok(artist.text === lay.artist && artist.text.indexOf('  \u00b7  Chit') === 0, artist.text);
@@ -848,6 +968,7 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         d.tick();
         assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: hidden again');
         assert.deepStrictEqual(pill.uniforms.u_level, [0]);
+        assert.deepStrictEqual(cover.wants[cover.wants.length - 1], [null, null], 'no song: no cover wanted');
         /* the map not shown: hidden even with a song */
         vehicle.r.song = { value: 'A\nB' };
         render._set('starting', 'panel', null, null);
@@ -857,14 +978,19 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         d.stop();
     });
 
-test('songLayout: inside the room, the title cut first with "...", the artist in what the title leaves (at least half); what the font lacks left out; none without a title', () => {
+test('songLayout: inside the room, the whole title first, the artist in what it leaves or left out; what the font lacks left out; none without a title', () => {
+    const h = songLayout({ value: 'A Handful Of Darkness\nAlphaville\nAlphaville\n/c.jpg' });
+    assert.deepStrictEqual([h.title, h.artist, h.cover, h.song], ['A Handful Of Darkness', '  \u00b7  Alphaville', '/c.jpg',
+        'A Handful Of Darkness\nAlphaville'], 'as on an iX3 (2026-12-11): both whole');
+    assert.ok(h.w <= SONG_MAX_W);
     const a = songLayout({ value: 'Bohemian Rhapsody - Remastered 2011 (Live at Wembley Stadium)\nQueen' });
-    assert.ok(a.title.endsWith('\u2026') && a.artist === '  \u00b7  Queen', JSON.stringify(a));
-    assert.ok(songWidth(a.title) + songWidth(a.artist) <= SONG_ROOM && a.w <= SONG_MAX_W);
+    assert.ok(a.title.endsWith('\u2026') && a.artist === '', 'a title longer than the room: cut, no artist; ' + JSON.stringify(a));
+    assert.ok(songWidth(a.title) <= SONG_ROOM && a.w <= SONG_MAX_W);
     const b = songLayout({ value: 'Song\n' + 'Very Long Artist Name '.repeat(6) });
     assert.ok(b.artist.endsWith('\u2026') && songWidth(b.artist) + songWidth('Song') <= SONG_ROOM, JSON.stringify(b));
-    const both = songLayout({ value: 'Long Title '.repeat(8) + '\n' + 'Long Artist '.repeat(8) });
-    assert.ok(both.title.endsWith('\u2026') && both.artist.endsWith('\u2026') && songWidth(both.artist) <= SONG_ROOM / 2 + 1, 'both long: the artist half');
+    const m = songLayout({ value: 'Medium Long Song Title Here\nSomeone Famous' });
+    assert.ok(m.title === 'Medium Long Song Title Here' && (m.artist === '' || songWidth(m.artist) >= 100), 'the title whole: ' + JSON.stringify(m));
+    assert.ok(songWidth(m.title) + songWidth(m.artist) <= SONG_ROOM);
     assert.strictEqual(b.title, 'Song');
     assert.strictEqual(songLayout({ value: '\u6f22\u5b57\nX' }), null, 'a title of what the font lacks: none');
     assert.strictEqual(songLayout({ value: 'Caf\u00e9 \ud83c\udfb5  Noir\nArtist' }).title, 'Caf\u00e9 Noir');
@@ -890,7 +1016,7 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, BOXES.length + 3 + ITEMS.length + 4, 'the box, the band, the two bars, every readout and the song\'s four');
+        assert.strictEqual(refs.length, BOXES.length + 3 + ITEMS.length + 5, 'the box, the band, the two bars, every readout and the song\'s five');
         const songRefs = refs.slice(BOXES.length + 3 + ITEMS.length);
         const readoutRefs = refs.slice(0, BOXES.length + 3 + ITEMS.length);
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));
