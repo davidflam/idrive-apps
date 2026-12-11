@@ -40,6 +40,11 @@ const char *const kOddSize = "its size is not a multiple of 4";
  * iDrive 7 cluster's hood covers the panel's top centre down to about y 130
  * (on a car's cluster, iX3, 2026-12-11). */
 const int kPanelCardTop = 16, kPanelCardMinY = 150;
+/* While the map fills the whole panel (full_live) the card is drawn this
+ * much larger (num / den, sampled bilinear): at its own size it read small
+ * there (on a photo of a car's cluster, iX3, 2026-12-11). Its picture stays
+ * the same. */
+const unsigned kWholeCardNum = 7, kWholeCardDen = 5;
 const char *const kNotTaken = "the cluster renderer does not take it";
 
 }  // namespace
@@ -335,20 +340,24 @@ void MapFeed::sync_card()
     lo.contend = false;
     lo.guide_hold = true;
     lo.yield = true;
+    const bool whole = on_panel && cfg_.full_live;
+    lo.w = whole ? card_w_ * kWholeCardNum / kWholeCardDen : card_w_;
+    lo.h = whole ? card_h_ * kWholeCardNum / kWholeCardDen : card_h_;
     if (on_panel) {
-        lo.x = lo_.x + ((int)lo_.w - (int)card_w_) / 2;
+        lo.x = lo_.x + ((int)lo_.w - (int)lo.w) / 2;
         lo.y = std::max(lo_.y + kPanelCardTop, kPanelCardMinY);
     } else {
         lo.x = lo_.x + card_x_;
         lo.y = lo_.y + card_y_;
     }
-    lo.w = card_w_;
-    lo.h = card_h_;
     if (!card_layer_) {
         cr::ImageOptions io;
         io.w = card_w_;
         io.h = card_h_;
         io.fps = 5;
+        /* on the panel it may be drawn larger (whole); at its size,
+         * bilinear samples each pixel as it is */
+        io.bilinear = on_panel;
         card_layer_ = client_.image(lo, io);
         if (!card_layer_) {
             card_refused_ = true;
@@ -359,7 +368,7 @@ void MapFeed::sync_card()
         log_info("render: turn card on %s, %ux%u at %d,%d", lo.target.c_str(), lo.w, lo.h, lo.x, lo.y);
         return;
     }
-    if (lo.x != card_lo_.x || lo.y != card_lo_.y) {
+    if (lo.x != card_lo_.x || lo.y != card_lo_.y || lo.w != card_lo_.w || lo.h != card_lo_.h) {
         card_lo_ = lo;
         client_.set(card_layer_, lo);
     }

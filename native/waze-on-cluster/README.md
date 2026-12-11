@@ -150,7 +150,8 @@ below the phone's position arrow and the street name it writes there,
 compact (all on one line); or none. It shows and hides with the map, on
 the map slot only (not while hosted, not on the HUD). Over the map on the
 panel (`cluster_target = panel`), scaled there, the card is drawn at its own
-size, centred over the map at y 150, below the cluster's hood at the top
+size (1.4 times it, sampled bilinear, while the map fills the whole panel),
+centred over the map at y 150, below the cluster's hood at the top
 centre, whichever of the two is chosen. The app's **Turn
 card** sets where, kept in `turn_card_state_file`. Where the carplay
 build allows it, CarPlay's patch asks the phone for the map alone, so the phone draws no turn card or arrival

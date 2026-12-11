@@ -17,8 +17,8 @@ range, battery) are on screen over it, which the app confirms every half second
 gauges shown. Removing waze-on-cluster also removes the choice. The app's
 notes (`{"cmd":"note"}`) go to the log as `app:` lines, at most 30 a minute,
 so Save logs has what the car sent for the readouts. The turn card shows over the map on the whole
-cluster too, at the top centre, below the cluster's hood. Not yet tried on a
-car.
+cluster too, at the top centre, below the cluster's hood, 1.4 times as large
+there. Not yet tried on a car.
 
 ## 0.16.1
 
