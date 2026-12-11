@@ -34,6 +34,12 @@ bool target_size(const std::string &targets, const std::string &name, uint32_t *
 
 /* Why always_packed does not apply to a layer (MapFeed::unpacked_why_). */
 const char *const kOddSize = "its size is not a multiple of 4";
+/* The turn card over a map scaled on the panel (cluster_target = panel, the
+ * map in the centre or on the whole panel): its own size, centred over the
+ * map, this far below the map's top and never above kPanelCardMinY. The
+ * iDrive 7 cluster's hood covers the panel's top centre down to about y 130
+ * (on a car's cluster, iX3, 2026-12-11). */
+const int kPanelCardTop = 16, kPanelCardMinY = 150;
 const char *const kNotTaken = "the cluster renderer does not take it";
 
 }  // namespace
@@ -302,12 +308,15 @@ void MapFeed::set_card(const std::vector<uint8_t> *rgba, unsigned w, unsigned h,
 void MapFeed::sync_card()
 {
     /* only over a map shown at its picture's size on a cluster target of
-     * the feed's own (the card's place is in the picture's pixels), and
-     * only while that map is shown and its video live: not before its
-     * first frame, stalled or refused. Otherwise no layer at all. */
+     * the feed's own (the card's place is in the picture's pixels) or
+     * scaled on the panel (at the top, kPanelCardMinY), and only while that
+     * map is shown and its video live: not before its first frame, stalled
+     * or refused. Otherwise no layer at all. */
     const bool live = lo_.visible && layer_state_ != "stalled" && layer_state_ != "error" && layer_state_ != "hidden";
+    const bool on_panel = cfg_.full_panel && lo_.target == "panel";
+    const bool at_size = lo_.w == cfg_.video.w && lo_.h == cfg_.video.h;
     const bool want = !card_px_.empty() && !card_refused_ && layer_ && live && !hosted() && !scaling_ &&
-                      cfg_.target != "hud" && lo_.w == cfg_.video.w && lo_.h == cfg_.video.h;
+                      cfg_.target != "hud" && (on_panel || at_size);
     if (!want || (card_layer_ && card_lo_.target != lo_.target)) {
         if (card_layer_)
             client_.drop(card_layer_);
@@ -326,8 +335,13 @@ void MapFeed::sync_card()
     lo.contend = false;
     lo.guide_hold = true;
     lo.yield = true;
-    lo.x = lo_.x + card_x_;
-    lo.y = lo_.y + card_y_;
+    if (on_panel) {
+        lo.x = lo_.x + ((int)lo_.w - (int)card_w_) / 2;
+        lo.y = std::max(lo_.y + kPanelCardTop, kPanelCardMinY);
+    } else {
+        lo.x = lo_.x + card_x_;
+        lo.y = lo_.y + card_y_;
+    }
     lo.w = card_w_;
     lo.h = card_h_;
     if (!card_layer_) {

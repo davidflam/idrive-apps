@@ -1862,6 +1862,53 @@ static void turn_card()
        !card_layer(&r) && !r.feed->card_drawn() && r.st().state == "showing");
 }
 
+/* The turn card over the map on the panel (cluster_target = panel): its
+ * own size, centred over the map, below the hood at the panel's top
+ * centre; in the centre with the gauges and on the whole panel alike. */
+static void turn_card_full_panel()
+{
+    const std::vector<uint8_t> f = atlas(21);
+    Rig r;
+    FeedConfig fc;
+    fc.socket = r.path;
+    fc.video.level_bits = 0;
+    fc.video.stall_ms = 6000;
+    fc.target = "panel";
+    fc.full_panel = true;
+    r.feed.reset(new MapFeed(fc));
+    r.feed->set_stream(true, false, Picture::Shown);
+    r.pump(1500, &f);
+    Maneuver m;
+    m.kind = Maneuver::Left;
+    m.distance = "300 m";
+    m.road = "Av. Paulista";
+    std::vector<uint8_t> card;
+    render_turn_card(m, &card);
+    r.feed->set_card(&card, kTurnCardW, kTurnCardH, kTurnCardX, kTurnCardTopY);
+    r.pump(500, &f);
+    const crs::Layer *c = card_layer(&r);
+    const int mid = (1920 - (int)kTurnCardW) / 2;
+    ok("turn card on the panel, the map in the centre: shown at its size, centred, below the hood",
+       c && c->params.visible && c->params.rect.x == mid && c->params.rect.y >= 150 &&
+           c->params.rect.w == (int)kTurnCardW && c->params.rect.h == (int)kTurnCardH && r.feed->card_drawn());
+    r.feed->set_full_live(true);
+    r.pump(500, &f);
+    c = card_layer(&r);
+    ok("turn card on the whole panel: still shown, centred, at y 150",
+       c && c->params.visible && c->params.rect.x == mid && c->params.rect.y == 150 && r.feed->card_drawn());
+    std::vector<uint8_t> low;
+    render_turn_card(m, &low, true);
+    r.feed->set_card(&low, kTurnCardW, kTurnCardCompactH, kTurnCardX, kTurnCardBottomY);
+    r.pump(300, &f);
+    c = card_layer(&r);
+    ok("turn card on the whole panel: the compact one at the top too, clear of the band",
+       c && c->params.visible && c->params.rect.y == 150 && c->params.rect.h == (int)kTurnCardCompactH);
+    r.feed->set_full_live(false);
+    r.pump(300, &f);
+    c = card_layer(&r);
+    ok("turn card: the map back in the centre, the card with it", c && c->params.visible && c->params.rect.x == mid);
+}
+
 int main()
 {
     signal(SIGPIPE, SIG_IGN);
@@ -1877,6 +1924,7 @@ int main()
     renderer_hud_resized();
     full_panel_live(1920, 720);
     full_panel_live(1280, 480);
+    turn_card_full_panel();
     unseen_map();
     turn_card();
     Rig r;
