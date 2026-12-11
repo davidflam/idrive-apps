@@ -39,7 +39,7 @@ const STROKES = {
     'm': [[[2, 14], [2, 7], [8, 7], [8, 14]], [[5, 7], [5, 14]]],
     ' ': []
 };
-const ADVANCE = { '.': 5, '°': 7, ' ': 6, '/': 10, '1': 11 };
+const ADVANCE = { '.': 5, '°': 8.5, ' ': 6, '/': 10, '1': 11 };
 const GRID_H = 16;
 const STROKE = 1.7;   /* the stroke's width, in grid units */
 
