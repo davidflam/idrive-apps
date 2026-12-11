@@ -336,6 +336,9 @@ class VehicleData extends EventEmitter {
         if (name === 'battery') {
             return (this._edrive && this._edrive.soc()) || this._readings.battery || null;
         }
+        if (name === 'powerKw') {
+            return (this._edrive && this._edrive.power()) || null;
+        }
         if (name === 'range') {
             return (this._edrive && this._edrive.range()) || this._readings.range || null;
         }

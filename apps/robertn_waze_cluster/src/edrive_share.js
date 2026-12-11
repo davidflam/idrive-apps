@@ -8,9 +8,11 @@
  * eDrive reads the charge from the battery's own unit (on an iX3, UDS E5CE)
  * and estimates the range from how the car is driven. It shares them in a
  * file anyone may read, SHARED: { t (ms), soc (%), rangeKm, kw, ... }, while
- * another app asks for them in WANTED: { t, soc: true }, written again
- * within 3 s. Started with the car it writes the charge every 10 s, with no
- * range; opened, the charge and the range four times a second.
+ * another app asks for them in WANTED: { t, soc: true, power: true },
+ * written again within 3 s. Started with the car it writes the charge every
+ * 10 s, with no range or power; once opened (it keeps running after), the
+ * charge, the range and the battery's power (kW: + it gives power, - it
+ * takes it, recuperating or charging) four times a second.
  *
  * Here: while ask (the map on the whole cluster), WANTED every ASK_MS, its
  * other askers' flags kept; SHARED read every READ_MS. A value is used while
@@ -27,6 +29,9 @@ const READ_MS = 1000;
 const WANTED_FRESH_MS = 3000;
 /* started with the car it writes every 10 s: two missed, and none */
 const FRESH_MS = 25000;
+/* the power: written four times a second, so a few missed */
+const KW_FRESH_MS = 3000;
+const KW_MAX = 1000;
 const RANGE_MAX = 2000;
 
 function isNum(x) {
@@ -72,9 +77,16 @@ class EdriveShare {
         return this._value('rangeKm', (x) => x >= 0 && x <= RANGE_MAX);
     }
 
-    _value(key, ok) {
+    /* The battery's power now, kW (+ driving, - recuperating), { value, at }
+     * or null. */
+    power() {
+        return this._value('kw', (x) => Math.abs(x) <= KW_MAX, KW_FRESH_MS);
+    }
+
+    _value(key, ok, freshMs) {
         const s = this._last;
-        if (!s || !isNum(s.t) || this._now() - s.t > FRESH_MS || s.t - this._now() > FRESH_MS) {
+        const fresh = freshMs || FRESH_MS;
+        if (!s || !isNum(s.t) || this._now() - s.t > fresh || s.t - this._now() > fresh) {
             return null;
         }
         const x = s[key];
@@ -93,7 +105,7 @@ class EdriveShare {
             } catch (e) {
                 /* none yet */
             }
-            const out = Object.assign({}, w, { t: now, soc: true });
+            const out = Object.assign({}, w, { t: now, soc: true, power: true });
             const tmp = `${this._wanted}.${process.pid}.tmp`;
             this._fs.writeFileSync(tmp, JSON.stringify(out), { mode: 0o644 });
             this._fs.chmodSync(tmp, 0o644);
@@ -124,6 +136,9 @@ class EdriveShare {
         if (this.range()) {
             this._once('range', 'info', `edrive: the range from eDrive: ${s.rangeKm} km`);
         }
+        if (this.power()) {
+            this._once('kw', 'info', `edrive: the power from eDrive: ${s.kw} kW`);
+        }
     }
 
     _once(key, level, line) {
@@ -139,4 +154,4 @@ class EdriveShare {
     }
 }
 
-module.exports = { EdriveShare, SHARED, WANTED, ASK_MS, READ_MS, FRESH_MS };
+module.exports = { EdriveShare, SHARED, WANTED, ASK_MS, READ_MS, FRESH_MS, KW_FRESH_MS };

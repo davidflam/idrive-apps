@@ -100,27 +100,31 @@ function rangeText(r) {
 function batteryText(r) {
     return '▮ ' + (r ? String(Math.round(r.value)) : '--') + ' %';
 }
-/* The electric power, estimated from the cluster's eDRIVE needle (a share
- * of the most, vehicle_data.js powerOf) and the iX3's (G08) most: 210 kW
- * driving (its motor's rating) and 134 kW recuperating (as spec databases
- * give it, not measured). "84 kW" driving, "-40 kW" (green, powerRegen)
- * recuperating; nothing on a car that sends no needle. The car sends no
- * power in kW itself: the battery's own reading needs a diagnostic request. */
+/* The electric power: the battery's own, in kW, as the eDrive app shares
+ * it (vehicle_data.js reading('powerKw'), edrive_share.js), else estimated
+ * from the cluster's eDRIVE needle (a share of the most, vehicle_data.js
+ * powerOf) and the iX3's (G08) most: 210 kW driving (its motor's rating)
+ * and 134 kW recuperating (as spec databases give it, not measured). "84 kW"
+ * driving, "-40 kW" (green, powerRegen) recuperating; nothing without
+ * either. r: the needle's reading; kw: eDrive's. */
 const POWER_DRIVE_KW = 210;
 const POWER_REGEN_KW = 134;
-function powerKw(r) {
+function powerKw(r, kw) {
+    if (kw && typeof kw.value === 'number' && isFinite(kw.value)) {
+        return Math.round(kw.value);
+    }
     if (!r || typeof r.value !== 'number' || !isFinite(r.value)) {
         return null;
     }
     return Math.round(r.value / 100 * (r.value < 0 ? POWER_REGEN_KW : POWER_DRIVE_KW));
 }
-function powerText(r) {
-    const kw = powerKw(r);
-    return kw === null ? ' ' : (kw < 0 ? '-' : '') + Math.abs(kw) + ' kW';
+function powerText(r, kw) {
+    const k = powerKw(r, kw);
+    return k === null ? ' ' : (k < 0 ? '-' : '') + Math.abs(k) + ' kW';
 }
-function powerRegen(r) {
-    const kw = powerKw(r);
-    return kw !== null && kw < 0;
+function powerRegen(r, kw) {
+    const k = powerKw(r, kw);
+    return k !== null && k < 0;
 }
 
 /* The trip's average consumption (vehicle_data.js consumptionOf),
@@ -162,8 +166,8 @@ function centred(box, y, h) {
 const ITEMS = [
     { key: 'speed', font: 'big', rect: centred(BOX, SPEED_Y, BIG), text: (v) => speedText(v.reading('speed')) },
     { key: 'speedUnit', font: 'small', rect: centred(BOX, UNIT_Y, 36), text: () => 'km/h', color: () => DIM },
-    { key: 'power', font: 'small', rect: centred(BOX, POWER_Y, 44), text: (v) => powerText(v.reading('power')),
-        color: (v) => (powerRegen(v.reading('power')) ? REGEN : WHITE) }
+    { key: 'power', font: 'small', rect: centred(BOX, POWER_Y, 44), text: (v) => powerText(v.reading('power'), v.reading('powerKw')),
+        color: (v) => (powerRegen(v.reading('power'), v.reading('powerKw')) ? REGEN : WHITE) }
 ].concat(STAGES.map((st, i) => ({
     key: 'stage' + st, font: 'small',
     rect: { x: BOX.x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: STAGE_Y, w: STAGE_W, h: 48 },

@@ -523,12 +523,12 @@ test('eDrive: asked while on the panel (its other askers kept), its charge and r
     now += 1000;
     e.poll(true);
     const w = JSON.parse(fs.readFileSync(wanted, 'utf8'));
-    assert.deepStrictEqual(w, { t: now, power: true, soc: true }, 'asked, the other ask kept');
+    assert.deepStrictEqual(w, { t: now, power: true, soc: true }, 'asked for the charge and the power, the other ask kept');
     assert.strictEqual(fs.statSync(wanted).mode & 0o777, 0o644, 'eDrive can read it');
     fs.writeFileSync(wanted, JSON.stringify({ t: now - 5000, power: true }));
     now += 1000;
     e.poll(true);
-    assert.deepStrictEqual(JSON.parse(fs.readFileSync(wanted, 'utf8')), { t: now, soc: true }, 'a stale ask not kept');
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(wanted, 'utf8')), { t: now, soc: true, power: true }, 'a stale ask not kept');
     /* eDrive started with the car: the charge, no range */
     fs.writeFileSync(shared, JSON.stringify({ t: now, kw: null, soc: 87.4, rangeKm: null }));
     now += 1000;
@@ -540,6 +540,14 @@ test('eDrive: asked while on the panel (its other askers kept), its charge and r
     now += 1000;
     e.poll(true);
     assert.strictEqual(e.range().value, 310);
+    assert.strictEqual(e.power(), null, 'no power shared: none');
+    fs.writeFileSync(shared, JSON.stringify({ t: now, soc: 87, rangeKm: 310, kw: -23.4 }));
+    now += 1000;
+    e.poll(true);
+    assert.strictEqual(e.power().value, -23.4, 'recuperating');
+    now += 2500;
+    assert.strictEqual(e.power(), null, 'the power stale after 3 s');
+    assert.strictEqual(e.soc().value, 87, 'the charge still fresh');
     now += FRESH_MS + 1;
     assert.strictEqual(e.soc(), null, 'stale: none');
     fs.writeFileSync(shared, JSON.stringify({ t: now, soc: 140, rangeKm: -3 }));
@@ -560,6 +568,15 @@ test('eDrive: asked while on the panel (its other askers kept), its charge and r
     assert.strictEqual(v2.reading('range').value, 310, "eDrive's range first");
     assert.strictEqual(v2.reading('battery'), null);
     assert.strictEqual(batteryText(v.reading('battery')), '\u25AE 87 %');
+    /* the power: eDrive's kW first, else the needle's estimate */
+    assert.strictEqual(powerText({ value: 40 }, { value: -23.4 }), '-23 kW');
+    assert.ok(powerRegen(null, { value: -23.4 }) && !powerRegen(null, { value: 12 }));
+    assert.strictEqual(powerText(null, { value: 0.4 }), '0 kW');
+    assert.strictEqual(powerText({ value: 40 }, null), '84 kW');
+    assert.strictEqual(powerText(null, null), ' ');
+    const v3 = new vd.VehicleData({ someip: fakeSomeip({}), edrive: { poll() {}, soc: () => null, range: () => null, power: () => ({ value: 55, at: 1 }) } });
+    assert.strictEqual(v3.reading('powerKw').value, 55);
+    assert.strictEqual(new vd.VehicleData({ someip: fakeSomeip({}) }).reading('powerKw'), null);
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
