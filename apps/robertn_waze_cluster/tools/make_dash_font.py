@@ -24,7 +24,7 @@ OUT = os.path.join(HERE, '..', 'src', 'dash_font_inter.js')
 FONTS = sys.argv[1] if len(sys.argv) > 1 else '/usr/share/fonts/opentype/inter'
 
 BIG, BIG_CHARS = 120, '0123456789-PRNDMS '
-SMALL, SMALL_CHARS = 60, '0123456789+-./:~°%CDMNPRSWkhm '
+SMALL, SMALL_CHARS = 60, '0123456789+-./:~°%BCDMNPRSWkhm '
 # the share of the line the digits' height takes, and the supersampling
 CAP_SHARE = 0.74
 SS = 4

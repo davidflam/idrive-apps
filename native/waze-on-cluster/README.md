@@ -424,8 +424,8 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
   1.25x by the cluster.
 - **Only with the readouts.** The render starts the map in the centre, the
   gauges shown around it, and fills the panel only while the app draws its
-  own readouts over it (speed, with the electric power in kW under it, and gear
-  in boxes on the left and the right; battery charge and range on the left of a band at the bottom,
+  own readouts over it (speed, the selector's position and the electric
+  power in kW in one box on the right; battery charge and range on the left of a band at the bottom,
   date and time and outside temperature on its right) and says so with `{"cmd":"dash","live":"1"}`
   at least every 1.5 s (`control.h`). Without that word for 1.5 s, the
   app's connection gone, or the app not running, the map goes back to the

@@ -5,21 +5,21 @@
 New checkbox under CarPlay: "Map on the whole cluster (experimental)". Ticked,
 the map fills the whole instrument cluster, over the gauges, from the next
 head-unit start; unticked, the default, it stays in the centre of the
-cluster as before. While it fills the cluster, the app shows the speed and
-the gear, large, in the Inter Display font, in translucent boxes on the left
-and the right, and under the speed, on an electric car or a plug-in hybrid,
-the electric power in kW, estimated from the cluster's eDRIVE needle and
+cluster as before. While it fills the cluster, the app shows, in the Inter
+Display font, in one black box on the right built round the iX3 cluster's
+own black area there, the speed, large, above that area, and below it P R N
+D B (the selector's position lit) and, on an electric car or a plug-in
+hybrid, the electric power in kW, estimated from the cluster's eDRIVE needle and
 the iX3's most (210 kW driving, 134 kW recuperating; recuperating negative,
 in green); the battery's charge and the range on the left of a band at
 the bottom, and the date and time and the outside temperature on its right; when
 the app cannot show them (no speed from the car, the app not running), the
-map stays in the centre with the gauges around it. The boxes keep clear of
-the iX3 cluster's own areas over the panel, the date and time of its gear at
-the bottom, and the band's texts are as small as the cluster's own and on the line of its
-gear at the bottom; the boxes are black,
-the gear's box built round the iX3 cluster's own black area (the gear above
-it, the gears below it) and the speed's box its twin, and the band black at the bottom, so
-the cluster's own black areas blend in; no electric power is shown while the car sends
+map stays in the centre with the gauges around it. The box keeps clear of
+the cluster's parking brake light and the date and time of its gear at
+the bottom; the band's texts are as small as the cluster's own and on the line of its
+gear at the bottom, and the band is black at the bottom, so the cluster's
+own black area there blends in; the log's notes have what the car sends
+for the gear, for B; no electric power is shown while the car sends
 no reading for it (both shares above 0, as the iX3 parked does); Save logs has what the car sends for the electric power. Not yet
 tried on a car.
 

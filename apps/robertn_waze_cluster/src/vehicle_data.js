@@ -81,8 +81,10 @@ function gearOf(x) {
     return typeof x === 'string' && x in GEAR_NAMES ? GEAR_NAMES[x] : null;
 }
 
-/* the selector (statusActualStageDrive): names, or P 1, R 2, N 3, D 4 */
-const STAGES = { P: 'P', R: 'R', N: 'N', D: 'D', 1: 'P', 2: 'R', 3: 'N', 4: 'D' };
+/* the selector (statusActualStageDrive): names, or P 1, R 2, N 3, D 4; B
+ * (the iX3's D with the most recuperation) by its name. Which number the
+ * iX3 sends for B is not known yet: the log's notes have what it sends. */
+const STAGES = { P: 'P', R: 'R', N: 'N', D: 'D', B: 'B', 1: 'P', 2: 'R', 3: 'N', 4: 'D' };
 function stageOf(x) {
     return (isNum(x) || typeof x === 'string') && Object.prototype.hasOwnProperty.call(STAGES, x) ? STAGES[x] : null;
 }
@@ -219,7 +221,7 @@ const SIGNALS = [
     { iface: 'de.bmw.infotainment.vehicle.Vehicle2', instance: '1', field: 'statusCarSpeed2', reading: 'speed',
         decode: speedOf, read: true, pollMs: SPEED_READ_MS },
     { iface: 'de.bmw.infrastructure.VehicleInformation', instance: '1', field: 'statusGearboxDrive', reading: 'gear',
-        decode: gearboxText },
+        decode: gearboxText, noteMs: NOTE_MS },
     { iface: 'de.bmw.infrastructure.VehicleInformation', instance: '1', field: 'DataPowerTrain2', reading: 'gear2',
         decode: selectionText },
     { iface: 'de.bmw.infrastructure.EnvironmentalInformation', instance: '1', field: 'ExteriorTemperature',

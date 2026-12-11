@@ -44,14 +44,14 @@ const SMALL = 60;
 /* The boxes, the band and where each readout goes on the 1920x720 panel. */
 /* The iX3's cluster draws a black area of its own over the panel (about
  * x 1410-1605, y 320-440, seen on the car; it goes for a moment at each
- * change of gear), which nothing drawn here can cover. The gear's box is
- * built round it, black as it is, so the three read as one: the gear above
- * it (from y 200), the area, the gears below it (STAGE_Y). The speed's box
- * is its twin on the left: the speed on the gear's line, km/h in the
- * middle, the power on the gears' line. */
-const BOX_W = 240, BOX_H = 328, BOX_R = 26, BOX_Y = 190;
-const BOXES = [{ x: 48, y: BOX_Y, w: BOX_W, h: BOX_H }, { x: 1388, y: BOX_Y, w: BOX_W, h: BOX_H }];
-const TOP_Y = BOX_Y + 10, MID_Y = BOX_Y + 145, STAGE_Y = BOX_Y + 258;
+ * change of gear), which nothing drawn here can cover. One black box is
+ * built round it, black as it is, so they read as one: the speed and km/h
+ * above it, the selector's stages (the one in use lit) and the power below
+ * it. */
+const BOX_W = 240, BOX_R = 26;
+const BOXES = [{ x: 1388, y: 150, w: BOX_W, h: 420 }];
+const BOX = BOXES[0];
+const SPEED_Y = 160, UNIT_Y = 280, STAGE_Y = 452, POWER_Y = 508;
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
 /* The band's texts: the battery and the range together on the left, the
  * date and time and the temperature on the right, this far in from the panel's edges. */
@@ -61,8 +61,9 @@ const BAND_IN = 72;
  * lower and a little smaller than these at 40 at y 652). */
 const BAND_TEXT_H = 38, BAND_TEXT_Y = 660;
 const CLOCK_END = 1320;
-const STAGES = ['P', 'R', 'N', 'D'];
-const STAGE_W = 56;
+/* B (the iX3's D with the most recuperation) after D, as on its selector */
+const STAGES = ['P', 'R', 'N', 'D', 'B'];
+const STAGE_W = 44;
 const WHITE = [1, 1, 1, 1], DIM = [1, 1, 1, 0.3];
 /* the power while it recuperates */
 const REGEN = [0.42, 0.9, 0.58, 1];
@@ -143,14 +144,13 @@ function centred(box, y, h) {
     return { x: box.x, y: y, w: box.w, h: h };
 }
 const ITEMS = [
-    { key: 'speed', font: 'big', rect: centred(BOXES[0], TOP_Y, BIG), text: (v) => speedText(v.reading('speed')) },
-    { key: 'speedUnit', font: 'small', rect: centred(BOXES[0], MID_Y, 48), text: () => 'km/h', color: () => DIM },
-    { key: 'power', font: 'small', rect: centred(BOXES[0], STAGE_Y, 48), text: (v) => powerText(v.reading('power')),
-        color: (v) => (powerRegen(v.reading('power')) ? REGEN : WHITE) },
-    { key: 'gear', font: 'big', rect: centred(BOXES[1], TOP_Y, BIG), text: (v) => gearText(v.reading('gear')) }
+    { key: 'speed', font: 'big', rect: centred(BOX, SPEED_Y, BIG), text: (v) => speedText(v.reading('speed')) },
+    { key: 'speedUnit', font: 'small', rect: centred(BOX, UNIT_Y, 36), text: () => 'km/h', color: () => DIM },
+    { key: 'power', font: 'small', rect: centred(BOX, POWER_Y, 44), text: (v) => powerText(v.reading('power')),
+        color: (v) => (powerRegen(v.reading('power')) ? REGEN : WHITE) }
 ].concat(STAGES.map((st, i) => ({
     key: 'stage' + st, font: 'small',
-    rect: { x: BOXES[1].x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: STAGE_Y, w: STAGE_W, h: 48 },
+    rect: { x: BOX.x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: STAGE_Y, w: STAGE_W, h: 48 },
     text: () => st, color: (v) => (stageOf(v.reading('gear')) === st ? WHITE : DIM)
 }))).concat([
     { key: 'battery', font: 'small', align: 'left', rect: { x: BAND_IN, y: BAND_TEXT_Y, w: 180, h: BAND_TEXT_H }, text: (v) => batteryText(v.reading('battery')) },

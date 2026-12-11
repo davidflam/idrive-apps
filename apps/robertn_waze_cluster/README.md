@@ -99,15 +99,16 @@ The app is in the head unit's display language.
   [above](#do-i-need-to-press-patch-or-remove-patch).
 - **Map on the whole cluster (experimental)** (CarPlay only): ticked, the
   map fills the whole instrument cluster, over the gauges, from the next
-  head-unit restart. The app then shows the speed, large, in a translucent
-  box on the left, with, on an electric car or a plug-in hybrid, the
-  electric power under it in kW, estimated from the cluster's eDRIVE needle
+  head-unit restart. The app then shows, in one black box on the right
+  built round the iX3 cluster's own black area there, the speed, large,
+  with km/h above that area, and below it P R N D B (the selector's
+  position lit) and, on an electric car or a plug-in hybrid, the
+  electric power in kW, estimated from the cluster's eDRIVE needle
   (a share of the most) and the iX3's (G08) most: 210 kW driving, 134 kW
   recuperating (as spec databases give it, not measured): `84 kW`
   driving, `-40 kW` in green recuperating; nothing on a car without the
   needle; on another car the kW are off by its own most against these),
-  the gear in one on the right (P R N D under it, the selector's position
-  lit), and in a band at the bottom of the cluster the
+  and in a band at the bottom of the cluster the
   battery's charge and the range on the left, the date and time (the
   car's clock, as the head unit shows it) and the outside temperature on
   the right. The

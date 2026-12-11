@@ -71,6 +71,7 @@ test('gear: stage and gear, by number and by name', () => {
     assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 3 }), 'N');
     assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 4, statusActualGearDrive: 5 }), 'D3');
     assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 'D', statusActualGearDrive: 'G8' }), 'D8');
+    assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 'B' }), 'B', 'B by its name');
     assert.strictEqual(vd.gearboxText({ statusActualStageDrive: 4, statusActualGearDrive: 2 }), 'D');
     assert.strictEqual(vd.gearboxText({ statusActualGearDrive: 1 }), 'R');
     assert.strictEqual(vd.gearboxText({ statusActualGearDrive: 6 }), 'D4');
@@ -118,7 +119,7 @@ test('the readouts\' texts: a value, or -- with no value', () => {
     assert.strictEqual(rangeText(null), '-- km');
     assert.strictEqual(batteryText({ value: 84.6 }), '\u25AE 85 %');
     assert.strictEqual(batteryText(null), '\u25AE -- %');
-    assert.deepStrictEqual(['P', 'R', 'N', 'D', 'D5'].map((g) => stageOf({ value: g })), ['P', 'R', 'N', 'D', 'D']);
+    assert.deepStrictEqual(['P', 'R', 'N', 'D', 'D5', 'B'].map((g) => stageOf({ value: g })), ['P', 'R', 'N', 'D', 'D', 'B']);
     assert.strictEqual(stageOf(null), null);
 });
 
@@ -191,25 +192,29 @@ test('power: the eDRIVE needle as one share, in kW as the iX3 gives at most, rec
     assert.strictEqual(it.color(car(35))[1], 1);
 });
 
-test('the layout: the boxes left and right, the band at the bottom, nothing overlapping, all inside the panel', () => {
+test('the layout: one box round the cluster\'s own black area, the band at the bottom, nothing overlapping, all inside the panel', () => {
     const inside = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= 1920 && r.y + r.h <= 720;
     const over = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     const within = (a, b) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+    assert.strictEqual(BOXES.length, 1, 'one box');
+    const box = BOXES[0];
     assert.ok(BOXES.concat([BAND]).every(inside));
-    assert.ok(BOXES[0].x + BOXES[0].w < 960 && BOXES[1].x > 960, 'one box each side');
-    assert.ok(!over(BOXES[0], BAND) && !over(BOXES[1], BAND));
+    assert.ok(!over(box, BAND));
     const at = (k) => ITEMS.find((i) => i.key === k).rect;
-    assert.ok(['speed', 'speedUnit', 'power'].every((k) => within(at(k), BOXES[0])), 'the speed and the power in the left box');
-    assert.ok(['gear', 'stageP', 'stageR', 'stageN', 'stageD'].every((k) => within(at(k), BOXES[1])), 'the gear in the right box');
-    /* the cluster's own black area inside the gear's box, the gear above it
-     * and the gears below it (a big glyph's ink is within 15-105 of its
-     * 120 px line, a small one's within 5-42 of 48) */
+    const stages = ['stageP', 'stageR', 'stageN', 'stageD', 'stageB'];
+    assert.ok(['speed', 'speedUnit', 'power'].concat(stages).every((k) => within(at(k), box)), 'every readout but the band in the box');
+    assert.deepStrictEqual(stages.map((k) => at(k).x), stages.map((k) => at(k).x).slice().sort((a, b) => a - b), 'P R N D B, in that order');
+    /* the cluster's own black area inside the box, the speed and km/h above
+     * it, the stages and the power below it (a big glyph's ink is within
+     * 15-105 of its 120 px line, a small one's within 5-42 of 48: scaled) */
     const kombi = { x: 1410, y: 320, w: 195, h: 120 };
-    assert.ok(within(kombi, BOXES[1]), "the iX3 cluster's own black area inside the gear's box");
-    assert.ok(at('gear').y + 105 <= kombi.y - 8, 'the gear above it');
-    assert.ok(['stageP', 'stageR', 'stageN', 'stageD'].every((k) => at(k).y + 5 >= kombi.y + kombi.h + 8), 'the gears below it');
-    assert.ok(at('speed').y === at('gear').y && at('power').y === at('stageP').y && BOXES[0].y === BOXES[1].y &&
-        BOXES[0].h === BOXES[1].h && BOXES[0].w === BOXES[1].w, "the speed's box the gear's twin");
+    const inkTop = (k) => at(k).y + (ITEMS.find((i) => i.key === k).font === 'big' ? 15 : 5 * at(k).h / 48);
+    const inkEnd = (k) => at(k).y + (ITEMS.find((i) => i.key === k).font === 'big' ? 105 : 42 * at(k).h / 48);
+    assert.ok(within(kombi, box), "the iX3 cluster's own black area inside the box");
+    assert.ok(['speed', 'speedUnit'].every((k) => inkEnd(k) <= kombi.y - 8), 'the speed and km/h above it');
+    assert.ok(stages.concat(['power']).every((k) => inkTop(k) >= kombi.y + kombi.h + 8), 'the stages and the power below it');
+    assert.ok(inkEnd('speed') <= inkTop('speedUnit'), 'km/h under the speed');
+    assert.ok(stages.every((k) => inkEnd(k) <= inkTop('power')), 'the power under the stages');
     assert.ok(['temperature', 'range', 'battery'].every((k) => within(at(k), BAND)), 'the rest in the band');
     for (let i = 0; i < ITEMS.length; i++)
         for (let j = i + 1; j < ITEMS.length; j++)
@@ -239,7 +244,7 @@ test('the layout: the boxes left and right, the band at the bottom, nothing over
     [['battery', batteryText({ value: 100 })], ['range', rangeText({ value: 4094 })],
         ['temperature', temperatureText({ value: -40 })], ['power', powerText({ value: -254 })], ['power', powerText({ value: 254 })],
         ['clock', clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59))], ['clock', clockText(null, 0)],
-        ['speed', speedText({ value: 250 })], ['speed', speedText(null)], ['gear', 'D9'], ['gear', 'M8'], ['speedUnit', 'km/h']].forEach(([k, t]) =>
+        ['speed', speedText({ value: 250 })], ['speed', speedText(null)], ['speedUnit', 'km/h']].forEach(([k, t]) =>
         assert.ok(drawn(k, t) <= at(k).w - (at(k).y < BAND.y ? 16 : 0), `${k}: ${t} fits (in a box, with a margin)`));
     assert.ok(at('range').x - (at('battery').x + drawn('battery', batteryText({ value: 100 }))) >= 24, 'the battery and the range apart');
     const tempLeft = at('temperature').x + at('temperature').w - drawn('temperature', temperatureText({ value: -40 }));
@@ -481,7 +486,7 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, 3 + ITEMS.length, 'two boxes, the band and every readout');
+        assert.strictEqual(refs.length, BOXES.length + 1 + ITEMS.length, 'the box, the band and every readout');
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));
         assert.ok(refs.every((r) => cr.layers[r].visible === false), 'hidden while the map is not shown');
         assert.ok(refs.every((r) => { const l = cr.layers[r]; return l.x >= 0 && l.y >= 0 && l.x + l.w <= 1920 && l.y + l.h <= 720; }),
@@ -495,13 +500,17 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         d.tick();
         assert.ok(refs.every((r) => cr.layers[r].visible === true));
         assert.deepStrictEqual(dash(), [], 'no layer shown yet');
-        const byKey = (k) => cr.layers[refs[3 + ITEMS.findIndex((i) => i.key === k)]];
-        assert.deepStrictEqual(['speed', 'speedUnit', 'gear', 'temperature', 'range', 'battery'].map((k) => byKey(k).text),
-            ['87', 'km/h', 'D5', '-- °C', '-- km', '\u25AE -- %']);
-        assert.deepStrictEqual(['P', 'R', 'N', 'D'].map((x) => byKey('stage' + x).color[3]), [0.3, 0.3, 0.3, 1], 'D lit');
+        const byKey = (k) => cr.layers[refs[BOXES.length + 1 + ITEMS.findIndex((i) => i.key === k)]];
+        assert.deepStrictEqual(['speed', 'speedUnit', 'temperature', 'range', 'battery'].map((k) => byKey(k).text),
+            ['87', 'km/h', '-- °C', '-- km', '\u25AE -- %']);
+        assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).text), ['P', 'R', 'N', 'D', 'B']);
+        assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).color[3]), [0.3, 0.3, 0.3, 1, 0.3], 'D lit');
         vehicle.r.gear = { value: 'R' };
         d.tick();
-        assert.deepStrictEqual(['P', 'R', 'N', 'D'].map((x) => byKey('stage' + x).color[3]), [0.3, 1, 0.3, 0.3], 'R lit');
+        assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).color[3]), [0.3, 1, 0.3, 0.3, 0.3], 'R lit');
+        vehicle.r.gear = { value: 'B' };
+        d.tick();
+        assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).color[3]), [0.3, 0.3, 0.3, 0.3, 1], 'B lit');
         vehicle.r.gear = { value: 'D5' };
         cr.showAll('waiting');
         d.tick();
