@@ -10,7 +10,7 @@ gauges (`cluster_target = panel`), from the next head-unit start. Unticked,
 the default, the map stays in the central map area as before. Android
 Auto's picture is cut to the panel's shape and scaled up. The map covers
 the gauges only while the app's readouts (speed, gear, outside temperature,
-range) are on screen over it, which the app confirms every half second
+range, battery) are on screen over it, which the app confirms every half second
 (`{"cmd":"dash"}`); without that for 1.5 s it goes back to the centre, the
 gauges shown. Removing waze-on-cluster also removes the choice. Not yet
 tried on a car.

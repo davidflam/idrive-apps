@@ -99,8 +99,10 @@ The app is in the head unit's display language.
   [above](#do-i-need-to-press-patch-or-remove-patch).
 - **Map on the whole cluster (experimental)** (CarPlay only): ticked, the
   map fills the whole instrument cluster, over the gauges, from the next
-  head-unit restart. The app then shows the speed, the gear, the outside
-  temperature and the range in a band at the bottom of the cluster. The
+  head-unit restart. The app then shows the speed, large, in a translucent
+  box on the left, the gear in one on the right (P R N D under it, the
+  selector's position lit), and the outside temperature, the range and the
+  battery's charge in a band at the bottom of the cluster. The
   map covers the gauges only while those are on screen: if the app is not
   running or the car gives it no speed, the map stays in the centre with
   the gauges around it, as before. The values are in km/h, °C and km
@@ -251,7 +253,7 @@ Enter starts or stops a fake CarPlay stream.
 | `src/waze_cluster_control.js` | the render and patch socket clients and the status logic |
 | `src/logs_control.js` | the logs socket client |
 | `src/profile_sync.js` | the driver profile in use and its own map settings |
-| `src/vehicle_data.js` | the car's speed, gear, outside temperature and range over SOME/IP |
+| `src/vehicle_data.js` | the car's speed, gear, outside temperature, range and battery charge over SOME/IP |
 | `src/dashboard.js`, `src/dash_font.js` | the readouts over the map on the whole cluster, and their font |
 | `src/cluster_render_client.js`, `src/cluster_render_text.js` | copies of cluster-render's Node client (MPL-2.0) and text helper (`native/cluster-render/js/`) |
 | `src/qr.js`, `src/qrcodegen.js` | the QR code PNG; Project Nayuki's generator (MIT, `LICENSE-qrcodegen.txt`) |

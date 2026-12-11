@@ -5,8 +5,8 @@
  * ships with the app. Each glyph is a few polylines on a 10 x 16 grid (the
  * line's top at 0, the baseline at 14), stroked with a soft edge into an R8
  * bitmap, for cluster_render_text.js's Font.fromGlyphs. Only the
- * characters the readouts use: digits, - . / °, C, D, M, N, P, R, S, h, k,
- * m and the space.
+ * characters the readouts use: digits, - . / ° %, C, D, M, N, P, R, S, h,
+ * k, m, a battery (U+25AE) and the space.
  */
 'use strict';
 
@@ -37,9 +37,12 @@ const STROKES = {
     'h': [[[2, 2], [2, 14]], [[2, 7], [8, 7], [8, 14]]],
     'k': [[[2, 2], [2, 14]], [[7.5, 7], [2, 11]], [[4.4, 9.7], [8, 14]]],
     'm': [[[2, 14], [2, 7], [8, 7], [8, 14]], [[5, 7], [5, 14]]],
+    '%': [[[2, 2], [4, 2], [4, 5], [2, 5], [2, 2]], [[6, 11], [8, 11], [8, 14], [6, 14], [6, 11]], [[8, 2], [2, 14]]],
+    /* a battery, for the battery's readout */
+    '\u25AE': [[[1, 6.5], [10.5, 6.5], [10.5, 12.5], [1, 12.5], [1, 6.5]], [[12, 8.6], [12, 10.4]], [[2.9, 9.5], [6.5, 9.5]]],
     ' ': []
 };
-const ADVANCE = { '.': 5, '°': 8.5, ' ': 6, '/': 10, '1': 11 };
+const ADVANCE = { '.': 5, '°': 8.5, ' ': 6, '/': 10, '1': 11, '\u25AE': 16 };
 const GRID_H = 16;
 const STROKE = 1.7;   /* the stroke's width, in grid units */
 
@@ -52,13 +55,14 @@ function segDist(px, py, a, b) {
     return Math.sqrt(x * x + y * y);
 }
 
-/* The glyphs at lineHeight pixels: [{ char, w, h, top, advance, pixels }]. */
-function glyphs(lineHeight) {
+/* The glyphs at lineHeight pixels: [{ char, w, h, top, advance, pixels }];
+ * only those of chars when given. */
+function glyphs(lineHeight, chars) {
     const s = lineHeight / GRID_H;   /* pixels per grid unit */
     const half = STROKE * s / 2;
-    return Object.keys(STROKES).map((c) => {
+    return Object.keys(STROKES).filter((c) => !chars || chars.indexOf(c) >= 0).map((c) => {
         const adv = Math.round((ADVANCE[c] || 12) * s);
-        const w = Math.max(1, Math.ceil(10 * s)), h = lineHeight;
+        const w = Math.max(1, Math.ceil(Math.max(10, ADVANCE[c] || 0) * s)), h = lineHeight;
         const px = Buffer.alloc(w * h);
         const lines = STROKES[c];
         for (let y = 0; y < h; y++) {

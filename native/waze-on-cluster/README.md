@@ -417,8 +417,9 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
   panel's shape about its centre and scaled up 1.5x.
 - **Only with the readouts.** The render starts the map in the centre, the
   gauges shown around it, and fills the panel only while the app draws its
-  own readouts over it (speed, gear, outside temperature and range, a band
-  at the bottom of the panel) and says so with `{"cmd":"dash","live":"1"}`
+  own readouts over it (speed and gear in boxes on the left and the
+  right; outside temperature, range and battery charge in a band at the
+  bottom) and says so with `{"cmd":"dash","live":"1"}`
   at least every 1.5 s (`control.h`). Without that word for 1.5 s, the
   app's connection gone, or the app not running, the map goes back to the
   centre and the gauges show again. With `cluster_target = map` the word

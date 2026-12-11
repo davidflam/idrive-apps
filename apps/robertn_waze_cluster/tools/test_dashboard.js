@@ -24,7 +24,8 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { Dashboard, speedText, gearText, temperatureText, rangeText } = require('../src/dashboard.js');
+const { Dashboard, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, stageOf } =
+    require('../src/dashboard.js');
 const { glyphs, CHARS } = require('../src/dash_font.js');
 const { WazeClusterControl } = require('../src/waze_cluster_control.js');
 const { FakeRender, FakePatch } = require('./fakes.js');
@@ -105,8 +106,8 @@ test('range: km 0..4094; 4095 and beyond none', () => {
 });
 
 test('the readouts\' texts: a value, or -- with no value', () => {
-    assert.strictEqual(speedText({ value: 99.6 }), '100 km/h');
-    assert.strictEqual(speedText(null), '-- km/h');
+    assert.strictEqual(speedText({ value: 99.6 }), '100');
+    assert.strictEqual(speedText(null), '--');
     assert.strictEqual(gearText({ value: 'D3' }), 'D3');
     assert.strictEqual(gearText(null), '-');
     assert.strictEqual(temperatureText({ value: -2.5 }), '-2 °C');
@@ -114,12 +115,46 @@ test('the readouts\' texts: a value, or -- with no value', () => {
     assert.strictEqual(temperatureText(null), '-- °C');
     assert.strictEqual(rangeText({ value: 412 }), '412 km');
     assert.strictEqual(rangeText(null), '-- km');
+    assert.strictEqual(batteryText({ value: 84.6 }), '\u25AE 85 %');
+    assert.strictEqual(batteryText(null), '\u25AE -- %');
+    assert.deepStrictEqual(['P', 'R', 'N', 'D', 'D5'].map((g) => stageOf({ value: g })), ['P', 'R', 'N', 'D', 'D']);
+    assert.strictEqual(stageOf(null), null);
+});
+
+test('battery: 0..100 %; anything else none', () => {
+    assert.strictEqual(vd.batteryOf({ conditionBatteryChargingCondition: 85 }), 85);
+    assert.strictEqual(vd.batteryOf({ conditionBatteryChargingCondition: 0 }), 0);
+    assert.strictEqual(vd.batteryOf({ conditionBatteryChargingCondition: 101 }), null);
+    assert.strictEqual(vd.batteryOf({ conditionBatteryChargingCondition: 255 }), null);
+    assert.strictEqual(vd.batteryOf({}), null);
+    assert.strictEqual(vd.batteryOf(null), null);
+});
+
+test('the layout: the boxes left and right, the band at the bottom, nothing overlapping, all inside the panel', () => {
+    const inside = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= 1920 && r.y + r.h <= 720;
+    const over = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    const within = (a, b) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+    assert.ok(BOXES.concat([BAND]).every(inside));
+    assert.ok(BOXES[0].x + BOXES[0].w < 960 && BOXES[1].x > 960, 'one box each side');
+    assert.ok(!over(BOXES[0], BAND) && !over(BOXES[1], BAND));
+    const at = (k) => ITEMS.find((i) => i.key === k).rect;
+    assert.ok(['speed', 'speedUnit'].every((k) => within(at(k), BOXES[0])), 'the speed in the left box');
+    assert.ok(['gear', 'stageP', 'stageR', 'stageN', 'stageD'].every((k) => within(at(k), BOXES[1])), 'the gear in the right box');
+    assert.ok(['temperature', 'range', 'battery'].every((k) => within(at(k), BAND)), 'the rest in the band');
+    for (let i = 0; i < ITEMS.length; i++)
+        for (let j = i + 1; j < ITEMS.length; j++)
+            assert.ok(!over(ITEMS[i].rect, ITEMS[j].rect), `${ITEMS[i].key} and ${ITEMS[j].key} apart`);
+    assert.ok(at('speed').h > 2 * at('temperature').h, 'the speed large');
 });
 
 test('the font has every character a readout can show', () => {
-    const texts = [speedText({ value: 188 }), speedText(null), temperatureText({ value: -40 }), rangeText({ value: 4094 }),
-        'P', 'R', 'N', 'D9', '-'];
+    const texts = [temperatureText({ value: -40 }), rangeText({ value: 4094 }), batteryText({ value: 100 }), batteryText(null),
+        'km/h', 'P', 'R', 'N', 'D'];
     texts.forEach((t) => Array.from(t).forEach((c) => assert.ok(CHARS.indexOf(c) >= 0, `font lacks ${c}`)));
+    /* the large font: the speed and the gear */
+    [speedText({ value: 188 }), speedText(null), 'P', 'R', 'N', 'D9', '-'].forEach((t) =>
+        Array.from(t).forEach((c) => assert.ok(BIG_CHARS.indexOf(c) >= 0, `the large font lacks ${c}`)));
+    assert.strictEqual(glyphs(160, BIG_CHARS).length, BIG_CHARS.length, 'the large font: only its characters');
     const g = glyphs(60);
     assert.ok(g.every((x) => x.h === 60 && x.pixels.length === x.w * x.h), 'every glyph its own size');
     assert.ok(g.filter((x) => x.char !== ' ').every((x) => x.pixels.some((p) => p > 200)), 'every glyph has ink');
@@ -160,12 +195,13 @@ function fakeTimers() {
 test('VehicleData: readings from the car, none for no value; a missing service tried again, a missing field given up', async () => {
     let now = 1000;
     const speed = { value: { speedVehicleCentreOfGravity: 3200 } };
-    const gearbox = {}, pt2 = {}, temp = {}, range = { value: { range: 500 } };
+    const gearbox = {}, temp = {}, range = { value: { range: 500 } }, battery = { value: { conditionBatteryChargingCondition: 82 } };
     const services = {
         'de.bmw.infotainment.vehicle.Vehicle2': { fields: { statusCarSpeed2: speed } },
         'de.bmw.infrastructure.VehicleInformation': { fields: { statusGearboxDrive: gearbox } },   /* no DataPowerTrain2 */
         'de.bmw.infrastructure.EnvironmentalInformation': { fail: 1, fields: { ExteriorTemperature: temp } },
-        'de.bmw.infotainment.KombiIF': { fields: { statusRangeTankStatus: range } }
+        'de.bmw.infotainment.KombiIF': { fields: { statusRangeTankStatus: range } },
+        'de.bmw.infotainment.vehicle.CDS': { fields: { statusBattery2: battery } }
     };
     const t = fakeTimers();
     const warns = [];
@@ -178,6 +214,8 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     await until('range read', () => v.reading('range'));
     assert.strictEqual(v.reading('speed').value, 50);
     assert.strictEqual(v.reading('range').value, 500);
+    await until('battery read', () => v.reading('battery'));
+    assert.strictEqual(v.reading('battery').value, 82);
     assert.strictEqual(v.reading('gear'), null);
     assert.strictEqual(v.reading('temperature'), null);
     assert.ok(v.fresh('speed', 3000));
@@ -249,7 +287,8 @@ function fakeFont() {
     return { asset: () => 99 };
 }
 function fakeText(cr, font, ref, opts) {
-    return { ref: cr.text(Object.assign({ font: ref }, opts)), set(t) { cr.layers[this.ref].text = t; return true; } };
+    return { ref: cr.text(Object.assign({ font: ref }, opts)), set(t) { cr.layers[this.ref].text = t; return true; },
+        color(c) { cr.layers[this.ref].color = c; } };
 }
 function fakeVehicle() {
     const v = { r: {}, started: 0, stopped: 0, freshSpeed: true };
@@ -302,7 +341,7 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, 5, 'the band and four readouts');
+        assert.strictEqual(refs.length, 3 + ITEMS.length, 'two boxes, the band and every readout');
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));
         assert.ok(refs.every((r) => cr.layers[r].visible === false), 'hidden while the map is not shown');
         assert.ok(refs.every((r) => { const l = cr.layers[r]; return l.x >= 0 && l.y >= 0 && l.x + l.w <= 1920 && l.y + l.h <= 720; }),
@@ -316,7 +355,14 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         d.tick();
         assert.ok(refs.every((r) => cr.layers[r].visible === true));
         assert.deepStrictEqual(dash(), [], 'no layer shown yet');
-        assert.deepStrictEqual(refs.slice(1).map((r) => cr.layers[r].text), ['87 km/h', 'D5', '-- °C', '-- km']);
+        const byKey = (k) => cr.layers[refs[3 + ITEMS.findIndex((i) => i.key === k)]];
+        assert.deepStrictEqual(['speed', 'speedUnit', 'gear', 'temperature', 'range', 'battery'].map((k) => byKey(k).text),
+            ['87', 'km/h', 'D5', '-- °C', '-- km', '\u25AE -- %']);
+        assert.deepStrictEqual(['P', 'R', 'N', 'D'].map((x) => byKey('stage' + x).color[3]), [0.3, 0.3, 0.3, 1], 'D lit');
+        vehicle.r.gear = { value: 'R' };
+        d.tick();
+        assert.deepStrictEqual(['P', 'R', 'N', 'D'].map((x) => byKey('stage' + x).color[3]), [0.3, 1, 0.3, 0.3], 'R lit');
+        vehicle.r.gear = { value: 'D5' };
         cr.showAll('waiting');
         d.tick();
         assert.deepStrictEqual(dash(), [], 'waiting is not shown');
@@ -442,7 +488,8 @@ async function withHostService(bin) {
         const { ClusterRender } = require('../src/cluster_render_client.js');
         let cr = null;
         const vehicle = fakeVehicle();
-        vehicle.r = { speed: { value: 123 }, gear: { value: 'D4' }, temperature: { value: 18 }, range: { value: 456 } };
+        vehicle.r = { speed: { value: 123 }, gear: { value: 'D4' }, temperature: { value: 18 }, range: { value: 456 },
+            battery: { value: 85 } };
         const d = new Dashboard({ control, vehicle, makeRender: () => { cr = new ClusterRender('robertn_waze_cluster', crSock); return cr; } });
         d.start();
         const dash = () => render.received.filter((m) => m.cmd === 'dash').map((m) => m.live);

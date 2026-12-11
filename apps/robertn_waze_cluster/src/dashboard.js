@@ -2,9 +2,15 @@
 // Copyright (C) 2026 Robert Nisipeanu
 /**
  * The readouts over the map when it fills the whole cluster ("Map on the
- * whole cluster", the render's cluster_target = panel): speed, gear,
- * outside temperature and range, in a dark band at the bottom of the panel,
- * drawn through cluster-render (cluster_render_client.js, text layers).
+ * whole cluster", the render's cluster_target = panel), drawn through
+ * cluster-render (cluster_render_client.js, text and effect layers) on the
+ * 1920x720 panel:
+ *   - the speed, large, in a translucent rounded box on the left, km/h
+ *     under it;
+ *   - the gear, large, in the same box on the right, P R N D under it with
+ *     the selector's position lit;
+ *   - the outside temperature, the range and the battery's charge in a dark
+ *     band at the bottom.
  *
  * The map covers the gauges only while these readouts are on screen: the
  * render keeps it in the centre, the gauges around it, and fills the panel
@@ -26,20 +32,33 @@ const TICK_MS = 500;
 const SPEED_FRESH_MS = 3000;
 const APP = 'robertn_waze_cluster';
 
-/* The band and the four readouts on the 1920x720 panel. */
-const BAND = { x: 0, y: 624, w: 1920, h: 96 };
-const LINE = 60;
-const CELLS = ['speed', 'gear', 'temperature', 'range'];
-const CELL_W = 480;
-const TEXT_Y = 642;
+/* The two fonts: the speed's and the gear's, large, of the characters they
+ * show; everything else's. */
+const BIG = 160;
+const BIG_CHARS = '0123456789-PRNDMS ';
+const SMALL = 60;
 
+/* The boxes, the band and where each readout goes on the 1920x720 panel. */
+const BOX_W = 380, BOX_H = 300, BOX_R = 28, BOX_Y = 200;
+const BOXES = [{ x: 48, y: BOX_Y, w: BOX_W, h: BOX_H }, { x: 1920 - 48 - BOX_W, y: BOX_Y, w: BOX_W, h: BOX_H }];
+const BAND = { x: 0, y: 624, w: 1920, h: 96 };
+const STAGES = ['P', 'R', 'N', 'D'];
+const STAGE_W = 70;
+const WHITE = [1, 1, 1, 1], DIM = [1, 1, 1, 0.3];
+
+/* A box: rounded, black at 45 %, a faint light edge. */
+const BOX_FS = 'precision mediump float;varying vec2 v_uv;' +
+    `void main(){vec2 s=vec2(${BOX_W}.0,${BOX_H}.0);float r=${BOX_R}.0;vec2 p=v_uv*s;` +
+    'vec2 q=abs(p-s*0.5)-(s*0.5-vec2(r));float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;' +
+    'float inside=clamp(0.5-d,0.0,1.0);float edge=clamp(1.0-abs(d+1.5)/1.5,0.0,1.0);' +
+    'gl_FragColor=vec4(vec3(edge),inside*0.45+edge*0.25);}';
 /* The band: transparent at its top, dark at the bottom. */
 const BAND_FS = 'precision mediump float;varying vec2 v_uv;' +
     'void main(){gl_FragColor=vec4(0.0,0.0,0.0,0.15+0.6*v_uv.y);}';
 
 /* What each readout shows. */
 function speedText(r) {
-    return (r ? String(Math.round(r.value)) : '--') + ' km/h';
+    return r ? String(Math.round(r.value)) : '--';
 }
 function gearText(r) {
     return r ? r.value : '-';
@@ -50,7 +69,33 @@ function temperatureText(r) {
 function rangeText(r) {
     return (r ? String(Math.round(r.value)) : '--') + ' km';
 }
-const TEXTS = { speed: speedText, gear: gearText, temperature: temperatureText, range: rangeText };
+function batteryText(r) {
+    return '▮ ' + (r ? String(Math.round(r.value)) : '--') + ' %';
+}
+/* The selector's position the gear readout names (D for D5), or null. */
+function stageOf(r) {
+    const c = r && String(r.value).charAt(0);
+    return STAGES.indexOf(c) >= 0 ? c : null;
+}
+
+/* Every text layer: its font, rect and alignment, and what it shows and in
+ * what colour (each from the vehicle's readings). */
+function centred(box, y, h) {
+    return { x: box.x, y: y, w: box.w, h: h };
+}
+const ITEMS = [
+    { key: 'speed', font: 'big', rect: centred(BOXES[0], BOX_Y + 30, BIG), text: (v) => speedText(v.reading('speed')) },
+    { key: 'speedUnit', font: 'small', rect: centred(BOXES[0], BOX_Y + 206, 52), text: () => 'km/h', color: () => DIM },
+    { key: 'gear', font: 'big', rect: centred(BOXES[1], BOX_Y + 30, BIG), text: (v) => gearText(v.reading('gear')) }
+].concat(STAGES.map((st, i) => ({
+    key: 'stage' + st, font: 'small',
+    rect: { x: BOXES[1].x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: BOX_Y + 206, w: STAGE_W, h: 52 },
+    text: () => st, color: (v) => (stageOf(v.reading('gear')) === st ? WHITE : DIM)
+}))).concat([
+    { key: 'temperature', font: 'small', rect: { x: 20, y: 642, w: 600, h: SMALL }, text: (v) => temperatureText(v.reading('temperature')) },
+    { key: 'range', font: 'small', rect: { x: 660, y: 642, w: 600, h: SMALL }, text: (v) => rangeText(v.reading('range')) },
+    { key: 'battery', font: 'small', rect: { x: 1300, y: 642, w: 600, h: SMALL }, text: (v) => batteryText(v.reading('battery')) }
+]);
 
 class Dashboard {
     /* options: control (WazeClusterControl: renderStatus, holdRender,
@@ -70,16 +115,18 @@ class Dashboard {
             const { ClusterRender } = require('./cluster_render_client.js');
             return new ClusterRender(APP);
         });
-        this._makeFont = o.makeFont || ((h) => require('./cluster_render_text.js').Font.fromGlyphs(h, glyphs(h)));
+        this._makeFont = o.makeFont ||
+            ((h, chars) => require('./cluster_render_text.js').Font.fromGlyphs(h, glyphs(h, chars)));
         this._makeText = o.makeText || ((cr, font, ref, opts) => {
             const { Text } = require('./cluster_render_text.js');
             return new Text(cr, font, ref, opts);
         });
         this._timer = null;
         this._cr = null;
-        this._font = null;
-        this._band = 0;
-        this._texts = {};
+        this._fonts = {};
+        this._shapes = [];      /* the boxes' and the band's layers */
+        this._texts = {};       /* item key -> its Text */
+        this._colors = {};      /* item key -> its colour as last set */
         this._states = {};      /* layer ref -> its state, as cluster-render says */
         this._shown = null;     /* the layers asked visible */
         this.live = false;      /* the last word to the render */
@@ -123,7 +170,7 @@ class Dashboard {
             } else {
                 const showing = rs.state === 'showing';
                 this._visible(showing);
-                CELLS.forEach((c) => this._texts[c] && this._texts[c].set(TEXTS[c](this._vehicle.reading(c))));
+                this._write();
                 why = !showing ? 'the map is not shown'
                     : !this._cr.ready ? 'cluster-render not connected'
                     : !this._cr.texts ? 'cluster-render draws no text'
@@ -153,9 +200,28 @@ class Dashboard {
         this._why = why;
     }
 
+    _refs() {
+        return this._shapes.concat(ITEMS.map((it) => this._texts[it.key] && this._texts[it.key].ref));
+    }
+
     _allShown() {
-        const refs = [this._band].concat(CELLS.map((c) => this._texts[c] && this._texts[c].ref));
-        return refs.every((r) => r && this._states[r] === 'shown');
+        return this._refs().every((r) => r && this._states[r] === 'shown');
+    }
+
+    /* Each readout's text and colour from the readings now. */
+    _write() {
+        ITEMS.forEach((it) => {
+            const t = this._texts[it.key];
+            if (!t) {
+                return;
+            }
+            t.set(it.text(this._vehicle));
+            const c = it.color ? it.color(this._vehicle) : WHITE;
+            if (this._colors[it.key] !== c) {
+                this._colors[it.key] = c;
+                t.color(c);
+            }
+        });
     }
 
     _draw() {
@@ -163,16 +229,20 @@ class Dashboard {
         this._cr = cr;
         this._states = {};
         this._shown = null;
+        this._colors = {};
         cr.on('layer', (ref, state) => { this._states[ref] = state; });
         cr.on('disconnected', () => { this._states = {}; });
-        this._font = this._makeFont(LINE);
-        const fontRef = this._font.asset(cr, 'panel');
-        this._band = cr.effect({ target: 'panel', klass: 'overlay', x: BAND.x, y: BAND.y, w: BAND.w, h: BAND.h,
-            fs: BAND_FS, visible: false });
-        CELLS.forEach((c, i) => {
-            this._texts[c] = this._makeText(cr, this._font, fontRef, { target: 'panel', klass: 'overlay', z: 1,
-                x: i * CELL_W + 20, y: TEXT_Y, w: CELL_W - 40, h: LINE, align: 'center', maxGlyphs: 16,
-                color: [1, 1, 1, 1], visible: false });
+        this._fonts = { big: this._makeFont(BIG, BIG_CHARS), small: this._makeFont(SMALL) };
+        const refs = { big: this._fonts.big.asset(cr, 'panel'), small: this._fonts.small.asset(cr, 'panel') };
+        this._shapes = BOXES.map((b) => cr.effect({ target: 'panel', klass: 'overlay', x: b.x, y: b.y, w: b.w, h: b.h,
+            fs: BOX_FS, visible: false })).concat([cr.effect({ target: 'panel', klass: 'overlay', x: BAND.x, y: BAND.y,
+            w: BAND.w, h: BAND.h, fs: BAND_FS, visible: false })]);
+        this._texts = {};
+        ITEMS.forEach((it) => {
+            const c = it.color ? it.color(this._vehicle) : WHITE;
+            this._colors[it.key] = c;
+            this._texts[it.key] = this._makeText(cr, this._fonts[it.font], refs[it.font], Object.assign({ target: 'panel',
+                klass: 'overlay', z: 1, align: 'center', maxGlyphs: 16, color: c, visible: false }, it.rect));
         });
         cr.connect();
         this._log.info('readouts: drawn on the panel');
@@ -188,9 +258,10 @@ class Dashboard {
             /* its layers go with its connection */
         }
         this._cr = null;
-        this._font = null;
-        this._band = 0;
+        this._fonts = {};
+        this._shapes = [];
         this._texts = {};
+        this._colors = {};
         this._states = {};
         this._shown = null;
     }
@@ -200,9 +271,9 @@ class Dashboard {
             return;
         }
         this._shown = on;
-        const refs = [this._band].concat(CELLS.map((c) => this._texts[c] && this._texts[c].ref));
-        refs.forEach((r) => { if (r) this._cr.set(r, { visible: on }); });
+        this._refs().forEach((r) => { if (r) this._cr.set(r, { visible: on }); });
     }
 }
 
-module.exports = { Dashboard, TICK_MS, SPEED_FRESH_MS, speedText, gearText, temperatureText, rangeText };
+module.exports = { Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText,
+    rangeText, batteryText, stageOf };

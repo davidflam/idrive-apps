@@ -18,6 +18,9 @@
  *                255 no value
  *   range        de.bmw.infotainment.KombiIF (instance 1)
  *                statusRangeTankStatus.range: km, 0-4094 (4095 no value)
+ *   battery      de.bmw.infotainment.vehicle.CDS statusBattery2
+ *                .conditionBatteryChargingCondition: the battery's charge,
+ *                0-100 %
  *
  * Each reading is { value, at } (at: Date.now() when it came) or null while
  * none came or its last one had no value. Nothing here throws: a service
@@ -123,6 +126,12 @@ function rangeOf(v) {
     return isNum(r) && r >= 0 && r <= RANGE_MAX ? r : null;
 }
 
+/* statusBattery2 -> %, or null */
+function batteryOf(v) {
+    const b = v && v.conditionBatteryChargingCondition;
+    return isNum(b) && b >= 0 && b <= 100 ? b : null;
+}
+
 /* Each signal: where it comes from, which reading it gives and how; read:
  * the field may also be read (getValue), not only subscribed to. */
 const SIGNALS = [
@@ -135,7 +144,9 @@ const SIGNALS = [
     { iface: 'de.bmw.infrastructure.EnvironmentalInformation', instance: '1', field: 'ExteriorTemperature',
         reading: 'temperature', decode: temperatureOf },
     { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusRangeTankStatus', reading: 'range',
-        decode: rangeOf, read: true }
+        decode: rangeOf, read: true },
+    { iface: 'de.bmw.infotainment.vehicle.CDS', instance: '1', field: 'statusBattery2', reading: 'battery',
+        decode: batteryOf, read: true }
 ];
 
 class VehicleData extends EventEmitter {
@@ -152,7 +163,7 @@ class VehicleData extends EventEmitter {
             setTimeout: o.setTimeout || setTimeout, clearTimeout: o.clearTimeout || clearTimeout,
             setInterval: o.setInterval || setInterval, clearInterval: o.clearInterval || clearInterval
         };
-        this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null };
+        this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null };
         this._proxies = {};     /* iface -> Promise<proxy> */
         this._pollers = [];
         this._retries = [];
@@ -271,5 +282,5 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS,
-    speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf
+    speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf
 };
