@@ -12,7 +12,8 @@
  *   - under the speed, the electric power in kW, estimated from the eDRIVE
  *     needle (recuperating negative, in green), on an electric car or hybrid;
  *   - in a dark band at the bottom: the battery's charge and the range
- *     together on the left, the date and time and the outside temperature
+ *     together on the left, the trip's average consumption (the board
+ *     computer's, kWh/100 km) after them, the date and time and the outside temperature
  *     on the right.
  *
  * The map covers the gauges only while these readouts are on screen: the
@@ -61,6 +62,7 @@ const BAND_IN = 72;
  * lower and a little smaller than these at 40 at y 652). */
 const BAND_TEXT_H = 38, BAND_TEXT_Y = 660;
 const CLOCK_END = 1320;
+const CONS_X = 650, CONS_W = 400;
 /* B (the iX3's D with the most recuperation) after D, as on its selector */
 const STAGES = ['P', 'R', 'N', 'D', 'B'];
 const STAGE_W = 44;
@@ -120,6 +122,19 @@ function powerRegen(r) {
     return kw !== null && kw < 0;
 }
 
+/* The trip's average consumption (vehicle_data.js consumptionOf),
+ * "17,8 kWh/100 km", one decimal, with the decimal mark given ('.' or ','). */
+function consumptionText(r, mark) {
+    const ok = r && typeof r.value === 'number' && isFinite(r.value);
+    return (ok ? r.value.toFixed(1).replace('.', mark === ',' ? ',' : '.') : '--') + ' kWh/100 km';
+}
+/* The decimal mark of a language (i18n.js language()): a point in these,
+ * a comma in the rest of the app's. */
+const POINT_LANGS = ['en', 'he', 'ja', 'ko', 'th', 'zh-CN', 'zh-TW'];
+function decimalMark(lang) {
+    return POINT_LANGS.indexOf(lang) >= 0 ? '.' : ',';
+}
+
 /* The date and time as the HMI's clock shows them, "dd/mm  hh:mm": now
  * (ms, UTC) moved by the clock reading's offset (minutes ahead of UTC,
  * vehicle_data.js clockOffsetOf); dashes while the car gives none. */
@@ -155,6 +170,10 @@ const ITEMS = [
 }))).concat([
     { key: 'battery', font: 'small', align: 'left', rect: { x: BAND_IN, y: BAND_TEXT_Y, w: 180, h: BAND_TEXT_H }, text: (v) => batteryText(v.reading('battery')) },
     { key: 'range', font: 'small', align: 'left', rect: { x: BAND_IN + 200, y: BAND_TEXT_Y, w: 200, h: BAND_TEXT_H }, text: (v) => rangeText(v.reading('range')) },
+    /* right of the seat-belt light the iX3's cluster shows at the bottom
+     * (about x 590-625), clear of the clock */
+    { key: 'consumption', font: 'small', align: 'left', rect: { x: CONS_X, y: BAND_TEXT_Y, w: CONS_W, h: BAND_TEXT_H },
+        maxGlyphs: 20, text: (v, d) => consumptionText(v.reading('consumption'), d.decimal) },
     /* ends left of the cluster's own gear (P) at the bottom, about x 1360-1445 on the iX3 */
     { key: 'clock', font: 'small', align: 'right', rect: { x: CLOCK_END - 240, y: BAND_TEXT_Y, w: 240, h: BAND_TEXT_H },
         text: (v) => clockText(v.reading('clock'), v.now ? v.now() : Date.now()) },
@@ -165,8 +184,9 @@ class Dashboard {
     /* options: control (WazeClusterControl: renderStatus, holdRender,
      * sendDash), vehicle (VehicleData), makeRender (() => a
      * ClusterRender), makeFont ('BIG' | 'SMALL' => a Font), makeText ((cr,
-     * font, fontRef, opts) => a Text), log, now, setInterval,
-     * clearInterval. */
+     * font, fontRef, opts) => a Text), language (() => the HMI's
+     * language, i18n.js language(), for the decimal mark), log, now,
+     * setInterval, clearInterval. */
     constructor(options) {
         const o = options || {};
         this._control = o.control;
@@ -175,6 +195,7 @@ class Dashboard {
         this._now = o.now || Date.now;
         this._setInterval = o.setInterval || setInterval;
         this._clearInterval = o.clearInterval || clearInterval;
+        this._language = typeof o.language === 'function' ? o.language : () => 'en';
         this._makeRender = o.makeRender || (() => {
             const { ClusterRender } = require('./cluster_render_client.js');
             return new ClusterRender(APP);
@@ -276,12 +297,13 @@ class Dashboard {
 
     /* Each readout's text and colour from the readings now. */
     _write() {
+        const shown = { decimal: decimalMark(this._language()) };
         ITEMS.forEach((it) => {
             const t = this._texts[it.key];
             if (!t) {
                 return;
             }
-            t.set(it.text(this._vehicle));
+            t.set(it.text(this._vehicle, shown));
             const c = it.color ? it.color(this._vehicle) : WHITE;
             if (this._colors[it.key] !== c) {
                 this._colors[it.key] = c;
@@ -308,7 +330,7 @@ class Dashboard {
             const c = it.color ? it.color(this._vehicle) : WHITE;
             this._colors[it.key] = c;
             this._texts[it.key] = this._makeText(cr, this._fonts[it.font], refs[it.font], Object.assign({ target: 'panel',
-                klass: 'overlay', z: 1, align: it.align || 'center', maxGlyphs: 16, color: c, visible: false }, it.rect));
+                klass: 'overlay', z: 1, align: it.align || 'center', maxGlyphs: it.maxGlyphs || 16, color: c, visible: false }, it.rect));
         });
         cr.connect();
         this._log.info('readouts: drawn on the panel');
@@ -342,4 +364,4 @@ class Dashboard {
 }
 
 module.exports = { Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText,
-    rangeText, batteryText, clockText, powerText, powerRegen, powerKw, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN };
+    rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN };

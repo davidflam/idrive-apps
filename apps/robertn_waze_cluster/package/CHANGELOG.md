@@ -12,7 +12,11 @@ D B (the selector's position lit) and, on an electric car or a plug-in
 hybrid, the electric power in kW, estimated from the cluster's eDRIVE needle and
 the iX3's most (210 kW driving, 134 kW recuperating; recuperating negative,
 in green); the battery's charge and the range on the left of a band at
-the bottom, and the date and time and the outside temperature on its right; when
+the bottom, then the trip's average consumption in kWh/100 km from the
+board computer (as the cluster's BC shows it, "17,8 kWh/100 km" with the
+display language's decimal mark; the log's notes have what the car sends,
+to check its scaling against the BC), and the date and time and the
+outside temperature on its right; when
 the app cannot show them (no speed from the car, the app not running), the
 map stays in the centre with the gauges around it. The box keeps clear of
 the cluster's parking brake light and the date and time of its gear at

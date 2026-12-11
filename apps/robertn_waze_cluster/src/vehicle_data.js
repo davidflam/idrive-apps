@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Robert Nisipeanu
 /**
  * The car's speed, gear, outside temperature, range, battery charge,
- * electric power share and clock, read over SOME/IP
+ * electric power share, clock and trip average consumption, read over SOME/IP
  * for the readouts drawn over the map when it fills the cluster
  * (dashboard.js).
  *
@@ -35,6 +35,13 @@
  *                HMI's clock shows it (the head unit's time zone and summer
  *                time); kept as the minutes it is ahead of UTC (clockOffsetOf),
  *                as the Store does
+ *   consumption  de.bmw.infotainment.KombiIF (instance 1)
+ *                statusBordcomputerAverage.consumptionAverage1BC1: the
+ *                board computer's average consumption of the trip (the
+ *                cluster's BC, reset there) = raw x 0.1, 65535 no value;
+ *                kWh/100 km on an electric car (consumptionOf). The scaling
+ *                is the SDK's guess, not yet checked on a car: what the car
+ *                sends is logged (noteMs) to compare with its BC.
  *
  * Each reading is { value, at } (at: Date.now() when it came) or null while
  * none came or its last one had no value. Nothing here throws: a service
@@ -215,6 +222,21 @@ function clockOffsetOf(v, now) {
     return offset;
 }
 
+/* statusBordcomputerAverage -> the trip's average consumption (BC1), in
+ * the unit the BC shows, or null: with no value (65535), and in a unit that
+ * is no consumption per distance (mpg, km/l: statusUnitOfMeasurementConsumptionBC
+ * as a name or its number 2-4), as the readout shows kWh/100 km. */
+const CONS_INVALID = 65535;
+const CONS_DIVISOR = 10;   /* raw x 0.1 */
+const CONS_NOT_PER_KM = [2, 3, 4, 'VERBRAUCH_IN_MPG_UK', 'VERBRAUCH_IN_MPG_US', 'VERBRAUCH_IN_KM_S_L'];
+function consumptionOf(v) {
+    const raw = v && v.consumptionAverage1BC1;
+    if (!isNum(raw) || raw < 0 || raw >= CONS_INVALID || CONS_NOT_PER_KM.indexOf(v.statusUnitOfMeasurementConsumptionBC) >= 0) {
+        return null;
+    }
+    return Math.round(raw) / CONS_DIVISOR;
+}
+
 /* Each signal: where it comes from, which reading it gives and how; read:
  * the field may also be read (getValue), not only subscribed to. */
 const SIGNALS = [
@@ -233,7 +255,9 @@ const SIGNALS = [
     { iface: 'de.bmw.infotainment.drivingexcitement.Efficiencytainment2', instance: '1', field: 'statusPowerRelativHybrid',
         reading: 'power', decode: powerOf, read: true, logFirst: true, noteMs: NOTE_MS },
     { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusShowTimeDate', reading: 'clock',
-        decode: clockOffsetOf, read: true }
+        decode: clockOffsetOf, read: true },
+    { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusBordcomputerAverage', reading: 'consumption',
+        decode: consumptionOf, read: true, noteMs: NOTE_MS }
 ];
 
 class VehicleData extends EventEmitter {
@@ -253,7 +277,7 @@ class VehicleData extends EventEmitter {
             setTimeout: o.setTimeout || setTimeout, clearTimeout: o.clearTimeout || clearTimeout,
             setInterval: o.setInterval || setInterval, clearInterval: o.clearInterval || clearInterval
         };
-        this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null, power: null, clock: null };
+        this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null, power: null, clock: null, consumption: null };
         this._logged = {};      /* the readings whose first value was logged (logFirst) */
         this._proxies = {};     /* iface -> Promise<proxy> */
         this._pollers = [];
@@ -412,5 +436,5 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS, NOTE_MS,
-    speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, powerOf, clockOffsetOf
+    speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, powerOf, clockOffsetOf, consumptionOf
 };

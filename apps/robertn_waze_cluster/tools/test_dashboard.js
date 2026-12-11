@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { Dashboard, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { Dashboard, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -192,6 +192,30 @@ test('power: the eDRIVE needle as one share, in kW as the iX3 gives at most, rec
     assert.strictEqual(it.color(car(35))[1], 1);
 });
 
+test('consumption: the BC\'s trip average x 0.1, kWh/100 km with the language\'s decimal mark; 65535 and mpg or km/l none', () => {
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 178, consumptionAverage2BC2: 201 }), 17.8);
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 0 }), 0);
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 178, statusUnitOfMeasurementConsumptionBC: 'VERBRAUCH_IN_L_S_100KM' }), 17.8);
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 178, statusUnitOfMeasurementConsumptionBC: 1 }), 17.8);
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 178, statusUnitOfMeasurementConsumptionBC: 'SOMETHING_NEW' }), 17.8);
+    [65535, 70000, -1, 'x', null, undefined].forEach((raw) =>
+        assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: raw }), null, `raw ${raw}`));
+    ['VERBRAUCH_IN_MPG_UK', 'VERBRAUCH_IN_MPG_US', 'VERBRAUCH_IN_KM_S_L', 2, 3, 4].forEach((u) =>
+        assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 178, statusUnitOfMeasurementConsumptionBC: u }), null, `unit ${u}`));
+    assert.strictEqual(vd.consumptionOf(null), null);
+    assert.strictEqual(consumptionText({ value: 17.8 }, ','), '17,8 kWh/100 km');
+    assert.strictEqual(consumptionText({ value: 17.8 }, '.'), '17.8 kWh/100 km');
+    assert.strictEqual(consumptionText({ value: 20 }, ','), '20,0 kWh/100 km');
+    assert.strictEqual(consumptionText(null, ','), '-- kWh/100 km');
+    assert.strictEqual(decimalMark('pt-BR'), ',');
+    assert.strictEqual(decimalMark('de'), ',');
+    assert.strictEqual(decimalMark('en'), '.');
+    assert.strictEqual(decimalMark('zh-CN'), '.');
+    const sig = vd.SIGNALS.find((x) => x.reading === 'consumption');
+    assert.ok(sig && sig.iface === 'de.bmw.infotainment.KombiIF' && sig.field === 'statusBordcomputerAverage' && sig.noteMs > 0,
+        'from the board computer, what it sends logged');
+});
+
 test('the layout: one box round the cluster\'s own black area, the band at the bottom, nothing overlapping, all inside the panel', () => {
     const inside = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= 1920 && r.y + r.h <= 720;
     const over = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -215,7 +239,11 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     assert.ok(stages.concat(['power']).every((k) => inkTop(k) >= kombi.y + kombi.h + 8), 'the stages and the power below it');
     assert.ok(inkEnd('speed') <= inkTop('speedUnit'), 'km/h under the speed');
     assert.ok(stages.every((k) => inkEnd(k) <= inkTop('power')), 'the power under the stages');
-    assert.ok(['temperature', 'range', 'battery'].every((k) => within(at(k), BAND)), 'the rest in the band');
+    assert.ok(['temperature', 'range', 'battery', 'consumption', 'clock'].every((k) => within(at(k), BAND)), 'the rest in the band');
+    /* the consumption after the range, right of the seat-belt light the
+     * iX3's cluster shows at the bottom (about x 590-625), left of the clock */
+    assert.ok(at('consumption').x >= 625 + 16 && at('consumption').x > at('range').x + at('range').w, 'the consumption right of the seat-belt light');
+    assert.ok(at('consumption').x + at('consumption').w <= at('clock').x, 'the consumption left of the date and time');
     for (let i = 0; i < ITEMS.length; i++)
         for (let j = i + 1; j < ITEMS.length; j++)
             assert.ok(!over(ITEMS[i].rect, ITEMS[j].rect), `${ITEMS[i].key} and ${ITEMS[j].key} apart`);
@@ -228,6 +256,7 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     const item = (k) => ITEMS.find((i) => i.key === k);
     assert.strictEqual(item('battery').align, 'left');
     assert.strictEqual(item('range').align, 'left');
+    assert.strictEqual(item('consumption').align, 'left');
     assert.strictEqual(item('temperature').align, 'right');
     assert.strictEqual(item('clock').align, 'right');
     /* the widest text each can show fits its rect, in the font the panel shows */
@@ -244,18 +273,22 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     [['battery', batteryText({ value: 100 })], ['range', rangeText({ value: 4094 })],
         ['temperature', temperatureText({ value: -40 })], ['power', powerText({ value: -254 })], ['power', powerText({ value: 254 })],
         ['clock', clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59))], ['clock', clockText(null, 0)],
+        ['consumption', consumptionText({ value: 999.9 }, ',')], ['consumption', consumptionText(null, '.')],
         ['speed', speedText({ value: 250 })], ['speed', speedText(null)], ['speedUnit', 'km/h']].forEach(([k, t]) =>
         assert.ok(drawn(k, t) <= at(k).w - (at(k).y < BAND.y ? 16 : 0), `${k}: ${t} fits (in a box, with a margin)`));
     assert.ok(at('range').x - (at('battery').x + drawn('battery', batteryText({ value: 100 }))) >= 24, 'the battery and the range apart');
     const tempLeft = at('temperature').x + at('temperature').w - drawn('temperature', temperatureText({ value: -40 }));
     assert.ok(tempLeft - (at('clock').x + at('clock').w) >= 32, 'the date and time and the temperature apart');
-    ['battery', 'range', 'clock', 'temperature'].forEach((k) => assert.ok(at(k).h <= 40, `${k}: as small as the cluster's own texts`));
+    const glyphCount = (t) => Array.from(t).length;
+    assert.ok(glyphCount(consumptionText({ value: 999.9 }, ',')) <= (item('consumption').maxGlyphs || 16), 'the consumption: its glyphs held');
+    ['battery', 'range', 'consumption', 'clock', 'temperature'].forEach((k) => assert.ok(at(k).h <= 40, `${k}: as small as the cluster's own texts`));
 });
 
 test('the font has every character a readout can show', () => {
     const texts = [temperatureText({ value: -40 }), rangeText({ value: 4094 }), batteryText({ value: 100 }), batteryText(null),
         clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59)), clockText(null, 0), '0123456789',
         powerText({ value: 254 }), powerText({ value: -254 }), powerText(null),
+        consumptionText({ value: 17.8 }, ','), consumptionText({ value: 17.8 }, '.'), consumptionText(null, ','),
         'km/h', 'P', 'R', 'N', 'D'];
     texts.forEach((t) => Array.from(t).forEach((c) => assert.ok(CHARS.indexOf(c) >= 0, `font lacks ${c}`)));
     /* the large font: the speed and the gear */

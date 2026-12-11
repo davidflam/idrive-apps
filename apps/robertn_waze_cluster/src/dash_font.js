@@ -6,7 +6,7 @@
  * battery the readouts show, and a fallback font. Each glyph is a few polylines on a 10 x 16 grid (the
  * line's top at 0, the baseline at 14), stroked with a soft edge into an R8
  * bitmap, for cluster_render_text.js's Font.fromGlyphs. Only the
- * characters the readouts use: digits, - . / ° %, C, D, M, N, P, R, S, h,
+ * characters the readouts use: digits, - . , / ° %, C, D, M, N, P, R, S, h,
  * k, m, a battery (U+25AE) and the space.
  */
 'use strict';
@@ -26,6 +26,7 @@ const STROKES = {
     '9': [[[8, 8], [2, 8], [2, 2], [8, 2], [8, 14], [2, 14]]],
     '-': [[[2.5, 8], [7.5, 8]]],
     '.': [[[2, 13.6], [2.4, 13.6]]],
+    ',': [[[2.4, 13], [2.4, 14], [1.4, 16]]],
     ':': [[[2, 7], [2.4, 7]], [[2, 13.6], [2.4, 13.6]]],
     '+': [[[1.5, 9], [8.5, 9]], [[5, 5.5], [5, 12.5]]],
     '~': [[[1, 9.5], [3, 8], [5, 9.5], [7, 11], [9, 9.5]]],
@@ -48,7 +49,7 @@ const STROKES = {
     '\u25AE': [[[1, 6.5], [10.5, 6.5], [10.5, 12.5], [1, 12.5], [1, 6.5]], [[12, 8.6], [12, 10.4]], [[2.9, 9.5], [6.5, 9.5]]],
     ' ': []
 };
-const ADVANCE = { '.': 5, ':': 5, '°': 8.5, ' ': 6, '/': 10, '1': 11, '\u25AE': 16 };
+const ADVANCE = { '.': 5, ',': 5, ':': 5, '°': 8.5, ' ': 6, '/': 10, '1': 11, '\u25AE': 16 };
 const GRID_H = 16;
 const STROKE = 1.7;   /* the stroke's width, in grid units */
 

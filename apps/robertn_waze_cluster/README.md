@@ -109,7 +109,11 @@ The app is in the head unit's display language.
   driving, `-40 kW` in green recuperating; nothing on a car without the
   needle; on another car the kW are off by its own most against these),
   and in a band at the bottom of the cluster the
-  battery's charge and the range on the left, the date and time (the
+  battery's charge and the range on the left, then the trip's average
+  consumption in kWh/100 km (the board computer's, as the cluster's BC
+  shows it and reset there; `17,8 kWh/100 km`, with the display language's
+  decimal mark; its scaling is not yet checked on a car, and the log's notes
+  have what the car sends to compare), the date and time (the
   car's clock, as the head unit shows it) and the outside temperature on
   the right. The
   map covers the gauges only while those are on screen: if the app is not
@@ -264,7 +268,7 @@ Enter starts or stops a fake CarPlay stream.
 | `src/waze_cluster_control.js` | the render and patch socket clients and the status logic |
 | `src/logs_control.js` | the logs socket client |
 | `src/profile_sync.js` | the driver profile in use and its own map settings |
-| `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share and clock over SOME/IP |
+| `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption over SOME/IP |
 | `src/dashboard.js`, `src/dash_font.js`, `src/dash_font_inter.js` | the readouts over the map on the whole cluster, and their fonts: Inter Display, drawn ahead of time by `tools/make_dash_font.py` (OFL 1.1, `package/LICENSE-OFL-1.1.txt`) |
 | `src/cluster_render_client.js`, `src/cluster_render_text.js` | copies of cluster-render's Node client (MPL-2.0) and text helper (`native/cluster-render/js/`) |
 | `src/qr.js`, `src/qrcodegen.js` | the QR code PNG; Project Nayuki's generator (MIT, `LICENSE-qrcodegen.txt`) |
