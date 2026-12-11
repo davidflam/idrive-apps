@@ -16,7 +16,8 @@
     "src/dashboard.js",
     "src/dash_font.js",
     "src/cluster_render_client.js",
-    "src/cluster_render_text.js"
+    "src/cluster_render_text.js",
+    "src/dash_font_inter.js"
   ],
   "onDemand": [
     "src/qrcodegen.js"

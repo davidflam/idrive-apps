@@ -26,7 +26,8 @@ const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
 const { Dashboard, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, stageOf } =
     require('../src/dashboard.js');
-const { glyphs, CHARS } = require('../src/dash_font.js');
+const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
+const { Font } = require('../src/cluster_render_text.js');
 const { WazeClusterControl } = require('../src/waze_cluster_control.js');
 const { FakeRender, FakePatch } = require('./fakes.js');
 
@@ -144,7 +145,7 @@ test('the layout: the boxes left and right, the band at the bottom, nothing over
     for (let i = 0; i < ITEMS.length; i++)
         for (let j = i + 1; j < ITEMS.length; j++)
             assert.ok(!over(ITEMS[i].rect, ITEMS[j].rect), `${ITEMS[i].key} and ${ITEMS[j].key} apart`);
-    assert.ok(at('speed').h > 2 * at('temperature').h, 'the speed large');
+    assert.ok(at('speed').h >= 2 * at('temperature').h, 'the speed large');
 });
 
 test('the font has every character a readout can show', () => {
@@ -154,10 +155,20 @@ test('the font has every character a readout can show', () => {
     /* the large font: the speed and the gear */
     [speedText({ value: 188 }), speedText(null), 'P', 'R', 'N', 'D9', '-'].forEach((t) =>
         Array.from(t).forEach((c) => assert.ok(BIG_CHARS.indexOf(c) >= 0, `the large font lacks ${c}`)));
-    assert.strictEqual(glyphs(160, BIG_CHARS).length, BIG_CHARS.length, 'the large font: only its characters');
+    /* Inter, the fonts the panel shows: every character, each glyph its pictures */
+    const big = interGlyphs('BIG'), small = interGlyphs('SMALL');
+    assert.strictEqual(big.line, 120);
+    assert.strictEqual(small.line, 60);
+    assert.deepStrictEqual(big.glyphs.map((x) => x.char).sort(), Array.from(BIG_CHARS).sort(), 'the large font: its characters');
+    texts.forEach((t) => Array.from(t).forEach((c) => assert.ok(small.glyphs.some((x) => x.char === c), `Inter lacks ${c}`)));
+    [big, small].forEach((f) => {
+        assert.ok(f.glyphs.every((x) => x.pixels.length === x.w * x.h && x.h <= f.line && x.advance > 0), 'every glyph its own size');
+        assert.ok(f.glyphs.filter((x) => x.char !== ' ').every((x) => x.pixels.some((p) => p > 200)), 'every glyph has ink');
+    });
+    assert.ok(Font.fromGlyphs(big.line, big.glyphs) && Font.fromGlyphs(small.line, small.glyphs), 'the fonts made');
+    /* the stroked fallback */
     const g = glyphs(60);
-    assert.ok(g.every((x) => x.h === 60 && x.pixels.length === x.w * x.h), 'every glyph its own size');
-    assert.ok(g.filter((x) => x.char !== ' ').every((x) => x.pixels.some((p) => p > 200)), 'every glyph has ink');
+    assert.ok(g.every((x) => x.h === 60 && x.pixels.length === x.w * x.h), 'every stroked glyph its own size');
     assert.ok(g.find((x) => x.char === ' ').pixels.every((p) => p === 0), 'the space none');
 });
 

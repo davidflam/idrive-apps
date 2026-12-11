@@ -26,24 +26,24 @@
  */
 'use strict';
 
-const { glyphs } = require('./dash_font.js');
+const { interGlyphs } = require('./dash_font.js');
 
 const TICK_MS = 500;
 const SPEED_FRESH_MS = 3000;
 const APP = 'robertn_waze_cluster';
 
-/* The two fonts: the speed's and the gear's, large, of the characters they
- * show; everything else's. */
-const BIG = 160;
+/* The two fonts, Inter Display: the speed's and the gear's, large, of the
+ * characters they show; everything else's (dash_font.js). */
+const BIG = 120;
 const BIG_CHARS = '0123456789-PRNDMS ';
 const SMALL = 60;
 
 /* The boxes, the band and where each readout goes on the 1920x720 panel. */
-const BOX_W = 380, BOX_H = 300, BOX_R = 28, BOX_Y = 200;
+const BOX_W = 340, BOX_H = 240, BOX_R = 26, BOX_Y = 220;
 const BOXES = [{ x: 48, y: BOX_Y, w: BOX_W, h: BOX_H }, { x: 1920 - 48 - BOX_W, y: BOX_Y, w: BOX_W, h: BOX_H }];
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
 const STAGES = ['P', 'R', 'N', 'D'];
-const STAGE_W = 70;
+const STAGE_W = 60;
 const WHITE = [1, 1, 1, 1], DIM = [1, 1, 1, 0.3];
 
 /* A box: rounded, black at 45 %, a faint light edge. */
@@ -84,12 +84,12 @@ function centred(box, y, h) {
     return { x: box.x, y: y, w: box.w, h: h };
 }
 const ITEMS = [
-    { key: 'speed', font: 'big', rect: centred(BOXES[0], BOX_Y + 30, BIG), text: (v) => speedText(v.reading('speed')) },
-    { key: 'speedUnit', font: 'small', rect: centred(BOXES[0], BOX_Y + 206, 52), text: () => 'km/h', color: () => DIM },
-    { key: 'gear', font: 'big', rect: centred(BOXES[1], BOX_Y + 30, BIG), text: (v) => gearText(v.reading('gear')) }
+    { key: 'speed', font: 'big', rect: centred(BOXES[0], BOX_Y + 22, BIG), text: (v) => speedText(v.reading('speed')) },
+    { key: 'speedUnit', font: 'small', rect: centred(BOXES[0], BOX_Y + 160, 48), text: () => 'km/h', color: () => DIM },
+    { key: 'gear', font: 'big', rect: centred(BOXES[1], BOX_Y + 22, BIG), text: (v) => gearText(v.reading('gear')) }
 ].concat(STAGES.map((st, i) => ({
     key: 'stage' + st, font: 'small',
-    rect: { x: BOXES[1].x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: BOX_Y + 206, w: STAGE_W, h: 52 },
+    rect: { x: BOXES[1].x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: BOX_Y + 160, w: STAGE_W, h: 48 },
     text: () => st, color: (v) => (stageOf(v.reading('gear')) === st ? WHITE : DIM)
 }))).concat([
     { key: 'temperature', font: 'small', rect: { x: 20, y: 642, w: 600, h: SMALL }, text: (v) => temperatureText(v.reading('temperature')) },
@@ -100,7 +100,7 @@ const ITEMS = [
 class Dashboard {
     /* options: control (WazeClusterControl: renderStatus, holdRender,
      * sendDash), vehicle (VehicleData), makeRender (() => a
-     * ClusterRender), makeFont (lineHeight => a Font), makeText ((cr,
+     * ClusterRender), makeFont ('BIG' | 'SMALL' => a Font), makeText ((cr,
      * font, fontRef, opts) => a Text), log, now, setInterval,
      * clearInterval. */
     constructor(options) {
@@ -115,8 +115,10 @@ class Dashboard {
             const { ClusterRender } = require('./cluster_render_client.js');
             return new ClusterRender(APP);
         });
-        this._makeFont = o.makeFont ||
-            ((h, chars) => require('./cluster_render_text.js').Font.fromGlyphs(h, glyphs(h, chars)));
+        this._makeFont = o.makeFont || ((which) => {
+            const f = interGlyphs(which);
+            return require('./cluster_render_text.js').Font.fromGlyphs(f.line, f.glyphs);
+        });
         this._makeText = o.makeText || ((cr, font, ref, opts) => {
             const { Text } = require('./cluster_render_text.js');
             return new Text(cr, font, ref, opts);
@@ -232,7 +234,7 @@ class Dashboard {
         this._colors = {};
         cr.on('layer', (ref, state) => { this._states[ref] = state; });
         cr.on('disconnected', () => { this._states = {}; });
-        this._fonts = { big: this._makeFont(BIG, BIG_CHARS), small: this._makeFont(SMALL) };
+        this._fonts = { big: this._makeFont('BIG'), small: this._makeFont('SMALL') };
         const refs = { big: this._fonts.big.asset(cr, 'panel'), small: this._fonts.small.asset(cr, 'panel') };
         this._shapes = BOXES.map((b) => cr.effect({ target: 'panel', klass: 'overlay', x: b.x, y: b.y, w: b.w, h: b.h,
             fs: BOX_FS, visible: false })).concat([cr.effect({ target: 'panel', klass: 'overlay', x: BAND.x, y: BAND.y,

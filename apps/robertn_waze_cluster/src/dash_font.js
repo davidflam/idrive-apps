@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
 /**
- * The readouts' font (dashboard.js), drawn here as strokes: no font file
- * ships with the app. Each glyph is a few polylines on a 10 x 16 grid (the
+ * The readouts' fonts (dashboard.js): Inter Display's glyphs, drawn ahead
+ * of time (interGlyphs, dash_font_inter.js), and strokes drawn here: the
+ * battery the readouts show, and a fallback font. Each glyph is a few polylines on a 10 x 16 grid (the
  * line's top at 0, the baseline at 14), stroked with a soft edge into an R8
  * bitmap, for cluster_render_text.js's Font.fromGlyphs. Only the
  * characters the readouts use: digits, - . / ° %, C, D, M, N, P, R, S, h,
@@ -82,4 +83,23 @@ function glyphs(lineHeight, chars) {
     });
 }
 
-module.exports = { glyphs, CHARS: Object.keys(STROKES).join('') };
+/* Inter Display's glyphs (dash_font_inter.js, tools/make_dash_font.py):
+ * which 'BIG' (the speed's and the gear's) or 'SMALL' (everything else's,
+ * with the battery drawn here) -> { line, glyphs } for Font.fromGlyphs. */
+function interGlyphs(which) {
+    const f = require('./dash_font_inter.js')[which];
+    const px = require('zlib').inflateSync(Buffer.from(f.data, 'base64'));
+    let at = 0;
+    const out = f.glyphs.map((g) => {
+        const n = g.w * g.h;
+        const r = { char: g.char, w: g.w, h: g.h, left: g.left, top: 0, advance: g.advance, pixels: px.slice(at, at + n) };
+        at += n;
+        return r;
+    });
+    if (at !== px.length) {
+        throw new Error('dash_font_inter.js: ' + which + ' does not match its pictures');
+    }
+    return { line: f.line, glyphs: which === 'SMALL' ? out.concat(glyphs(f.line, '\u25AE')) : out };
+}
+
+module.exports = { glyphs, interGlyphs, CHARS: Object.keys(STROKES).join('') };
