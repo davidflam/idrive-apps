@@ -68,8 +68,10 @@ const BAND_IN = 72;
  * 2026-12-11, with the texts at y 668: the P's foot about 4 px higher than
  * the digits', its top about 8 px higher, the P about 32 px high). */
 const BAND_TEXT_H = 38, BAND_TEXT_Y = 664;
-/* the date and time end this far left of the temperature at its widest */
-const CLOCK_END = 1696;
+/* the date and time ("31/12/26 23:59" at its widest) end this far left of
+ * the temperature at its widest, and start clear of the cluster's P (about
+ * x 1400-1425 on a photo of the car, 2026-12-11; 1445 at most) */
+const CLOCK_END = 1710, CLOCK_W = 252;
 /* the left texts' places: the range (to "999 km"), the battery's charge
  * after its bar ("100 %"), the consumption ("99,9 kWh"), to x 584 */
 const BATT_X = 296, CONS_X = 420, CONS_W = 168;
@@ -205,11 +207,12 @@ function decimalMark(lang) {
  * vehicle_data.js clockOffsetOf); dashes while the car gives none. */
 function clockText(r, now) {
     if (!r || typeof r.value !== 'number' || typeof now !== 'number' || !isFinite(now)) {
-        return '--/--  --:--';
+        return '--/--/-- --:--';
     }
     const d = new Date(now + r.value * 60000);
     const two = (n) => String(n).padStart(2, '0');
-    return two(d.getUTCDate()) + '/' + two(d.getUTCMonth() + 1) + '  ' + two(d.getUTCHours()) + ':' + two(d.getUTCMinutes());
+    return two(d.getUTCDate()) + '/' + two(d.getUTCMonth() + 1) + '/' + two(d.getUTCFullYear() % 100) + ' ' +
+        two(d.getUTCHours()) + ':' + two(d.getUTCMinutes());
 }
 
 /* The selector's position the gear readout names (D for D5), or null. */
@@ -239,9 +242,9 @@ const ITEMS = [
     { key: 'consumption', font: 'small', align: 'left', rect: { x: CONS_X, y: BAND_TEXT_Y, w: CONS_W, h: BAND_TEXT_H },
         text: (v, d) => consumptionText(v.reading('consumption'), d.decimal) },
     /* right of the cluster's own gear (P) at the bottom, about x 1360-1445 on the iX3, near the temperature */
-    { key: 'clock', font: 'small', align: 'right', rect: { x: CLOCK_END - 210, y: BAND_TEXT_Y, w: 210, h: BAND_TEXT_H },
+    { key: 'clock', font: 'small', align: 'right', rect: { x: CLOCK_END - CLOCK_W, y: BAND_TEXT_Y, w: CLOCK_W, h: BAND_TEXT_H },
         text: (v) => clockText(v.reading('clock'), v.now ? v.now() : Date.now()) },
-    { key: 'temperature', font: 'small', align: 'right', rect: { x: 1920 - BAND_IN - 140, y: BAND_TEXT_Y, w: 140, h: BAND_TEXT_H }, text: (v) => temperatureText(v.reading('temperature')) }
+    { key: 'temperature', font: 'small', align: 'right', rect: { x: 1920 - BAND_IN - 124, y: BAND_TEXT_Y, w: 124, h: BAND_TEXT_H }, text: (v) => temperatureText(v.reading('temperature')) }
 ]);
 
 class Dashboard {

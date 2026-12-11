@@ -26,7 +26,7 @@ eDrive's power over the distance (without eDrive, the board computer's,
 which an iX3 sends as 0, shown as --; with the
 display language's decimal mark; the log's notes have what the car sends,
 to compare with the BC); on its right, after the cluster's own gear, the
-date and time next to the outside temperature; when
+date and time ("11/12/26 14:41") next to the outside temperature; when
 the app cannot show them (no speed from the car, the app not running), the
 map stays in the centre with the gauges around it. The box keeps clear of
 the cluster's parking brake light and the date and time of its gear at

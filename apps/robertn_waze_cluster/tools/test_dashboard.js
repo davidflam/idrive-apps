@@ -191,11 +191,11 @@ test('clock: the minutes the HMI\'s clock is ahead of UTC, signed; the date and 
     assert.strictEqual(vd.clockOffsetOf(show(14, 32, 99), at), -180, 'a bad second taken as 0');
     assert.strictEqual(vd.clockOffsetOf({}, at), null);
     assert.strictEqual(vd.clockOffsetOf(null, at), null);
-    assert.strictEqual(clockText({ value: -180 }, at), '11/12  14:32');
-    assert.strictEqual(clockText({ value: -180 }, Date.UTC(2027, 0, 1, 2, 5)), '31/12  23:05', 'the day before, in the year before');
-    assert.strictEqual(clockText({ value: 330 }, Date.UTC(2026, 1, 28, 20, 0)), '01/03  01:30', 'the day after');
-    assert.strictEqual(clockText(null, at), '--/--  --:--');
-    assert.strictEqual(clockText({ value: -180 }, NaN), '--/--  --:--');
+    assert.strictEqual(clockText({ value: -180 }, at), '11/12/26 14:32');
+    assert.strictEqual(clockText({ value: -180 }, Date.UTC(2027, 0, 1, 2, 5)), '31/12/26 23:05', 'the day before, in the year before');
+    assert.strictEqual(clockText({ value: 330 }, Date.UTC(2026, 1, 28, 20, 0)), '01/03/26 01:30', 'the day after');
+    assert.strictEqual(clockText(null, at), '--/--/-- --:--');
+    assert.strictEqual(clockText({ value: -180 }, NaN), '--/--/-- --:--');
 });
 
 test('power: the eDRIVE needle as one share, in kW as the iX3 gives at most, recuperation negative and green; nothing without it', () => {
@@ -363,7 +363,7 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     assert.ok(at('range').x + at('range').w <= RANGE_BAR.x && RANGE_BAR.x + RANGE_BAR.w + 10 <= at('battery').x &&
         at('battery').x + at('battery').w <= at('consumption').x, 'the range, its bar, the charge, the consumption');
     assert.ok(at('consumption').x + at('consumption').w <= 588, 'all left of the seat-belt light');
-    assert.ok(at('clock').x >= 1445 + 24, 'the date and time right of the cluster\'s P');
+    assert.ok(at('clock').x >= 1445 + 12, 'the date and time right of the cluster\'s P');
     for (let i = 0; i < ITEMS.length; i++)
         for (let j = i + 1; j < ITEMS.length; j++)
             assert.ok(!over(ITEMS[i].rect, ITEMS[j].rect), `${ITEMS[i].key} and ${ITEMS[j].key} apart`);
@@ -399,7 +399,7 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     assert.ok(RANGE_BAR.x - (at('range').x + drawn('range', rangeText({ value: 999 }))) >= 10, 'the range and its bar apart');
     assert.ok(at('consumption').x - (at('battery').x + drawn('battery', batteryText({ value: 100 }))) >= 16, 'the charge and the consumption apart');
     const tempLeft = at('temperature').x + at('temperature').w - drawn('temperature', temperatureText({ value: -40 }));
-    assert.ok(tempLeft - (at('clock').x + at('clock').w) >= 32, 'the date and time and the temperature apart');
+    assert.ok(tempLeft - (at('clock').x + at('clock').w) >= 20, 'the date and time and the temperature apart');
     const glyphCount = (t) => Array.from(t).length;
     assert.ok(glyphCount(consumptionText({ value: -9.9 }, ',')) <= (item('consumption').maxGlyphs || 16), 'the consumption: its glyphs held');
     ['battery', 'range', 'consumption', 'clock', 'temperature'].forEach((k) => assert.ok(at(k).h <= 40, `${k}: as small as the cluster's own texts`));

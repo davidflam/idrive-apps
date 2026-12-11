@@ -129,7 +129,7 @@ The app is in the head unit's display language.
   computer's, which an iX3 sends as 0; with the display language's
   decimal mark; `--` from 100 or at -10 or less; the log's notes have what
   the car sends, to compare), and on the right, after the cluster's own
-  gear, the date and time (the car's clock, as the head unit shows it)
+  gear, the date and time (`11/12/26 14:41`: the car's clock, as the head unit shows it)
   next to the outside temperature. The
   map covers the gauges only while those are on screen: if the app is not
   running or the car gives it no speed, the map stays in the centre with
