@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { Dashboard, ITEMS, BOXES, BAND, GEAR_AREA, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { Dashboard, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -200,10 +200,16 @@ test('the layout: the boxes left and right, the band at the bottom, nothing over
     assert.ok(!over(BOXES[0], BAND) && !over(BOXES[1], BAND));
     const at = (k) => ITEMS.find((i) => i.key === k).rect;
     assert.ok(['speed', 'speedUnit', 'power'].every((k) => within(at(k), BOXES[0])), 'the speed and the power in the left box');
-    assert.ok(['gear', 'stageP', 'stageR', 'stageN', 'stageD'].every((k) => within(at(k), GEAR_AREA)) && within(GEAR_AREA, BOXES[1]),
-        'the gear in the right part of the right box');
+    assert.ok(['gear', 'stageP', 'stageR', 'stageN', 'stageD'].every((k) => within(at(k), BOXES[1])), 'the gear in the right box');
+    /* the cluster's own black area inside the gear's box, the gear above it
+     * and the gears below it (a big glyph's ink is within 15-105 of its
+     * 120 px line, a small one's within 5-42 of 48) */
     const kombi = { x: 1410, y: 320, w: 195, h: 120 };
-    assert.ok(within(kombi, BOXES[1]) && !over(kombi, GEAR_AREA), "the iX3 cluster's own black area inside the gear's box, clear of the gear");
+    assert.ok(within(kombi, BOXES[1]), "the iX3 cluster's own black area inside the gear's box");
+    assert.ok(at('gear').y + 105 <= kombi.y - 8, 'the gear above it');
+    assert.ok(['stageP', 'stageR', 'stageN', 'stageD'].every((k) => at(k).y + 5 >= kombi.y + kombi.h + 8), 'the gears below it');
+    assert.ok(at('speed').y === at('gear').y && at('power').y === at('stageP').y && BOXES[0].y === BOXES[1].y &&
+        BOXES[0].h === BOXES[1].h && BOXES[0].w === BOXES[1].w, "the speed's box the gear's twin");
     assert.ok(['temperature', 'range', 'battery'].every((k) => within(at(k), BAND)), 'the rest in the band');
     for (let i = 0; i < ITEMS.length; i++)
         for (let j = i + 1; j < ITEMS.length; j++)

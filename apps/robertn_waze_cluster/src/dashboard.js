@@ -42,18 +42,16 @@ const BIG_CHARS = '0123456789-PRNDMS ';
 const SMALL = 60;
 
 /* The boxes, the band and where each readout goes on the 1920x720 panel. */
-/* The iX3's cluster draws a black area of its own over the panel left of
- * the gear's readouts (about x 1410-1605, y 320-440, seen on the car; it
- * goes for a moment at each change of gear), which nothing drawn here can
- * cover. The gear's box reaches left over it, black as it is, so it shows
- * as part of the box; the gear's readouts stay in its right part
- * (GEAR_AREA). The cluster's parking brake light is above the box's right
- * corner (about x 1850-1900, y 205-250), so the boxes start below it. */
-const BOX_W = 240, BOX_H = 290, BOX_R = 26, BOX_Y = 260;
-const GEAR_AREA = { x: 1920 - 48 - BOX_W, y: BOX_Y, w: BOX_W, h: BOX_H };
-const GEAR_BOX_X = 1380;
-const BOXES = [{ x: 48, y: BOX_Y, w: BOX_W, h: BOX_H },
-    { x: GEAR_BOX_X, y: BOX_Y, w: GEAR_AREA.x + BOX_W - GEAR_BOX_X, h: BOX_H }];
+/* The iX3's cluster draws a black area of its own over the panel (about
+ * x 1410-1605, y 320-440, seen on the car; it goes for a moment at each
+ * change of gear), which nothing drawn here can cover. The gear's box is
+ * built round it, black as it is, so the three read as one: the gear above
+ * it (from y 200), the area, the gears below it (STAGE_Y). The speed's box
+ * is its twin on the left: the speed on the gear's line, km/h in the
+ * middle, the power on the gears' line. */
+const BOX_W = 240, BOX_H = 328, BOX_R = 26, BOX_Y = 190;
+const BOXES = [{ x: 48, y: BOX_Y, w: BOX_W, h: BOX_H }, { x: 1388, y: BOX_Y, w: BOX_W, h: BOX_H }];
+const TOP_Y = BOX_Y + 10, MID_Y = BOX_Y + 145, STAGE_Y = BOX_Y + 258;
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
 /* The band's texts: the battery and the range together on the left, the
  * date and time and the temperature on the right, this far in from the panel's edges. */
@@ -68,8 +66,6 @@ const STAGE_W = 56;
 const WHITE = [1, 1, 1, 1], DIM = [1, 1, 1, 0.3];
 /* the power while it recuperates */
 const REGEN = [0.42, 0.9, 0.58, 1];
-/* the gear box's readouts lower by this, centred in the box as tall as the speed's */
-const GEAR_DOWN = 25;
 
 /* A box of w x h: rounded, black as the cluster's own areas (above), a
  * faint light edge. */
@@ -147,14 +143,14 @@ function centred(box, y, h) {
     return { x: box.x, y: y, w: box.w, h: h };
 }
 const ITEMS = [
-    { key: 'speed', font: 'big', rect: centred(BOXES[0], BOX_Y + 22, BIG), text: (v) => speedText(v.reading('speed')) },
-    { key: 'speedUnit', font: 'small', rect: centred(BOXES[0], BOX_Y + 160, 48), text: () => 'km/h', color: () => DIM },
-    { key: 'power', font: 'small', rect: centred(BOXES[0], BOX_Y + 222, 48), text: (v) => powerText(v.reading('power')),
+    { key: 'speed', font: 'big', rect: centred(BOXES[0], TOP_Y, BIG), text: (v) => speedText(v.reading('speed')) },
+    { key: 'speedUnit', font: 'small', rect: centred(BOXES[0], MID_Y, 48), text: () => 'km/h', color: () => DIM },
+    { key: 'power', font: 'small', rect: centred(BOXES[0], STAGE_Y, 48), text: (v) => powerText(v.reading('power')),
         color: (v) => (powerRegen(v.reading('power')) ? REGEN : WHITE) },
-    { key: 'gear', font: 'big', rect: centred(GEAR_AREA, BOX_Y + 22 + GEAR_DOWN, BIG), text: (v) => gearText(v.reading('gear')) }
+    { key: 'gear', font: 'big', rect: centred(BOXES[1], TOP_Y, BIG), text: (v) => gearText(v.reading('gear')) }
 ].concat(STAGES.map((st, i) => ({
     key: 'stage' + st, font: 'small',
-    rect: { x: GEAR_AREA.x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: BOX_Y + 160 + GEAR_DOWN, w: STAGE_W, h: 48 },
+    rect: { x: BOXES[1].x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: STAGE_Y, w: STAGE_W, h: 48 },
     text: () => st, color: (v) => (stageOf(v.reading('gear')) === st ? WHITE : DIM)
 }))).concat([
     { key: 'battery', font: 'small', align: 'left', rect: { x: BAND_IN, y: BAND_TEXT_Y, w: 180, h: BAND_TEXT_H }, text: (v) => batteryText(v.reading('battery')) },
@@ -345,5 +341,5 @@ class Dashboard {
     }
 }
 
-module.exports = { Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, GEAR_AREA, BIG_CHARS, speedText, gearText, temperatureText,
+module.exports = { Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText,
     rangeText, batteryText, clockText, powerText, powerRegen, powerKw, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN };
