@@ -192,16 +192,18 @@ test('power: the eDRIVE needle as one share, in kW as the iX3 gives at most, rec
     assert.strictEqual(it.color(car(35))[1], 1);
 });
 
-test('consumption: the BC\'s trip average x 0.1, kWh/100 km with the language\'s decimal mark; 65535 and mpg or km/l none', () => {
-    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 178, consumptionAverage2BC2: 201 }), 17.8);
+test('consumption: the BC\'s trip average x 0.01 (one decimal), kWh/100 km with the language\'s decimal mark; 65535 and mpg or km/l none', () => {
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, consumptionAverage2BC2: 2010 }), 17.8);
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 4093 }), 40.9, 'the iX3: 4093 for the BC\'s 40,9');
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1786 }), 17.9);
     assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 0 }), 0);
-    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 178, statusUnitOfMeasurementConsumptionBC: 'VERBRAUCH_IN_L_S_100KM' }), 17.8);
-    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 178, statusUnitOfMeasurementConsumptionBC: 1 }), 17.8);
-    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 178, statusUnitOfMeasurementConsumptionBC: 'SOMETHING_NEW' }), 17.8);
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, statusUnitOfMeasurementConsumptionBC: 'VERBRAUCH_IN_L_S_100KM' }), 17.8);
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, statusUnitOfMeasurementConsumptionBC: 1 }), 17.8);
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, statusUnitOfMeasurementConsumptionBC: 'SOMETHING_NEW' }), 17.8);
     [65535, 70000, -1, 'x', null, undefined].forEach((raw) =>
         assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: raw }), null, `raw ${raw}`));
     ['VERBRAUCH_IN_MPG_UK', 'VERBRAUCH_IN_MPG_US', 'VERBRAUCH_IN_KM_S_L', 2, 3, 4].forEach((u) =>
-        assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 178, statusUnitOfMeasurementConsumptionBC: u }), null, `unit ${u}`));
+        assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, statusUnitOfMeasurementConsumptionBC: u }), null, `unit ${u}`));
     assert.strictEqual(vd.consumptionOf(null), null);
     assert.strictEqual(consumptionText({ value: 17.8 }, ','), '17,8 kWh/100 km');
     assert.strictEqual(consumptionText({ value: 17.8 }, '.'), '17.8 kWh/100 km');

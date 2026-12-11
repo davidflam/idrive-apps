@@ -112,8 +112,7 @@ The app is in the head unit's display language.
   battery's charge and the range on the left, then the trip's average
   consumption in kWh/100 km (the board computer's, as the cluster's BC
   shows it and reset there; `17,8 kWh/100 km`, with the display language's
-  decimal mark; its scaling is not yet checked on a car, and the log's notes
-  have what the car sends to compare), the date and time (the
+  decimal mark; the log's notes have what the car sends, to compare), the date and time (the
   car's clock, as the head unit shows it) and the outside temperature on
   the right. The
   map covers the gauges only while those are on screen: if the app is not

@@ -38,10 +38,11 @@
  *   consumption  de.bmw.infotainment.KombiIF (instance 1)
  *                statusBordcomputerAverage.consumptionAverage1BC1: the
  *                board computer's average consumption of the trip (the
- *                cluster's BC, reset there) = raw x 0.1, 65535 no value;
- *                kWh/100 km on an electric car (consumptionOf). The scaling
- *                is the SDK's guess, not yet checked on a car: what the car
- *                sends is logged (noteMs) to compare with its BC.
+ *                cluster's BC, reset there) = raw x 0.01, 65535 no value;
+ *                kWh/100 km on an electric car (consumptionOf). The SDK's
+ *                x 0.1 showed ten times the BC on an iX3 (409,3 for its
+ *                40,9; 2026-12-11), so x 0.01; what the car sends is logged
+ *                (noteMs) to compare with its BC.
  *
  * Each reading is { value, at } (at: Date.now() when it came) or null while
  * none came or its last one had no value. Nothing here throws: a service
@@ -227,14 +228,14 @@ function clockOffsetOf(v, now) {
  * is no consumption per distance (mpg, km/l: statusUnitOfMeasurementConsumptionBC
  * as a name or its number 2-4), as the readout shows kWh/100 km. */
 const CONS_INVALID = 65535;
-const CONS_DIVISOR = 10;   /* raw x 0.1 */
+const CONS_DIVISOR = 100;  /* raw x 0.01 */
 const CONS_NOT_PER_KM = [2, 3, 4, 'VERBRAUCH_IN_MPG_UK', 'VERBRAUCH_IN_MPG_US', 'VERBRAUCH_IN_KM_S_L'];
 function consumptionOf(v) {
     const raw = v && v.consumptionAverage1BC1;
     if (!isNum(raw) || raw < 0 || raw >= CONS_INVALID || CONS_NOT_PER_KM.indexOf(v.statusUnitOfMeasurementConsumptionBC) >= 0) {
         return null;
     }
-    return Math.round(raw) / CONS_DIVISOR;
+    return Math.round(raw / (CONS_DIVISOR / 10)) / 10;   /* one decimal, as the BC */
 }
 
 /* Each signal: where it comes from, which reading it gives and how; read:
