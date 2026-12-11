@@ -59,7 +59,7 @@ test('range bar: after the range, before the seat-belt light, on the digits\' mi
     const range = ITEMS.find((i) => i.key === 'range').rect;
     const cons = ITEMS.find((i) => i.key === 'consumption').rect;
     assert.ok(RANGE_BAR.x >= range.x + 132 + 10, 'clear of "460 km"');
-    assert.ok(RANGE_BAR.x + RANGE_BAR.w <= 585, 'left of the seat-belt light (x 590)');
+    assert.ok(RANGE_BAR.x + RANGE_BAR.w <= 575, 'clear of the seat-belt light (from x 600)');
     assert.ok(RANGE_BAR.x + RANGE_BAR.w < cons.x);
     assert.strictEqual(RANGE_BAR.y * 2 + RANGE_BAR.h, range.y * 2 + range.h, 'on the texts\' middle');
     assert.strictEqual(rangeLevel({ value: 87 }), 0.87);

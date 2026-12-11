@@ -51,7 +51,8 @@ const SMALL = 60;
  * above it, the selector's stages (the one in use lit) and the power below
  * it. */
 const BOX_W = 240, BOX_R = 26;
-const BOXES = [{ x: 1388, y: 150, w: BOX_W, h: 420 }];
+/* down to y 584: room for the power's bar under the power */
+const BOXES = [{ x: 1388, y: 150, w: BOX_W, h: 434 }];
 const BOX = BOXES[0];
 const SPEED_Y = 160, UNIT_Y = 280, STAGE_Y = 452, POWER_Y = 508;
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
@@ -68,14 +69,16 @@ const CLOCK_END = 1320;
  * the range (its text "460 km" ends about x 404), left of the cluster's
  * seat-belt light (about x 590), on the digits' middle; filled as far as
  * the battery's charge, blue to magenta, grey after it, a white mark at
- * its end. */
-const RANGE_BAR = { x: 420, y: BAND_TEXT_Y + 14, w: 160, h: 10 };
+ * its end. Its end clear of the seat-belt light's glow (on a photo of the
+ * car, 2026-12-11: the light from about x 600, the bar to 580 looked
+ * against it). */
+const RANGE_BAR = { x: 420, y: BAND_TEXT_Y + 14, w: 150, h: 10 };
 /* The power's bar, as the eDrive app's "Live battery usage" and on its
  * scale (-50 to 100 kW, beyond clamped), small: under the power in the box,
  * filled from 0 to the power, green recuperating, blue to magenta driving,
  * a white mark at the power. */
 const POWER_BAR_MIN = -50, POWER_BAR_MAX = 100;
-const POWER_BAR = { x: 1388 + 32, y: 554, w: 240 - 64, h: 8 };
+const POWER_BAR = { x: 1388 + 32, y: 562, w: 240 - 64, h: 8 };
 const CONS_X = 650, CONS_W = 400;
 /* B (the iX3's D with the most recuperation) after D, as on its selector */
 const STAGES = ['P', 'R', 'N', 'D', 'B'];
