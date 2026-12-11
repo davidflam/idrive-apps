@@ -116,8 +116,9 @@ The app is in the head unit's display language.
   learned from how the car is driven, while eDrive is open; otherwise the
   car's own range, and `-- %` for the charge: where the car sends it itself
   is not known yet, and the log's notes have what it sends where it may be), then the trip's average
-  consumption in kWh/100 km (the board computer's, as the cluster's BC
-  shows it and reset there; `17,8 kWh/100 km`, with the display language's
+  consumption in kWh/100 km (this drive's: the battery's power from eDrive
+  over the distance, net of recuperation; without eDrive the board
+  computer's, which an iX3 sends as 0; `17,8 kWh/100 km`, with the display language's
   decimal mark; the log's notes have what the car sends, to compare), the date and time (the
   car's clock, as the head unit shows it) and the outside temperature on
   the right. The
@@ -274,7 +275,7 @@ Enter starts or stops a fake CarPlay stream.
 | `src/logs_control.js` | the logs socket client |
 | `src/profile_sync.js` | the driver profile in use and its own map settings |
 | `src/edrive_share.js` | the battery's charge and the range as the eDrive app shares them and the battery's power (`/tmp/mgu-edrive.json`, asked for in `/tmp/mgu-edrive-wanted.json`) |
-| `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption over SOME/IP |
+| `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption over SOME/IP; this drive's average consumption from eDrive's power |
 | `src/dashboard.js`, `src/dash_font.js`, `src/dash_font_inter.js` | the readouts over the map on the whole cluster, and their fonts: Inter Display, drawn ahead of time by `tools/make_dash_font.py` (OFL 1.1, `package/LICENSE-OFL-1.1.txt`) |
 | `src/cluster_render_client.js`, `src/cluster_render_text.js` | copies of cluster-render's Node client (MPL-2.0) and text helper (`native/cluster-render/js/`) |
 | `src/qr.js`, `src/qrcodegen.js` | the QR code PNG; Project Nayuki's generator (MIT, `LICENSE-qrcodegen.txt`) |

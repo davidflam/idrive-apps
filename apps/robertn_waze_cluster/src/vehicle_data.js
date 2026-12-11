@@ -43,14 +43,19 @@
  *                HMI's clock shows it (the head unit's time zone and summer
  *                time); kept as the minutes it is ahead of UTC (clockOffsetOf),
  *                as the Store does
- *   consumption  de.bmw.infotainment.KombiIF (instance 1)
+ *   consumption  this drive's average, kWh/100 km: the battery's power as
+ *                the eDrive app shares it (reading('powerKw')) over the
+ *                distance, both summed each poll() while fresh (TripEnergy),
+ *                from TRIP_MIN_KM on; else
+ *                de.bmw.infotainment.KombiIF (instance 1)
  *                statusBordcomputerAverage.consumptionAverage1BC1: the
  *                board computer's average consumption of the trip (the
  *                cluster's BC, reset there) = raw x 0.01, 65535 no value;
  *                kWh/100 km on an electric car (consumptionOf). The SDK's
  *                x 0.1 showed ten times the BC on an iX3 (409,3 for its
  *                40,9; 2026-12-11), so x 0.01; what the car sends is logged
- *                (noteMs) to compare with its BC.
+ *                (noteMs) to compare with its BC. An iX3 driving sends 0
+ *                there (its log, 2026-12-11), taken as no value.
  *
  * Each reading is { value, at } (at: Date.now() when it came) or null while
  * none came or its last one had no value. Nothing here throws: a service
@@ -253,10 +258,63 @@ const CONS_DIVISOR = 100;  /* raw x 0.01 */
 const CONS_NOT_PER_KM = [2, 3, 4, 'VERBRAUCH_IN_MPG_UK', 'VERBRAUCH_IN_MPG_US', 'VERBRAUCH_IN_KM_S_L'];
 function consumptionOf(v) {
     const raw = v && v.consumptionAverage1BC1;
-    if (!isNum(raw) || raw < 0 || raw >= CONS_INVALID || CONS_NOT_PER_KM.indexOf(v.statusUnitOfMeasurementConsumptionBC) >= 0) {
+    if (!isNum(raw) || raw <= 0 || raw >= CONS_INVALID || CONS_NOT_PER_KM.indexOf(v.statusUnitOfMeasurementConsumptionBC) >= 0) {
         return null;
     }
     return Math.round(raw / (CONS_DIVISOR / 10)) / 10;   /* one decimal, as the BC */
+}
+
+/* This drive's energy and distance: the battery's power (kW, + driving, -
+ * recuperating) and the speed (km/h), summed over each step between two
+ * add()s where both are fresh and the step at most TRIP_STEP_MAX_MS: the
+ * average in kWh/100 km from TRIP_MIN_KM on, net of what was recuperated,
+ * as the car's own BC and eDrive's This drive count it. */
+const TRIP_MIN_KM = 0.5;
+const TRIP_STEP_MAX_MS = 3000;
+class TripEnergy {
+    constructor() {
+        this.kwh = 0;
+        this.km = 0;
+        this._at = null;
+    }
+
+    /* kw, kmh: the readings now, or null; now: ms */
+    add(kw, kmh, now) {
+        const ok = isNum(kw) && isNum(kmh) && kmh >= 0 && isNum(now);
+        if (ok && this._at !== null && now > this._at && now - this._at <= TRIP_STEP_MAX_MS) {
+            const h = (now - this._at) / 3600000;
+            this.kwh += kw * h;
+            this.km += kmh * h;
+        }
+        this._at = ok ? now : null;
+    }
+
+    /* kWh/100 km, one decimal, or null below TRIP_MIN_KM */
+    average() {
+        if (this.km < TRIP_MIN_KM) {
+            return null;
+        }
+        return Math.round(this.kwh / this.km * 1000) / 10;
+    }
+}
+
+/* What a field's counters (a CRC, an alive counter) change each message:
+ * left out when telling whether a value changed (noted). */
+const COUNTER_KEY = /^(cRC|aliv)/;
+function withoutCounters(v) {
+    if (!v || typeof v !== 'object') {
+        return v;
+    }
+    if (Array.isArray(v)) {
+        return v.map(withoutCounters);
+    }
+    const out = {};
+    Object.keys(v).forEach((k) => {
+        if (!COUNTER_KEY.test(k)) {
+            out[k] = withoutCounters(v[k]);
+        }
+    });
+    return out;
 }
 
 /* Each signal: where it comes from, which reading it gives and how; read:
@@ -265,7 +323,7 @@ const SIGNALS = [
     { iface: 'de.bmw.infotainment.vehicle.Vehicle2', instance: '1', field: 'statusCarSpeed2', reading: 'speed',
         decode: speedOf, read: true, pollMs: SPEED_READ_MS },
     { iface: 'de.bmw.infrastructure.VehicleInformation', instance: '1', field: 'statusGearboxDrive', reading: 'gear',
-        decode: gearboxText, noteMs: NOTE_MS },
+        decode: gearboxText, noteMs: NOTE_MS, noteLen: 600 },
     { iface: 'de.bmw.infrastructure.VehicleInformation', instance: '1', field: 'DataPowerTrain2', reading: 'gear2',
         decode: selectionText },
     { iface: 'de.bmw.infrastructure.EnvironmentalInformation', instance: '1', field: 'ExteriorTemperature',
@@ -296,6 +354,7 @@ class VehicleData extends EventEmitter {
         this._log = o.log || { info() {}, warn() {} };
         this._note = typeof o.note === 'function' ? o.note : null;
         this._edrive = o.edrive || null;   /* EdriveShare: the battery's charge and the range */
+        this._trip = new TripEnergy();      /* this drive's average consumption */
         this._noted = {};       /* reading -> { text, at } of the last note */
         this._now = o.now || Date.now;
         this._timers = {
@@ -336,6 +395,10 @@ class VehicleData extends EventEmitter {
         if (name === 'battery') {
             return (this._edrive && this._edrive.soc()) || this._readings.battery || null;
         }
+        if (name === 'consumption') {
+            const avg = this._trip.average();
+            return avg !== null ? { value: avg, at: this._now() } : this._readings.consumption || null;
+        }
         if (name === 'powerKw') {
             return (this._edrive && this._edrive.power()) || null;
         }
@@ -355,6 +418,9 @@ class VehicleData extends EventEmitter {
                 /* never thrown out */
             }
         }
+        const kw = this.reading('powerKw'), sp = this._readings.speed;
+        const now = this._now();
+        this._trip.add(kw ? kw.value : null, sp && now - sp.at <= 3000 ? sp.value : null, now);
     }
 
     /* The time now (ms), as the readings are timed. */
@@ -403,12 +469,13 @@ class VehicleData extends EventEmitter {
     _noteRaw(s, raw) {
         try {
             const text = JSON.stringify(raw);
+            const same = JSON.stringify(withoutCounters(raw));
             const last = this._noted[s.reading];
             const now = this._now();
-            if (last && (last.text === text || now - last.at < s.noteMs)) {
+            if (last && (last.same === same || now - last.at < s.noteMs)) {
                 return;
             }
-            this._noted[s.reading] = { text, at: now };
+            this._noted[s.reading] = { same, at: now };
             const sp = this._readings.speed;
             const speed = ` speed ${sp ? Math.round(sp.value) : '--'}`;
             const shown = String(text).slice(0, s.noteLen || 220);
@@ -491,5 +558,5 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
-    speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf
+    speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
 };

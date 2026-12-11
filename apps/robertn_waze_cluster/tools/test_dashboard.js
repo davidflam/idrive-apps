@@ -205,7 +205,7 @@ test('consumption: the BC\'s trip average x 0.01 (one decimal), kWh/100 km with 
     assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, consumptionAverage2BC2: 2010 }), 17.8);
     assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 4093 }), 40.9, 'the iX3: 4093 for the BC\'s 40,9');
     assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1786 }), 17.9);
-    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 0 }), 0);
+    assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 0 }), null, 'an iX3 driving sends 0: none');
     assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, statusUnitOfMeasurementConsumptionBC: 'VERBRAUCH_IN_L_S_100KM' }), 17.8);
     assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, statusUnitOfMeasurementConsumptionBC: 1 }), 17.8);
     assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, statusUnitOfMeasurementConsumptionBC: 'SOMETHING_NEW' }), 17.8);
@@ -225,6 +225,59 @@ test('consumption: the BC\'s trip average x 0.01 (one decimal), kWh/100 km with 
     const sig = vd.SIGNALS.find((x) => x.reading === 'consumption');
     assert.ok(sig && sig.iface === 'de.bmw.infotainment.KombiIF' && sig.field === 'statusBordcomputerAverage' && sig.noteMs > 0,
         'from the board computer, what it sends logged');
+});
+
+test('consumption: this drive\'s average from eDrive\'s power over the distance, else the BC\'s', () => {
+    const t = new vd.TripEnergy();
+    let now = 0;
+    /* 36 km/h at 18 kW for 100 s: 1 km, 0.5 kWh */
+    for (let i = 0; i <= 200; i++, now += 500)
+        t.add(18, 36, now);
+    assert.ok(Math.abs(t.km - 1) < 1e-9 && Math.abs(t.kwh - 0.5) < 1e-9);
+    assert.strictEqual(t.average(), 50);
+    /* recuperating counts against it */
+    for (let i = 0; i < 20; i++, now += 500)
+        t.add(-36, 36, now);
+    assert.ok(Math.abs(t.kwh - 0.4) < 1e-6 && Math.abs(t.km - 1.1) < 1e-6);
+    assert.strictEqual(t.average(), 36.4);
+    /* a gap, or a missing reading: not counted */
+    const km = t.km;
+    t.add(18, 36, now + 10000);
+    t.add(null, 36, now + 10500);
+    t.add(18, 36, now + 11000);
+    assert.strictEqual(t.km, km, 'no step over a gap or a missing reading');
+    const few = new vd.TripEnergy();
+    few.add(18, 36, 0);
+    few.add(18, 36, 1000);
+    assert.strictEqual(few.average(), null, 'under 0.5 km: none');
+    /* VehicleData: poll() sums eDrive's power and the speed */
+    let clock = 0;
+    const v = new vd.VehicleData({ someip: fakeSomeip({}), now: () => clock,
+        edrive: { poll() {}, soc: () => null, range: () => null, power: () => ({ value: 18, at: clock }) } });
+    v._readings.consumption = { value: 12.3, at: 0 };
+    assert.strictEqual(v.reading('consumption').value, 12.3, "the BC's until this drive has 0.5 km");
+    for (let i = 0; i <= 120; i++, clock += 500) {
+        v._readings.speed = { value: 36, at: clock };
+        v.poll(true);
+    }
+    assert.strictEqual(v.reading('consumption').value, 50, "this drive's from eDrive");
+});
+
+test('notes: a value noted again only when more than its counters changed', () => {
+    assert.deepStrictEqual(vd.withoutCounters({ cRCStatusGearboxDrive: 3, alivStatusGearboxDrive: 1, statusActualStageDrive: 'D', list: [{ cRCx: 1, y: 2 }] }),
+        { statusActualStageDrive: 'D', list: [{ y: 2 }] });
+    const notes = [];
+    let now = 0;
+    const v = new vd.VehicleData({ someip: fakeSomeip({}), now: () => now, note: (l) => notes.push(l) });
+    const s = vd.SIGNALS.find((x) => x.field === 'statusGearboxDrive');
+    v._put(s, { cRCStatusGearboxDrive: 1, alivStatusGearboxDrive: 1, statusActualStageDrive: 'D', x: 'z'.repeat(300) });
+    now += 5000;
+    v._put(s, { cRCStatusGearboxDrive: 9, alivStatusGearboxDrive: 2, statusActualStageDrive: 'D', x: 'z'.repeat(300) });
+    assert.strictEqual(notes.length, 2, 'noted once, in two parts; the counters alone not again');
+    assert.ok(/\[1\/2\]/.test(notes[0]) && notes.every((l) => l.length <= 300));
+    now += 5000;
+    v._put(s, { cRCStatusGearboxDrive: 4, alivStatusGearboxDrive: 3, statusActualStageDrive: 'B', x: 'z'.repeat(300) });
+    assert.strictEqual(notes.length, 4, 'a change noted');
 });
 
 test('the layout: one box round the cluster\'s own black area, the band at the bottom, nothing overlapping, all inside the panel', () => {

@@ -12,7 +12,7 @@
  *   - under the speed, the electric power in kW, estimated from the eDRIVE
  *     needle (recuperating negative, in green), on an electric car or hybrid;
  *   - in a dark band at the bottom: the battery's charge and the range
- *     together on the left, the trip's average consumption (the board
+ *     together on the left, this drive's average consumption (eDrive's power over the distance, else the board
  *     computer's, kWh/100 km) after them, the date and time and the outside temperature
  *     on the right.
  *

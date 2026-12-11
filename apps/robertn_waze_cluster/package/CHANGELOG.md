@@ -17,8 +17,9 @@ app when it is installed (its range while it is open; otherwise the car's
 range and "-- %": the value read before was the 12 V battery's, and where
 the car sends the high-voltage battery's is not known yet; the log's notes
 have what it sends where it may be), on the left of a band at
-the bottom, then the trip's average consumption in kWh/100 km from the
-board computer (as the cluster's BC shows it, "17,8 kWh/100 km" with the
+the bottom, then this drive's average consumption in kWh/100 km, from
+eDrive's power over the distance (without eDrive, the board computer's,
+which an iX3 sends as 0, shown as --; "17,8 kWh/100 km" with the
 display language's decimal mark; the log's notes have what the car sends,
 to compare with the BC), and the date and time and the
 outside temperature on its right; when
@@ -29,7 +30,7 @@ the bottom; the band's texts are as small as the cluster's own and on the line o
 gear and its seat-belt light at the bottom, and the band is black at the bottom, so the cluster's
 own black area there blends in; the log's notes have what the car sends
 for the gear, for B; no electric power is shown while the car sends
-no reading for it (both shares above 0, as the iX3 parked does); Save logs has what the car sends for the electric power. Not yet
+no reading for it (both shares above 0, as the iX3 parked does); Save logs has what the car sends for the electric power; a value the car sends is noted again only when more than its counters changed. Not yet
 tried on a car.
 
 ## 0.7.1
