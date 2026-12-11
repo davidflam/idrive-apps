@@ -166,7 +166,6 @@ jobs:
       - run: node apps/robertn_waze_cluster/tools/test_page.js
       - run: node apps/robertn_waze_cluster/tools/test_dashboard.js
       - run: node apps/robertn_waze_cluster/tools/test_profiles.js
-      - run: node apps/robertn_waze_cluster/tools/test_media_probe.js
       - run: node apps/robertn_waze_cluster/tools/test_i18n.js
 
   waze-on-cluster-x86:

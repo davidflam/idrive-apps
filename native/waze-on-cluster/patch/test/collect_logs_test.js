@@ -166,6 +166,17 @@ var SQL_ARGS = path.join(dir, 'sqlite-args');
 fs.writeFileSync(path.join(bin, 'sqlite3'), '#!/bin/sh\nprintf "%s\\n" "$@" > ' + SQL_ARGS + '\n' +
     'printf "CrashKey|Timestamp|Name|CrashID|LC\\n2|2026-11-05 06:53:00|carplay|WBA8E9C50GK123456-7|41\\n1|2026-11-05 06:51:00|carplay|c1|40\\n"\n', { mode: 0o755 });
 
+/* iDrive 7's SOME/IP interface database: a media interface (a base's
+ * members included), one with a picture method, one of neither */
+mk('etc/oap/someip/someip-interfaces.json', JSON.stringify({ version: 1, interfaces: {
+    'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState': { extends: 'de.bmw.x.Base',
+        fields: { playerMetadata: { getter: { id: 1 }, notifier: { id: 32769 } }, coverArt: { getter: { id: 4 } } },
+        methods: { next: { methodId: 2 } }, events: { trackChanged: {} } },
+    'de.bmw.x.Base': { fields: { volume: { setter: { id: 5 } } } },
+    'de.bmw.x.Resources': { methods: { getCoverImage: {} } },
+    'de.bmw.infotainment.KombiIF': { fields: { statusShowTimeDate: { getter: { id: 1 } } } } },
+    instanceIDs: { 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState': { HMI_CID: 1, HMI_FoMo_Left: 2 }, 'de.bmw.infotainment.KombiIF': { 1: 1 } } }));
+
 /* aapd: a stand-in file, which the aapd patcher's status reads as no
  * known build and prints the coding of */
 var AAPD = mk('usr/bin/aapd', 'not an aapd build\n');
@@ -197,6 +208,14 @@ assert(/^file: +.*\/usr\/bin\/aapd$|^error: /m.test(get('aapd-probe.txt')), get(
 assert.strictEqual(get('deploy.txt'), 'mgu-deploy 0.8.9\ntools installed (/var/opt/<id>/current):\n  tool cluster-render 0.4.3\n' +
     '  tool waze-on-cluster 0.9.7\nstate.json:\n  tool waze-on-cluster 0.9.7 firmware S18A-23-07-550\n  app robertn_store 1.4.0\n' +
     '  pending restart: waze-on-cluster - new units\n  last bounce: 2026-11-08T20:33:20Z\n');
+assert.strictEqual(get('someip-media.txt'), '-- /etc/oap/someip/someip-interfaces.json: 4 interfaces\n\n' +
+    '-- 1 speaking of media, audio, a player, the radio, a phone or a projection\n\n' +
+    'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState extends de.bmw.x.Base\n  instances  HMI_CID=1,HMI_FoMo_Left=2\n' +
+    '  fields     volume(w), playerMetadata(rs), coverArt(r)\n  broadcasts trackChanged\n  methods    next\n\n' +
+    '-- 1 more with a member speaking of a picture (cover, artwork, album, picture, image, thumbnail)\n\n' +
+    'de.bmw.x.Resources\n  instances  -\n  fields     -\n  broadcasts -\n  methods    getCoverImage\n');
+assert.strictEqual(get('someip-interfaces.txt'), 'de.bmw.infotainment.KombiIF 1=1\n' +
+    'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState HMI_CID=1,HMI_FoMo_Left=2\nde.bmw.x.Base -\nde.bmw.x.Resources -\n');
 assert.strictEqual(get('restartInfo-recmgr.xml'), '<RestartInfo><name>carplay</name><crashID><VIN>-carplay</crashID>' +
     '<vin7><VIN></vin7><resets>3</resets></RestartInfo>\n');
 var big = fs.statSync(path.join(A, 'restartInfo-crashhandler.xml')).size;

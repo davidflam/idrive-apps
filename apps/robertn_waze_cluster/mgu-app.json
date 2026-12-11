@@ -15,7 +15,6 @@
     "src/vehicle_data.js",
     "src/edrive_share.js",
     "src/dashboard.js",
-    "src/media_probe.js",
     "src/dash_font.js",
     "src/cluster_render_client.js",
     "src/cluster_render_text.js",

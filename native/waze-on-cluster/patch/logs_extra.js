@@ -29,6 +29,19 @@
  *                          the last bounce. Nothing else of it or of the
  *                          updater: not their tokens, credentials, sources,
  *                          config or backups.
+ *       someip-media.txt   of iDrive 7's SOME/IP interface database
+ *                          (SOMEIP_DB, which MainApp installs apps against),
+ *                          the interfaces whose names speak of media, audio,
+ *                          a player, the radio, a phone or a projection
+ *                          (MEDIA_NAME), then any other with a member
+ *                          speaking of a picture (ART_MEMBER: an album's
+ *                          cover), each with its instances, fields (r getter,
+ *                          w setter, s notifier), broadcasts and methods
+ *                          (someipMediaText); for an app readout of the song
+ *                          playing and its cover
+ *       someip-interfaces.txt
+ *                          every interface of it with its instances, one a
+ *                          line (someipListText)
  *
  *   node logs_extra.js snapshot [dir]
  *       as root (waze-on-cluster-logs-fw.service before the logs service
@@ -256,6 +269,86 @@ function report(dir) {
         ['inmem-aapd-result.json', fileText(r('/run/woc-preload/aapd.result'))],
         ['deploy.txt', deployText],
     ].concat(names.map(function (n) { return ['restart-record-' + n, fileText(path.join(records, n))]; })));
+    var db = null;
+    [['someip-media.txt', function () { return someipMediaText(db); }],
+        ['someip-interfaces.txt', function () { return someipListText(db); }]].forEach(function (p, i) {
+        var text;
+        try {
+            if (i === 0) db = someipDb();
+            text = db === null ? null : p[1]();
+        } catch (e) { text = i === 0 ? '(failed: ' + (e.code || e.message) + ')\n' : null; }
+        if (text !== null) fs.writeFileSync(path.join(dir, p[0]), redact(text, SOMEIP_CAP, false), { mode: 0o640 });
+    });
+}
+
+/* ---- the SOME/IP interface database ---------------------------------------- */
+
+var SOMEIP_DB = '/etc/oap/someip/someip-interfaces.json';
+var SOMEIP_DB_MAX = 32 * 1024 * 1024;
+var SOMEIP_CAP = 512 * 1024;
+var MEDIA_NAME = /media|entertain|audio|player|music|tuner|radio|multimedia|carplay|projection|phone|telephon|cover|track|song|title|sound|album|artwork/i;
+var ART_MEMBER = /cover|artwork|album|picture|image|thumbnail/i;
+
+function isMap(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+
+/* The database, parsed; null when absent (iDrive 8); throws when it cannot
+ * be read or is not JSON with interfaces. */
+function someipDb() {
+    var src = readSource(r(SOMEIP_DB), SOMEIP_DB_MAX);
+    if (src === null) return null;
+    if (src.more) throw new Error('larger than ' + SOMEIP_DB_MAX + ' bytes');
+    var db = JSON.parse(src.text);
+    if (!isMap(db) || !isMap(db.interfaces)) throw new Error('no interfaces in it');
+    return db;
+}
+
+/* An interface's members of one kind (fields, events, methods), its base
+ * interfaces' first (extends), as MainApp reads them. */
+function members(db, ifData, key, depth) {
+    if (!isMap(ifData) || depth > 20) return {};
+    var base = ifData.extends ? db.interfaces[ifData.extends] : null;
+    var out = base ? members(db, base, key, depth + 1) : {};
+    if (isMap(ifData[key])) Object.keys(ifData[key]).forEach(function (k) { out[k] = ifData[key][k]; });
+    return out;
+}
+
+function instancesText(db, id) {
+    var inst = isMap(db.instanceIDs) && isMap(db.instanceIDs[id]) ? db.instanceIDs[id] : {};
+    return Object.keys(inst).map(function (n) { return n + '=' + str(inst[n]); }).join(',') || '-';
+}
+
+function describeInterface(db, id) {
+    var ifData = db.interfaces[id], f = members(db, ifData, 'fields', 0);
+    var flags = function (x) { return isMap(x) ? (x.getter ? 'r' : '') + (x.setter ? 'w' : '') + (x.notifier ? 's' : '') : ''; };
+    return [id + (isMap(ifData) && ifData.extends ? ' extends ' + ifData.extends : ''),
+        '  instances  ' + instancesText(db, id),
+        '  fields     ' + (Object.keys(f).map(function (n) { return n + '(' + flags(f[n]) + ')'; }).join(', ') || '-'),
+        '  broadcasts ' + (Object.keys(members(db, ifData, 'events', 0)).join(', ') || '-'),
+        '  methods    ' + (Object.keys(members(db, ifData, 'methods', 0)).join(', ') || '-')].join('\n');
+}
+
+function hasArt(db, id) {
+    return ['fields', 'events', 'methods'].some(function (k) {
+        return Object.keys(members(db, db.interfaces[id], k, 0)).some(function (n) { return ART_MEMBER.test(n); });
+    });
+}
+
+/* someip-media.txt (report) */
+function someipMediaText(db) {
+    var all = Object.keys(db.interfaces).sort();
+    var media = all.filter(function (id) { return MEDIA_NAME.test(id); });
+    var art = all.filter(function (id) { return !MEDIA_NAME.test(id) && hasArt(db, id); });
+    var out = ['-- ' + SOMEIP_DB + ': ' + all.length + ' interfaces', '',
+        '-- ' + media.length + ' speaking of media, audio, a player, the radio, a phone or a projection', ''];
+    media.forEach(function (id) { out.push(describeInterface(db, id), ''); });
+    out.push('-- ' + art.length + ' more with a member speaking of a picture (cover, artwork, album, picture, image, thumbnail)', '');
+    art.forEach(function (id) { out.push(describeInterface(db, id), ''); });
+    return out.join('\n');
+}
+
+/* someip-interfaces.txt (report) */
+function someipListText(db) {
+    return Object.keys(db.interfaces).sort().map(function (id) { return id + ' ' + instancesText(db, id); }).join('\n') + '\n';
 }
 
 /* ---- snapshot -------------------------------------------------------------- */
@@ -756,6 +849,6 @@ if (require.main === module) {
     }
 }
 
-module.exports = { scrub: scrub, readSource: readSource, redact: redact, report: report, snapshot: snapshot, CAP: CAP, ROWS: ROWS, ENTRIES: ENTRIES, SQLITE_MS: SQLITE_MS,
+module.exports = { someipMediaText: someipMediaText, someipListText: someipListText, SOMEIP_DB: SOMEIP_DB, scrub: scrub, readSource: readSource, redact: redact, report: report, snapshot: snapshot, CAP: CAP, ROWS: ROWS, ENTRIES: ENTRIES, SQLITE_MS: SQLITE_MS,
     Scrubber: Scrubber, scrubDir: scrubDir, incidentsText: incidentsText, patchdLogs: patchdLogs, PATCHD_MS: PATCHD_MS,
     kombiNet: kombiNet };

@@ -476,6 +476,14 @@ kernel's IPsec counters, the head unit's sockets to the cluster, vsomeipd's
 lines about services coming and going, and a ping of the cluster. Each
 command only reads and is stopped after 5 s; SPIs, long hex runs and hex
 dumps are left out. The cluster's fault codes are not read.
+`someip-media.txt` lists, from iDrive 7's SOME/IP interface database
+(`/etc/oap/someip/someip-interfaces.json`, which the head unit installs
+apps against), the interfaces whose names speak of media, audio, a player,
+the radio, a phone or a projection, and any other with a member speaking
+of a picture (an album's cover), each with its instances, fields (`r`
+getter, `w` setter, `s` notifier), broadcasts and methods: where an app
+can read the song playing and its cover. `someip-interfaces.txt` lists
+every interface with its instances. Both only read the database.
 `incidents.txt` lists the tools' `INCIDENT` lines (each time the map was
 lost), the boots and the time of the export, oldest first. Every file is
 scrubbed before it goes in: VINs, MAC addresses, IP addresses outside the
