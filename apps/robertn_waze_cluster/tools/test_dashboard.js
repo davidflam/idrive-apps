@@ -280,6 +280,22 @@ test('notes: a value noted again only when more than its counters changed', () =
     assert.strictEqual(notes.length, 4, 'a change noted');
 });
 
+test('mgu-app.json lists every module the app requires (the head unit builds only those)', () => {
+    const path = require('path');
+    const root = path.join(__dirname, '..');
+    const app = JSON.parse(fs.readFileSync(path.join(root, 'mgu-app.json'), 'utf8'));
+    const listed = new Set(app.modules.concat(app.onDemand || []).map((m) => path.basename(m)));
+    app.modules.forEach((m) => {
+        const src = fs.readFileSync(path.join(root, m), 'utf8');
+        const re = /require\(\s*'\.\/([^']+)'\s*\)/g;
+        let x;
+        while ((x = re.exec(src)))
+            assert.ok(listed.has(x[1]), `${m} requires ./${x[1]}, not in mgu-app.json's modules`);
+    });
+    fs.readdirSync(path.join(root, 'src')).filter((f) => f.endsWith('.js')).forEach((f) =>
+        assert.ok(listed.has(f), `src/${f} not in mgu-app.json's modules`));
+});
+
 test('the layout: one box round the cluster\'s own black area, the band at the bottom, nothing overlapping, all inside the panel', () => {
     const inside = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= 1920 && r.y + r.h <= 720;
     const over = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
