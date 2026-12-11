@@ -18,10 +18,11 @@ app when it is installed (its range while it is open; otherwise the car's
 range and "-- %": the value read before was the 12 V battery's, and where
 the car sends the high-voltage battery's is not known yet; the log's notes
 have what it sends where it may be), on the left of a band at
-the bottom, left of the cluster's seat-belt light: the range, a small bar
-as the eDrive app's (filled as far as the battery's charge, the range over
-eDrive's estimate of a full battery's, blue to magenta), the charge, and
-this drive's average consumption per 100 km ("17,8 kWh"), from
+the bottom, left of the cluster's seat-belt light: the range and the
+charge over a bar as the eDrive app's (filled as far as the battery's
+charge, the range over eDrive's estimate of a full battery's, blue to
+magenta), and this drive's average consumption ("17,8 kWh/100km", the
+unit smaller), from
 eDrive's power over the distance (without eDrive, the board computer's,
 which an iX3 sends as 0, shown as --; with the
 display language's decimal mark; the log's notes have what the car sends,

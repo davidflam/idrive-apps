@@ -113,18 +113,18 @@ The app is in the head unit's display language.
   scale, -50 to 100 kW, beyond held at the ends; filled from 0 to the
   power, green recuperating, blue to magenta driving),
   and in a band at the bottom of the cluster, on the left (left of the
-  cluster's seat-belt light), the range, a small bar, the high-voltage
-  battery's charge and the consumption, the range and the charge from the
+  cluster's seat-belt light), the range and the high-voltage battery's
+  charge over a bar, and the consumption, the range and the charge from the
   [eDrive](https://github.com/cauliflowermossgrape/idrive7-apps) app when it
   is installed (its charge read from the battery's own unit, and its range,
   learned from how the car is driven, while eDrive is open; otherwise the
   car's own range, and `-- %` for the charge: where the car sends it itself
   is not known yet, and the log's notes have what it sends where it may be),
-  the bar as the eDrive app's (filled as far as the
+  the bar under them as the eDrive app's (filled as far as the
   battery's charge, which is the range over eDrive's own estimate of a full
   battery's, so its end follows that estimate, blue to magenta, grey after it; all grey with no
   charge), then the trip's average
-  consumption per 100 km, shown as `17,8 kWh` (this drive's: the battery's power from eDrive
+  consumption, `17,8 kWh/100km`, the unit smaller (this drive's: the battery's power from eDrive
   over the distance, net of recuperation; without eDrive the board
   computer's, which an iX3 sends as 0; with the display language's
   decimal mark; `--` from 100 or at -10 or less; the log's notes have what

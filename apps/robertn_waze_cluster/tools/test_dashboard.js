@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -55,13 +55,14 @@ function test(name, fn) {
 }
 
 /* ---- decoding ---- */
-test('range bar: after the range, before the seat-belt light, on the digits\' middle; filled as far as the charge', () => {
+test('range bar: under the range and the charge, under the digits\' foot, inside the band; filled as far as the charge', () => {
     const range = ITEMS.find((i) => i.key === 'range').rect;
+    const batt = ITEMS.find((i) => i.key === 'battery').rect;
     const cons = ITEMS.find((i) => i.key === 'consumption').rect;
-    assert.ok(RANGE_BAR.x >= range.x + 132 + 10, 'clear of "460 km"');
-    assert.ok(RANGE_BAR.x + RANGE_BAR.w <= 575, 'clear of the seat-belt light (from x 600)');
-    assert.ok(RANGE_BAR.x + RANGE_BAR.w < cons.x);
-    assert.strictEqual(RANGE_BAR.y * 2 + RANGE_BAR.h, range.y * 2 + range.h, 'on the texts\' middle');
+    const foot = range.y + range.h * 1.74 / 2;
+    assert.strictEqual(RANGE_BAR.x, range.x, 'from the range\'s start');
+    assert.ok(RANGE_BAR.x + RANGE_BAR.w >= batt.x + 87 && RANGE_BAR.x + RANGE_BAR.w < cons.x, 'to the charge\'s end');
+    assert.ok(RANGE_BAR.y >= foot + 4 && RANGE_BAR.y + RANGE_BAR.h <= 714, 'under the digits, above the panel\'s edge');
     assert.strictEqual(rangeLevel({ value: 87 }), 0.87);
     assert.strictEqual(rangeLevel({ value: 0 }), 0);
     assert.strictEqual(rangeLevel({ value: 100 }), 1);
@@ -247,13 +248,14 @@ test('consumption: the BC\'s trip average x 0.01 (one decimal), kWh/100 km with 
     ['VERBRAUCH_IN_MPG_UK', 'VERBRAUCH_IN_MPG_US', 'VERBRAUCH_IN_KM_S_L', 2, 3, 4].forEach((u) =>
         assert.strictEqual(vd.consumptionOf({ consumptionAverage1BC1: 1780, statusUnitOfMeasurementConsumptionBC: u }), null, `unit ${u}`));
     assert.strictEqual(vd.consumptionOf(null), null);
-    assert.strictEqual(consumptionText({ value: 17.8 }, ','), '17,8 kWh');
-    assert.strictEqual(consumptionText({ value: 17.8 }, '.'), '17.8 kWh');
-    assert.strictEqual(consumptionText({ value: 20 }, ','), '20,0 kWh');
-    assert.strictEqual(consumptionText({ value: -3.2 }, ','), '-3,2 kWh', 'downhill');
-    assert.strictEqual(consumptionText({ value: 99.96 }, ','), '-- kWh', '100 or more: none');
-    assert.strictEqual(consumptionText({ value: -12 }, ','), '-- kWh', '-10 or less: none');
-    assert.strictEqual(consumptionText(null, ','), '-- kWh');
+    assert.strictEqual(consumptionText({ value: 17.8 }, ','), '17,8');
+    assert.strictEqual(consumptionText({ value: 17.8 }, '.'), '17.8');
+    assert.strictEqual(consumptionText({ value: 20 }, ','), '20,0');
+    assert.strictEqual(consumptionText({ value: -3.2 }, ','), '-3,2', 'downhill');
+    assert.strictEqual(consumptionText({ value: 99.96 }, ','), '--', '100 or more: none');
+    assert.strictEqual(consumptionText({ value: -12 }, ','), '--', '-10 or less: none');
+    assert.strictEqual(consumptionText(null, ','), '--');
+    assert.strictEqual(CONS_UNIT, 'kWh/100km');
     assert.strictEqual(decimalMark('pt-BR'), ',');
     assert.strictEqual(decimalMark('de'), ',');
     assert.strictEqual(decimalMark('en'), '.');
@@ -360,9 +362,13 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
      * the bottom (from about x 590): the range, its bar, the charge, the
      * consumption; the date and time right of the cluster's own gear (P,
      * about x 1360-1445) */
-    assert.ok(at('range').x + at('range').w <= RANGE_BAR.x && RANGE_BAR.x + RANGE_BAR.w + 10 <= at('battery').x &&
-        at('battery').x + at('battery').w <= at('consumption').x, 'the range, its bar, the charge, the consumption');
-    assert.ok(at('consumption').x + at('consumption').w <= 588, 'all left of the seat-belt light');
+    assert.ok(at('range').x + at('range').w <= at('battery').x && at('battery').x + at('battery').w <= at('consumption').x &&
+        at('consumption').x + at('consumption').w < at('consumptionUnit').x, 'the range, the charge, the consumption and its unit');
+    assert.ok(at('consumptionUnit').x + at('consumptionUnit').w <= 588, 'all left of the seat-belt light');
+    /* the unit on the number's foot (the digits CAP_SHARE 0.74 of the line, centred) */
+    const footAt = (k) => at(k).y + at(k).h * 1.74 / 2;
+    assert.ok(Math.abs(footAt('consumptionUnit') - footAt('consumption')) <= 0.6, 'the unit on the number\'s line');
+    assert.ok(at('consumptionUnit').h < at('consumption').h, 'the unit smaller');
     assert.ok(at('clock').x >= 1445 + 12, 'the date and time right of the cluster\'s P');
     for (let i = 0; i < ITEMS.length; i++)
         for (let j = i + 1; j < ITEMS.length; j++)
@@ -376,7 +382,8 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     const item = (k) => ITEMS.find((i) => i.key === k);
     assert.strictEqual(item('battery').align, 'left');
     assert.strictEqual(item('range').align, 'left');
-    assert.strictEqual(item('consumption').align, 'left');
+    assert.strictEqual(item('consumption').align, 'right', 'the number against its unit');
+    assert.strictEqual(item('consumptionUnit').align, 'left');
     assert.strictEqual(item('temperature').align, 'right');
     assert.strictEqual(item('clock').align, 'right');
     /* the widest text each can show fits its rect, in the font the panel shows */
@@ -394,9 +401,12 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
         ['temperature', temperatureText({ value: -40 })], ['power', powerText({ value: -254 })], ['power', powerText({ value: 254 })],
         ['clock', clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59))], ['clock', clockText(null, 0)],
         ['consumption', consumptionText({ value: 99.9 }, ',')], ['consumption', consumptionText({ value: -9.9 }, ',')], ['consumption', consumptionText(null, '.')],
+        ['consumptionUnit', CONS_UNIT],
         ['speed', speedText({ value: 250 })], ['speed', speedText(null)], ['speedUnit', 'km/h']].forEach(([k, t]) =>
         assert.ok(drawn(k, t) <= at(k).w - (at(k).y < BAND.y ? 16 : 0), `${k}: ${t} fits (in a box, with a margin)`));
-    assert.ok(RANGE_BAR.x - (at('range').x + drawn('range', rangeText({ value: 999 }))) >= 10, 'the range and its bar apart');
+    assert.ok(at('battery').x - (at('range').x + drawn('range', rangeText({ value: 999 }))) >= 12, 'the range and the charge apart');
+    assert.ok(at('consumption').x + at('consumption').w - drawn('consumption', consumptionText({ value: 99.9 }, ',')) -
+        (at('battery').x + drawn('battery', batteryText({ value: 100 }))) >= 16, 'the charge and the consumption apart');
     assert.ok(at('consumption').x - (at('battery').x + drawn('battery', batteryText({ value: 100 }))) >= 16, 'the charge and the consumption apart');
     const tempLeft = at('temperature').x + at('temperature').w - drawn('temperature', temperatureText({ value: -40 }));
     assert.ok(tempLeft - (at('clock').x + at('clock').w) >= 20, 'the date and time and the temperature apart');
