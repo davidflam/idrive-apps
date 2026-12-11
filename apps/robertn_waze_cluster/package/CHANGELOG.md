@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+To show the song playing over the map later, the app now notes in its log,
+30 seconds after it starts, which of the head unit's services tell what is
+playing (media, audio, the radio, a phone, CarPlay and Android Auto), with
+what each offers. It only reads the head unit's list of services: it asks
+for none of them, so the app installs on every car as before, and nothing on
+screen changes. **Save logs** collects it.
+
 New checkbox under CarPlay: "Map on the whole cluster (experimental)". Ticked,
 the map fills the whole instrument cluster, over the gauges, from the next
 head-unit start; unticked, the default, it stays in the centre of the

@@ -79,6 +79,7 @@ const { ProfileSync, sessionReader } = require('./profile_sync.js');
 const { VehicleData } = require('./vehicle_data.js');
 const { EdriveShare } = require('./edrive_share.js');
 const { Dashboard } = require('./dashboard.js');
+const { startMediaProbe } = require('./media_probe.js');
 
 let qrPngFn = null;
 function getQrPng() {
@@ -205,6 +206,11 @@ class WazeClusterApp extends OnlineApp {
             this._dashboard.start();
         } catch (err) {
             logger.warn(`readouts failed to start: ${err && err.message}`);
+        }
+        try {
+            startMediaProbe({ log: logger });   /* where the car tells what is playing (media_probe.js) */
+        } catch (err) {
+            logger.warn(`media probe failed: ${err && err.message}`);
         }
         if (!this.rhmiApplication) {
             logger.info('no RhmiApplication for this start reason; initializing without a screen');
