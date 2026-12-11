@@ -101,8 +101,9 @@ The app is in the head unit's display language.
   map fills the whole instrument cluster, over the gauges, from the next
   head-unit restart. The app then shows the speed, large, in a translucent
   box on the left, the gear in one on the right (P R N D under it, the
-  selector's position lit), and the outside temperature, the range and the
-  battery's charge in a band at the bottom of the cluster. The
+  selector's position lit), and in a band at the bottom of the cluster the
+  battery's charge and the range on the left, the outside temperature on
+  the right. The
   map covers the gauges only while those are on screen: if the app is not
   running or the car gives it no speed, the map stays in the centre with
   the gauges around it, as before. The values are in km/h, °C and km

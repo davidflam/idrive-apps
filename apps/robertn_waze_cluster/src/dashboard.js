@@ -9,8 +9,8 @@
  *     under it;
  *   - the gear, large, in the same box on the right, P R N D under it with
  *     the selector's position lit;
- *   - the outside temperature, the range and the battery's charge in a dark
- *     band at the bottom.
+ *   - in a dark band at the bottom: the battery's charge and the range
+ *     together on the left, the outside temperature on the right.
  *
  * The map covers the gauges only while these readouts are on screen: the
  * render keeps it in the centre, the gauges around it, and fills the panel
@@ -42,6 +42,9 @@ const SMALL = 60;
 const BOX_W = 340, BOX_H = 240, BOX_R = 26, BOX_Y = 220;
 const BOXES = [{ x: 48, y: BOX_Y, w: BOX_W, h: BOX_H }, { x: 1920 - 48 - BOX_W, y: BOX_Y, w: BOX_W, h: BOX_H }];
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
+/* The band's texts: the battery and the range together on the left, the
+ * temperature on the right, this far in from the panel's edges. */
+const BAND_IN = 72;
 const STAGES = ['P', 'R', 'N', 'D'];
 const STAGE_W = 60;
 const WHITE = [1, 1, 1, 1], DIM = [1, 1, 1, 0.3];
@@ -92,9 +95,9 @@ const ITEMS = [
     rect: { x: BOXES[1].x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: BOX_Y + 160, w: STAGE_W, h: 48 },
     text: () => st, color: (v) => (stageOf(v.reading('gear')) === st ? WHITE : DIM)
 }))).concat([
-    { key: 'temperature', font: 'small', rect: { x: 20, y: 642, w: 600, h: SMALL }, text: (v) => temperatureText(v.reading('temperature')) },
-    { key: 'range', font: 'small', rect: { x: 660, y: 642, w: 600, h: SMALL }, text: (v) => rangeText(v.reading('range')) },
-    { key: 'battery', font: 'small', rect: { x: 1300, y: 642, w: 600, h: SMALL }, text: (v) => batteryText(v.reading('battery')) }
+    { key: 'battery', font: 'small', align: 'left', rect: { x: BAND_IN, y: 642, w: 250, h: SMALL }, text: (v) => batteryText(v.reading('battery')) },
+    { key: 'range', font: 'small', align: 'left', rect: { x: BAND_IN + 290, y: 642, w: 260, h: SMALL }, text: (v) => rangeText(v.reading('range')) },
+    { key: 'temperature', font: 'small', align: 'right', rect: { x: 1920 - BAND_IN - 260, y: 642, w: 260, h: SMALL }, text: (v) => temperatureText(v.reading('temperature')) }
 ]);
 
 class Dashboard {
@@ -244,7 +247,7 @@ class Dashboard {
             const c = it.color ? it.color(this._vehicle) : WHITE;
             this._colors[it.key] = c;
             this._texts[it.key] = this._makeText(cr, this._fonts[it.font], refs[it.font], Object.assign({ target: 'panel',
-                klass: 'overlay', z: 1, align: 'center', maxGlyphs: 16, color: c, visible: false }, it.rect));
+                klass: 'overlay', z: 1, align: it.align || 'center', maxGlyphs: 16, color: c, visible: false }, it.rect));
         });
         cr.connect();
         this._log.info('readouts: drawn on the panel');

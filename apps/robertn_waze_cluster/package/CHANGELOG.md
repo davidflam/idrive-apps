@@ -6,9 +6,9 @@ New checkbox under CarPlay: "Map on the whole cluster (experimental)". Ticked,
 the map fills the whole instrument cluster, over the gauges, from the next
 head-unit start; unticked, the default, it stays in the centre of the
 cluster as before. While it fills the cluster, the app shows the speed and
-the gear, large, in the Inter Display font, in translucent boxes on the left and the right, and the
-outside temperature, the range and the battery's charge in a band at the
-bottom; when
+the gear, large, in the Inter Display font, in translucent boxes on the left
+and the right; the battery's charge and the range on the left of a band at
+the bottom, and the outside temperature on its right; when
 the app cannot show them (no speed from the car, the app not running), the
 map stays in the centre with the gauges around it. Not yet tried on a car.
 

@@ -146,6 +146,21 @@ test('the layout: the boxes left and right, the band at the bottom, nothing over
         for (let j = i + 1; j < ITEMS.length; j++)
             assert.ok(!over(ITEMS[i].rect, ITEMS[j].rect), `${ITEMS[i].key} and ${ITEMS[j].key} apart`);
     assert.ok(at('speed').h >= 2 * at('temperature').h, 'the speed large');
+    /* the battery and the range together on the left, the temperature on the right */
+    assert.ok(at('battery').x < at('range').x && at('range').x + at('range').w < 960, 'the battery, then the range, on the left');
+    assert.ok(at('temperature').x > 960, 'the temperature on the right');
+    const item = (k) => ITEMS.find((i) => i.key === k);
+    assert.strictEqual(item('battery').align, 'left');
+    assert.strictEqual(item('range').align, 'left');
+    assert.strictEqual(item('temperature').align, 'right');
+    /* the widest text each can show fits its rect, in the font the panel shows */
+    const small = {};
+    interGlyphs('SMALL').glyphs.forEach((g) => { small[g.char] = g; });
+    const width = (t) => Array.from(t).reduce((w, c) => w + small[c].advance, 0);
+    [['battery', batteryText({ value: 100 })], ['range', rangeText({ value: 4094 })],
+        ['temperature', temperatureText({ value: -40 })]].forEach(([k, t]) =>
+        assert.ok(width(t) <= at(k).w, `${k}: ${t} fits`));
+    assert.ok(at('range').x - (at('battery').x + width(batteryText({ value: 100 }))) >= 32, 'the battery and the range apart');
 });
 
 test('the font has every character a readout can show', () => {
