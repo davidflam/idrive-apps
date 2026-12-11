@@ -7,7 +7,8 @@
  * the default, removes that file again; another value is refused and
  * nothing written. The status carries the choice as cluster_size. Without
  * CarPlay's patch on, nothing is planned: the choice waits for the next
- * Patch. The deactivate hook (the tool's removal) removes both files. */
+ * Patch. patchd writes the arguments anew at each start. The deactivate
+ * hook (the tool's removal) removes both files. */
 'use strict';
 var cp = require('child_process');
 var fs = require('fs');
@@ -97,7 +98,7 @@ function ok(name, cond, detail) {
 
     r = await size('full');
     ok('full: saved, the status says so', read(SIZE) === 'full\n' && r.cluster_size === 'full', JSON.stringify(r));
-    ok('full: the render\'s arguments for the whole cluster', read(ENVF) === 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1920x720\n', read(ENVF));
+    ok('full: the render\'s arguments for the whole cluster', read(ENVF) === 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1280x480\n', read(ENVF));
     ok('full: both readable by the render (0644)', [SIZE, ENVF].every(function (f) { return (fs.statSync(f).mode & 0o777) === 0o644; }));
     ok('full: without the patch on, CarPlay is not planned', !/applying the map patch|inmem/.test(out.split('cluster map size: full')[1] || ''), out);
 
@@ -111,6 +112,17 @@ function ok(name, cond, detail) {
     /* the tool removed: its deactivate hook takes the choice away with it */
     r = await size('full');
     ok('full again', read(SIZE) === 'full\n' && read(ENVF) !== null, JSON.stringify(r));
+    p.kill();
+    await sleep(200);
+
+    /* the arguments an earlier version wrote are written anew at the next start */
+    fs.writeFileSync(ENVF, 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1920x720\n');
+    out = '';
+    p = cp.spawn(process.execPath, [PATCHD], { env: ENV, stdio: ['ignore', 'pipe', 'pipe'] });
+    p.stdout.on('data', function (d) { out += d; });
+    p.stderr.on('data', function (d) { out += d; });
+    for (var t2 = 0; t2 < 5000 && out.split('patchd listening').length < 2; t2 += 50) await sleep(50);
+    ok('a start: an earlier version\'s arguments written anew', read(ENVF) === 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1280x480\n', read(ENVF));
     p.kill();
     await sleep(200);
     var d = cp.spawnSync(process.execPath, [PATCHD, 'deactivate'], { env: ENV, encoding: 'utf8', timeout: 60000 });

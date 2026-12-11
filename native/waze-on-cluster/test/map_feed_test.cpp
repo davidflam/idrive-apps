@@ -1430,16 +1430,19 @@ static void renderer_hud_resized()
  * texture; their heartbeat gone, back in the centre. A reconnect makes the
  * layer where it is now; MapFeeds keeps it for a feed made later; the HUD's
  * never fills anything. */
-static void full_panel_live()
+/* tw x th: the map's texture, 1920x720 or the 1280x480 patchd sets (scaled
+ * up by the cluster); the quads are the same. */
+static void full_panel_live(unsigned tw, unsigned th)
 {
+    std::printf("-- full panel, a %ux%u map\n", tw, th);
     OldRenderer r;
     r.targets = "map:1088x480,panel:1920x720,hud:800x480";
     FeedConfig fc;
     fc.socket = r.path;
     fc.target = "panel";
     fc.full_panel = true;
-    fc.video.w = 1920;
-    fc.video.h = 720;
+    fc.video.w = tw;
+    fc.video.h = th;
     MapFeed feed(fc);
     feed.set_stream(true, false, Picture::Shown);
     int64_t now = 100000;
@@ -1872,7 +1875,8 @@ int main()
     renderer_changed();
     renderer_fresh_changed();
     renderer_hud_resized();
-    full_panel_live();
+    full_panel_live(1920, 720);
+    full_panel_live(1280, 480);
     unseen_map();
     turn_card();
     Rig r;
