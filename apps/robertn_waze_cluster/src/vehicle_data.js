@@ -47,6 +47,9 @@
 const EventEmitter = require('events');
 
 const SPEED_READ_MS = 2000;
+/* A signal with noteMs: what the car sent goes to note() (the render's log,
+ * which Save logs collects) when it changes, at most once in this long. */
+const NOTE_MS = 2000;
 /* A service that is not there yet is asked again this often. */
 const RETRY_MS = 15000;
 
@@ -221,20 +224,23 @@ const SIGNALS = [
     { iface: 'de.bmw.infotainment.vehicle.CDS', instance: '1', field: 'statusBattery2', reading: 'battery',
         decode: batteryOf, read: true },
     { iface: 'de.bmw.infotainment.drivingexcitement.Efficiencytainment2', instance: '1', field: 'statusPowerRelativHybrid',
-        reading: 'power', decode: powerOf, read: true, logFirst: true },
+        reading: 'power', decode: powerOf, read: true, logFirst: true, noteMs: NOTE_MS },
     { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusShowTimeDate', reading: 'clock',
         decode: clockOffsetOf, read: true }
 ];
 
 class VehicleData extends EventEmitter {
     /* options: someip (oap-sdk's someipBuilders: buildTypedProxy), log
-     * ({info, warn}), now (() => ms), setTimeout/clearTimeout/setInterval/
+     * ({info, warn}), note ((line) => ..., the lines a signal with noteMs
+     * sends, to the render's log), now (() => ms), setTimeout/clearTimeout/setInterval/
      * clearInterval (for the tests). Emits 'change' when a reading does. */
     constructor(options) {
         super();
         const o = options || {};
         this._someip = o.someip;
         this._log = o.log || { info() {}, warn() {} };
+        this._note = typeof o.note === 'function' ? o.note : null;
+        this._noted = {};       /* reading -> { text, at } of the last note */
         this._now = o.now || Date.now;
         this._timers = {
             setTimeout: o.setTimeout || setTimeout, clearTimeout: o.clearTimeout || clearTimeout,
@@ -296,6 +302,9 @@ class VehicleData extends EventEmitter {
             }
             this._log.info(`vehicle: ${s.field} first sent: ${String(text).slice(0, 300)}`);
         }
+        if (s.noteMs && this._note) {
+            this._noteRaw(s, raw);
+        }
         let value = null;
         try {
             value = s.decode(raw, this._now());
@@ -309,6 +318,24 @@ class VehicleData extends EventEmitter {
         this._readings[s.reading] = value === null ? null : { value: value, at: this._now() };
         if (!before !== (value === null) || (before && before.value !== value)) {
             this.emit('change', s.reading);
+        }
+    }
+
+    /* What the car sent, to note() when it changed, at most every noteMs,
+     * with the speed then. Never throws. */
+    _noteRaw(s, raw) {
+        try {
+            const text = JSON.stringify(raw);
+            const last = this._noted[s.reading];
+            const now = this._now();
+            if (last && (last.text === text || now - last.at < s.noteMs)) {
+                return;
+            }
+            this._noted[s.reading] = { text, at: now };
+            const sp = this._readings.speed;
+            this._note(`vehicle: ${s.field} ${String(text).slice(0, 220)} speed ${sp ? Math.round(sp.value) : '--'}`);
+        } catch (e) {
+            /* a note is never worth an error */
         }
     }
 
@@ -377,6 +404,6 @@ class VehicleData extends EventEmitter {
 }
 
 module.exports = {
-    VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS,
+    VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS, NOTE_MS,
     speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, powerOf, clockOffsetOf
 };

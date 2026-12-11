@@ -178,7 +178,7 @@ class WazeClusterApp extends OnlineApp {
         /* the readouts over the map on the whole cluster (dashboard.js),
          * page shown or not */
         this._dashboard = new Dashboard({ control: this._control, log: logger,
-            vehicle: new VehicleData({ someip: someipBuilders, log: logger }) });
+            vehicle: new VehicleData({ someip: someipBuilders, log: logger, note: (line) => this._control.sendNote(line) }) });
         this._control.on('refused', () => this._profiles.load());
         this._control.patch.on('connect', () => this._profiles.load());
 

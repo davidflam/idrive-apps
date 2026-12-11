@@ -218,11 +218,20 @@ test('the layout: the boxes left and right, the band at the bottom, nothing over
     /* the widest text each can show fits its rect, in the font the panel shows */
     const small = {};
     interGlyphs('SMALL').glyphs.forEach((g) => { small[g.char] = g; });
+    const big = {};
+    interGlyphs('BIG').glyphs.forEach((g) => { big[g.char] = g; });
+    /* at the line height the font was drawn at (60 and 120 px); drawn at h, scaled */
     const width = (t) => Array.from(t).reduce((w, c) => w + small[c].advance, 0);
+    const drawn = (k, t) => {
+        const it = item(k);
+        const f = it.font === 'big' ? big : small, line = it.font === 'big' ? 120 : 60;
+        return Array.from(t).reduce((w, c) => w + f[c].advance, 0) * at(k).h / line;
+    };
     [['battery', batteryText({ value: 100 })], ['range', rangeText({ value: 4094 })],
-        ['temperature', temperatureText({ value: -40 })], ['power', powerText({ value: -254 })], ['power', powerText({ value: 254 })], ['clock', clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59))],
-        ['clock', clockText(null, 0)]].forEach(([k, t]) =>
-        assert.ok(width(t) <= at(k).w, `${k}: ${t} fits`));
+        ['temperature', temperatureText({ value: -40 })], ['power', powerText({ value: -254 })], ['power', powerText({ value: 254 })],
+        ['clock', clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59))], ['clock', clockText(null, 0)],
+        ['speed', speedText({ value: 250 })], ['speed', speedText(null)], ['gear', 'D9'], ['gear', 'M8'], ['speedUnit', 'km/h']].forEach(([k, t]) =>
+        assert.ok(drawn(k, t) <= at(k).w - (at(k).y < BAND.y ? 16 : 0), `${k}: ${t} fits (in a box, with a margin)`));
     assert.ok(at('range').x - (at('battery').x + width(batteryText({ value: 100 }))) >= 32, 'the battery and the range apart');
     const tempLeft = at('temperature').x + at('temperature').w - width(temperatureText({ value: -40 }));
     assert.ok(tempLeft - (at('clock').x + at('clock').w) >= 32, 'the date and time and the temperature apart');
@@ -292,6 +301,7 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     /* now 1000 ms is 00:00:01 UTC; the cluster shows 21:00 the day before: 3 h behind */
     const power = { value: [{ displayActualValuePowerRelativeDrivingElectric: 12, displayActualValuePowerRelativeRecuperation: 0 }] };
     const infos = [];
+    const notes = [];
     const clock = { value: { statusDisplayClockTimeDate: 1, displayHour: 21, displayMinute: 0, displaySecond: 1 } };
     const services = {
         'de.bmw.infotainment.vehicle.Vehicle2': { fields: { statusCarSpeed2: speed } },
@@ -303,7 +313,7 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     };
     const t = fakeTimers();
     const warns = [];
-    const v = new vd.VehicleData({ someip: fakeSomeip(services), now: () => now, log: { info: (m) => infos.push(m), warn: (m) => warns.push(m) },
+    const v = new vd.VehicleData({ someip: fakeSomeip(services), now: () => now, log: { info: (m) => infos.push(m), warn: (m) => warns.push(m) }, note: (l) => notes.push(l),
         setTimeout: t.setTimeout, clearTimeout: t.clearTimeout, setInterval: t.setInterval, clearInterval: t.clearInterval });
     let changes = 0;
     v.on('change', () => changes++);
@@ -320,6 +330,9 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     assert.strictEqual(v.reading('power').value, -30, 'recuperating');
     assert.strictEqual(infos.filter((m) => /statusPowerRelativHybrid first sent: \[\{"displayActualValuePowerRelativeDrivingElectric":12/.test(m)).length, 1,
         'the first value logged as sent, once');
+    assert.strictEqual(notes.filter((l) => /^vehicle: statusPowerRelativHybrid \[\{"displayActualValuePowerRelativeDrivingElectric":12.*speed (50|--)$/.test(l)).length, 1,
+        'what the car sent noted for the render\'s log, with the speed');
+    assert.strictEqual(notes.length, 1, 'a change within NOTE_MS not noted');
     await until('clock read', () => v.reading('clock'));
     assert.strictEqual(v.reading('clock').value, -180);
     assert.strictEqual(v.now(), now);
@@ -333,6 +346,11 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     assert.ok(v.fresh('speed', 3000));
     now += 3001;
     assert.ok(!v.fresh('speed', 3000), 'stale after 3 s');
+    power.cb([{ displayActualValuePowerRelativeDrivingElectric: 0, displayActualValuePowerRelativeRecuperation: 30 }]);
+    assert.strictEqual(notes.length, 2, 'noted again after NOTE_MS');
+    now += 3001;
+    power.cb([{ displayActualValuePowerRelativeDrivingElectric: 0, displayActualValuePowerRelativeRecuperation: 30 }]);
+    assert.strictEqual(notes.length, 2, 'the same again: not noted');
     /* the speed's re-read every 2 s */
     const poll = t.intervals.find((x) => x.ms === vd.SPEED_READ_MS);
     assert.ok(poll, 'the speed is read again');

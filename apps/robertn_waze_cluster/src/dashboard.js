@@ -42,14 +42,18 @@ const BIG_CHARS = '0123456789-PRNDMS ';
 const SMALL = 60;
 
 /* The boxes, the band and where each readout goes on the 1920x720 panel. */
-const BOX_W = 340, BOX_H = 290, BOX_R = 26, BOX_Y = 200;
+/* 240 wide: the iX3's cluster draws an area of its own over the panel left
+ * of the gear's box (about x 1405-1600, y 325-445, seen on the car), which
+ * the box keeps clear of. */
+const BOX_W = 240, BOX_H = 290, BOX_R = 26, BOX_Y = 200;
 const BOXES = [{ x: 48, y: BOX_Y, w: BOX_W, h: BOX_H }, { x: 1920 - 48 - BOX_W, y: BOX_Y, w: BOX_W, h: BOX_H }];
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
 /* The band's texts: the battery and the range together on the left, the
  * date and time and the temperature on the right, this far in from the panel's edges. */
 const BAND_IN = 72;
+const CLOCK_END = 1320;
 const STAGES = ['P', 'R', 'N', 'D'];
-const STAGE_W = 60;
+const STAGE_W = 56;
 const WHITE = [1, 1, 1, 1], DIM = [1, 1, 1, 0.3];
 /* the power while it recuperates */
 const REGEN = [0.42, 0.9, 0.58, 1];
@@ -141,7 +145,8 @@ const ITEMS = [
 }))).concat([
     { key: 'battery', font: 'small', align: 'left', rect: { x: BAND_IN, y: 642, w: 250, h: SMALL }, text: (v) => batteryText(v.reading('battery')) },
     { key: 'range', font: 'small', align: 'left', rect: { x: BAND_IN + 290, y: 642, w: 260, h: SMALL }, text: (v) => rangeText(v.reading('range')) },
-    { key: 'clock', font: 'small', align: 'right', rect: { x: 1920 - BAND_IN - 190 - 56 - 340, y: 642, w: 340, h: SMALL },
+    /* ends left of the cluster's own gear (P) at the bottom, about x 1360-1445 on the iX3 */
+    { key: 'clock', font: 'small', align: 'right', rect: { x: CLOCK_END - 340, y: 642, w: 340, h: SMALL },
         text: (v) => clockText(v.reading('clock'), v.now ? v.now() : Date.now()) },
     { key: 'temperature', font: 'small', align: 'right', rect: { x: 1920 - BAND_IN - 190, y: 642, w: 190, h: SMALL }, text: (v) => temperatureText(v.reading('temperature')) }
 ]);

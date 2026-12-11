@@ -13,7 +13,10 @@ the iX3's most (210 kW driving, 134 kW recuperating; recuperating negative,
 in green); the battery's charge and the range on the left of a band at
 the bottom, and the date and time and the outside temperature on its right; when
 the app cannot show them (no speed from the car, the app not running), the
-map stays in the centre with the gauges around it. Not yet tried on a car.
+map stays in the centre with the gauges around it. The boxes keep clear of
+the iX3 cluster's own areas over the panel, the date and time of its gear at
+the bottom; Save logs has what the car sends for the electric power. Not yet
+tried on a car.
 
 ## 0.7.1
 

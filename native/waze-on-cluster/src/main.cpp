@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "alt_screen.h"
+#include "app_note.h"
 #include "card_choice.h"
 #include "config.h"
 #include "control.h"
@@ -148,6 +149,14 @@ public:
             if (live != feeds_->full_live())
                 log_info("dash: the app's readouts %s", live ? "shown" : "gone");
             feeds_->set_full_live(live);
+        } else if (cmd == "note" && msg.count("text")) {
+            /* the app's line for this log (app_note.h) */
+            if (notes_.take(now_ms())) {
+                const unsigned dropped = notes_.take_dropped();
+                if (dropped)
+                    log_info("app: (%u notes left out, too many)", dropped);
+                log_info("app: %s", AppNotes::clean(msg.at("text")).c_str());
+            }
         } else if (cmd == "cluster" && on != msg.end() && (on->second == "0" || on->second == "1")) {
             feeds_->set_cluster(on->second == "1");
         } else if (cmd == "hud" && (on != msg.end() || pct != msg.end() || hx != msg.end() || hy != msg.end() ||
@@ -259,6 +268,7 @@ private:
     CardChoice choice_;
     Control *control_ = nullptr;
     int64_t dash_at_ = 0;   /* the app's last "dash" live 1 */
+    AppNotes notes_;        /* the app's notes, at most so many a minute */
     uint64_t log_seq_ = 0;
     std::string last_;
 };

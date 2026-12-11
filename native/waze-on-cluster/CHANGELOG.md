@@ -14,8 +14,10 @@ Auto's picture is cut to the panel's shape and scaled up. The map covers
 the gauges only while the app's readouts (speed, gear, outside temperature,
 range, battery) are on screen over it, which the app confirms every half second
 (`{"cmd":"dash"}`); without that for 1.5 s it goes back to the centre, the
-gauges shown. Removing waze-on-cluster also removes the choice. Not yet
-tried on a car.
+gauges shown. Removing waze-on-cluster also removes the choice. The app's
+notes (`{"cmd":"note"}`) go to the log as `app:` lines, at most 30 a minute,
+so Save logs has what the car sent for the readouts. Not yet tried on a
+car.
 
 ## 0.16.1
 

@@ -164,7 +164,9 @@ want first, then restart once.
    [github.com/robertnisipeanu/idrive-apps/issues](https://github.com/robertnisipeanu/idrive-apps/issues):
    say what you saw, what you expected, your car model, and attach the file.
 
-The file holds the map's logs and the head unit's recent messages. Your
+The file holds the map's logs and the head unit's recent messages, and,
+while the map fills the whole cluster, what the car sends for the electric
+power (`app: vehicle: statusPowerRelativHybrid ...` lines). Your
 car's VIN, network and device names and addresses are removed from it.
 
 If you are asked for a capture: press **Start capture**, reconnect your

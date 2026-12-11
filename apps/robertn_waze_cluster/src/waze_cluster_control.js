@@ -575,6 +575,13 @@ class WazeClusterControl extends EventEmitter {
         this.render.send({ cmd: 'dash', live: live ? '1' : '0' });
     }
 
+    /* A line for the render's own log, which Save logs collects ("note",
+     * waze-on-cluster's app_note.h: at most 30 a minute); nothing while the
+     * render is not connected. */
+    sendNote(text) {
+        this.render.send({ cmd: 'note', text: String(text) });
+    }
+
     connectedRender() {
         return this.render.connected();
     }

@@ -459,7 +459,10 @@ writes `woc-logs-<UTC date and time>.tar.gz` into the folder (`/tmp` by
 default) and prints its path. The archive holds both tools' logs, the kept
 journal, patchd's CarPlay and DLT lines and the DLT capture's own log
 (`patchd-logs.json`), the status files, the patchers' state and the head
-unit's restart records.
+unit's restart records. The app's notes (`{"cmd":"note"}`, `control.h`) are
+in waze-on-cluster's log as `app:` lines, at most 30 a minute: what the car
+sends for the readouts on the whole cluster, such as the eDRIVE needle's
+raw shares.
 `kombi-net.txt` shows the head unit's link to the cluster (KOMBI), whose
 display service the map needs, as it is when you press Save logs:
 strongSwan's IPsec associations (`ipsec statusall`) and journal, the
