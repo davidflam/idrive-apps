@@ -14,8 +14,8 @@ was opened, else estimated from the cluster's eDRIVE needle and
 the iX3's most (210 kW driving, 134 kW recuperating; recuperating negative,
 in green), small at the box's top right, centred over an upright bar as
 the eDrive app's "Live battery usage" on the box's right (the box wider to
-the right for it), from the speed down to the stages (-50 to 100 kW,
-graduated every 25 kW, green down from 0 recuperating, blue to magenta up
+the right for it), from under the kW down to the stages' foot (-50 to 100
+kW, green down from 0 recuperating, blue to magenta up
 driving); the high-voltage battery's charge and the range, from the eDrive
 app when it is installed (its range while it is open; otherwise the car's
 range and "-- %": the value read before was the 12 V battery's, and where

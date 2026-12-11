@@ -112,8 +112,8 @@ The app is in the head unit's display language.
   small at the box's top right, centred over an upright bar as the eDrive
   app's "Live battery usage" on the box's right (the box wider to the
   right for it, the bar midway between the cluster's black area and the
-  box's edge), from the speed down to P R N D B (its scale, -50 to 100 kW,
-  beyond held at the ends, graduated every 25 kW; filled from 0 up to the
+  box's edge), from just under the kW down to the foot of P R N D B (its
+  scale, -50 to 100 kW, beyond held at the ends; filled from 0 up to the
   power driving, blue to magenta, or down to it recuperating, green),
   and in a band at the bottom of the cluster, on the left (left of the
   cluster's seat-belt light), the range and the high-voltage battery's

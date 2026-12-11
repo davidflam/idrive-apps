@@ -11,8 +11,8 @@
  *     the selector's position lit;
  *   - the electric power in kW, estimated from the eDRIVE needle
  *     (recuperating negative, in green), on an electric car or hybrid,
- *     small at the box's top right, centred over a graduated bar as the eDrive
- *     app's upright on the box's right, from the speed down to the stages;
+ *     small at the box's top right, centred over a bar as the eDrive app's
+ *     upright on the box's right, from under it down to the stages' foot;
  *   - in a dark band at the bottom, on the left: the range and the
  *     battery's charge over a bar as the eDrive app's, this drive's average consumption
  *     (eDrive's power over the distance, else the board computer's, kWh
@@ -97,16 +97,18 @@ const RANGE_BAR = { x: BAND_IN, y: Math.round(footOf(BAND_TEXT_Y, BAND_TEXT_H)) 
 /* The power's bar, as the eDrive app's "Live battery usage" and on its
  * scale (-50 to 100 kW, beyond clamped), upright on the box's right,
  * midway between the cluster's black area (to x 1605) and the box's edge,
- * from the speed's top down to above the selector's stages: 8 px wide,
- * graduated every 25 kW on its left (longer at -50, 0, 50 and 100, 0
- * brightest), filled from 0 up to the power driving (blue to magenta) or
- * down to it recuperating (green), a white mark at the power. The power in
- * kW above it, small, centred on it. */
+ * 8 px wide, from the stages' foot (P R N D B) up to just under the power
+ * above it; filled from 0 (a third of the way up) up to the power driving
+ * (blue to magenta) or down to it recuperating (green), a white mark at
+ * the power. The power in kW above it, small, centred on it. */
 const POWER_BAR_MIN = -50, POWER_BAR_MAX = 100;
 const POWER_BAR_W = 8;
 const POWER_BAR_MID = Math.round((1605 + 1388 + 342) / 2);
-const POWER_BAR = { x: POWER_BAR_MID + POWER_BAR_W / 2 - 28, y: 176, w: 28, h: 268 };
 const POWER_TEXT = { x: POWER_BAR_MID - 62, y: 132, w: 124, h: 26 };
+/* its layer 2 px wider each side for the mark, 2 px longer each end */
+const POWER_BAR_TOP = Math.ceil(footOf(POWER_TEXT.y, POWER_TEXT.h)) + 9;
+const POWER_BAR_FOOT = Math.round(footOf(452, 48));
+const POWER_BAR = { x: POWER_BAR_MID - POWER_BAR_W / 2 - 2, y: POWER_BAR_TOP - 2, w: POWER_BAR_W + 4, h: POWER_BAR_FOOT - POWER_BAR_TOP + 4 };
 /* B (the iX3's D with the most recuperation) after D, as on its selector */
 const STAGES = ['P', 'R', 'N', 'D', 'B'];
 const STAGE_W = 44;
@@ -133,24 +135,20 @@ const stripTail = 'c=mix(c,vec4(1.0),mark);gl_FragColor=vec4(c.rgb,c.a*inside);}
 const rangeBarFs = (w, h) => stripHead(w, h) +
     'float filled=u_level<0.0?0.0:clamp(e-u+0.5,0.0,1.0);' +
     'c=mix(c,vec4(blue(clamp(u/max(e,1.0),0.0,1.0)),1.0),filled);' + stripTail;
-/* The power's bar, upright, at its layer's right: u from its foot, 0 a
- * third of the way up (-50 to 100), u_level the power's place (0-1), none
- * below 0; filled from 0 to it; a tick every 25 kW left of it. */
+/* The power's bar, upright in its layer, 2 px in from each edge: u from
+ * its foot, 0 a third of the way up (-50 to 100), u_level the power's
+ * place (0-1), none below 0; filled from 0 to it; the mark across it 2 px
+ * wider each side. */
 const powerBarFs = (w, h) => 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
     'vec3 blue(float t){return mix(mix(vec3(0.16,0.38,0.95),vec3(0.33,0.66,1.0),smoothstep(0.0,0.55,t)),vec3(0.86,0.33,0.94),smoothstep(0.7,1.0,t));}' +
-    `void main(){vec2 s=vec2(${w}.0,${h}.0);vec2 p=v_uv*s;p.x=s.x-p.x;float m=2.0;float L=s.y-2.0*m;float bw=${POWER_BAR_W}.0;` +
+    `void main(){vec2 s=vec2(${w}.0,${h}.0);vec2 p=v_uv*s;float m=2.0;float L=s.y-2.0*m;` +
     'float u=s.y-p.y-m;float along=clamp(u+0.5,0.0,1.0)*clamp(L-u+0.5,0.0,1.0);' +
-    'float bar=clamp(p.x+0.5,0.0,1.0)*clamp(bw-p.x+0.5,0.0,1.0)*along;' +
+    'float bar=clamp(p.x-m+0.5,0.0,1.0)*clamp(s.x-m-p.x+0.5,0.0,1.0)*along;' +
     'float z=L/3.0;float e=u_level*L;' +
     'float filled=u_level<0.0?0.0:clamp(u-min(z,e)+0.5,0.0,1.0)*clamp(max(z,e)-u+0.5,0.0,1.0);' +
     `vec3 fill=e<z?vec3(${REGEN.slice(0, 3).map((v) => v.toFixed(2)).join(',')}):blue(clamp((u-z)/(L-z),0.0,1.0));` +
-    'float mark=u_level<0.0?0.0:clamp(1.5-abs(u-e),0.0,1.0)*clamp(p.x+2.5,0.0,1.0)*clamp(bw+2.0-p.x+0.5,0.0,1.0);' +
-    'vec4 c=vec4(vec3(0.6),0.5*bar);c=mix(c,vec4(fill,1.0),filled*bar);' +
-    'float n=floor(u/(L/6.0)+0.5);float d=abs(u-n*L/6.0);float major=mod(n,2.0)<0.5?1.0:0.0;' +
-    'float len=major>0.5?12.0:7.0;float x0=bw+3.0;' +
-    'float tick=(n>=0.0&&n<=6.0?1.0:0.0)*clamp(1.5-d,0.0,1.0)*clamp(p.x-x0+0.5,0.0,1.0)*clamp(x0+len-p.x+0.5,0.0,1.0);' +
-    'float ta=abs(n-2.0)<0.5?0.95:(major>0.5?0.6:0.4);' +
-    'c=mix(c,vec4(1.0,1.0,1.0,ta),tick);c=mix(c,vec4(1.0),mark);gl_FragColor=c;}';
+    'float mark=u_level<0.0?0.0:clamp(1.5-abs(u-e),0.0,1.0);' +
+    'vec4 c=vec4(vec3(0.6),0.5*bar);c=mix(c,vec4(fill,1.0),filled*bar);c=mix(c,vec4(1.0),mark);gl_FragColor=c;}';
 
 /* Where the power's bar puts the power: 0-1 along it (0 kW a third of the
  * way), -1 with none. */
