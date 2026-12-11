@@ -21,7 +21,7 @@ the app cannot show them (no speed from the car, the app not running), the
 map stays in the centre with the gauges around it. The box keeps clear of
 the cluster's parking brake light and the date and time of its gear at
 the bottom; the band's texts are as small as the cluster's own and on the line of its
-gear at the bottom, and the band is black at the bottom, so the cluster's
+gear and its seat-belt light at the bottom, and the band is black at the bottom, so the cluster's
 own black area there blends in; the log's notes have what the car sends
 for the gear, for B; no electric power is shown while the car sends
 no reading for it (both shares above 0, as the iX3 parked does); Save logs has what the car sends for the electric power. Not yet
