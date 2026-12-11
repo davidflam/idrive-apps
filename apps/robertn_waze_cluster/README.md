@@ -109,6 +109,9 @@ The app is in the head unit's display language.
   recuperating (as spec databases give it, not measured): `84 kW`
   driving, `-40 kW` in green recuperating; nothing on a car without the
   needle; on another car the kW are off by its own most against these),
+  with a small bar under it as the eDrive app's "Live battery usage" (its
+  scale, -50 to 100 kW, beyond held at the ends; filled from 0 to the
+  power, green recuperating, blue to magenta driving),
   and in a band at the bottom of the cluster the
   high-voltage battery's charge and the range on the left, both from the
   [eDrive](https://github.com/cauliflowermossgrape/idrive7-apps) app when it
@@ -117,7 +120,8 @@ The app is in the head unit's display language.
   car's own range, and `-- %` for the charge: where the car sends it itself
   is not known yet, and the log's notes have what it sends where it may be),
   a small bar after the range as the eDrive app's (filled as far as the
-  battery's charge, blue to magenta, grey after it; all grey with no
+  battery's charge, which is the range over eDrive's own estimate of a full
+  battery's, so its end follows that estimate, blue to magenta, grey after it; all grey with no
   charge), then the trip's average
   consumption in kWh/100 km (this drive's: the battery's power from eDrive
   over the distance, net of recuperation; without eDrive the board

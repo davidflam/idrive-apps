@@ -12,13 +12,15 @@ D B (the selector's position lit) and, on an electric car or a plug-in
 hybrid, the electric power in kW, the battery's own from the eDrive app once it
 was opened, else estimated from the cluster's eDRIVE needle and
 the iX3's most (210 kW driving, 134 kW recuperating; recuperating negative,
-in green); the high-voltage battery's charge and the range, from the eDrive
+in green), with a small bar under it as the eDrive app's "Live battery
+usage" (-50 to 100 kW, green recuperating, blue to magenta driving); the high-voltage battery's charge and the range, from the eDrive
 app when it is installed (its range while it is open; otherwise the car's
 range and "-- %": the value read before was the 12 V battery's, and where
 the car sends the high-voltage battery's is not known yet; the log's notes
 have what it sends where it may be), on the left of a band at
 the bottom, with a small bar after the range as the eDrive app's (filled as
-far as the battery's charge, blue to magenta), then this drive's average consumption in kWh/100 km, from
+far as the battery's charge, the range over eDrive's estimate of a full
+battery's, blue to magenta), then this drive's average consumption in kWh/100 km, from
 eDrive's power over the distance (without eDrive, the board computer's,
 which an iX3 sends as 0, shown as --; "17,8 kWh/100 km" with the
 display language's decimal mark; the log's notes have what the car sends,
