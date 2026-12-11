@@ -9,8 +9,8 @@
  *     under it;
  *   - the gear, large, in the same box on the right, P R N D under it with
  *     the selector's position lit;
- *   - under the speed, the electric power as the eDRIVE needle shows it
- *     (driving +, recuperating - in green), on an electric car or hybrid;
+ *   - under the speed, the electric power in kW, estimated from the eDRIVE
+ *     needle (recuperating negative, in green), on an electric car or hybrid;
  *   - in a dark band at the bottom: the battery's charge and the range
  *     together on the left, the date and time and the outside temperature
  *     on the right.
@@ -82,18 +82,27 @@ function rangeText(r) {
 function batteryText(r) {
     return '▮ ' + (r ? String(Math.round(r.value)) : '--') + ' %';
 }
-/* The electric power as the cluster's eDRIVE needle shows it, a share of
- * its most (vehicle_data.js powerOf): "+35 %" driving, "-18 %" (green,
- * powerRegen) recuperating; nothing on a car that sends no needle. */
-function powerText(r) {
-    if (!r || typeof r.value !== 'number') {
-        return ' ';
+/* The electric power, estimated from the cluster's eDRIVE needle (a share
+ * of the most, vehicle_data.js powerOf) and the iX3's (G08) most: 210 kW
+ * driving (its motor's rating) and 134 kW recuperating (as spec databases
+ * give it, not measured). "~85 kW" driving, "~-40 kW" (green, powerRegen)
+ * recuperating; nothing on a car that sends no needle. The car sends no
+ * power in kW itself: the battery's own reading needs a diagnostic request. */
+const POWER_DRIVE_KW = 210;
+const POWER_REGEN_KW = 134;
+function powerKw(r) {
+    if (!r || typeof r.value !== 'number' || !isFinite(r.value)) {
+        return null;
     }
-    const n = Math.round(r.value);
-    return (n > 0 ? '+' : n < 0 ? '-' : '') + Math.abs(n) + ' %';
+    return Math.round(r.value / 100 * (r.value < 0 ? POWER_REGEN_KW : POWER_DRIVE_KW));
+}
+function powerText(r) {
+    const kw = powerKw(r);
+    return kw === null ? ' ' : '~' + (kw < 0 ? '-' : '') + Math.abs(kw) + ' kW';
 }
 function powerRegen(r) {
-    return !!r && typeof r.value === 'number' && Math.round(r.value) < 0;
+    const kw = powerKw(r);
+    return kw !== null && kw < 0;
 }
 
 /* The date and time as the HMI's clock shows them, "dd/mm  hh:mm": now
@@ -318,4 +327,4 @@ class Dashboard {
 }
 
 module.exports = { Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText,
-    rangeText, batteryText, clockText, powerText, powerRegen, stageOf, REGEN };
+    rangeText, batteryText, clockText, powerText, powerRegen, powerKw, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN };

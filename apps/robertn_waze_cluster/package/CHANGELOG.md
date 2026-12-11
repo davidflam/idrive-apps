@@ -8,8 +8,9 @@ head-unit start; unticked, the default, it stays in the centre of the
 cluster as before. While it fills the cluster, the app shows the speed and
 the gear, large, in the Inter Display font, in translucent boxes on the left
 and the right, and under the speed, on an electric car or a plug-in hybrid,
-the electric power as the cluster's eDRIVE needle shows it (driving +,
-recuperating - in green); the battery's charge and the range on the left of a band at
+the electric power in kW, estimated from the cluster's eDRIVE needle and
+the iX3's most (210 kW driving, 134 kW recuperating; recuperating negative,
+in green); the battery's charge and the range on the left of a band at
 the bottom, and the date and time and the outside temperature on its right; when
 the app cannot show them (no speed from the car, the app not running), the
 map stays in the centre with the gauges around it. Not yet tried on a car.

@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { Dashboard, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, stageOf, REGEN } =
+const { Dashboard, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -155,7 +155,7 @@ test('clock: the minutes the HMI\'s clock is ahead of UTC, signed; the date and 
     assert.strictEqual(clockText({ value: -180 }, NaN), '--/--  --:--');
 });
 
-test('power: the eDRIVE needle as one share, recuperation negative and green; nothing without it', () => {
+test('power: the eDRIVE needle as one share, in kW as the iX3 gives at most, recuperation negative and green; nothing without it', () => {
     const e = (d, r) => ({ displayActualValuePowerRelativeDrivingElectric: d, displayActualValuePowerRelativeRecuperation: r });
     assert.strictEqual(vd.powerOf(e(35, 0)), 35);
     assert.strictEqual(vd.powerOf(e(0, 18)), -18);
@@ -169,9 +169,19 @@ test('power: the eDRIVE needle as one share, recuperation negative and green; no
     assert.strictEqual(vd.powerOf(e(10)), null, 'the recuperation missing');
     assert.strictEqual(vd.powerOf({}), null);
     assert.strictEqual(vd.powerOf(null), null);
-    assert.strictEqual(powerText({ value: 35 }), '+35 %');
-    assert.strictEqual(powerText({ value: -18 }), '-18 %');
-    assert.strictEqual(powerText({ value: 0 }), '0 %');
+    assert.strictEqual(POWER_DRIVE_KW, 210);
+    assert.strictEqual(POWER_REGEN_KW, 134);
+    assert.strictEqual(powerKw({ value: 100 }), 210, 'a full needle driving: the motor\'s 210 kW');
+    assert.strictEqual(powerKw({ value: -100 }), -134, 'a full needle recuperating: 134 kW');
+    assert.strictEqual(powerKw({ value: 40 }), 84);
+    assert.strictEqual(powerKw({ value: -30 }), -40);
+    assert.strictEqual(powerKw({ value: 0 }), 0);
+    assert.strictEqual(powerKw(null), null);
+    assert.strictEqual(powerKw({ value: NaN }), null);
+    assert.strictEqual(powerText({ value: 40 }), '~84 kW');
+    assert.strictEqual(powerText({ value: -30 }), '~-40 kW');
+    assert.strictEqual(powerText({ value: 0 }), '~0 kW');
+    assert.strictEqual(powerText({ value: -0.2 }), '~0 kW', 'no minus on a zero');
     assert.strictEqual(powerText(null), ' ', 'a car without the needle: nothing');
     assert.ok(powerRegen({ value: -18 }) && !powerRegen({ value: 35 }) && !powerRegen({ value: 0 }) && !powerRegen(null));
     const it = ITEMS.find((i) => i.key === 'power');
