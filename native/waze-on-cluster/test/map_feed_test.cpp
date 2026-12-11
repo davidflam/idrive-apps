@@ -1430,7 +1430,7 @@ static void renderer_hud_resized()
  * texture; their heartbeat gone, back in the centre. A reconnect makes the
  * layer where it is now; MapFeeds keeps it for a feed made later; the HUD's
  * never fills anything. */
-/* tw x th: the map's texture, 1920x720 or the 1280x480 patchd sets (scaled
+/* tw x th: the map's texture, 1920x720, the 1536x576 patchd sets or 1280x480 (scaled
  * up by the cluster); the quads are the same. */
 static void full_panel_live(unsigned tw, unsigned th)
 {
@@ -1923,6 +1923,7 @@ int main()
     renderer_fresh_changed();
     renderer_hud_resized();
     full_panel_live(1920, 720);
+    full_panel_live(1536, 576);
     full_panel_live(1280, 480);
     turn_card_full_panel();
     unseen_map();

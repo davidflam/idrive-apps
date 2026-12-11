@@ -7,8 +7,8 @@ on the whole cluster (experimental)" ticked, patchd keeps the choice, plans
 CarPlay's patch on the IC_MID geometry, so the phone renders the map at
 1920x720, and the render draws it on the whole 1920x720 panel over the
 gauges (`cluster_target = panel`), from the next head-unit start. The map
-goes to the cluster at 1280x480, scaled up there, so a moving map keeps
-its frame rate within the upload budget. Unticked,
+goes to the cluster at 1536x576, scaled up 1.25x there, so a moving map
+keeps its frame rate within the upload budget. Unticked,
 the default, the map stays in the central map area as before. Android
 Auto's picture is cut to the panel's shape and scaled up. The map covers
 the gauges only while the app's readouts (speed, gear, outside temperature,

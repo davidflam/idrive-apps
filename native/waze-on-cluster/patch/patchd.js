@@ -243,12 +243,13 @@ var REBOOTS_FILE = path.join(STATE_DIR, 'reboots.json');
 var CLUSTER_SIZE_FILE = path.join(STATE_DIR, 'cluster-size');
 var CLUSTER_ENV = path.join(STATE_DIR, 'cluster-size.env');
 var CLUSTER_SIZES = ['center', 'full'];
-/* The map on the whole cluster is 1280x480, scaled up 1.5x by the cluster's
- * GPU: 921,600 B a whole picture, against 2,073,600 B at 1920x720, which
- * the shared upload budget (cluster-render, about 5.5 MB/s at most) could
- * write only two or three times a second while the map moves. The phone
+/* The map on the whole cluster is 1536x576, scaled up 1.25x by the
+ * cluster's GPU: 1,327,104 B a whole picture, against 2,073,600 B at
+ * 1920x720, which the shared upload budget (cluster-render, about 5.5 MB/s
+ * at most) could write only two or three times a second while the map
+ * moves. (1280x480, 1.5x, was faster and softer.) The phone
  * still renders 1920x720; the decoder's VPP scales it down on the GPU. */
-var CLUSTER_FULL_ARGS = 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1280x480\n';
+var CLUSTER_FULL_ARGS = 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1536x576\n';
 /* The targets the HIGH F reset is done with (highfReset): { carplay, aa },
  * each "applied", "left" or "user". */
 var HIGHF_MARKER = path.join(STATE_DIR, 'highf-repatched');

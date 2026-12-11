@@ -98,7 +98,7 @@ function ok(name, cond, detail) {
 
     r = await size('full');
     ok('full: saved, the status says so', read(SIZE) === 'full\n' && r.cluster_size === 'full', JSON.stringify(r));
-    ok('full: the render\'s arguments for the whole cluster', read(ENVF) === 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1280x480\n', read(ENVF));
+    ok('full: the render\'s arguments for the whole cluster', read(ENVF) === 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1536x576\n', read(ENVF));
     ok('full: both readable by the render (0644)', [SIZE, ENVF].every(function (f) { return (fs.statSync(f).mode & 0o777) === 0o644; }));
     ok('full: without the patch on, CarPlay is not planned', !/applying the map patch|inmem/.test(out.split('cluster map size: full')[1] || ''), out);
 
@@ -122,7 +122,7 @@ function ok(name, cond, detail) {
     p.stdout.on('data', function (d) { out += d; });
     p.stderr.on('data', function (d) { out += d; });
     for (var t2 = 0; t2 < 5000 && out.split('patchd listening').length < 2; t2 += 50) await sleep(50);
-    ok('a start: an earlier version\'s arguments written anew', read(ENVF) === 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1280x480\n', read(ENVF));
+    ok('a start: an earlier version\'s arguments written anew', read(ENVF) === 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1536x576\n', read(ENVF));
     p.kill();
     await sleep(200);
     var d = cp.spawnSync(process.execPath, [PATCHD, 'deactivate'], { env: ENV, encoding: 'utf8', timeout: 60000 });
