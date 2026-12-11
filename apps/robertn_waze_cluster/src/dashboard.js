@@ -44,8 +44,10 @@ const SMALL = 60;
 /* The boxes, the band and where each readout goes on the 1920x720 panel. */
 /* 240 wide: the iX3's cluster draws an area of its own over the panel left
  * of the gear's box (about x 1405-1600, y 325-445, seen on the car), which
- * the box keeps clear of. */
-const BOX_W = 240, BOX_H = 290, BOX_R = 26, BOX_Y = 200;
+ * the box keeps clear of. Its parking brake light is above the gear's
+ * box's right corner (about x 1850-1900, y 205-250), so the boxes start
+ * below it. */
+const BOX_W = 240, BOX_H = 290, BOX_R = 26, BOX_Y = 260;
 const BOXES = [{ x: 48, y: BOX_Y, w: BOX_W, h: BOX_H }, { x: 1920 - 48 - BOX_W, y: BOX_Y, w: BOX_W, h: BOX_H }];
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
 /* The band's texts: the battery and the range together on the left, the
@@ -63,12 +65,13 @@ const REGEN = [0.42, 0.9, 0.58, 1];
 /* the gear box's readouts lower by this, centred in the box as tall as the speed's */
 const GEAR_DOWN = 25;
 
-/* A box: rounded, black at 45 %, a faint light edge. */
+/* A box: rounded, black at 70 % so the map's names behind it do not mix
+ * with the readouts, a faint light edge. */
 const BOX_FS = 'precision mediump float;varying vec2 v_uv;' +
     `void main(){vec2 s=vec2(${BOX_W}.0,${BOX_H}.0);float r=${BOX_R}.0;vec2 p=v_uv*s;` +
     'vec2 q=abs(p-s*0.5)-(s*0.5-vec2(r));float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;' +
     'float inside=clamp(0.5-d,0.0,1.0);float edge=clamp(1.0-abs(d+1.5)/1.5,0.0,1.0);' +
-    'gl_FragColor=vec4(vec3(edge),inside*0.45+edge*0.25);}';
+    'gl_FragColor=vec4(vec3(edge),inside*0.7+edge*0.25);}';
 /* The band: transparent at its top, dark at the bottom. */
 const BAND_FS = 'precision mediump float;varying vec2 v_uv;' +
     'void main(){gl_FragColor=vec4(0.0,0.0,0.0,0.15+0.6*v_uv.y);}';
