@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { Dashboard, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, stageOf } =
+const { Dashboard, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -155,6 +155,31 @@ test('clock: the minutes the HMI\'s clock is ahead of UTC, signed; the date and 
     assert.strictEqual(clockText({ value: -180 }, NaN), '--/--  --:--');
 });
 
+test('power: the eDRIVE needle as one share, recuperation negative and green; nothing without it', () => {
+    const e = (d, r) => ({ displayActualValuePowerRelativeDrivingElectric: d, displayActualValuePowerRelativeRecuperation: r });
+    assert.strictEqual(vd.powerOf(e(35, 0)), 35);
+    assert.strictEqual(vd.powerOf(e(0, 18)), -18);
+    assert.strictEqual(vd.powerOf(e(0, 0)), 0);
+    assert.strictEqual(vd.powerOf(e(5, 18)), -18, 'recuperating wins');
+    assert.strictEqual(vd.powerOf([e(40, 0)]), 40, 'in a list');
+    assert.strictEqual(vd.powerOf({ a: { b: e(7, 0) } }), 7, 'nested');
+    assert.strictEqual(vd.powerOf(e(255, 0)), null, '255 no value');
+    assert.strictEqual(vd.powerOf(e(10, 255)), null);
+    assert.strictEqual(vd.powerOf(e(-1, 0)), null);
+    assert.strictEqual(vd.powerOf(e(10)), null, 'the recuperation missing');
+    assert.strictEqual(vd.powerOf({}), null);
+    assert.strictEqual(vd.powerOf(null), null);
+    assert.strictEqual(powerText({ value: 35 }), '+35 %');
+    assert.strictEqual(powerText({ value: -18 }), '-18 %');
+    assert.strictEqual(powerText({ value: 0 }), '0 %');
+    assert.strictEqual(powerText(null), ' ', 'a car without the needle: nothing');
+    assert.ok(powerRegen({ value: -18 }) && !powerRegen({ value: 35 }) && !powerRegen({ value: 0 }) && !powerRegen(null));
+    const it = ITEMS.find((i) => i.key === 'power');
+    const car = (value) => ({ reading: (n) => (n === 'power' && value !== null ? { value } : null) });
+    assert.strictEqual(it.color(car(-18)), REGEN);
+    assert.strictEqual(it.color(car(35))[1], 1);
+});
+
 test('the layout: the boxes left and right, the band at the bottom, nothing overlapping, all inside the panel', () => {
     const inside = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= 1920 && r.y + r.h <= 720;
     const over = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -163,7 +188,7 @@ test('the layout: the boxes left and right, the band at the bottom, nothing over
     assert.ok(BOXES[0].x + BOXES[0].w < 960 && BOXES[1].x > 960, 'one box each side');
     assert.ok(!over(BOXES[0], BAND) && !over(BOXES[1], BAND));
     const at = (k) => ITEMS.find((i) => i.key === k).rect;
-    assert.ok(['speed', 'speedUnit'].every((k) => within(at(k), BOXES[0])), 'the speed in the left box');
+    assert.ok(['speed', 'speedUnit', 'power'].every((k) => within(at(k), BOXES[0])), 'the speed and the power in the left box');
     assert.ok(['gear', 'stageP', 'stageR', 'stageN', 'stageD'].every((k) => within(at(k), BOXES[1])), 'the gear in the right box');
     assert.ok(['temperature', 'range', 'battery'].every((k) => within(at(k), BAND)), 'the rest in the band');
     for (let i = 0; i < ITEMS.length; i++)
@@ -185,7 +210,7 @@ test('the layout: the boxes left and right, the band at the bottom, nothing over
     interGlyphs('SMALL').glyphs.forEach((g) => { small[g.char] = g; });
     const width = (t) => Array.from(t).reduce((w, c) => w + small[c].advance, 0);
     [['battery', batteryText({ value: 100 })], ['range', rangeText({ value: 4094 })],
-        ['temperature', temperatureText({ value: -40 })], ['clock', clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59))],
+        ['temperature', temperatureText({ value: -40 })], ['power', powerText({ value: -254 })], ['power', powerText({ value: 254 })], ['clock', clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59))],
         ['clock', clockText(null, 0)]].forEach(([k, t]) =>
         assert.ok(width(t) <= at(k).w, `${k}: ${t} fits`));
     assert.ok(at('range').x - (at('battery').x + width(batteryText({ value: 100 }))) >= 32, 'the battery and the range apart');
@@ -196,6 +221,7 @@ test('the layout: the boxes left and right, the band at the bottom, nothing over
 test('the font has every character a readout can show', () => {
     const texts = [temperatureText({ value: -40 }), rangeText({ value: 4094 }), batteryText({ value: 100 }), batteryText(null),
         clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59)), clockText(null, 0), '0123456789',
+        powerText({ value: 254 }), powerText({ value: -254 }), powerText(null),
         'km/h', 'P', 'R', 'N', 'D'];
     texts.forEach((t) => Array.from(t).forEach((c) => assert.ok(CHARS.indexOf(c) >= 0, `font lacks ${c}`)));
     /* the large font: the speed and the gear */
@@ -254,17 +280,20 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     const speed = { value: { speedVehicleCentreOfGravity: 3200 } };
     const gearbox = {}, temp = {}, range = { value: { range: 500 } }, battery = { value: { conditionBatteryChargingCondition: 82 } };
     /* now 1000 ms is 00:00:01 UTC; the cluster shows 21:00 the day before: 3 h behind */
+    const power = { value: [{ displayActualValuePowerRelativeDrivingElectric: 12, displayActualValuePowerRelativeRecuperation: 0 }] };
+    const infos = [];
     const clock = { value: { statusDisplayClockTimeDate: 1, displayHour: 21, displayMinute: 0, displaySecond: 1 } };
     const services = {
         'de.bmw.infotainment.vehicle.Vehicle2': { fields: { statusCarSpeed2: speed } },
         'de.bmw.infrastructure.VehicleInformation': { fields: { statusGearboxDrive: gearbox } },   /* no DataPowerTrain2 */
         'de.bmw.infrastructure.EnvironmentalInformation': { fail: 1, fields: { ExteriorTemperature: temp } },
         'de.bmw.infotainment.KombiIF': { fields: { statusRangeTankStatus: range, statusShowTimeDate: clock } },
-        'de.bmw.infotainment.vehicle.CDS': { fields: { statusBattery2: battery } }
+        'de.bmw.infotainment.vehicle.CDS': { fields: { statusBattery2: battery } },
+        'de.bmw.infotainment.drivingexcitement.Efficiencytainment2': { fields: { statusPowerRelativHybrid: power } }
     };
     const t = fakeTimers();
     const warns = [];
-    const v = new vd.VehicleData({ someip: fakeSomeip(services), now: () => now, log: { info() {}, warn: (m) => warns.push(m) },
+    const v = new vd.VehicleData({ someip: fakeSomeip(services), now: () => now, log: { info: (m) => infos.push(m), warn: (m) => warns.push(m) },
         setTimeout: t.setTimeout, clearTimeout: t.clearTimeout, setInterval: t.setInterval, clearInterval: t.clearInterval });
     let changes = 0;
     v.on('change', () => changes++);
@@ -275,6 +304,12 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     assert.strictEqual(v.reading('range').value, 500);
     await until('battery read', () => v.reading('battery'));
     assert.strictEqual(v.reading('battery').value, 82);
+    await until('power read', () => v.reading('power'));
+    assert.strictEqual(v.reading('power').value, 12);
+    power.cb([{ displayActualValuePowerRelativeDrivingElectric: 0, displayActualValuePowerRelativeRecuperation: 30 }]);
+    assert.strictEqual(v.reading('power').value, -30, 'recuperating');
+    assert.strictEqual(infos.filter((m) => /statusPowerRelativHybrid first sent: \[\{"displayActualValuePowerRelativeDrivingElectric":12/.test(m)).length, 1,
+        'the first value logged as sent, once');
     await until('clock read', () => v.reading('clock'));
     assert.strictEqual(v.reading('clock').value, -180);
     assert.strictEqual(v.now(), now);

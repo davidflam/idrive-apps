@@ -9,6 +9,8 @@
  *     under it;
  *   - the gear, large, in the same box on the right, P R N D under it with
  *     the selector's position lit;
+ *   - under the speed, the electric power as the eDRIVE needle shows it
+ *     (driving +, recuperating - in green), on an electric car or hybrid;
  *   - in a dark band at the bottom: the battery's charge and the range
  *     together on the left, the date and time and the outside temperature
  *     on the right.
@@ -40,7 +42,7 @@ const BIG_CHARS = '0123456789-PRNDMS ';
 const SMALL = 60;
 
 /* The boxes, the band and where each readout goes on the 1920x720 panel. */
-const BOX_W = 340, BOX_H = 240, BOX_R = 26, BOX_Y = 220;
+const BOX_W = 340, BOX_H = 290, BOX_R = 26, BOX_Y = 200;
 const BOXES = [{ x: 48, y: BOX_Y, w: BOX_W, h: BOX_H }, { x: 1920 - 48 - BOX_W, y: BOX_Y, w: BOX_W, h: BOX_H }];
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
 /* The band's texts: the battery and the range together on the left, the
@@ -49,6 +51,10 @@ const BAND_IN = 72;
 const STAGES = ['P', 'R', 'N', 'D'];
 const STAGE_W = 60;
 const WHITE = [1, 1, 1, 1], DIM = [1, 1, 1, 0.3];
+/* the power while it recuperates */
+const REGEN = [0.42, 0.9, 0.58, 1];
+/* the gear box's readouts lower by this, centred in the box as tall as the speed's */
+const GEAR_DOWN = 25;
 
 /* A box: rounded, black at 45 %, a faint light edge. */
 const BOX_FS = 'precision mediump float;varying vec2 v_uv;' +
@@ -76,6 +82,20 @@ function rangeText(r) {
 function batteryText(r) {
     return '▮ ' + (r ? String(Math.round(r.value)) : '--') + ' %';
 }
+/* The electric power as the cluster's eDRIVE needle shows it, a share of
+ * its most (vehicle_data.js powerOf): "+35 %" driving, "-18 %" (green,
+ * powerRegen) recuperating; nothing on a car that sends no needle. */
+function powerText(r) {
+    if (!r || typeof r.value !== 'number') {
+        return ' ';
+    }
+    const n = Math.round(r.value);
+    return (n > 0 ? '+' : n < 0 ? '-' : '') + Math.abs(n) + ' %';
+}
+function powerRegen(r) {
+    return !!r && typeof r.value === 'number' && Math.round(r.value) < 0;
+}
+
 /* The date and time as the HMI's clock shows them, "dd/mm  hh:mm": now
  * (ms, UTC) moved by the clock reading's offset (minutes ahead of UTC,
  * vehicle_data.js clockOffsetOf); dashes while the car gives none. */
@@ -102,10 +122,12 @@ function centred(box, y, h) {
 const ITEMS = [
     { key: 'speed', font: 'big', rect: centred(BOXES[0], BOX_Y + 22, BIG), text: (v) => speedText(v.reading('speed')) },
     { key: 'speedUnit', font: 'small', rect: centred(BOXES[0], BOX_Y + 160, 48), text: () => 'km/h', color: () => DIM },
-    { key: 'gear', font: 'big', rect: centred(BOXES[1], BOX_Y + 22, BIG), text: (v) => gearText(v.reading('gear')) }
+    { key: 'power', font: 'small', rect: centred(BOXES[0], BOX_Y + 222, 48), text: (v) => powerText(v.reading('power')),
+        color: (v) => (powerRegen(v.reading('power')) ? REGEN : WHITE) },
+    { key: 'gear', font: 'big', rect: centred(BOXES[1], BOX_Y + 22 + GEAR_DOWN, BIG), text: (v) => gearText(v.reading('gear')) }
 ].concat(STAGES.map((st, i) => ({
     key: 'stage' + st, font: 'small',
-    rect: { x: BOXES[1].x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: BOX_Y + 160, w: STAGE_W, h: 48 },
+    rect: { x: BOXES[1].x + (BOX_W - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: BOX_Y + 160 + GEAR_DOWN, w: STAGE_W, h: 48 },
     text: () => st, color: (v) => (stageOf(v.reading('gear')) === st ? WHITE : DIM)
 }))).concat([
     { key: 'battery', font: 'small', align: 'left', rect: { x: BAND_IN, y: 642, w: 250, h: SMALL }, text: (v) => batteryText(v.reading('battery')) },
@@ -296,4 +318,4 @@ class Dashboard {
 }
 
 module.exports = { Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText,
-    rangeText, batteryText, clockText, stageOf };
+    rangeText, batteryText, clockText, powerText, powerRegen, stageOf, REGEN };

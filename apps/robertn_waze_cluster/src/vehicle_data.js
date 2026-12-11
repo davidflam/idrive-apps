@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
 /**
- * The car's speed, gear, outside temperature, range, battery charge and
- * clock, read over SOME/IP
+ * The car's speed, gear, outside temperature, range, battery charge,
+ * electric power share and clock, read over SOME/IP
  * for the readouts drawn over the map when it fills the cluster
  * (dashboard.js).
  *
@@ -22,6 +22,14 @@
  *   battery      de.bmw.infotainment.vehicle.CDS statusBattery2
  *                .conditionBatteryChargingCondition: the battery's charge,
  *                0-100 %
+ *   power        de.bmw.infotainment.drivingexcitement.Efficiencytainment2
+ *                statusPowerRelativHybrid: the cluster's eDRIVE needle on an
+ *                electric car or a plug-in hybrid: the electric drive's and
+ *                the recuperation's shares of their most
+ *                (displayActualValuePowerRelativeDrivingElectric,
+ *                displayActualValuePowerRelativeRecuperation), sent by the
+ *                car as they change; kept as one signed share (powerOf),
+ *                recuperation negative. The first value is logged as sent.
  *   clock        de.bmw.infotainment.KombiIF (instance 1)
  *                statusShowTimeDate: the cluster's display time, as the
  *                HMI's clock shows it (the head unit's time zone and summer
@@ -138,6 +146,38 @@ function batteryOf(v) {
     return isNum(b) && b >= 0 && b <= 100 ? b : null;
 }
 
+/* The object in v (itself, or one nested in a list or struct) that has
+ * key, or null. */
+function findWith(v, key, depth) {
+    if (!v || typeof v !== 'object' || (depth || 0) > 4) {
+        return null;
+    }
+    if (key in v) {
+        return v;
+    }
+    for (const k of Object.keys(v)) {
+        const f = findWith(v[k], key, (depth || 0) + 1);
+        if (f) {
+            return f;
+        }
+    }
+    return null;
+}
+
+/* statusPowerRelativHybrid -> the eDRIVE needle as one share: the drive's
+ * (0 to 254), or minus the recuperation's while it recuperates; null with
+ * either missing or not a value (255). */
+const SHARE_MAX = 254;
+function powerOf(v) {
+    const e = findWith(v, 'displayActualValuePowerRelativeDrivingElectric');
+    const d = e && e.displayActualValuePowerRelativeDrivingElectric;
+    const r = e && e.displayActualValuePowerRelativeRecuperation;
+    if (!isNum(d) || !isNum(r) || d < 0 || r < 0 || d > SHARE_MAX || r > SHARE_MAX) {
+        return null;
+    }
+    return r > 0 ? -r : d;
+}
+
 /* statusShowTimeDate -> the minutes the HMI's clock is ahead of UTC (-705
  * to 840, in quarter hours; UTC-12 and UTC+12 show the same time of day,
  * and only +12 is lived in), now being Date.now(); null while the HMI shows
@@ -180,6 +220,8 @@ const SIGNALS = [
         decode: rangeOf, read: true },
     { iface: 'de.bmw.infotainment.vehicle.CDS', instance: '1', field: 'statusBattery2', reading: 'battery',
         decode: batteryOf, read: true },
+    { iface: 'de.bmw.infotainment.drivingexcitement.Efficiencytainment2', instance: '1', field: 'statusPowerRelativHybrid',
+        reading: 'power', decode: powerOf, read: true, logFirst: true },
     { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusShowTimeDate', reading: 'clock',
         decode: clockOffsetOf, read: true }
 ];
@@ -198,7 +240,8 @@ class VehicleData extends EventEmitter {
             setTimeout: o.setTimeout || setTimeout, clearTimeout: o.clearTimeout || clearTimeout,
             setInterval: o.setInterval || setInterval, clearInterval: o.clearInterval || clearInterval
         };
-        this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null, clock: null };
+        this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null, power: null, clock: null };
+        this._logged = {};      /* the readings whose first value was logged (logFirst) */
         this._proxies = {};     /* iface -> Promise<proxy> */
         this._pollers = [];
         this._retries = [];
@@ -243,6 +286,16 @@ class VehicleData extends EventEmitter {
     }
 
     _put(s, raw) {
+        if (s.logFirst && !this._logged[s.reading]) {
+            this._logged[s.reading] = true;
+            let text;
+            try {
+                text = JSON.stringify(raw);
+            } catch (e) {
+                text = String(raw);
+            }
+            this._log.info(`vehicle: ${s.field} first sent: ${String(text).slice(0, 300)}`);
+        }
         let value = null;
         try {
             value = s.decode(raw, this._now());
@@ -325,5 +378,5 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS,
-    speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, clockOffsetOf
+    speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, powerOf, clockOffsetOf
 };

@@ -65,6 +65,7 @@
     "de.bmw.infotainment.vehicle.Vehicle2": "*",
     "de.bmw.infrastructure.VehicleInformation": "*",
     "de.bmw.infotainment.KombiIF": "*",
+    "de.bmw.infotainment.drivingexcitement.Efficiencytainment2": "*",
     "de.bmw.infotainment.vehicle.CDS": "*",
     "de.bmw.infrastructure.EnvironmentalInformation": "*",
     "de.bmw.infotainment.certification.Certification": "*",
