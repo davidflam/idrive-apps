@@ -58,10 +58,10 @@ const BAND = { x: 0, y: 624, w: 1920, h: 96 };
  * date and time and the temperature on the right, this far in from the panel's edges. */
 const BAND_IN = 72;
 /* The band's texts as tall as the iX3 cluster's own gear (P) at the bottom
- * and on its line, near the middle of its seat-belt light there (on a photo
- * of the car, 2026-12-11, with the texts at y 660: its P about 7 px lower,
- * the seat-belt light's middle about 20 px lower). */
-const BAND_TEXT_H = 38, BAND_TEXT_Y = 668;
+ * and on its line: the digits' foot on the P's (on a close photo of the car,
+ * 2026-12-11, with the texts at y 668: the P's foot about 4 px higher than
+ * the digits', its top about 8 px higher, the P about 32 px high). */
+const BAND_TEXT_H = 38, BAND_TEXT_Y = 664;
 const CLOCK_END = 1320;
 const CONS_X = 650, CONS_W = 400;
 /* B (the iX3's D with the most recuperation) after D, as on its selector */
