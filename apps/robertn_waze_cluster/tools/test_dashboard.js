@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { Dashboard, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, stageOf } =
+const { Dashboard, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, stageOf } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -131,6 +131,30 @@ test('battery: 0..100 %; anything else none', () => {
     assert.strictEqual(vd.batteryOf(null), null);
 });
 
+test('clock: the minutes the HMI\'s clock is ahead of UTC, signed; the date and time it shows', () => {
+    const at = Date.UTC(2026, 11, 11, 17, 32, 10);
+    const show = (h, m, s, st) => ({ statusDisplayClockTimeDate: st === undefined ? 1 : st, displayHour: h, displayMinute: m, displaySecond: s });
+    assert.strictEqual(vd.clockOffsetOf(show(14, 32, 9), at), -180, 'Brasilia');
+    assert.strictEqual(vd.clockOffsetOf(show(17, 32, 10), at), 0, 'UTC');
+    assert.strictEqual(vd.clockOffsetOf(show(23, 2, 10), at), 330, 'India, half hours');
+    assert.strictEqual(vd.clockOffsetOf(show(7, 32, 10), at), 840, 'Kiribati, +14');
+    assert.strictEqual(vd.clockOffsetOf(show(5, 32, 10), at), 720, 'New Zealand, +12 (-12 shows the same time)');
+    assert.strictEqual(vd.clockOffsetOf(show(6, 17, 10), at), 765, 'Chatham Islands, +12:45');
+    assert.strictEqual(vd.clockOffsetOf(show(14, 31, 59), at + 20000), -180, 'a notification late or early by seconds');
+    assert.strictEqual(vd.clockOffsetOf(show(14, 32, 9, 2), at), null, 'even: the HMI shows --:--');
+    assert.strictEqual(vd.clockOffsetOf(show(14, 32, 9, 15), at), undefined, 'unfilled: kept');
+    assert.strictEqual(vd.clockOffsetOf(show(24, 0, 0), at), null);
+    assert.strictEqual(vd.clockOffsetOf(show(12, 60, 0), at), null);
+    assert.strictEqual(vd.clockOffsetOf(show(14, 32, 99), at), -180, 'a bad second taken as 0');
+    assert.strictEqual(vd.clockOffsetOf({}, at), null);
+    assert.strictEqual(vd.clockOffsetOf(null, at), null);
+    assert.strictEqual(clockText({ value: -180 }, at), '11/12  14:32');
+    assert.strictEqual(clockText({ value: -180 }, Date.UTC(2027, 0, 1, 2, 5)), '31/12  23:05', 'the day before, in the year before');
+    assert.strictEqual(clockText({ value: 330 }, Date.UTC(2026, 1, 28, 20, 0)), '01/03  01:30', 'the day after');
+    assert.strictEqual(clockText(null, at), '--/--  --:--');
+    assert.strictEqual(clockText({ value: -180 }, NaN), '--/--  --:--');
+});
+
 test('the layout: the boxes left and right, the band at the bottom, nothing overlapping, all inside the panel', () => {
     const inside = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= 1920 && r.y + r.h <= 720;
     const over = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -149,22 +173,29 @@ test('the layout: the boxes left and right, the band at the bottom, nothing over
     /* the battery and the range together on the left, the temperature on the right */
     assert.ok(at('battery').x < at('range').x && at('range').x + at('range').w < 960, 'the battery, then the range, on the left');
     assert.ok(at('temperature').x > 960, 'the temperature on the right');
+    assert.ok(at('clock').x > at('range').x + at('range').w && at('clock').x + at('clock').w < at('temperature').x,
+        'the date and time left of the temperature');
     const item = (k) => ITEMS.find((i) => i.key === k);
     assert.strictEqual(item('battery').align, 'left');
     assert.strictEqual(item('range').align, 'left');
     assert.strictEqual(item('temperature').align, 'right');
+    assert.strictEqual(item('clock').align, 'right');
     /* the widest text each can show fits its rect, in the font the panel shows */
     const small = {};
     interGlyphs('SMALL').glyphs.forEach((g) => { small[g.char] = g; });
     const width = (t) => Array.from(t).reduce((w, c) => w + small[c].advance, 0);
     [['battery', batteryText({ value: 100 })], ['range', rangeText({ value: 4094 })],
-        ['temperature', temperatureText({ value: -40 })]].forEach(([k, t]) =>
+        ['temperature', temperatureText({ value: -40 })], ['clock', clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59))],
+        ['clock', clockText(null, 0)]].forEach(([k, t]) =>
         assert.ok(width(t) <= at(k).w, `${k}: ${t} fits`));
     assert.ok(at('range').x - (at('battery').x + width(batteryText({ value: 100 }))) >= 32, 'the battery and the range apart');
+    const tempLeft = at('temperature').x + at('temperature').w - width(temperatureText({ value: -40 }));
+    assert.ok(tempLeft - (at('clock').x + at('clock').w) >= 32, 'the date and time and the temperature apart');
 });
 
 test('the font has every character a readout can show', () => {
     const texts = [temperatureText({ value: -40 }), rangeText({ value: 4094 }), batteryText({ value: 100 }), batteryText(null),
+        clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59)), clockText(null, 0), '0123456789',
         'km/h', 'P', 'R', 'N', 'D'];
     texts.forEach((t) => Array.from(t).forEach((c) => assert.ok(CHARS.indexOf(c) >= 0, `font lacks ${c}`)));
     /* the large font: the speed and the gear */
@@ -222,11 +253,13 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     let now = 1000;
     const speed = { value: { speedVehicleCentreOfGravity: 3200 } };
     const gearbox = {}, temp = {}, range = { value: { range: 500 } }, battery = { value: { conditionBatteryChargingCondition: 82 } };
+    /* now 1000 ms is 00:00:01 UTC; the cluster shows 21:00 the day before: 3 h behind */
+    const clock = { value: { statusDisplayClockTimeDate: 1, displayHour: 21, displayMinute: 0, displaySecond: 1 } };
     const services = {
         'de.bmw.infotainment.vehicle.Vehicle2': { fields: { statusCarSpeed2: speed } },
         'de.bmw.infrastructure.VehicleInformation': { fields: { statusGearboxDrive: gearbox } },   /* no DataPowerTrain2 */
         'de.bmw.infrastructure.EnvironmentalInformation': { fail: 1, fields: { ExteriorTemperature: temp } },
-        'de.bmw.infotainment.KombiIF': { fields: { statusRangeTankStatus: range } },
+        'de.bmw.infotainment.KombiIF': { fields: { statusRangeTankStatus: range, statusShowTimeDate: clock } },
         'de.bmw.infotainment.vehicle.CDS': { fields: { statusBattery2: battery } }
     };
     const t = fakeTimers();
@@ -242,6 +275,14 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     assert.strictEqual(v.reading('range').value, 500);
     await until('battery read', () => v.reading('battery'));
     assert.strictEqual(v.reading('battery').value, 82);
+    await until('clock read', () => v.reading('clock'));
+    assert.strictEqual(v.reading('clock').value, -180);
+    assert.strictEqual(v.now(), now);
+    clock.cb({ statusDisplayClockTimeDate: 15 });
+    assert.strictEqual(v.reading('clock').value, -180, 'unfilled: the clock kept');
+    clock.cb({ statusDisplayClockTimeDate: 2, displayHour: 21, displayMinute: 0 });
+    assert.strictEqual(v.reading('clock'), null, 'the HMI showing --:--: none');
+    clock.cb({ statusDisplayClockTimeDate: 1, displayHour: 21, displayMinute: 0, displaySecond: 1 });
     assert.strictEqual(v.reading('gear'), null);
     assert.strictEqual(v.reading('temperature'), null);
     assert.ok(v.fresh('speed', 3000));

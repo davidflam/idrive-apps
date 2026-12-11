@@ -10,7 +10,8 @@
  *   - the gear, large, in the same box on the right, P R N D under it with
  *     the selector's position lit;
  *   - in a dark band at the bottom: the battery's charge and the range
- *     together on the left, the outside temperature on the right.
+ *     together on the left, the date and time and the outside temperature
+ *     on the right.
  *
  * The map covers the gauges only while these readouts are on screen: the
  * render keeps it in the centre, the gauges around it, and fills the panel
@@ -43,7 +44,7 @@ const BOX_W = 340, BOX_H = 240, BOX_R = 26, BOX_Y = 220;
 const BOXES = [{ x: 48, y: BOX_Y, w: BOX_W, h: BOX_H }, { x: 1920 - 48 - BOX_W, y: BOX_Y, w: BOX_W, h: BOX_H }];
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
 /* The band's texts: the battery and the range together on the left, the
- * temperature on the right, this far in from the panel's edges. */
+ * date and time and the temperature on the right, this far in from the panel's edges. */
 const BAND_IN = 72;
 const STAGES = ['P', 'R', 'N', 'D'];
 const STAGE_W = 60;
@@ -75,6 +76,18 @@ function rangeText(r) {
 function batteryText(r) {
     return '▮ ' + (r ? String(Math.round(r.value)) : '--') + ' %';
 }
+/* The date and time as the HMI's clock shows them, "dd/mm  hh:mm": now
+ * (ms, UTC) moved by the clock reading's offset (minutes ahead of UTC,
+ * vehicle_data.js clockOffsetOf); dashes while the car gives none. */
+function clockText(r, now) {
+    if (!r || typeof r.value !== 'number' || typeof now !== 'number' || !isFinite(now)) {
+        return '--/--  --:--';
+    }
+    const d = new Date(now + r.value * 60000);
+    const two = (n) => String(n).padStart(2, '0');
+    return two(d.getUTCDate()) + '/' + two(d.getUTCMonth() + 1) + '  ' + two(d.getUTCHours()) + ':' + two(d.getUTCMinutes());
+}
+
 /* The selector's position the gear readout names (D for D5), or null. */
 function stageOf(r) {
     const c = r && String(r.value).charAt(0);
@@ -97,7 +110,9 @@ const ITEMS = [
 }))).concat([
     { key: 'battery', font: 'small', align: 'left', rect: { x: BAND_IN, y: 642, w: 250, h: SMALL }, text: (v) => batteryText(v.reading('battery')) },
     { key: 'range', font: 'small', align: 'left', rect: { x: BAND_IN + 290, y: 642, w: 260, h: SMALL }, text: (v) => rangeText(v.reading('range')) },
-    { key: 'temperature', font: 'small', align: 'right', rect: { x: 1920 - BAND_IN - 260, y: 642, w: 260, h: SMALL }, text: (v) => temperatureText(v.reading('temperature')) }
+    { key: 'clock', font: 'small', align: 'right', rect: { x: 1920 - BAND_IN - 190 - 56 - 340, y: 642, w: 340, h: SMALL },
+        text: (v) => clockText(v.reading('clock'), v.now ? v.now() : Date.now()) },
+    { key: 'temperature', font: 'small', align: 'right', rect: { x: 1920 - BAND_IN - 190, y: 642, w: 190, h: SMALL }, text: (v) => temperatureText(v.reading('temperature')) }
 ]);
 
 class Dashboard {
@@ -281,4 +296,4 @@ class Dashboard {
 }
 
 module.exports = { Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText,
-    rangeText, batteryText, stageOf };
+    rangeText, batteryText, clockText, stageOf };

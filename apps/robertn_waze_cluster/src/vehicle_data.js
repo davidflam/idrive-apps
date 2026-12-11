@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
 /**
- * The car's speed, gear, outside temperature and range, read over SOME/IP
+ * The car's speed, gear, outside temperature, range, battery charge and
+ * clock, read over SOME/IP
  * for the readouts drawn over the map when it fills the cluster
  * (dashboard.js).
  *
@@ -21,6 +22,11 @@
  *   battery      de.bmw.infotainment.vehicle.CDS statusBattery2
  *                .conditionBatteryChargingCondition: the battery's charge,
  *                0-100 %
+ *   clock        de.bmw.infotainment.KombiIF (instance 1)
+ *                statusShowTimeDate: the cluster's display time, as the
+ *                HMI's clock shows it (the head unit's time zone and summer
+ *                time); kept as the minutes it is ahead of UTC (clockOffsetOf),
+ *                as the Store does
  *
  * Each reading is { value, at } (at: Date.now() when it came) or null while
  * none came or its last one had no value. Nothing here throws: a service
@@ -132,6 +138,33 @@ function batteryOf(v) {
     return isNum(b) && b >= 0 && b <= 100 ? b : null;
 }
 
+/* statusShowTimeDate -> the minutes the HMI's clock is ahead of UTC (-705
+ * to 840, in quarter hours; UTC-12 and UTC+12 show the same time of day,
+ * and only +12 is lived in), now being Date.now(); null while the HMI shows
+ * --:-- (statusDisplayClockTimeDate even); undefined, the reading kept, for
+ * 15 (unfilled). As the Store's setClusterTime, signed so the date follows
+ * too. */
+const CLOCK_UNFILLED = 15;
+const DAY_MS = 86400000;
+const QUARTER_MS = 900000;
+function clockOffsetOf(v, now) {
+    const status = v && v.statusDisplayClockTimeDate;
+    if (status === CLOCK_UNFILLED) {
+        return undefined;
+    }
+    if (!isNum(status) || status % 2 !== 1 || !isNum(v.displayHour) || !isNum(v.displayMinute) ||
+        v.displayHour < 0 || v.displayHour >= 24 || v.displayMinute < 0 || v.displayMinute >= 60 || !isNum(now)) {
+        return null;
+    }
+    const sec = isNum(v.displaySecond) && v.displaySecond >= 0 && v.displaySecond < 60 ? v.displaySecond : 0;
+    const diff = ((((v.displayHour * 60 + v.displayMinute) * 60 + sec) * 1000 - now) % DAY_MS + DAY_MS) % DAY_MS;
+    let offset = (Math.round(diff / QUARTER_MS) * 15) % 1440;
+    if (offset > 840) {
+        offset -= 1440;
+    }
+    return offset;
+}
+
 /* Each signal: where it comes from, which reading it gives and how; read:
  * the field may also be read (getValue), not only subscribed to. */
 const SIGNALS = [
@@ -146,7 +179,9 @@ const SIGNALS = [
     { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusRangeTankStatus', reading: 'range',
         decode: rangeOf, read: true },
     { iface: 'de.bmw.infotainment.vehicle.CDS', instance: '1', field: 'statusBattery2', reading: 'battery',
-        decode: batteryOf, read: true }
+        decode: batteryOf, read: true },
+    { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusShowTimeDate', reading: 'clock',
+        decode: clockOffsetOf, read: true }
 ];
 
 class VehicleData extends EventEmitter {
@@ -163,7 +198,7 @@ class VehicleData extends EventEmitter {
             setTimeout: o.setTimeout || setTimeout, clearTimeout: o.clearTimeout || clearTimeout,
             setInterval: o.setInterval || setInterval, clearInterval: o.clearInterval || clearInterval
         };
-        this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null };
+        this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null, clock: null };
         this._proxies = {};     /* iface -> Promise<proxy> */
         this._pollers = [];
         this._retries = [];
@@ -196,6 +231,11 @@ class VehicleData extends EventEmitter {
         return this._readings[name] || null;
     }
 
+    /* The time now (ms), as the readings are timed. */
+    now() {
+        return this._now();
+    }
+
     /* The speed came within ms. */
     fresh(name, ms) {
         const r = this.reading(name);
@@ -205,9 +245,12 @@ class VehicleData extends EventEmitter {
     _put(s, raw) {
         let value = null;
         try {
-            value = s.decode(raw);
+            value = s.decode(raw, this._now());
         } catch (e) {
             value = null;
+        }
+        if (value === undefined) {
+            return;     /* nothing new: the reading stays */
         }
         const before = this._readings[s.reading];
         this._readings[s.reading] = value === null ? null : { value: value, at: this._now() };
@@ -282,5 +325,5 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS,
-    speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf
+    speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, clockOffsetOf
 };
