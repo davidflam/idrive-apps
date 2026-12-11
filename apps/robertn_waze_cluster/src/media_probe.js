@@ -8,7 +8,9 @@
  * app's manifest against) whose names speak of media, audio, a player, the
  * radio, a phone or a projection (CarPlay, Android Auto), each with its
  * instances, fields (r getter, w setter, s notifier), broadcasts and
- * methods. It only reads that file: the app's manifest asks for none of
+ * methods; then those of any other name with a field, broadcast or method
+ * speaking of the album's picture (cover, artwork, album, picture, image,
+ * thumbnail), for a picture of the album beside the song. It only reads that file: the app's manifest asks for none of
  * them, as MainApp refuses an app asking for an interface, instance or field
  * the unit does not have; a later version asks for the one found here.
  *
@@ -23,11 +25,14 @@
 const DB_PATH = '/etc/oap/someip/someip-interfaces.json';
 const PROBE_DELAY_MS = 30000;
 const PROBE_MAX_BYTES = 64 * 1024 * 1024;
-/* At most this many interfaces logged, each line at most LINE_MAX
- * characters (longer ones go as parts, [1/3] ...). */
+/* At most this many interfaces logged by their names, and MAX_ART_INTERFACES
+ * more by their members, each line at most LINE_MAX characters (longer ones
+ * go as parts, [1/3] ...). */
 const MAX_INTERFACES = 80;
+const MAX_ART_INTERFACES = 40;
 const LINE_MAX = 900;
-const MEDIA_NAME = /media|entertain|audio|player|music|tuner|radio|multimedia|carplay|projection|phone|telephon|cover|track|song|title|sound/i;
+const MEDIA_NAME = /media|entertain|audio|player|music|tuner|radio|multimedia|carplay|projection|phone|telephon|cover|track|song|title|sound|album|artwork/i;
+const ART_MEMBER = /cover|artwork|album|picture|image|thumbnail/i;
 
 function isMap(v) {
     return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -41,6 +46,17 @@ function members(db, ifData, key, depth) {
     }
     const base = ifData.extends ? db.interfaces[ifData.extends] : null;
     return Object.assign({}, base ? members(db, base, key, depth + 1) : {}, isMap(ifData[key]) ? ifData[key] : {});
+}
+
+/* The interface has a field, broadcast or method speaking of a picture
+ * (ART_MEMBER); never throws. */
+function hasArt(db, id) {
+    try {
+        const ifData = db.interfaces[id];
+        return ['fields', 'events', 'methods'].some((k) => Object.keys(members(db, ifData, k, 0)).some((n) => ART_MEMBER.test(n)));
+    } catch (e) {
+        return false;
+    }
 }
 
 /* One interface in words (the module's head). */
@@ -88,9 +104,12 @@ function probeLines(text) {
     }
     const all = Object.keys(db.interfaces);
     const found = all.filter((id) => MEDIA_NAME.test(id)).sort();
+    const art = all.filter((id) => !MEDIA_NAME.test(id) && hasArt(db, id)).sort();
     const out = [`media probe: ${found.length} of ${all.length} interfaces speak of media` +
-        (found.length > MAX_INTERFACES ? `, the first ${MAX_INTERFACES} logged` : '')];
-    found.slice(0, MAX_INTERFACES).forEach((id) => {
+        (found.length > MAX_INTERFACES ? `, the first ${MAX_INTERFACES} logged` : '') +
+        `; ${art.length} more have a member speaking of a picture` +
+        (art.length > MAX_ART_INTERFACES ? `, the first ${MAX_ART_INTERFACES} logged` : '')];
+    found.slice(0, MAX_INTERFACES).concat(art.slice(0, MAX_ART_INTERFACES)).forEach((id) => {
         let line;
         try {
             line = describe(db, id);
@@ -157,4 +176,4 @@ function startMediaProbe(options) {
     };
 }
 
-module.exports = { startMediaProbe, probeLines, describe, DB_PATH, PROBE_DELAY_MS, MEDIA_NAME, MAX_INTERFACES, LINE_MAX };
+module.exports = { startMediaProbe, probeLines, describe, DB_PATH, PROBE_DELAY_MS, MEDIA_NAME, ART_MEMBER, MAX_INTERFACES, MAX_ART_INTERFACES, LINE_MAX };

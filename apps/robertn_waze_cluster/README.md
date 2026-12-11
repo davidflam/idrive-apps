@@ -290,7 +290,7 @@ Enter starts or stops a fake CarPlay stream.
 | `src/profile_sync.js` | the driver profile in use and its own map settings |
 | `src/edrive_share.js` | the battery's charge and the range as the eDrive app shares them and the battery's power (`/tmp/mgu-edrive.json`, asked for in `/tmp/mgu-edrive-wanted.json`) |
 | `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption over SOME/IP; this drive's average consumption from eDrive's power |
-| `src/media_probe.js` | finds where the head unit tells what is playing: logs, once a start, the media, audio, player, radio, phone and projection interfaces of iDrive 7's interface database with their instances and fields, reading only that file (the manifest asks for none of them) |
+| `src/media_probe.js` | finds where the head unit tells what is playing: logs, once a start, the media, audio, player, radio, phone and projection interfaces of iDrive 7's interface database, and those offering an album's picture, with their instances and fields, reading only that file (the manifest asks for none of them) |
 | `src/dashboard.js`, `src/dash_font.js`, `src/dash_font_inter.js` | the readouts over the map on the whole cluster, and their fonts: Inter Display, drawn ahead of time by `tools/make_dash_font.py` (OFL 1.1, `package/LICENSE-OFL-1.1.txt`) |
 | `src/cluster_render_client.js`, `src/cluster_render_text.js` | copies of cluster-render's Node client (MPL-2.0) and text helper (`native/cluster-render/js/`) |
 | `src/qr.js`, `src/qrcodegen.js` | the QR code PNG; Project Nayuki's generator (MIT, `LICENSE-qrcodegen.txt`) |

@@ -5,7 +5,7 @@
 To show the song playing over the map later, the app now notes in its log,
 30 seconds after it starts, which of the head unit's services tell what is
 playing (media, audio, the radio, a phone, CarPlay and Android Auto), with
-what each offers. It only reads the head unit's list of services: it asks
+what each offers, and which others offer the album's picture (its cover). It only reads the head unit's list of services: it asks
 for none of them, so the app installs on every car as before, and nothing on
 screen changes. **Save logs** collects it.
 

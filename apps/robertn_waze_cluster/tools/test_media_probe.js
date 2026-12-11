@@ -4,7 +4,8 @@
 /**
  * media_probe: the media interfaces of an interface database logged with
  * their instances, fields (r/w/s), broadcasts and methods, a base
- * interface's members included; others left out; long lines in parts; a
+ * interface's members included; then others with a member speaking of the
+ * album's picture; the rest left out; long lines in parts; a
  * missing, unreadable, too large or broken database said in one line;
  * nothing thrown; nothing read before the delay, nor once cancelled.
  *
@@ -24,7 +25,9 @@ const DB = {
         [MS]: { serviceId: 1, extends: 'de.bmw.infotainment.media.Base',
             fields: { playerMetadata: { getter: { id: 1 }, notifier: { id: 32769 } }, coverArt: { getter: { id: 4 } }, volume: { setter: { id: 5 } } },
             methods: { next: { methodId: 2 } }, events: { trackChanged: {} } },
-        'de.bmw.infotainment.KombiIF': { fields: { statusShowTimeDate: { getter: { id: 1 } } } }
+        'de.bmw.infotainment.KombiIF': { fields: { statusShowTimeDate: { getter: { id: 1 } } } },
+        'de.bmw.infotainment.hmi.Resources': { methods: { getCoverImage: {} } },
+        'de.bmw.infotainment.hmi.Derived': { extends: 'de.bmw.infotainment.hmi.Resources' }
     },
     instanceIDs: { [MS]: { HMI_CID: 1, HMI_FoMo_Left: 2 } }
 };
@@ -38,8 +41,10 @@ function test(name, fn) {
 
 test('media interfaces described, others left out', () => {
     const lines = probeLines(JSON.stringify(DB));
-    assert.strictEqual(lines[0], 'media probe: 2 of 3 interfaces speak of media');
-    assert.strictEqual(lines.length, 3);
+    assert.strictEqual(lines[0], 'media probe: 2 of 5 interfaces speak of media; 2 more have a member speaking of a picture');
+    assert.strictEqual(lines.length, 5);
+    assert.strictEqual(lines[3], 'media probe: de.bmw.infotainment.hmi.Derived extends de.bmw.infotainment.hmi.Resources instances - fields - broadcasts - methods getCoverImage');
+    assert.strictEqual(lines[4], 'media probe: de.bmw.infotainment.hmi.Resources instances - fields - broadcasts - methods getCoverImage');
     const ms = lines.find((l) => l.includes(MS));
     assert.strictEqual(ms, `media probe: ${MS} extends de.bmw.infotainment.media.Base instances HMI_CID=1,HMI_FoMo_Left=2 ` +
         'fields source(r),playerMetadata(rs),coverArt(r),volume(w) broadcasts trackChanged methods next');
@@ -53,7 +58,7 @@ test('long lines in parts, at most so many interfaces', () => {
     const ifs = {};
     for (let i = 0; i < MAX_INTERFACES + 5; i++) ifs['de.bmw.media.M' + String(i).padStart(3, '0')] = i === 0 ? { fields } : {};
     const lines = probeLines(JSON.stringify({ interfaces: ifs }));
-    assert.ok(lines[0].endsWith(`, the first ${MAX_INTERFACES} logged`));
+    assert.ok(lines[0].includes(`, the first ${MAX_INTERFACES} logged;`));
     assert.ok(lines.every((l) => l.length <= LINE_MAX), 'a line too long');
     assert.ok(lines[1].startsWith('media probe [1/'));
     assert.strictEqual(lines.filter((l) => /^media probe: de\.bmw\.media\.M/.test(l)).length, MAX_INTERFACES - 1);
@@ -85,7 +90,7 @@ function run(file, opts) {
     let r = await run(good);
     r.fire();
     await wait();
-    assert.strictEqual(r.lines.length, 3);
+    assert.strictEqual(r.lines.length, 5);
     console.log('ok the database read after the delay');
     passed++;
 
