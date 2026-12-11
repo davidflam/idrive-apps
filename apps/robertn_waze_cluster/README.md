@@ -115,7 +115,10 @@ The app is in the head unit's display language.
   is installed (its charge read from the battery's own unit, and its range,
   learned from how the car is driven, while eDrive is open; otherwise the
   car's own range, and `-- %` for the charge: where the car sends it itself
-  is not known yet, and the log's notes have what it sends where it may be), then the trip's average
+  is not known yet, and the log's notes have what it sends where it may be),
+  a small bar after the range as the eDrive app's (filled as far as the
+  battery's charge, blue to magenta, grey after it; all grey with no
+  charge), then the trip's average
   consumption in kWh/100 km (this drive's: the battery's power from eDrive
   over the distance, net of recuperation; without eDrive the board
   computer's, which an iX3 sends as 0; `17,8 kWh/100 km`, with the display language's

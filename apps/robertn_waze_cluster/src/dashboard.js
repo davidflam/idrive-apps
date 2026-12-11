@@ -12,7 +12,7 @@
  *   - under the speed, the electric power in kW, estimated from the eDRIVE
  *     needle (recuperating negative, in green), on an electric car or hybrid;
  *   - in a dark band at the bottom: the battery's charge and the range
- *     together on the left, this drive's average consumption (eDrive's power over the distance, else the board
+ *     together on the left, a bar as the eDrive app's after the range, this drive's average consumption (eDrive's power over the distance, else the board
  *     computer's, kWh/100 km) after them, the date and time and the outside temperature
  *     on the right.
  *
@@ -63,6 +63,12 @@ const BAND_IN = 72;
  * the digits', its top about 8 px higher, the P about 32 px high). */
 const BAND_TEXT_H = 38, BAND_TEXT_Y = 664;
 const CLOCK_END = 1320;
+/* The range's bar, as the eDrive app's (its "Range" page), small: right of
+ * the range (its text "460 km" ends about x 404), left of the cluster's
+ * seat-belt light (about x 590), on the digits' middle; filled as far as
+ * the battery's charge, blue to magenta, grey after it, a white mark at
+ * its end. */
+const RANGE_BAR = { x: 420, y: BAND_TEXT_Y + 14, w: 160, h: 10 };
 const CONS_X = 650, CONS_W = 400;
 /* B (the iX3's D with the most recuperation) after D, as on its selector */
 const STAGES = ['P', 'R', 'N', 'D', 'B'];
@@ -78,6 +84,25 @@ const boxFs = (w, h) => 'precision mediump float;varying vec2 v_uv;' +
     'vec2 q=abs(p-s*0.5)-(s*0.5-vec2(r));float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;' +
     'float inside=clamp(0.5-d,0.0,1.0);float edge=clamp(1.0-abs(d+1.5)/1.5,0.0,1.0);' +
     'gl_FragColor=vec4(vec3(edge),inside+edge*0.25);}';
+/* The range's bar: a slanted strip as the eDrive app's, u_level (0-1)
+ * of it filled, none and no mark below 0. */
+const rangeBarFs = (w, h) => 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
+    `void main(){vec2 s=vec2(${w}.0,${h}.0);vec2 p=v_uv*s;float m=4.0;float L=s.x-2.0*m;` +
+    'float u=p.x+(p.y-s.y*0.5)*0.6-m;' +
+    'float inside=clamp(u+0.5,0.0,1.0)*clamp(L-u+0.5,0.0,1.0)*clamp(p.y+0.5,0.0,1.0)*clamp(s.y-p.y+0.5,0.0,1.0);' +
+    'float e=u_level*L;float t=clamp(u/max(e,1.0),0.0,1.0);' +
+    'vec3 fill=mix(mix(vec3(0.16,0.38,0.95),vec3(0.33,0.66,1.0),smoothstep(0.0,0.55,t)),vec3(0.86,0.33,0.94),smoothstep(0.7,1.0,t));' +
+    'float filled=u_level<0.0?0.0:clamp(e-u+0.5,0.0,1.0);' +
+    'float mark=u_level<0.0?0.0:clamp(1.5-abs(u-e),0.0,1.0);' +
+    'vec4 c=mix(vec4(vec3(0.6),0.5),vec4(fill,1.0),filled);c=mix(c,vec4(1.0),mark);' +
+    'gl_FragColor=vec4(c.rgb,c.a*inside);}';
+
+/* How far the range's bar is filled: the battery's charge, 0-1; -1 with
+ * none. */
+function rangeLevel(r) {
+    return r && typeof r.value === 'number' && r.value >= 0 && r.value <= 100 ? Math.round(r.value) / 100 : -1;
+}
+
 /* The band: faint at its top, black from a third of the way down, as the
  * area the iX3's cluster draws right of its own gear at the bottom (about
  * x 1410-1450, y 668-702). */
@@ -216,7 +241,9 @@ class Dashboard {
         this._timer = null;
         this._cr = null;
         this._fonts = {};
-        this._shapes = [];      /* the boxes' and the band's layers */
+        this._shapes = [];      /* the boxes', the band's and the range bar's layers */
+        this._bar = null;       /* the range bar's layer */
+        this._level = null;     /* its u_level as last set */
         this._texts = {};       /* item key -> its Text */
         this._colors = {};      /* item key -> its colour as last set */
         this._states = {};      /* layer ref -> its state, as cluster-render says */
@@ -305,6 +332,11 @@ class Dashboard {
 
     /* Each readout's text and colour from the readings now. */
     _write() {
+        const level = rangeLevel(this._vehicle.reading('battery'));
+        if (this._bar && this._level !== level) {
+            this._level = level;
+            this._cr.uniform(this._bar, 'u_level', [level]);
+        }
         const shown = { decimal: decimalMark(this._language()) };
         ITEMS.forEach((it) => {
             const t = this._texts[it.key];
@@ -333,6 +365,10 @@ class Dashboard {
         this._shapes = BOXES.map((b) => cr.effect({ target: 'panel', klass: 'overlay', x: b.x, y: b.y, w: b.w, h: b.h,
             fs: boxFs(b.w, b.h), visible: false })).concat([cr.effect({ target: 'panel', klass: 'overlay', x: BAND.x, y: BAND.y,
             w: BAND.w, h: BAND.h, fs: BAND_FS, visible: false })]);
+        this._bar = cr.effect(Object.assign({ target: 'panel', klass: 'overlay', z: 1, fs: rangeBarFs(RANGE_BAR.w, RANGE_BAR.h),
+            visible: false }, RANGE_BAR));
+        this._level = null;
+        this._shapes.push(this._bar);
         this._texts = {};
         ITEMS.forEach((it) => {
             const c = it.color ? it.color(this._vehicle) : WHITE;
@@ -356,6 +392,8 @@ class Dashboard {
         this._cr = null;
         this._fonts = {};
         this._shapes = [];
+        this._bar = null;
+        this._level = null;
         this._texts = {};
         this._colors = {};
         this._states = {};
@@ -371,5 +409,5 @@ class Dashboard {
     }
 }
 
-module.exports = { Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText,
+module.exports = { Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, RANGE_BAR, rangeLevel, rangeBarFs, BIG_CHARS, speedText, gearText, temperatureText,
     rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN };

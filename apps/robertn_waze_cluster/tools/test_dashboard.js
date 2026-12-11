@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { Dashboard, ITEMS, BOXES, BAND, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, rangeLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -55,6 +55,21 @@ function test(name, fn) {
 }
 
 /* ---- decoding ---- */
+test('range bar: after the range, before the seat-belt light, on the digits\' middle; filled as far as the charge', () => {
+    const range = ITEMS.find((i) => i.key === 'range').rect;
+    const cons = ITEMS.find((i) => i.key === 'consumption').rect;
+    assert.ok(RANGE_BAR.x >= range.x + 132 + 10, 'clear of "460 km"');
+    assert.ok(RANGE_BAR.x + RANGE_BAR.w <= 585, 'left of the seat-belt light (x 590)');
+    assert.ok(RANGE_BAR.x + RANGE_BAR.w < cons.x);
+    assert.strictEqual(RANGE_BAR.y * 2 + RANGE_BAR.h, range.y * 2 + range.h, 'on the texts\' middle');
+    assert.strictEqual(rangeLevel({ value: 87 }), 0.87);
+    assert.strictEqual(rangeLevel({ value: 0 }), 0);
+    assert.strictEqual(rangeLevel({ value: 100 }), 1);
+    assert.strictEqual(rangeLevel(null), -1);
+    assert.strictEqual(rangeLevel({ value: 140 }), -1);
+    assert.strictEqual(rangeLevel({ value: '87' }), -1);
+});
+
 test('speed: raw x 0.015625; 65535, negative and non-numbers none', () => {
     assert.strictEqual(vd.speedOf({ speedVehicleCentreOfGravity: 6400 }), 100);
     assert.strictEqual(vd.speedOf({ speedVehicleCentreOfGravity: 0 }), 0);
@@ -546,6 +561,7 @@ class FakeCr extends EventEmitter {
     effect(o) { const r = this.next++; this.layers[r] = Object.assign({ kind: 'effect' }, o); return r; }
     text(o) { const r = this.next++; this.layers[r] = Object.assign({ kind: 'text' }, o); return r; }
     set(r, o) { Object.assign(this.layers[r], o); }
+    uniform(r, name, v) { (this.layers[r].uniforms = this.layers[r].uniforms || {})[name] = v; }
     /* cluster-render says each visible layer is shown */
     showAll(state) { Object.keys(this.layers).forEach((r) => this.emit('layer', Number(r), this.layers[r].visible ? state || 'shown' : 'hidden')); }
 }
@@ -680,7 +696,7 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, BOXES.length + 1 + ITEMS.length, 'the box, the band and every readout');
+        assert.strictEqual(refs.length, BOXES.length + 2 + ITEMS.length, 'the box, the band, the range bar and every readout');
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));
         assert.ok(refs.every((r) => cr.layers[r].visible === false), 'hidden while the map is not shown');
         assert.ok(refs.every((r) => { const l = cr.layers[r]; return l.x >= 0 && l.y >= 0 && l.x + l.w <= 1920 && l.y + l.h <= 720; }),
@@ -694,7 +710,14 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         d.tick();
         assert.ok(refs.every((r) => cr.layers[r].visible === true));
         assert.deepStrictEqual(dash(), [], 'no layer shown yet');
-        const byKey = (k) => cr.layers[refs[BOXES.length + 1 + ITEMS.findIndex((i) => i.key === k)]];
+        const byKey = (k) => cr.layers[refs[BOXES.length + 2 + ITEMS.findIndex((i) => i.key === k)]];
+        const bar = cr.layers[refs[BOXES.length + 1]];
+        assert.deepStrictEqual(bar.uniforms.u_level, [-1], 'the range bar empty with no charge');
+        vehicle.r.battery = { value: 84.6 };
+        d.tick();
+        assert.deepStrictEqual(bar.uniforms.u_level, [0.85], 'filled as far as the charge');
+        delete vehicle.r.battery;
+        d.tick();
         assert.deepStrictEqual(['speed', 'speedUnit', 'temperature', 'range', 'battery'].map((k) => byKey(k).text),
             ['87', 'km/h', '-- °C', '-- km', '\u25AE -- %']);
         assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).text), ['P', 'R', 'N', 'D', 'B']);

@@ -17,7 +17,8 @@ app when it is installed (its range while it is open; otherwise the car's
 range and "-- %": the value read before was the 12 V battery's, and where
 the car sends the high-voltage battery's is not known yet; the log's notes
 have what it sends where it may be), on the left of a band at
-the bottom, then this drive's average consumption in kWh/100 km, from
+the bottom, with a small bar after the range as the eDrive app's (filled as
+far as the battery's charge, blue to magenta), then this drive's average consumption in kWh/100 km, from
 eDrive's power over the distance (without eDrive, the board computer's,
 which an iX3 sends as 0, shown as --; "17,8 kWh/100 km" with the
 display language's decimal mark; the log's notes have what the car sends,
