@@ -34,6 +34,9 @@ render's status gives `always_packed` as it runs. It is the app's
 "Smoother map (experimental)" checkbox; it takes effect at the next
 head-unit start, and is kept like every opt-in setting (a removal, Undo
 update, a reinstall).
+## 0.16.3
+
+The shutdown checks for CarPlay and Android Auto run together and wait up to half a second for service status. A slow check leaves the other service’s recovery record intact.
 
 ## 0.16.2
 
