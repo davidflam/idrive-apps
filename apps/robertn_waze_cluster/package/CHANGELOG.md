@@ -51,7 +51,12 @@ lines (the head unit late), else, and when the head unit's changed and
 the phone's player did not follow within 1.5 s, the head unit's two lines
 and a note in the cover's place (one line, a radio station's, in the middle); in a dark
 box with rounded corners as wide as them, each line cut with "…" to fit;
-no box with no song, and the song never holds the map back. The cover is
+no box with no song, and the song never holds the map back. With the
+song's time (HmiMediaState's trackProgress, else the phone's player's
+currentItemTime; their shapes not known yet, read by their names, the log's
+notes have them), a row under it as a video player's: a bar (played white,
+a dot where it is) and "1:23 / 3:45", going on between what the car sends
+while it goes on. The cover is
 decoded at an eighth of its size (about twice as fast), and the previous
 song's cover file, not yet written again for the next, not shown for it.
 Its font has every Latin-1 letter (accents included). The log's notes

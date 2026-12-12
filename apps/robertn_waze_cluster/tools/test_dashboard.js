@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { SONG, SONG_MAX_W, SONG_R, SONG_COVER, SONG_COVER_IN, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, POWER_BAR_W, Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { SONG_TALL_H, SONG_TIME_H, SONG_TIME_Y, SONG_BAR, songTime, songProgressLayout, SONG, SONG_MAX_W, SONG_R, SONG_COVER, SONG_COVER_IN, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, POWER_BAR_W, Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -969,10 +969,11 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         const cr = crs[0];
         const refs = Object.keys(cr.layers);
         const songRefs = refs.slice(BOXES.length + 3 + ITEMS.length);
-        assert.strictEqual(songRefs.length, 5);
-        const [pill, note, pic, artist, title] = songRefs.map((r) => cr.layers[r]);
+        assert.strictEqual(songRefs.length, 7);
+        const [pill, note, pic, artist, title, bar, time] = songRefs.map((r) => cr.layers[r]);
+        assert.ok(bar.kind === 'effect' && time.kind === 'text');
         assert.strictEqual(pill.kind, 'effect');
-        assert.deepStrictEqual([pill.x, pill.y, pill.w, pill.h], [SONG.x, SONG.y, SONG_MAX_W, SONG.h]);
+        assert.deepStrictEqual([pill.x, pill.y, pill.w, pill.h], [SONG.x, SONG.y, SONG_MAX_W, SONG_TALL_H]);
         assert.strictEqual(pic.kind, 'image');
         assert.deepStrictEqual([pic.x, pic.y, pic.w, pic.h, pic.iw, pic.ih], [SONG.x + SONG_COVER_IN, SONG.y + SONG_COVER_IN,
             SONG_COVER, SONG_COVER, SONG_COVER, SONG_COVER]);
@@ -988,6 +989,23 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         vehicle.r.song = { value: 'Evidências\nChitãozinho & Xororó\nChitãozinho & Xororó\n/tmp/mediaramdisk_hu/covers/c.jpg' };
         d.tick();
         assert.ok([pill, note, title, artist].every((l) => l.visible === true), 'shown with a song');
+        assert.ok(bar.visible === false && time.visible === false, 'no time: no bar');
+        assert.deepStrictEqual(pill.uniforms.u_tall, [0]);
+        /* the song's time: the box taller, the bar and the time under the lines */
+        vehicle.r.progress = { value: { pos: 83, total: 225 } };
+        d.tick();
+        assert.ok(bar.visible === true && time.visible === true);
+        assert.deepStrictEqual(pill.uniforms.u_tall, [1]);
+        assert.strictEqual(time.text, '1:23 / 3:45');
+        const pg = songProgressLayout(songLayout(vehicle.r.song), vehicle.r.progress.value);
+        assert.deepStrictEqual(bar.uniforms.u_pos, [83 / 225]);
+        assert.deepStrictEqual(bar.uniforms.u_level, [pg.barLevel]);
+        assert.strictEqual(time.x + time.w, pg.textRight);
+        assert.deepStrictEqual(pill.uniforms.u_level, [pg.w / SONG_MAX_W]);
+        delete vehicle.r.progress;
+        d.tick();
+        assert.ok(bar.visible === false && time.visible === false, 'no time again: no bar');
+        assert.deepStrictEqual(pill.uniforms.u_tall, [0]);
         assert.strictEqual(pic.visible, false, 'no cover yet: the note');
         assert.deepStrictEqual(cover.wants[cover.wants.length - 1], ['/tmp/mediaramdisk_hu/covers/c.jpg', 'Evidências\nChitãozinho & Xororó']);
         /* the cover read: sent once, shown in the note's place */
@@ -1028,6 +1046,54 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'hidden with the readouts');
         d.stop();
     });
+
+test('the song\'s time: progressOf by names, in s or ms; m:ss; the row inside the box, the bar at least its least, steady while the time runs', () => {
+    assert.strictEqual(vd.progressOf({ elapsedTime: 83, totalTime: 225 }), '83/225');
+    assert.strictEqual(vd.progressOf({ position: 83500, duration: 225000 }), '83/225', 'in ms');
+    assert.strictEqual(vd.progressOf({ current: '1:23', total: '3:45' }), '83/225', 'as m:ss');
+    assert.strictEqual(vd.progressOf({ trackProgress: { value: 10, max: 200 } }), '10/200');
+    assert.strictEqual(vd.progressOf({ position: 83 }), null, 'no length');
+    assert.strictEqual(vd.progressOf({ position: 300, duration: 225 }), null, 'past the length');
+    assert.strictEqual(vd.progressOf({ position: 0, duration: 0 }), null);
+    assert.strictEqual(vd.progressOf(null), null);
+    assert.strictEqual(songTime(83), '1:23');
+    assert.strictEqual(songTime(5), '0:05');
+    assert.strictEqual(songTime(3725), '1:02:05');
+    const l = songLayout({ value: 'A\nB\nB' });
+    const a = songProgressLayout(l, { pos: 3, total: 225 }), b = songProgressLayout(l, { pos: 224, total: 225 });
+    assert.ok(a.w === b.w && a.barLevel === b.barLevel, 'steady while the time runs');
+    assert.ok(a.barLevel * SONG_MAX_W >= 120 && a.w <= SONG_MAX_W && a.w >= l.w);
+    const long = songLayout({ value: 'A Handful Of Darkness\nAlphaville\nAlphaville' });
+    assert.strictEqual(songProgressLayout(long, { pos: 1, total: 225 }).w, long.w, 'as wide as the lines when they are wider');
+    assert.strictEqual(songProgressLayout(l, null), null);
+    assert.ok(SONG_TIME_Y + SONG_TIME_H <= SONG.y + SONG_TALL_H - 2 && SONG_BAR.y + SONG_BAR.h <= SONG.y + SONG_TALL_H - 2, 'the row inside the box');
+    assert.ok(SONG_TIME_Y >= SONG.y + SONG_COVER_IN + SONG_COVER && SONG_BAR.y >= SONG.y + SONG_COVER_IN + SONG_COVER, 'under the cover');
+    assert.ok(SONG.x + SONG_MAX_W <= 697 - 16, 'left of the turn card');
+    /* GLSL ES 1.00 has no int to float: every number a float (a bar's half height was 7, not 7.0) */
+    const { songBarFs, songPillFs } = require('../src/dashboard.js');
+    [songBarFs(528, 14), songBarFs(528, 15), songPillFs(528, 84, 18, 110)].forEach((fs) =>
+        assert.ok(!/(float \w+=|vec\d\(|mix\(|[-+*\/<>,]\s*)-?\d+(?![\d.])/.test(fs.replace(/vec[234]|mat\d/g, 'V')), fs));
+});
+
+test('VehicleData: the song\'s time on from the last while it went on, to its length; still when it did not', () => {
+    let clock = 0;
+    const v = new vd.VehicleData({ someip: fakeSomeip({}), now: () => clock });
+    const put = (val) => v._put(vd.SIGNALS.find((x) => x.reading === 'progressHmi'), val);
+    put({ elapsed: 10, total: 200 });
+    assert.deepStrictEqual(v.reading('progress').value, { pos: 10, total: 200 });
+    clock += 3000;
+    assert.deepStrictEqual(v.reading('progress').value, { pos: 10, total: 200 }, 'one value: still');
+    put({ elapsed: 13, total: 200 });
+    clock += 2500;
+    assert.deepStrictEqual(v.reading('progress').value, { pos: 15, total: 200 }, 'going on: on from it');
+    clock += 1000000;
+    assert.deepStrictEqual(v.reading('progress').value, { pos: 200, total: 200 }, 'at most its length');
+    put({ elapsed: 12, total: 200 });
+    clock += 5000;
+    assert.deepStrictEqual(v.reading('progress').value, { pos: 12, total: 200 }, 'gone back (paused, sought): still');
+    put(null);
+    assert.strictEqual(v.reading('progress'), null);
+});
 
 test('songLayout: the artist above, the title below, each cut to the room; one line alone; what the font lacks left out; none without a name', () => {
     const h = songLayout({ value: 'A Handful Of Darkness\nAlphaville\nAlphaville\n/c.jpg' });
@@ -1076,7 +1142,7 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, BOXES.length + 3 + ITEMS.length + 5, 'the box, the band, the two bars, every readout and the song\'s five');
+        assert.strictEqual(refs.length, BOXES.length + 3 + ITEMS.length + 7, 'the box, the band, the two bars, every readout and the song\'s seven');
         const songRefs = refs.slice(BOXES.length + 3 + ITEMS.length);
         const readoutRefs = refs.slice(0, BOXES.length + 3 + ITEMS.length);
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));

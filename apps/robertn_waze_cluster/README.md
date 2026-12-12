@@ -144,7 +144,9 @@ The app is in the head unit's display language.
   unit's changed and the phone's player did not follow, the head unit's two
   lines, such as the artist and the album, and a note in the cover's
   place), in a dark box with rounded corners as wide as them, each line cut
-  with `…` to fit; no box with no song. The log's notes have what the head
+  with `…` to fit; no box with no song. With the song's time (the head
+  unit's, else the phone's player's), a row under it as a video player's:
+  a bar and `1:23 / 3:45`. The log's notes have what the head
   unit and the phone's player send for the song and each cover shown, with
   the time its decoding took, or why not.
   The map covers the gauges only while those are on screen: if the app is not

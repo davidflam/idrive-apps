@@ -97,6 +97,8 @@ const SONG_FOLLOW_MS = 1500;
 /* a cover the phone's player sends alone this long after its names: the
  * same song's, late */
 const SONG_COVER_LATE_MS = 3000;
+/* the song's time: sent each second, maybe, so noted seldom */
+const PROGRESS_NOTE_MS = 15000;
 /* The high-voltage battery's candidates (hvChargeOf): at most this often,
  * as waze-on-cluster keeps 30 notes a minute (app_note.h). */
 const HV_NOTE_MS = 30000;
@@ -423,6 +425,74 @@ function hmiSongOf(v) {
     return lines[0].text + '\n' + (lines[1] ? lines[1].text : '') + '\n' + artist;
 }
 
+/* The time into a song and its length, in whole seconds, "pos/total",
+ * from what the head unit (HmiMediaState trackProgress) or the phone's
+ * player (MediaPlayer currentItemTime) sends; their shapes not known yet
+ * (the log's notes have them): numbers (or "m:ss" strings, at most 6 deep)
+ * by their names, the length's (total, duration, length, end, max) and
+ * the time's (elapsed, position, current, time, progress, played, value);
+ * in ms when the length is over 10 h in seconds. Null without both, or
+ * past the length, or a length under 5 s or over 10 h. */
+const PROGRESS_MAX_S = 36000;
+function progressOf(v) {
+    const found = {};
+    const num = (x) => {
+        if (typeof x === 'number' && isFinite(x)) {
+            return x;
+        }
+        if (typeof x === 'string') {
+            const m = /^\s*(?:(\d+):)?(\d{1,2}):(\d{2})\s*$/.exec(x);
+            if (m) {
+                return ((+m[1] || 0) * 3600 + (+m[2]) * 60 + (+m[3])) * 1000;   /* ms, as a length in ms */
+            }
+            if (/^\s*\d+(\.\d+)?\s*$/.test(x)) {
+                return Number(x);
+            }
+        }
+        return null;
+    };
+    const put = (name, x) => {
+        const n = num(x);
+        if (n === null || typeof name !== 'string') {
+            return;
+        }
+        const k = name.toLowerCase();
+        const kind = /total|duration|length|end|max/.test(k) ? 'total'
+            : /elapsed|position|pos$|current|time|progress|played|value/.test(k) ? 'pos' : null;
+        if (kind && found[kind] === undefined) {
+            found[kind] = n;
+        }
+    };
+    const walk = (x, name, depth) => {
+        if (depth > 6 || x === null || x === undefined) {
+            return;
+        }
+        if (typeof x !== 'object') {
+            put(name, x);
+            return;
+        }
+        if (Array.isArray(x)) {
+            if (x.length <= 16) {
+                x.forEach((y) => walk(y, name, depth + 1));
+            }
+            return;
+        }
+        Object.keys(x).forEach((k) => walk(x[k], k, depth + 1));
+    };
+    walk(v, '', 0);
+    let pos = found.pos, total = found.total;
+    if (pos === undefined || total === undefined || pos < 0 || total <= 0) {
+        return null;
+    }
+    if (total > PROGRESS_MAX_S) {
+        pos /= 1000;
+        total /= 1000;
+    }
+    pos = Math.floor(pos);
+    total = Math.round(total);
+    return total >= 5 && total <= PROGRESS_MAX_S && pos <= total + 2 ? Math.min(pos, total) + '/' + total : null;
+}
+
 /* A song's artist ("first\nsecond\nartist"), or ''. */
 function songArtist(x) {
     return x ? (x.split('\n')[2] !== undefined ? x.split('\n')[2] : x.split('\n')[1]) || '' : '';
@@ -522,6 +592,12 @@ const SIGNALS = [
         decode: () => null, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: MEDIA_STATE, instance: 'HMI_CID', field: 'coverArt', reading: 'cover',
         decode: () => null, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 600, shape: shapeOf },
+    { iface: MEDIA_STATE, instance: 'HMI_CID', field: 'trackProgress', reading: 'progressHmi',
+        decode: progressOf, read: true, logFirst: true, noteMs: PROGRESS_NOTE_MS, noteLen: 600, shape: shapeOf },
+    { iface: MEDIA_PLAYER, instance: 'CarPlayMedia', field: 'currentItemTime', reading: 'progressCarPlay',
+        decode: progressOf, read: true, logFirst: true, noteMs: PROGRESS_NOTE_MS, noteLen: 600, shape: shapeOf },
+    { iface: MEDIA_PLAYER, instance: 'AndroidAutoProjected', field: 'currentItemTime', reading: 'progressAndroidAuto',
+        decode: progressOf, read: true, logFirst: true, noteMs: PROGRESS_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: MEDIA_PLAYER, instance: 'CarPlayMedia', field: 'currentItemMetadata', reading: 'songCarPlay',
         decode: songOf, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: MEDIA_PLAYER, instance: 'AndroidAutoProjected', field: 'currentItemMetadata', reading: 'songAndroidAuto',
@@ -548,7 +624,8 @@ class VehicleData extends EventEmitter {
             setInterval: o.setInterval || setInterval, clearInterval: o.clearInterval || clearInterval
         };
         this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null, power: null, clock: null, consumption: null, hvStorage: null,
-            songHmi: null, songMenu: null, cover: null, songCarPlay: null, songAndroidAuto: null };
+            songHmi: null, songMenu: null, cover: null, songCarPlay: null, songAndroidAuto: null,
+            progressHmi: null, progressCarPlay: null, progressAndroidAuto: null };
         this._logged = {};      /* the readings whose first value was logged (logFirst) */
         this._proxies = {};     /* iface -> Promise<proxy> */
         this._pollers = [];
@@ -592,6 +669,9 @@ class VehicleData extends EventEmitter {
         if (name === 'range') {
             return (this._edrive && this._edrive.range()) || this._readings.range || null;
         }
+        if (name === 'progress') {
+            return this._progress();
+        }
         if (name === 'song') {
             const r = this._readings, hmi = r.songHmi, phone = r.songCarPlay || r.songAndroidAuto;
             if (phone && phone.value.split('\n')[0] && phone.value !== this._phoneNamed) {
@@ -609,6 +689,28 @@ class VehicleData extends EventEmitter {
             return v ? { value: v, at: Math.max(hmi ? hmi.at : 0, phone ? phone.at : 0) } : null;
         }
         return this._readings[name] || null;
+    }
+
+    /* The song's time ({ value: { pos, total } (seconds), at }), or null:
+     * the head unit's, else the phone's player's; between what comes, on
+     * from the last while the last two went on (playing), to its length. */
+    _progress() {
+        const r = this._readings;
+        const p = r.progressHmi || r.progressCarPlay || r.progressAndroidAuto;
+        if (!p) {
+            this._prog = null;
+            return null;
+        }
+        const now = this._now();
+        const [pos, total] = p.value.split('/').map(Number);
+        const was = this._prog;
+        if (!was || was.raw !== p.value) {
+            const playing = !!was && was.total === total && pos > was.pos && pos - was.pos <= (p.at - was.at) / 1000 + 3;
+            this._prog = { raw: p.value, pos: pos, total: total, at: p.at, playing: playing };
+        }
+        const g = this._prog;
+        const shown = g.playing ? Math.min(g.total, g.pos + Math.floor((now - g.at) / 1000)) : g.pos;
+        return { value: { pos: shown, total: g.total }, at: g.at };
     }
 
     /* Each tick of the readouts: eDrive asked for the battery's charge while
@@ -765,6 +867,6 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
-    songOf, hmiSongOf, songShown, songWithCover, songArtist, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
+    songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
     speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
 };

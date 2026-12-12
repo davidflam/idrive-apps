@@ -139,6 +139,15 @@ const SONG_TOP_Y = SONG.y + 5, SONG_BOTTOM_Y = SONG.y + 39, SONG_ONE_Y = SONG.y 
 const SONG_TITLE_X = SONG.x + SONG_COVER_IN + SONG_COVER + SONG_COVER_GAP;
 const SONG_ROOM = SONG_MAX_W - (SONG_TITLE_X - SONG.x) - SONG_PAD;
 const SONG_DIM = [1, 1, 1, 0.6];
+/* With the song's time: the box SONG_TALL_H high, a row under the cover
+ * and the lines: a bar as a video player's (played white, the rest dim,
+ * a dot where it is) from the cover's left, then the time and the length
+ * ("1:23 / 3:45", the TEXT font at SONG_TIME_H, dimmer) to SONG_PAD from
+ * the box's right; the bar at least SONG_BAR_MIN long. */
+const SONG_TALL_H = SONG.h + 26;
+const SONG_TIME_H = 24, SONG_TIME_Y = SONG.y + 82, SONG_TIME_W = 220;
+const SONG_BAR = { x: SONG.x + SONG_COVER_IN, y: SONG.y + 87, h: 14 };
+const SONG_BAR_GAP = 14, SONG_BAR_MIN = 120;
 /* B (the iX3's D with the most recuperation) after D, as on its selector */
 const STAGES = ['P', 'R', 'N', 'D', 'B'];
 const STAGE_W = 44;
@@ -154,14 +163,50 @@ const boxFs = (w, h) => 'precision mediump float;varying vec2 v_uv;' +
     'float inside=clamp(0.5-d,0.0,1.0);float edge=clamp(1.0-abs(d+1.5)/1.5,0.0,1.0);' +
     'gl_FragColor=vec4(vec3(edge),inside+edge*0.25);}';
 /* The song's pill: a box u_level (0-1) of the layer's width from its left,
+ * h high from its top, or the layer's whole height (tall) with u_tall 1,
  * its corners rounded r, black, 85 % opaque, a faint light edge; nothing
  * at 0. */
-const songPillFs = (w, h, r) => 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
-    `void main(){vec2 s=vec2(max(u_level,0.0)*${w}.0,${h}.0);float r=${r}.0;vec2 p=v_uv*vec2(${w}.0,${h}.0);` +
+const songPillFs = (w, h, r, tall) => 'precision mediump float;varying vec2 v_uv;uniform float u_level;uniform float u_tall;' +
+    `void main(){float hh=mix(${h}.0,${tall || h}.0,clamp(u_tall,0.0,1.0));vec2 s=vec2(max(u_level,0.0)*${w}.0,hh);` +
+    `float r=${r}.0;vec2 p=v_uv*vec2(${w}.0,${tall || h}.0);` +
     'if(u_level<=0.0){gl_FragColor=vec4(0.0);return;}' +
     'vec2 q=abs(p-s*0.5)-(s*0.5-vec2(r));float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;' +
     'float inside=clamp(0.5-d,0.0,1.0);float edge=clamp(1.0-abs(d+1.0)/1.0,0.0,1.0);' +
     'gl_FragColor=vec4(vec3(edge),inside*0.85+edge*0.18);}';
+
+/* The song's time bar: u_level (0-1) of the layer's width long from its
+ * left, u_pos (0-1) of it played: a line 4 px thick with round ends, white
+ * where played, the rest 30 %, a dot 10 px across where it is; nothing
+ * at 0. */
+const songBarFs = (w, h) => 'precision mediump float;varying vec2 v_uv;uniform float u_level;uniform float u_pos;' +
+    `void main(){if(u_level<=0.0){gl_FragColor=vec4(0.0);return;}vec2 p=v_uv*vec2(${w}.0,${h}.0);float cy=${(h / 2).toFixed(1)};` +
+    `float a0=6.0;float a1=max(a0,u_level*${w}.0-6.0);float hx=mix(a0,a1,clamp(u_pos,0.0,1.0));` +
+    'float d=length(p-vec2(clamp(p.x,a0,a1),cy))-2.0;float line=clamp(0.5-d,0.0,1.0)*(p.x<=hx?1.0:0.3);' +
+    'float dot=clamp(0.5-(length(p-vec2(hx,cy))-5.0),0.0,1.0);gl_FragColor=vec4(1.0,1.0,1.0,max(line,dot));}';
+
+/* seconds as "m:ss", "h:mm:ss" from an hour */
+function songTime(sec) {
+    const t = Math.max(0, Math.floor(sec)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, ss = t % 60;
+    const two = (n) => (n < 10 ? '0' : '') + n;
+    return h ? h + ':' + two(m) + ':' + two(ss) : m + ':' + two(ss);
+}
+
+/* The song's time row for a box laid out (songLayout) and the song's time
+ * ({ pos, total }, seconds): { text, w (the box's width now), barLevel
+ * (the bar's length over its layer's), pos (0-1), textRight (where the
+ * text ends) }, or null with no time. The bar's room kept for the longest
+ * time of the song, the text not moving it each second. */
+function songProgressLayout(l, p) {
+    if (!l || !p || !(p.total > 0)) {
+        return null;
+    }
+    const scale = SONG_TIME_H / SONG_TEXT_H;
+    const text = songTime(Math.min(p.pos, p.total)) + ' / ' + songTime(p.total);
+    const keep = Math.ceil(songWidth(songTime(p.total) + ' / ' + songTime(p.total)) * scale) + 4;
+    const w = Math.min(SONG_MAX_W, Math.max(l.w, SONG_COVER_IN + SONG_BAR_MIN + SONG_BAR_GAP + keep + SONG_PAD));
+    const bar = w - SONG_COVER_IN - SONG_BAR_GAP - keep - SONG_PAD;
+    return { text: text, w: w, barLevel: bar / SONG_MAX_W, pos: Math.min(1, Math.max(0, p.pos / p.total)), textRight: SONG.x + w - SONG_PAD };
+}
 
 /* The TEXT font's advances (make_dash_font.py), for fitting the song. */
 let textAdvances = null;
@@ -533,12 +578,39 @@ class Dashboard {
                     s.title.set(l.bottom);
                     this._cr.set(s.title.ref, { y: l.top ? SONG_BOTTOM_Y : SONG_ONE_Y });
                 }
-                this._cr.uniform(s.pill, 'u_level', [l ? Math.min(1, l.w / SONG_MAX_W) : 0]);
+            }
+            const g = s.bar && s.time ? songProgressLayout(l, l ? this._progress() : null) : null;
+            const box = [l ? Math.min(1, (g ? g.w : l.w) / SONG_MAX_W) : 0, g ? 1 : 0].join(' ');
+            if (box !== s.box) {
+                s.box = box;
+                this._cr.uniform(s.pill, 'u_level', [l ? Math.min(1, (g ? g.w : l.w) / SONG_MAX_W) : 0]);
+                this._cr.uniform(s.pill, 'u_tall', [g ? 1 : 0]);
+            }
+            if (g) {
+                const bar = Math.round(g.barLevel * 10000) / 10000 + ' ' + Math.round(g.pos * 1000) / 1000;
+                if (bar !== s.barKey) {
+                    s.barKey = bar;
+                    this._cr.uniform(s.bar, 'u_level', [g.barLevel]);
+                    this._cr.uniform(s.bar, 'u_pos', [g.pos]);
+                }
+                if (g.text !== s.timeText) {
+                    s.timeText = g.text;
+                    s.time.set(g.text);
+                }
+                if (g.textRight !== s.timeRight) {
+                    s.timeRight = g.textRight;
+                    this._cr.set(s.time.ref, { x: g.textRight - SONG_TIME_W });
+                }
             }
             const on = !!this._shown && !!l;
             if (on !== s.shown) {
                 s.shown = on;
                 [s.pill, s.title.ref, s.artist.ref].forEach((r) => { if (r) this._cr.set(r, { visible: on }); });
+            }
+            const rowOn = on && !!g;
+            if (rowOn !== s.rowOn) {
+                s.rowOn = rowOn;
+                [s.bar, s.time && s.time.ref].forEach((r) => { if (r) this._cr.set(r, { visible: rowOn }); });
             }
             const showPic = on && pic;
             if (showPic !== s.pic || on !== s.noteOn) {
@@ -552,6 +624,12 @@ class Dashboard {
         } catch (e) {
             /* the song is never worth the readouts */
         }
+    }
+
+    /* the song's time now ({ pos, total }, seconds), or null */
+    _progress() {
+        const r = this._vehicle.reading('progress');
+        return r && r.value && typeof r.value === 'object' ? r.value : null;
     }
 
     /* Each readout's text and colour from the readings now. */
@@ -618,8 +696,8 @@ class Dashboard {
             const ref = font.asset(cr, 'panel');
             const text = (y, color) => this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2,
                 align: 'left', maxGlyphs: 64, color: color, visible: false, x: SONG_TITLE_X, y: y, w: SONG_ROOM, h: SONG_TEXT_H });
-            const pill = cr.effect({ target: 'panel', klass: 'overlay', z: 1, x: SONG.x, y: SONG.y, w: SONG_MAX_W, h: SONG.h,
-                fs: songPillFs(SONG_MAX_W, SONG.h, SONG_R), visible: false });
+            const pill = cr.effect({ target: 'panel', klass: 'overlay', z: 1, x: SONG.x, y: SONG.y, w: SONG_MAX_W, h: SONG_TALL_H,
+                fs: songPillFs(SONG_MAX_W, SONG.h, SONG_R, SONG_TALL_H), visible: false });
             const note = this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2, align: 'center', maxGlyphs: 1,
                 color: SONG_DIM, visible: false, x: SONG.x + SONG_COVER_IN, y: SONG_ONE_Y, w: SONG_COVER, h: SONG_TEXT_H });
             note.set(SONG_NOTE);
@@ -632,8 +710,16 @@ class Dashboard {
             }
             this._song = { pill: pill, note: note, artist: text(SONG_TOP_Y, SONG_DIM), title: text(SONG_BOTTOM_Y, WHITE),
                 cover: cover, coverVersion: 0,
+                bar: cr.effect({ target: 'panel', klass: 'overlay', z: 2, x: SONG_BAR.x, y: SONG_BAR.y, w: SONG_MAX_W, h: SONG_BAR.h,
+                    fs: songBarFs(SONG_MAX_W, SONG_BAR.h), visible: false }),
+                time: this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2, align: 'right', maxGlyphs: 24,
+                    color: SONG_DIM, visible: false, x: SONG.x, y: SONG_TIME_Y, w: SONG_TIME_W, h: SONG_TIME_H }),
+                box: null, barKey: null, timeText: null, timeRight: null, rowOn: false,
                 key: null, shown: false, pic: false, noteOn: false };
             cr.uniform(pill, 'u_level', [0]);
+            cr.uniform(pill, 'u_tall', [0]);
+            cr.uniform(this._song.bar, 'u_level', [0]);
+            cr.uniform(this._song.bar, 'u_pos', [0]);
         } catch (e) {
             this._song = null;
             this._log.warn(`readouts: no song: ${e && e.message}`);
@@ -670,5 +756,5 @@ class Dashboard {
     }
 }
 
-module.exports = { SONG, SONG_MAX_W, SONG_R, SONG_COVER, SONG_COVER_IN, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, songPillFs, POWER_BAR_W, Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs, POWER_BAR, powerLevel, powerBarFs, BIG_CHARS, speedText, gearText, temperatureText,
+module.exports = { SONG_TALL_H, SONG_TIME_H, SONG_TIME_Y, SONG_TIME_W, SONG_BAR, songBarFs, songTime, songProgressLayout, SONG, SONG_MAX_W, SONG_R, SONG_COVER, SONG_COVER_IN, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, songPillFs, POWER_BAR_W, Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs, POWER_BAR, powerLevel, powerBarFs, BIG_CHARS, speedText, gearText, temperatureText,
     rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN };
