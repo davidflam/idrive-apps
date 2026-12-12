@@ -162,7 +162,8 @@ The app is in the head unit's display language.
   song's time (the head unit's, else the phone's player's), a row under
   the cover as a video player's:
   a bar and `1:23 / 3:45`. In the band, left of the cluster's own gear,
-  the driving mode (`ECO PRO`, `SPORT`, `COMFORT`) when the car names one.
+  the driving mode (`ECO PRO`, `SPORT`, `COMFORT`) when the driving experience
+  switch's position names one (the FES settings of each mode are only noted).
   The log's notes have what the car sends for the driving mode and for the
   driver assistance (ACC), whose set speed is not shown until that is known. The log's notes have what the head
   unit and the phone's player send for the song and each cover shown, with

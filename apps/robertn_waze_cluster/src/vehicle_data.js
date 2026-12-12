@@ -565,6 +565,7 @@ const MEDIA_PLAYER = 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer'
 /* the driving mode (the driving experience switch's) and the driver
  * assistance's, both in the iX3's interfaces (Save logs, 2026-12-11) */
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
+const EFFICIENCY = 'de.bmw.infotainment.drivingexcitement.Efficiencytainment';
 const FASUS = 'de.bmw.infotainment.fasus.FASuS';
 const XAD_SPEED = 'de.bmw.dass.driverassistanceapplications.StatusDisplayXADAndSpeed';
 /* what the driver assistance sends: noted on each change, at most this often */
@@ -673,12 +674,23 @@ const SIGNALS = [
         decode: progressOf, read: true, logFirst: true, noteMs: PROGRESS_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: MEDIA_PLAYER, instance: 'AndroidAutoProjected', field: 'currentItemTime', reading: 'progressAndroidAuto',
         decode: progressOf, read: true, logFirst: true, noteMs: PROGRESS_NOTE_MS, noteLen: 600, shape: shapeOf },
+    /* the FES fields hold each mode's settings, not the mode chosen (an
+     * iX3's statusFESDriveStrategy names SPORT__S, Sport's engine setting,
+     * in ECO PRO: 2026-12-12): noted only */
     { iface: FES, instance: '1', field: 'statusFESDisplay', reading: 'modeDisplay',
-        decode: driveModeOf, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
+        decode: () => null, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: FES, instance: '1', field: 'statusFESDriveDynamics', reading: 'modeDynamics',
-        decode: driveModeOf, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
+        decode: () => null, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: FES, instance: '1', field: 'statusFESDriveStrategy', reading: 'modeStrategy',
+        decode: () => null, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
+    /* the driving experience switch's position: the mode shown */
+    { iface: FES, instance: '1', field: 'statusFESVehicleDynamicSwitchHMI', reading: 'modeSwitch',
         decode: driveModeOf, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
+    /* the driving behaviour and ECO state: noted only, to learn their shape */
+    { iface: EFFICIENCY, instance: '1', field: 'statusDrivingBehavior', reading: 'modeBehavior',
+        decode: () => null, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
+    { iface: EFFICIENCY, instance: '1', field: 'statusECOState1', reading: 'modeEco',
+        decode: () => null, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
     /* the driver assistance (ACC: its longitudinal guidance): noted only,
      * not shown until what they send is known (subscribed to only, as the
      * unit has them) */
@@ -720,7 +732,7 @@ class VehicleData extends EventEmitter {
         this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null, power: null, clock: null, consumption: null, hvStorage: null,
             songHmi: null, songMenu: null, cover: null, songCarPlay: null, songAndroidAuto: null,
             progressHmi: null, progressCarPlay: null, progressAndroidAuto: null,
-            modeDisplay: null, modeDynamics: null, modeStrategy: null, accGuidance: null, assistMode: null, assistSpeed: null,
+            modeDisplay: null, modeDynamics: null, modeStrategy: null, modeSwitch: null, modeBehavior: null, modeEco: null, accGuidance: null, assistMode: null, assistSpeed: null,
             odoSupreme: null, odoSecure: null };
         this._logged = {};      /* the readings whose first value was logged (logFirst) */
         this._proxies = {};     /* iface -> Promise<proxy> */
@@ -767,7 +779,7 @@ class VehicleData extends EventEmitter {
         }
         if (name === 'driveMode') {
             const r = this._readings;
-            return r.modeDisplay || r.modeDynamics || r.modeStrategy || null;
+            return r.modeSwitch || null;
         }
         /* the cruise control: { state: 'on' | 'standby', speed: km/h }
          * from what the driver assistance sends (its decoders give null
@@ -977,6 +989,6 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
-    driveModeOf, odometerOf, MILEAGE_SUPREME, SECURE_MILEAGE, FES, FASUS, XAD_SPEED, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
+    driveModeOf, odometerOf, MILEAGE_SUPREME, SECURE_MILEAGE, FES, EFFICIENCY, FASUS, XAD_SPEED, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
     speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
 };

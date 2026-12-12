@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+The driving mode in the band comes from the driving experience switch's
+position: the FES fields read before hold each mode's settings, and named
+SPORT (Sport's engine setting) on an iX3 in ECO PRO. Those, the driving
+behaviour and the ECO state are only noted in the log.
+
 New checkbox under CarPlay: "Map on the whole cluster (experimental)". Ticked,
 the map fills the whole instrument cluster, over the gauges, from the next
 head-unit start; unticked, the default, it stays in the centre of the

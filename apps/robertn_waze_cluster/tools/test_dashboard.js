@@ -516,7 +516,8 @@ test('VehicleData: readings from the car, none for no value; a missing service t
         'de.bmw.infotainment.drivingexcitement.Efficiencytainment2': { fields: { statusPowerRelativHybrid: power } },
         [vd.MEDIA_STATE]: { fields: { playerMetadata: {}, mainMenuMetadata: {}, coverArt: {} } },
         [vd.MEDIA_PLAYER]: { fields: { currentItemMetadata: {} } },
-        [vd.FES]: { fields: { statusFESDisplay: {}, statusFESDriveDynamics: {}, statusFESDriveStrategy: {} } },
+        [vd.FES]: { fields: { statusFESDisplay: {}, statusFESDriveDynamics: {}, statusFESDriveStrategy: {}, statusFESVehicleDynamicSwitchHMI: {} } },
+        [vd.EFFICIENCY]: { fields: { statusDrivingBehavior: {}, statusECOState1: {} } },
         [vd.FASUS]: { fields: { displayDriverAssistenceSystemLongitudinalGuidance: {}, displayDrivingAssistentSystemsMode: {} } },
         [vd.XAD_SPEED]: { fields: { statusDisplaySpeed: {} } },
         [vd.MILEAGE_SUPREME]: { fields: { mileageSupreme: odo } },
@@ -1172,6 +1173,20 @@ test('odometerOf and odometerText: km by name or alone, plausible only; grouped 
     const modeLeft = 1330 - Array.from('COMFORT+').reduce((n, c) => n + text[c].advance, 0) * 37 / 40;
     assert.ok(ODO_MID - w / 2 >= 640 && ODO_MID + w / 2 <= modeLeft - 40, 'the odometer clear of its neighbours');
     assert.ok(ODO_LABEL_Y >= BAND.y && ODO_LABEL_Y + ODO_LABEL_H <= BAND.y + BAND.h, 'in the band');
+});
+
+test('the driving mode: the FES settings name no mode (an iX3 in ECO PRO, 2026-12-12); the switch\'s position does', () => {
+    const sig = (f) => vd.SIGNALS.find((x) => x.field === f);
+    const strategy = { statusECOFunctionSailingDrivingExperience: 'SIGNAL_UNGUELTIG', statusSportClusterGroupEngineDrivingExperience: 'SPORT__S',
+        statusAdjustEngineSoundVehicle: 'MOTORSOUND_FES_ABHAENGIG' };
+    assert.strictEqual(sig('statusFESDriveStrategy').decode(strategy), null, 'Sport\'s setting is not the mode');
+    assert.strictEqual(sig('statusFESDriveDynamics').decode({ statusSportClusterGroupVerticalDynamicsDrivingExperience: 'STRAFF' }), null);
+    assert.strictEqual(sig('statusFESVehicleDynamicSwitchHMI').reading, 'modeSwitch');
+    const v = Object.create(vd.VehicleData.prototype);
+    v._readings = { modeStrategy: null, modeSwitch: { value: 'ECO PRO' } };
+    assert.strictEqual(v.reading('driveMode').value, 'ECO PRO');
+    v._readings = { modeSwitch: null };
+    assert.strictEqual(v.reading('driveMode'), null, 'no switch position: no mode shown');
 });
 
 test('driveModeOf: the mode a value names; none for what names none', () => {
