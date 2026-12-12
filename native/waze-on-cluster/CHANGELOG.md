@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+CarPlay's cluster map at about 30 frames a second again: the patch no
+longer writes the max FPS edit (Edit 7). Told the cluster display takes at
+most 30 frames a second, an iPhone sent about 15 (H.264 level 4.0, an iX3,
+2026-12-12); at the stock 60 it sends about 30. A plan made with the edit
+still reads as ours.
+
 Save logs also writes `someip-media.txt`: of the head unit's SOME/IP
 interface database, the interfaces for media, audio, the radio, a phone,
 CarPlay and Android Auto, and those offering an album's picture, with their

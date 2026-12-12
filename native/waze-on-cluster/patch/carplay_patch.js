@@ -174,6 +174,12 @@ var EDITS = ['variant', 'sink', 'selfstart', 'res'];
 var URL_EDITS = ['mapurl', 'showui'];
 /* The edits a build may lack: the URL edits and the max FPS. */
 var OPTIONAL = URL_EDITS.concat(['fps']);
+/* Whether the patch writes the max FPS edit (Edit 7). Off: an iPhone told
+ * the cluster display takes at most 30 frames a second sends about 15
+ * (H.264 level 4.0), while at the stock 60 it sends about 30 (level 4.2),
+ * the rate target_fps asks for. The edit is still found and read, so a
+ * plan an earlier release made with it reads as ours. */
+var WRITE_FPS = false;
 
 var hashes = new WeakMap();
 function sha256(buf) {
@@ -666,7 +672,7 @@ function edited(buf, c, orig, panel, sinkUrl, wantRes) {
     });
 
     /* The URL and max FPS edits, in every mode, where the build has them. */
-    var writes = { mapurl: c.mapurl.state !== 'absent', showui: c.showui.state !== 'absent', fps: c.fps.state !== 'absent', res: wantRes };
+    var writes = { mapurl: c.mapurl.state !== 'absent', showui: c.showui.state !== 'absent', fps: WRITE_FPS && c.fps.state !== 'absent', res: wantRes };
     if (writes.mapurl) c.mapurl.sites.forEach(function (s) { put('map URL -> ' + MAP_URL, s[0], Buffer.from(s[1], 'hex')); });
     if (writes.showui) c.showui.sites.forEach(function (s) { put('ShowUI URL -> ' + SHOWUI_URL, s[0], Buffer.from(s[1], 'hex')); });
     if (writes.fps) c.fps.sites.forEach(function (s) { put('max FPS -> ' + locator.CLUSTER_FPS, s[0], Buffer.from(s[1], 'hex')); });
@@ -681,7 +687,7 @@ function edited(buf, c, orig, panel, sinkUrl, wantRes) {
         : cc.res.state !== (wantRes ? 'patched' : 'original') ? 'resolution'
         : cc.mapurl.state !== (writes.mapurl ? 'patched' : 'absent') ? 'map URL'
         : cc.showui.state !== (writes.showui ? 'patched' : 'absent') ? 'ShowUI URL'
-        : cc.fps.state !== (writes.fps ? 'patched' : 'absent') ? 'max FPS'
+        : cc.fps.state !== (writes.fps ? 'patched' : c.fps.state === 'absent' ? 'absent' : 'original') ? 'max FPS'
         : !onlyRegionsDiffer(buf, out, regions(c)) ? 'bytes outside the edit regions' : null;
     return { out: out, changed: changed, writes: writes, wrong: wrong };
 }
