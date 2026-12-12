@@ -109,6 +109,21 @@
     "Driver profile can't be read": "Não é possível ler o perfil do motorista",
     "Keep HUD map over BMW's pop-ups": "Manter mapa no HUD sobre pop-ups da BMW",
     "Instrument cluster › Central display area: Map view or Route preview": "Painel de instrumentos › Área de exibição central: Visão do mapa ou Pré-visual. rota",
-    "Map on the whole cluster (experimental)": "Mapa no painel inteiro (experimental)"
+    "Map on the whole cluster (experimental)": "Mapa no painel inteiro (experimental)",
+    "Smoother map (experimental)": "Mapa mais fluido (experimental)",
+    "Diagnostics": "Diagnóstico",
+    "Result": "Resultado",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Etapa 1: na central (sem risco, nada aparece no painel)",
+    "Test what RAMSES accepts": "Testar o que o RAMSES aceita",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "Etapa 2: no painel (carro parado; o painel pode piscar)",
+    "Show the test grid on the cluster": "Mostrar a grade de teste no painel",
+    "Last result: {0}": "Último resultado: {0}",
+    "Testing…": "Testando…",
+    "{0} of {1} accepted": "{0} de {1} aceitos",
+    "Versions": "Versões",
+    "Features": "Recursos",
+    "{0}: accepted": "{0}: aceito",
+    "{0}: refused": "{0}: recusado",
+    "Interrupted": "Interrompido"
   }
 }

@@ -1901,16 +1901,16 @@ static void turn_card_full_panel()
     r.pump(500, &f);
     c = card_layer(&r);
     const int bw = (int)kTurnCardLargeW;
-    ok("turn card on the whole panel: the large one at its own size, centred, at y 150",
+    ok("turn card on the whole panel: the large one at its own size, centred, at y 176",
        c && c->params.visible && c->params.rect.w == bw && c->params.rect.h == (int)kTurnCardLargeH &&
-           c->params.rect.x == (1920 - bw) / 2 && c->params.rect.y == 150 && r.feed->card_drawn());
+           c->params.rect.x == (1920 - bw) / 2 && c->params.rect.y == 176 && r.feed->card_drawn());
     std::vector<uint8_t> low;
     render_turn_card(m, &low, true, true);
     r.feed->set_card(&low, kTurnCardLargeW, kTurnCardLargeCompactH, kTurnCardX, kTurnCardBottomY);
     r.pump(300, &f);
     c = card_layer(&r);
     ok("turn card on the whole panel: the compact one at the top too, clear of the band",
-       c && c->params.visible && c->params.rect.y == 150 && c->params.rect.h == (int)kTurnCardLargeCompactH &&
+       c && c->params.visible && c->params.rect.y == 176 && c->params.rect.h == (int)kTurnCardLargeCompactH &&
            c->params.rect.w == bw);
     r.feed->set_full_live(false);
     render_turn_card(m, &low, true);

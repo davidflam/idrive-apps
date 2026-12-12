@@ -38,7 +38,7 @@ const DYNAMIC = {
     'logs_control.js': ['t(ERRORS[s.error] || ERRORS.failed)']
 };
 const MODULES = JSON.parse(fs.readFileSync(path.join(HERE, 'mgu-app.json'), 'utf8')).modules
-    .filter((m) => !/locales\.js$|i18n\.js$|qrcodegen\.js$/.test(m));
+    .filter((m) => !/locales\.js$|i18n\.js$|qrcodegen\.js$|jpeg_decoder\.js$/.test(m));
 MODULES.forEach((m) => {
     const name = path.basename(m);
     const s = fs.readFileSync(path.join(HERE, m), 'utf8');

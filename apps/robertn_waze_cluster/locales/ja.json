@@ -109,6 +109,21 @@
     "Driver profile can't be read": "ドライバープロファイルを読み取れません",
     "Keep HUD map over BMW's pop-ups": "HUDの地図をBMWのポップアップより優先",
     "Instrument cluster › Central display area: Map view or Route preview": "メーターパネル › 中央表示領域：地図表示 または ルート情報",
-    "Map on the whole cluster (experimental)": "メーター全体に地図（試験的）"
+    "Map on the whole cluster (experimental)": "メーター全体に地図（試験的）",
+    "Smoother map (experimental)": "地図をより滑らかに（試験的）",
+    "Diagnostics": "診断",
+    "Result": "結果",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "ステップ1: ヘッドユニットで実行（リスクなし、メーターには何も表示されません）",
+    "Test what RAMSES accepts": "RAMSESが受け付けるものをテスト",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "ステップ2: メーターで実行（駐車中に。メーターがちらつくことがあります）",
+    "Show the test grid on the cluster": "メーターにテストグリッドを表示",
+    "Last result: {0}": "前回の結果: {0}",
+    "Testing…": "テスト中…",
+    "{0} of {1} accepted": "{1}件中{0}件を受け付け",
+    "Versions": "バージョン",
+    "Features": "機能",
+    "{0}: accepted": "{0}: 受け付け",
+    "{0}: refused": "{0}: 拒否",
+    "Interrupted": "中断されました"
   }
 }

@@ -38,8 +38,9 @@ const char *const kOddSize = "its size is not a multiple of 4";
  * map in the centre or on the whole panel): its own size, centred over the
  * map, this far below the map's top and never above kPanelCardMinY. The
  * iDrive 7 cluster's hood covers the panel's top centre down to about y 130
- * (on a car's cluster, iX3, 2026-12-11). */
-const int kPanelCardTop = 16, kPanelCardMinY = 150;
+ * (on a car's cluster, iX3, 2026-12-11), and its turn signals' arrows, just
+ * beside the hood, down to about y 160 (2026-12-12). */
+const int kPanelCardTop = 16, kPanelCardMinY = 176;
 const char *const kNotTaken = "the cluster renderer does not take it";
 
 }  // namespace

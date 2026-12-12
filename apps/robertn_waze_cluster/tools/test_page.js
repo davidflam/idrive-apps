@@ -285,7 +285,7 @@ async function main() {
     const main = xmlIds('1').map(([id]) => [id, components[id].type, components[id].name, shipped(components[id])]);
     assert.deepStrictEqual(main.map(([id, type, name, text]) => (type === 'title' ? name : `${name} ${text}`)), [
         'wocTitle',
-        'wocHeadGeneral General', 'wocShowOn Show on: Cluster', 'wocProfile Own settings for this driver', 'wocProfileStatus ', 'wocMap Cluster map: Off', "wocGuide Hide BMW's turn box", 'wocTurnCard Turn card: \u2014', 'wocTurnCardShow Show an example', 'wocTurnCardHint ', 'wocLogs Logs',
+        'wocHeadGeneral General', 'wocShowOn Show on: Cluster', 'wocProfile Own settings for this driver', 'wocProfileStatus ', 'wocMap Cluster map: Off', 'wocPacked Smoother map (experimental)', "wocGuide Hide BMW's turn box", 'wocTurnCard Turn card: \u2014', 'wocTurnCardShow Show an example', 'wocTurnCardHint ', 'wocLogs Logs', 'wocDiag Diagnostics',
         'wocHeadHud HUD', 'wocHud HUD map: \u2014', "wocHudKeep Keep HUD map over BMW's pop-ups", 'wocHudSize Size: \u2014', 'wocHudPos Position: \u2014', 'wocHudLeft Move left',
         'wocHudRight Move right', 'wocHudUp Move up', 'wocHudDown Move down', 'wocHudCentre Centre',
         'wocHeadCarPlay CarPlay', 'wocStatus Status: Connecting…', 'wocEnable Patch', 'wocDisable Remove patch', 'wocClusterFull Map on the whole cluster (experimental)', 'wocWifi ', 'wocWifiHint ',
@@ -338,6 +338,27 @@ async function main() {
     assert.deepStrictEqual(xmlIds('2').slice(1).map(([id]) => logsPage.components[id].rows[0].Text && logsPage.components[id].rows[0].Text.value)
         .slice(0, 4), ['Start capture', 'Capture: Unavailable', 'Save logs', 'Saved logs: Connecting…']);
     console.log('ok   the Logs page: Start capture and its row, Save logs and its row, QR code, address, five archives; a child of the main page');
+    const diagPage = UI.containers['3'], resultPage = UI.containers['4'];
+    assert.deepStrictEqual([diagPage.name, resultPage.name], ['ST_OnlineApps_WazeClusterDiag', 'ST_OnlineApps_WazeClusterResult']);
+    assert.deepStrictEqual([diagPage.properties.ParentState.value, resultPage.properties.ParentState.value], [1, 3],
+        'Diagnostics a child of the main page, Result of Diagnostics');
+    [['3', diagPage], ['4', resultPage]].forEach(([cid, page]) => {
+        assert(new RegExp(`<container id="${cid}" type="state" widget="LT_State_Wide">\\s*<property id="9" value="${page.properties.ParentState.value}"\\/>`).test(XML));
+        assert.deepStrictEqual(xmlIds(cid).map(([id, type]) => `${id} ${type}`).sort(),
+            Object.entries(page.components).map(([id, d]) => `${id} ${d.type}`).sort(), `application.xml and uiDescription agree on ${page.name}`);
+    });
+    const allIds = Object.values(UI.containers).flatMap((c) => Object.keys(c.components));
+    assert.strictEqual(new Set(allIds).size, allIds.length, 'every component id once');
+    assert.deepStrictEqual(xmlIds('3').map(([id, , w]) => `${diagPage.components[id].name} ${w || ''}`.trim()), ['wocDiagTitle',
+        'wocDiagHead1 LT_Label_Header_1Row', 'wocGlprobe LT_Button_1Row', 'wocDiagHead2 LT_Label_Header_1Row', 'wocGrid LT_Button_1Row',
+        'wocGlprobeResult LT_Button_1Row']);
+    const { VERSIONS, FEATURES } = require('../src/glprobe.js');
+    assert.deepStrictEqual(xmlIds('4').map(([id]) => resultPage.components[id].name), ['wocResultTitle', 'wocResultHead', 'wocResultVersions']
+        .concat(VERSIONS.map((_, i) => `wocResultV${i + 1}`), ['wocResultFeatures'], FEATURES.map((_, i) => `wocResultF${i + 1}`)));
+    assert.deepStrictEqual([diagPage.components['96'].rows[0].Text, resultPage.components['103'].rows[0].Text],
+        [{ value: 'SID_WOC_DIAG', type: 'StringId' }, { value: 'SID_WOC_RESULT', type: 'StringId' }]);
+    console.log('ok   the Diagnostics page (step 1\'s test, step 2\'s grid, the last result) and the Result page (versions, features), ' +
+        'children of the main page and of Diagnostics');
 
     const render = new FakeRender(RSOCK);
     let patch = new FakePatch(PSOCK);
@@ -357,8 +378,8 @@ async function main() {
         await until('page shows the map', () => byName.wocMap.text === `Cluster map: Showing ${RENDER_PAGE} — ${RENDER_FPS}` && status.text === 'Status: Patched');
         assert(!logs.some((l) => /^error/.test(l)), logs.filter((l) => /^error/.test(l)).join('\n'));
         const bound = logs.filter((l) => l.startsWith('info: BIND OK: ')).map((l) => l.split(' ')[3]).sort();
-        assert.deepStrictEqual(bound, ['wocAaCard', 'wocAaDisable', 'wocAaEnable', 'wocAaZoomIn', 'wocAaZoomOut', 'wocCapture', 'wocClusterFull', 'wocDisable', 'wocEnable',
-            'wocGuide', 'wocHudCentre', 'wocHudDown', 'wocHudKeep', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocLogs', 'wocLogsSave', 'wocProfile',
+        assert.deepStrictEqual(bound, ['wocAaCard', 'wocAaDisable', 'wocAaEnable', 'wocAaZoomIn', 'wocAaZoomOut', 'wocCapture', 'wocClusterFull', 'wocDiag', 'wocDisable', 'wocEnable',
+            'wocGlprobe', 'wocGlprobeResult', 'wocGuide', 'wocHudCentre', 'wocHudDown', 'wocHudKeep', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocLogs', 'wocLogsSave', 'wocPacked', 'wocProfile',
             'wocRestart', 'wocTurnCard', 'wocTurnCardShow'],
             'bound buttons and checkbox');
         assert.strictEqual(byName.wocRestart.visible, false, 'restart button hidden while the map shows');
@@ -910,6 +931,38 @@ async function main() {
         console.log('ok   launched from the tile after leaving on the Logs page: the main page, no logs socket');
         assert.strictEqual(patch._clients.size, 1, 'the main page keeps its sockets');
         console.log('ok   leaving the Logs page closes the logs socket');
+
+        /* ---- the Diagnostics page: the shader test ---- */
+        byName.wocDiag.emit('action');
+        await until('Diagnostics opened', () => rhmi.opened.indexOf('ST_OnlineApps_WazeClusterDiag') >= 0);
+        await until('the test offered, the grid greyed, no result', () => byName.wocGlprobe.enabled === true &&
+            byName.wocGrid.enabled === false && byName.wocGlprobeResult.text === 'Last result: None' &&
+            byName.wocGlprobeResult.enabled === false && byName.wocGlprobe.text === 'Test what RAMSES accepts');
+        render.glprobeFail = 'exit 3';
+        byName.wocGlprobe.emit('action');
+        await until('failed', () => byName.wocGlprobeResult.text === 'Last result: Failed, exit 3' && byName.wocGlprobe.enabled === true);
+        render.glprobeFail = null;
+        await sleep(450);
+        byName.wocGlprobe.emit('action');
+        await until('done', () => /^Last result: \d\d:\d\d · 23 of 27 accepted$/.test(byName.wocGlprobeResult.text) &&
+            byName.wocGlprobeResult.enabled === true);
+        assert.strictEqual(render.received.filter((m) => m.cmd === 'glprobe').length, 2, 'one command a press');
+        assert.deepStrictEqual([byName.wocResultHead.text, byName.wocResultV1.text, byName.wocResultV3.text, byName.wocResultF1.text,
+            byName.wocResultF23.text], ['RAMSES 19.0.14 · 23 of 27 accepted', 'OpenGL ES 2.0 · GLSL 1.00: accepted',
+            'OpenGL ES 3.1 · GLSL 3.10 es: refused', 'highp float (GLSL 1.00): accepted', 'bitCount, findMSB (GLSL 3.10): refused']);
+        byName.wocGlprobeResult.emit('action');
+        await until('Result opened', () => rhmi.opened.indexOf('ST_OnlineApps_WazeClusterResult') >= 0);
+        render.glprobeHold = true;
+        await sleep(450);
+        byName.wocGlprobe.emit('action');
+        await until('testing: the button greyed', () => byName.wocGlprobeResult.text === 'Last result: Testing…' && byName.wocGlprobe.enabled === false);
+        await sleep(450);
+        byName.wocGlprobe.emit('action');
+        await sleep(100);
+        assert.strictEqual(render.received.filter((m) => m.cmd === 'glprobe').length, 3, 'no second test while one runs');
+        render.glprobeHold = false;
+        console.log('ok   Diagnostics: the test runs on a press, its result counted and shown, row by row, on the Result page; ' +
+            'a failure with its reason; greyed while running; the grid greyed');
 
         /* the display language: every row in its words, English for a word it lacks */
         assert.deepStrictEqual(hmiContexts, ['de.bmw.infotainment.hmi.hmicontext.HMIContext HMI_CID'], 'HMIContext HMI_CID followed');

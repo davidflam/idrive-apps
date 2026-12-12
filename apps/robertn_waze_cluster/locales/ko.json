@@ -109,6 +109,21 @@
     "Driver profile can't be read": "운전자 프로필을 읽을 수 없습니다",
     "Keep HUD map over BMW's pop-ups": "BMW 팝업 위에 HUD 지도 유지",
     "Instrument cluster › Central display area: Map view or Route preview": "계기판 › 중심 표시 영역: 지도 모드 또는 경로 미리보기",
-    "Map on the whole cluster (experimental)": "계기판 전체에 지도 (실험적)"
+    "Map on the whole cluster (experimental)": "계기판 전체에 지도 (실험적)",
+    "Smoother map (experimental)": "더 부드러운 지도 (실험적)",
+    "Diagnostics": "진단",
+    "Result": "결과",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "1단계: 헤드 유닛에서 (위험 없음, 계기판에 아무것도 표시되지 않음)",
+    "Test what RAMSES accepts": "RAMSES가 허용하는 항목 테스트",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "2단계: 계기판에서 (주차 상태; 계기판이 깜박일 수 있음)",
+    "Show the test grid on the cluster": "계기판에 테스트 격자 표시",
+    "Last result: {0}": "최근 결과: {0}",
+    "Testing…": "테스트 중…",
+    "{0} of {1} accepted": "{1}개 중 {0}개 허용",
+    "Versions": "버전",
+    "Features": "기능",
+    "{0}: accepted": "{0}: 허용",
+    "{0}: refused": "{0}: 거부",
+    "Interrupted": "중단됨"
   }
 }

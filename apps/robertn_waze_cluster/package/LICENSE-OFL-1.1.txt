@@ -1,7 +1,9 @@
 The readouts' glyph pictures (src/dash_font_inter.js) are drawn from
-Inter Display and are under this license:
+Inter Display, and the song's Hebrew letters from Noto Sans Hebrew, and
+are under this license:
 
 Inter: Copyright 2016-2023 The Inter Project Authors (https://github.com/rsms/inter)
+Noto Sans Hebrew: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/hebrew)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

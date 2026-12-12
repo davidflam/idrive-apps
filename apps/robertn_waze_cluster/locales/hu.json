@@ -109,6 +109,21 @@
     "Driver profile can't be read": "A vezetői profil nem olvasható",
     "Keep HUD map over BMW's pop-ups": "Térkép megtartása a HUD-on a BMW felugró ablakai felett",
     "Instrument cluster › Central display area: Map view or Route preview": "Műszerfal › Központi kijelzőterület: Térképnézet vagy Útvonal előnézete",
-    "Map on the whole cluster (experimental)": "Térkép a teljes műszerfalon (kísérleti)"
+    "Map on the whole cluster (experimental)": "Térkép a teljes műszerfalon (kísérleti)",
+    "Smoother map (experimental)": "Gördülékenyebb térkép (kísérleti)",
+    "Diagnostics": "Diagnosztika",
+    "Result": "Eredmény",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "1. lépés: a fejegységen (kockázat nélkül, a műszerfalon semmi sem jelenik meg)",
+    "Test what RAMSES accepts": "A RAMSES által elfogadottak tesztelése",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "2. lépés: a műszerfalon (parkoló autó; a műszerfal villoghat)",
+    "Show the test grid on the cluster": "Tesztrács megjelenítése a műszerfalon",
+    "Last result: {0}": "Utolsó eredmény: {0}",
+    "Testing…": "Tesztelés…",
+    "{0} of {1} accepted": "{1}-ből {0} elfogadva",
+    "Versions": "Verziók",
+    "Features": "Funkciók",
+    "{0}: accepted": "{0}: elfogadva",
+    "{0}: refused": "{0}: elutasítva",
+    "Interrupted": "Megszakítva"
   }
 }

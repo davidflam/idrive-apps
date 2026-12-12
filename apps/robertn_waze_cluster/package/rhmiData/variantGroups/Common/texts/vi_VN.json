@@ -1,4 +1,6 @@
 {
   "SID_WOC_TITLE": "Bản đồ trên bảng đồng hồ",
-  "SID_WOC_LOGS": "Nhật ký"
+  "SID_WOC_LOGS": "Nhật ký",
+  "SID_WOC_DIAG": "Chẩn đoán",
+  "SID_WOC_RESULT": "Kết quả"
 }

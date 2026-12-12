@@ -39,6 +39,11 @@
       "mode": "0755"
     },
     {
+      "path": "woc-glprobe",
+      "from": "build/target/woc-glprobe",
+      "mode": "0755"
+    },
+    {
       "path": "woc-recovery",
       "from": "build/target/woc-recovery",
       "mode": "0755"

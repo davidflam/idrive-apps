@@ -46,6 +46,7 @@ const assert = require('assert');
 const fs = require('fs');
 const { WazeClusterControl, SIZE, ZOOM_STEP, HUD_SIZE_STEPS } = require('../src/waze_cluster_control.js');
 const { LogsControl } = require('../src/logs_control.js');
+const { GlProbe, CASES } = require('../src/glprobe.js');
 const { FakeRender, FakePatch, FakeLogs, RENDER_PAGE, RENDER_FPS } = require('./fakes.js');
 
 /* short: macOS limits a socket path to 104 bytes */
@@ -221,6 +222,58 @@ test('the cluster map size from a patchd without it: not known, greyed, Patch on
     await sleep(50);
     assert.strictEqual(patch.count('cluster-size'), 0, 'nothing sent');
     c.close();
+});
+
+test('the smoother map: unticked by default; ticked, saved by patchd, marked until the render runs it; unticked again', async (render, patch) => {
+    patch.packed = 'off';
+    patch.announce('patched', 'high', null);
+    render.alwaysPacked = 0;
+    const c = control();
+    c.open();
+    await until('patched', () => c.statusText() === 'Status: Patched' && c.renderStatus && c.renderStatus.always_packed === 0);
+    assert.strictEqual(c.packed(), 'off', 'the default: off');
+    assert.strictEqual(c.canSetPacked(), true);
+    assert.strictEqual(c.packedText(), 'Smoother map (experimental)');
+    c.togglePacked();
+    assert.strictEqual(c.packed(), 'on', 'ticked at once, as asked');
+    assert.strictEqual(c.canSetPacked(), false, 'greyed until patchd answers');
+    await until('saved', () => patch.packed === 'on' && c.patchStatus.packed === 'on' && c.canSetPacked());
+    assert.deepStrictEqual(patch.received.filter((m) => m.cmd === 'packed'), [{ cmd: 'packed', value: 'on' }]);
+    assert.strictEqual(c.packedText(), 'Smoother map (experimental) (after restart)', 'the render still runs without it');
+    assert.strictEqual(c.statusText(), 'Status: Patched', 'CarPlay\'s patch untouched');
+    /* the next start: the render runs it */
+    render.alwaysPacked = 1;
+    render.announce('idle');
+    await until('the render runs it', () => c.renderStatus && c.renderStatus.always_packed === 1);
+    assert.strictEqual(c.packedText(), 'Smoother map (experimental)');
+    /* back to the default: marked again until the next start */
+    c.togglePacked();
+    await until('off again', () => patch.packed === 'off' && c.packed() === 'off' && c.canSetPacked());
+    assert.strictEqual(c.packedText(), 'Smoother map (experimental) (after restart)');
+    assert.deepStrictEqual(patch.received.filter((m) => m.cmd === 'packed').map((m) => m.value), ['on', 'off']);
+    c.close();
+});
+
+test('the smoother map: refused, back as it was; from a patchd or render without it, greyed or unmarked', async (render, patch) => {
+    patch.packed = 'off';
+    patch.refusePacked = 'saving failed: read-only';
+    const c = control();
+    c.open();
+    await until('status', () => c.patchStatus && c.patchStatus.packed === 'off');
+    c.togglePacked();
+    await until('refused', () => patch.count('packed') === 1 && c.packed() === 'off' && c.canSetPacked());
+    assert.strictEqual(c.packedText(), 'Smoother map (experimental)', 'a render that does not say: never marked');
+    c.close();
+    patch.packed = undefined;
+    const d = control();
+    d.open();
+    await until('status', () => !!d.patchStatus);
+    assert.strictEqual(d.packed(), null);
+    assert.strictEqual(d.canSetPacked(), false);
+    d.togglePacked();
+    await sleep(50);
+    assert.strictEqual(patch.count('packed'), 1, 'nothing more sent');
+    d.close();
 });
 
 test('the map follows the stream; the app sends the render nothing for it', async (render, patch) => {
@@ -1455,6 +1508,34 @@ test('render unreachable while patched', async (render, patch) => {
     await until('map unavailable', () => c.statusText() === 'Status: Patched' && c.mapText() === 'Cluster map: Unavailable');
     assert.strictEqual(c.connectedRender(), false);
     c.close();
+});
+
+test('glprobe: cases as woc-glprobe tries them; a test counted when done; a new one keeps the last result until it ends; cut short: interrupted', async () => {
+    const src = fs.readFileSync(`${__dirname}/../../../native/waze-on-cluster/src/glprobe.cpp`, 'utf8');
+    assert.deepStrictEqual(CASES.map(([id]) => id), [...src.matchAll(/^    \{"(\w+)",/gm)].map((m) => m[1]), 'the native kCases, in order');
+    assert(CASES.every(([, label]) => label.length <= 60), 'each row fits');
+    const p = new GlProbe({ now: () => new Date(2026, 11, 12, 16, 40) });
+    assert.strictEqual(p.statusText(true), 'Last result: None');
+    assert.strictEqual(p.statusText(false), 'Last result: Unavailable');
+    assert.strictEqual(p.headText(), 'RAMSES —');
+    assert.strictEqual(p.versionRows()[0], 'OpenGL ES 2.0 · GLSL 1.00: —');
+    p.asked();
+    assert.strictEqual(p.statusText(true), 'Last result: Testing…');
+    assert.strictEqual(p.onEvent({ ev: 'glprobe', state: 'running' }), true);
+    CASES.forEach(([id], i) => assert.strictEqual(p.onEvent({ ev: 'glprobe', id, ok: i % 2, why: '' }), false));
+    p.onEvent({ ev: 'glprobe', state: 'done', ramses: '19.0.14' });
+    assert.strictEqual(p.statusText(true), 'Last result: 16:40 · 13 of 27 accepted');
+    assert.strictEqual(p.headText(), 'RAMSES 19.0.14 · 13 of 27 accepted');
+    assert.deepStrictEqual(p.versionRows().slice(0, 2), ['OpenGL ES 2.0 · GLSL 1.00: refused', 'OpenGL ES 3.0 · GLSL 3.00 es: accepted']);
+    p.onEvent({ ev: 'glprobe', state: 'running' });
+    p.onEvent({ ev: 'glprobe', id: 'es100', ok: 1, why: '' });
+    assert.strictEqual(p.versionRows()[0], 'OpenGL ES 2.0 · GLSL 1.00: refused', 'the last result shown while a new test runs');
+    assert.strictEqual(p.interrupted(), true);
+    assert.strictEqual(p.statusText(true), 'Last result: Failed, Interrupted');
+    assert.strictEqual(p.interrupted(), false, 'once');
+    assert.strictEqual(p.accepted(), 13, 'the last result kept');
+    p.onEvent({ ev: 'glprobe', id: 'es100', ok: 1, why: '' });
+    assert.strictEqual(p.accepted(), 13, 'a case outside a test ignored');
 });
 
 test('logs: before the logs service runs, unavailable and nothing to save', async () => {

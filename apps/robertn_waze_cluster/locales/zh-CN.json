@@ -111,6 +111,21 @@
     "Driver profile can't be read": "无法读取驾驶员档案",
     "Keep HUD map over BMW's pop-ups": "HUD 地图保持在 BMW 弹窗之上",
     "Instrument cluster › Central display area: Map view or Route preview": "组合仪表 › 中央显示区域：地图模式或路线预览",
-    "Map on the whole cluster (experimental)": "地图占满整个仪表盘（实验性）"
+    "Map on the whole cluster (experimental)": "地图占满整个仪表盘（实验性）",
+    "Smoother map (experimental)": "更流畅的地图（实验性）",
+    "Diagnostics": "诊断",
+    "Result": "结果",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "第 1 步：在主机上（无风险，仪表盘上不显示任何内容）",
+    "Test what RAMSES accepts": "测试 RAMSES 接受的内容",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "第 2 步：在仪表盘上（车辆停放；仪表盘可能闪烁）",
+    "Show the test grid on the cluster": "在仪表盘上显示测试网格",
+    "Last result: {0}": "上次结果：{0}",
+    "Testing…": "正在测试…",
+    "{0} of {1} accepted": "已接受 {0}/{1}",
+    "Versions": "版本",
+    "Features": "功能",
+    "{0}: accepted": "{0}：已接受",
+    "{0}: refused": "{0}：已拒绝",
+    "Interrupted": "已中断"
   }
 }

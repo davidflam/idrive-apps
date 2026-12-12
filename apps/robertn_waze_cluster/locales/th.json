@@ -109,6 +109,21 @@
     "Driver profile can't be read": "ไม่สามารถอ่านโปรไฟล์ผู้ขับขี่ได้",
     "Keep HUD map over BMW's pop-ups": "คงแผนที่บน HUD ไว้เหนือป๊อปอัปของ BMW",
     "Instrument cluster › Central display area: Map view or Route preview": "แผงหน้าปัด › ส่วนการแสดงผลหลัก: มุมมองแผนที่ หรือ ดูภาพรวมของเส้นทาง",
-    "Map on the whole cluster (experimental)": "แผนที่เต็มหน้าปัด (ทดลอง)"
+    "Map on the whole cluster (experimental)": "แผนที่เต็มหน้าปัด (ทดลอง)",
+    "Smoother map (experimental)": "แผนที่ลื่นไหลขึ้น (ทดลอง)",
+    "Diagnostics": "การวินิจฉัย",
+    "Result": "ผลลัพธ์",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "ขั้นที่ 1: บนเครื่องเสียงหลัก (ไม่มีความเสี่ยง ไม่มีสิ่งใดแสดงบนหน้าปัด)",
+    "Test what RAMSES accepts": "ทดสอบสิ่งที่ RAMSES ยอมรับ",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "ขั้นที่ 2: บนหน้าปัด (จอดรถ หน้าปัดอาจกะพริบ)",
+    "Show the test grid on the cluster": "แสดงตารางทดสอบบนหน้าปัด",
+    "Last result: {0}": "ผลล่าสุด: {0}",
+    "Testing…": "กำลังทดสอบ…",
+    "{0} of {1} accepted": "ยอมรับ {0} จาก {1}",
+    "Versions": "เวอร์ชัน",
+    "Features": "คุณสมบัติ",
+    "{0}: accepted": "{0}: ยอมรับ",
+    "{0}: refused": "{0}: ปฏิเสธ",
+    "Interrupted": "ถูกขัดจังหวะ"
   }
 }

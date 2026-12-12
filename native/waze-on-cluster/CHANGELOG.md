@@ -37,6 +37,58 @@ buffer grow with the traffic, so the main and cluster map video and the
 audio keep up while the map pans. It takes effect the next time Android
 Auto starts.
 
+`woc-glprobe`: which shaders the head unit's RAMSES accepts, for the app's
+Diagnostics page (the control command `glprobe`). In a process of its own,
+at the lowest priority and the first the kernel ends when memory runs out,
+a RAMSES client that never connects compiles 27 small shaders (GLSL ES
+1.00, 3.00, 3.10 and 3.20, and features of each) and notes each one
+accepted or refused, with the library's reason (its error line and glslang's
+message on the lines under it); nothing reaches the
+cluster or the HUD, and the test is stopped after 20 s. The results go to
+the app and to the log (`glprobe: …`).
+
+The turn card over the map on the whole cluster at y 176, below the
+cluster's turn signals beside its hood (at y 150 the right one covered the
+card's end, on an iX3, 2026-12-12).
+
+CarPlay's cluster map at about 30 frames a second again: the patch no
+longer writes the max FPS edit (Edit 7). Told the cluster display takes at
+most 30 frames a second, an iPhone sent about 15 (H.264 level 4.0, an iX3,
+2026-12-12); at the stock 60 it sends about 30. A plan made with the edit
+still reads as ours.
+
+Save logs also writes `someip-media.txt`: of the head unit's SOME/IP
+interface database, the interfaces for media, audio, the radio, a phone,
+CarPlay and Android Auto, and those offering an album's picture, with their
+instances, fields, broadcasts and methods, so the app can show the song
+playing and its cover over the map; and `someip-interfaces.txt`, every
+interface the same way, at most 6 MB. The database is only read.
+
+Experimental: the CarPlay map on the whole cluster. With the app's new "Map
+on the whole cluster (experimental)" ticked, patchd keeps the choice, plans
+CarPlay's patch on the IC_MID geometry, so the phone renders the map at
+1920x720, and the render draws it on the whole 1920x720 panel over the
+gauges (`cluster_target = panel`), from the next head-unit start. The map
+goes to the cluster at 1536x576, scaled up 1.25x there, so a moving map
+keeps its frame rate within the upload budget. Unticked,
+the default, the map stays in the central map area as before. Android
+Auto's picture is cut to the panel's shape and scaled up. The map covers
+the gauges only while the app's readouts (speed, gear, outside temperature,
+range, battery) are on screen over it, which the app confirms every half second
+(`{"cmd":"dash"}`); without that for 1.5 s it goes back to the centre, the
+gauges shown. Removing waze-on-cluster also removes the choice. The app's
+notes (`{"cmd":"note"}`) go to the log as `app:` lines, at most 30 a minute,
+so Save logs has what the car sent for the readouts. The turn card shows over the map on the whole
+cluster too, at the top centre, below the cluster's hood, drawn 1.4 times
+as large there (in larger fonts, not scaled up). Not yet tried on a car.
+
+patchd takes `{"cmd":"packed","value":"on"|"off"}`: on writes
+`always_packed = 1` into `features.conf`, off removes the key, the file's
+other lines kept; its status carries the choice as `packed`, and the
+render's status gives `always_packed` as it runs. It is the app's
+"Smoother map (experimental)" checkbox; it takes effect at the next
+head-unit start, and is kept like every opt-in setting (a removal, Undo
+update, a reinstall).
 ## 0.16.3
 
 The shutdown checks for CarPlay and Android Auto run together and wait up to half a second for service status. A slow check leaves the other service’s recovery record intact.
@@ -56,23 +108,6 @@ patched, and which edits it takes, with why for each one it does not;
 for Android Auto also what the patch does to its aapd.conf. It is read
 shortly after each head-unit start, so every start reports, whether or
 not the app is opened.
-Experimental: the CarPlay map on the whole cluster. With the app's new "Map
-on the whole cluster (experimental)" ticked, patchd keeps the choice, plans
-CarPlay's patch on the IC_MID geometry, so the phone renders the map at
-1920x720, and the render draws it on the whole 1920x720 panel over the
-gauges (`cluster_target = panel`), from the next head-unit start. The map
-goes to the cluster at 1536x576, scaled up 1.25x there, so a moving map
-keeps its frame rate within the upload budget. Unticked,
-the default, the map stays in the central map area as before. Android
-Auto's picture is cut to the panel's shape and scaled up. The map covers
-the gauges only while the app's readouts (speed, gear, outside temperature,
-range, battery) are on screen over it, which the app confirms every half second
-(`{"cmd":"dash"}`); without that for 1.5 s it goes back to the centre, the
-gauges shown. Removing waze-on-cluster also removes the choice. The app's
-notes (`{"cmd":"note"}`) go to the log as `app:` lines, at most 30 a minute,
-so Save logs has what the car sent for the readouts. The turn card shows over the map on the whole
-cluster too, at the top centre, below the cluster's hood, drawn 1.4 times
-as large there (in larger fonts, not scaled up). Not yet tried on a car.
 
 ## 0.16.1
 

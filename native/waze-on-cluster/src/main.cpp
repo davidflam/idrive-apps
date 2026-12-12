@@ -38,6 +38,7 @@
 #include "card_choice.h"
 #include "config.h"
 #include "control.h"
+#include "glprobe_run.h"
 #include "opt_in.h"
 #include "guide_setting.h"
 #include "cluster_nav_view.h"
@@ -75,7 +76,7 @@ const char kUnreadLocalConf[] = "/var/opt/waze-on-cluster/waze-on-cluster.local.
 
 /* turn_card_blocked: why the turn card gets no manoeuvres
  * (cluster_nav_view.h), "" when nothing keeps them away. */
-std::string status_line(const FeedStatus &s, const char *turn_card, const char *turn_card_blocked)
+std::string status_line(const FeedStatus &s, const char *turn_card, const char *turn_card_blocked, bool always_packed)
 {
     return "{\"ev\":\"status\",\"state\":" + json_escape(s.state) + ",\"target\":" + json_escape(s.target) +
            ",\"page\":" + json_escape(s.page) + ",\"reason\":" + json_escape(s.reason) +
@@ -89,6 +90,9 @@ std::string status_line(const FeedStatus &s, const char *turn_card, const char *
            ",\"hud_x\":" + std::to_string(s.hud_offset_x) + ",\"hud_y\":" + std::to_string(s.hud_offset_y) +
            ",\"hud_keep_shown\":" + (s.hud_keep_shown ? "1" : "0") +
            ",\"turn_card\":" + json_escape(turn_card) +
+           /* always_packed as this run read it (features_file): the app's
+            * smoother map, which takes effect at the render's next start */
+           ",\"always_packed\":" + (always_packed ? "1" : "0") +
            /* only while a cluster setting keeps the card's manoeuvres away */
            (*turn_card_blocked ? ",\"turn_card_blocked\":" + json_escape(turn_card_blocked) : std::string()) +
            /* only while hosted: otherwise the line is as it always was */
@@ -157,6 +161,10 @@ public:
                     log_info("app: (%u notes left out, too many)", dropped);
                 log_info("app: %s", AppNotes::clean(msg.at("text")).c_str());
             }
+        } else if (cmd == "glprobe") {
+            /* the app's Diagnostics, step 1: which shaders the unit's RAMSES
+             * accepts (glprobe_run.h); nothing reaches the cluster */
+            start_glprobe();
         } else if (cmd == "cluster" && on != msg.end() && (on->second == "0" || on->second == "1")) {
             feeds_->set_cluster(on->second == "1");
         } else if (cmd == "hud" && (on != msg.end() || pct != msg.end() || hx != msg.end() || hy != msg.end() ||
@@ -234,6 +242,17 @@ public:
             log_info("turn card: the app's example ends");
             show_maneuver();
         }
+        GlProbeRun::End end;
+        if (glprobe_.poll(now, &end))
+            end_glprobe(end);
+    }
+
+    /* Where the probe is (beside this binary) and where it writes (this
+     * service's runtime directory, beside the FIFO). */
+    void set_glprobe_paths(const std::string &exe, const std::string &out)
+    {
+        glprobe_exe_ = exe;
+        glprobe_out_ = out;
     }
 
     void report_logs()
@@ -262,6 +281,48 @@ private:
      * manoeuvre otherwise (card_choice.h). */
     void show_maneuver() { feeds_->set_maneuver(choice_.shown()); }
 
+    /* The GL probe: started once at a time; its results logged and sent to
+     * the app, {"ev":"glprobe","state":"running"|"done"|"failed",...} and one
+     * {"ev":"glprobe","id":...,"ok":0|1,"why":...} per case before "done". */
+    void start_glprobe()
+    {
+        if (glprobe_.running()) {
+            log_info("glprobe: already running");
+            return;
+        }
+        std::string err;
+        if (glprobe_exe_.empty() || !glprobe_.start(glprobe_exe_, glprobe_out_, now_ms(), &err)) {
+            log_warn("glprobe: not started: %s", glprobe_exe_.empty() ? "no runtime directory" : err.c_str());
+            send_event("{\"ev\":\"glprobe\",\"state\":\"failed\",\"why\":" + json_escape(err) + "}");
+            return;
+        }
+        log_info("glprobe: started");
+        send_event("{\"ev\":\"glprobe\",\"state\":\"running\"}");
+    }
+    void end_glprobe(const GlProbeRun::End &end)
+    {
+        if (!end.done) {
+            log_warn("glprobe: failed: %s", end.error.c_str());
+            send_event("{\"ev\":\"glprobe\",\"state\":\"failed\",\"why\":" + json_escape(end.error) + "}");
+            return;
+        }
+        unsigned ok = 0;
+        for (const GlProbeRun::Result &r : end.results) {
+            ok += r.ok;
+            log_info("glprobe: %s %s%s%s", r.id.c_str(), r.ok ? "accepted" : "refused", r.why.empty() ? "" : ": ",
+                     r.why.c_str());
+            send_event("{\"ev\":\"glprobe\",\"id\":" + json_escape(r.id) + ",\"ok\":" + (r.ok ? "1" : "0") +
+                       ",\"why\":" + json_escape(r.why) + "}");
+        }
+        log_info("glprobe: RAMSES %s, %u of %zu accepted", end.ramses.c_str(), ok, end.results.size());
+        send_event("{\"ev\":\"glprobe\",\"state\":\"done\",\"ramses\":" + json_escape(end.ramses) + "}");
+    }
+    void send_event(const std::string &line)
+    {
+        if (control_ && control_->owner_fd() >= 0)
+            control_->send(line);
+    }
+
     MapFeeds *feeds_;
     GuideSetting *guide_;
     TurnCardSetting *card_;
@@ -271,6 +332,8 @@ private:
     AppNotes notes_;        /* the app's notes, at most so many a minute */
     uint64_t log_seq_ = 0;
     std::string last_;
+    GlProbeRun glprobe_;
+    std::string glprobe_exe_, glprobe_out_;
 };
 
 int serve(Config cfg)
@@ -412,6 +475,15 @@ int serve(Config cfg)
     Server server(&feed, &guide, &card);
     Control control(&server);
     server.set_control(&control);
+    {
+        /* the GL probe beside this binary, its results beside the FIFO */
+        char self[4096];
+        const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+        const std::string exe = n > 0 ? std::string(self, (size_t)n) : std::string();
+        const std::string::size_type ex = exe.rfind('/'), fx = vc.fifo_path.rfind('/');
+        if (ex != std::string::npos && fx != std::string::npos)
+            server.set_glprobe_paths(exe.substr(0, ex) + "/woc-glprobe", vc.fifo_path.substr(0, fx) + "/glprobe.txt");
+    }
     if (!control.listen(cfg.str("socket_path"), (unsigned)std::strtoul(cfg.str("socket_mode").c_str(), nullptr, 8),
                         cfg.str("socket_group"), &err)) {
         log_error("%s", err.c_str());
@@ -568,7 +640,8 @@ int serve(Config cfg)
             status = status_line(fs, card.name(),
                                  turn_card_blocked(guided && !guidance.on_hook() && card.mode() != TurnCardSetting::Off &&
                                                        feed.card_has_map(),
-                                                   guidance.guiding(), guidance.nav_view()));
+                                                   guidance.guiding(), guidance.nav_view()),
+                                 fc.always_packed);
             /* The frame rate changes the status every second; the log keeps
              * to its state, reason and target, so the app's last lines are not
              * all status. */

@@ -66,6 +66,71 @@
     "de.bmw.infrastructure.VehicleInformation": "*",
     "de.bmw.infotainment.KombiIF": "*",
     "de.bmw.infotainment.drivingexcitement.Efficiencytainment2": "*",
+    "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": {
+      "instances": [
+        "HMI_CID"
+      ],
+      "attributes": {
+        "playerMetadata": "rs",
+        "mainMenuMetadata": "rs",
+        "coverArt": "rs",
+        "trackProgress": "rs"
+      }
+    },
+    "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": {
+      "instances": [
+        "CarPlayMedia",
+        "AndroidAutoProjected"
+      ],
+      "attributes": {
+        "currentItemMetadata": "rs",
+        "currentItemTime": "rs"
+      }
+    },
+    "de.bmw.infrastructure.MileageSupreme": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "mileageSupreme": "rs"
+      }
+    },
+    "de.bmw.infrastructure.SecureMileage": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "mileage": "rs"
+      }
+    },
+    "de.bmw.infotainment.drivingexcitement.FES": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "statusFESDisplay": "rs",
+        "statusFESDriveDynamics": "rs",
+        "statusFESDriveStrategy": "rs",
+        "statusFESVehicleDynamicSwitchHMI": "rs"
+      }
+    },
+    "de.bmw.infotainment.fasus.FASuS": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "displayDriverAssistenceSystemLongitudinalGuidance": "s",
+        "displayDrivingAssistentSystemsMode": "s"
+      }
+    },
+    "de.bmw.dass.driverassistanceapplications.StatusDisplayXADAndSpeed": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "statusDisplaySpeed": "s"
+      }
+    },
     "de.bmw.infotainment.vehicle.CDS": "*",
     "de.bmw.infrastructure.EnvironmentalInformation": "*",
     "de.bmw.infotainment.certification.Certification": "*",
@@ -75,6 +140,31 @@
       "broadcasts": [
         "currentUserOnChange"
       ]
+    },
+    "de.bmw.infotainment.drivingexcitement.Efficiencytainment": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "statusDrivingBehavior": "rs",
+        "statusECOState1": "rs"
+      }
+    },
+    "de.bmw.infotainment.lsc.LSCDataSink": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "statusHighVoltageStorage": "s"
+      }
+    },
+    "de.bmw.infotainment.misc.MDrive": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "dataDisplayGearbox": "s"
+      }
     }
   },
   "services": {

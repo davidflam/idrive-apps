@@ -1,4 +1,6 @@
 {
   "SID_WOC_TITLE": "Mapas no quadrante",
-  "SID_WOC_LOGS": "Registos"
+  "SID_WOC_LOGS": "Registos",
+  "SID_WOC_DIAG": "Diagnóstico",
+  "SID_WOC_RESULT": "Resultado"
 }

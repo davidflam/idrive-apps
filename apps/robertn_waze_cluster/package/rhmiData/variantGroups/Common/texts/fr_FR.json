@@ -1,4 +1,6 @@
 {
   "SID_WOC_TITLE": "Cartes au combiné",
-  "SID_WOC_LOGS": "Journaux"
+  "SID_WOC_LOGS": "Journaux",
+  "SID_WOC_DIAG": "Diagnostic",
+  "SID_WOC_RESULT": "Résultat"
 }

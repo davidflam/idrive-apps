@@ -109,6 +109,21 @@
     "Driver profile can't be read": "לא ניתן לקרוא את פרופיל הנהג",
     "Keep HUD map over BMW's pop-ups": "השארת המפה ב-HUD מעל החלונות הקופצים של BMW",
     "Instrument cluster › Central display area: Map view or Route preview": "לוח שעונים › אזור תצוגה מרכזי: תצוגת מפה או תצוגה מקדימה של מסלול הנסיעה",
-    "Map on the whole cluster (experimental)": "מפה בכל לוח המחוונים (ניסיוני)"
+    "Map on the whole cluster (experimental)": "מפה בכל לוח המחוונים (ניסיוני)",
+    "Smoother map (experimental)": "מפה חלקה יותר (ניסיוני)",
+    "Diagnostics": "אבחון",
+    "Result": "תוצאה",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "שלב 1: ביחידה הראשית (ללא סיכון, שום דבר לא מופיע בלוח המחוונים)",
+    "Test what RAMSES accepts": "בדיקת מה ש-RAMSES מקבל",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "שלב 2: בלוח המחוונים (הרכב חונה; הלוח עשוי להבהב)",
+    "Show the test grid on the cluster": "הצגת רשת הבדיקה בלוח המחוונים",
+    "Last result: {0}": "תוצאה אחרונה: {0}",
+    "Testing…": "בודק…",
+    "{0} of {1} accepted": "{0} מתוך {1} התקבלו",
+    "Versions": "גרסאות",
+    "Features": "תכונות",
+    "{0}: accepted": "{0}: התקבל",
+    "{0}: refused": "{0}: נדחה",
+    "Interrupted": "הופסק"
   }
 }

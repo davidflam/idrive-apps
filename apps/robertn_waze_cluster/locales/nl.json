@@ -111,6 +111,21 @@
     "Driver profile can't be read": "Bestuurdersprofiel kan niet worden gelezen",
     "Keep HUD map over BMW's pop-ups": "Kaart in HUD boven BMW-pop-ups houden",
     "Instrument cluster › Central display area: Map view or Route preview": "Instrumentencombinatie › Centraal weergavegedeelte: Kaartaanzicht of Routevoorbeeld",
-    "Map on the whole cluster (experimental)": "Kaart op het hele paneel (experimenteel)"
+    "Map on the whole cluster (experimental)": "Kaart op het hele paneel (experimenteel)",
+    "Smoother map (experimental)": "Vloeiendere kaart (experimenteel)",
+    "Diagnostics": "Diagnose",
+    "Result": "Resultaat",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Stap 1: op de head unit (zonder risico, niets verschijnt op het instrumentenpaneel)",
+    "Test what RAMSES accepts": "Testen wat RAMSES accepteert",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "Stap 2: op het instrumentenpaneel (auto stilstaand; het paneel kan knipperen)",
+    "Show the test grid on the cluster": "Testraster op het instrumentenpaneel tonen",
+    "Last result: {0}": "Laatste resultaat: {0}",
+    "Testing…": "Bezig met testen…",
+    "{0} of {1} accepted": "{0} van {1} geaccepteerd",
+    "Versions": "Versies",
+    "Features": "Functies",
+    "{0}: accepted": "{0}: geaccepteerd",
+    "{0}: refused": "{0}: geweigerd",
+    "Interrupted": "Onderbroken"
   }
 }

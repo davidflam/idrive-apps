@@ -109,6 +109,21 @@
     "Driver profile can't be read": "Не вдається прочитати профіль водія",
     "Keep HUD map over BMW's pop-ups": "Залишати карту на HUD поверх спливних вікон BMW",
     "Instrument cluster › Central display area: Map view or Route preview": "Панель приладів › Центральна зона індикації: Вигляд мапи або Передпоказ маршр.",
-    "Map on the whole cluster (experimental)": "Карта на всіх приладах (експериментально)"
+    "Map on the whole cluster (experimental)": "Карта на всіх приладах (експериментально)",
+    "Smoother map (experimental)": "Плавніша карта (експериментально)",
+    "Diagnostics": "Діагностика",
+    "Result": "Результат",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Крок 1: у головному пристрої (без ризику, на панелі приладів нічого не з’явиться)",
+    "Test what RAMSES accepts": "Перевірити, що приймає RAMSES",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "Крок 2: на панелі приладів (автомобіль стоїть; панель може блимати)",
+    "Show the test grid on the cluster": "Показати тестову сітку на панелі приладів",
+    "Last result: {0}": "Останній результат: {0}",
+    "Testing…": "Перевірка…",
+    "{0} of {1} accepted": "Прийнято {0} з {1}",
+    "Versions": "Версії",
+    "Features": "Функції",
+    "{0}: accepted": "{0}: прийнято",
+    "{0}: refused": "{0}: відхилено",
+    "Interrupted": "Перервано"
   }
 }

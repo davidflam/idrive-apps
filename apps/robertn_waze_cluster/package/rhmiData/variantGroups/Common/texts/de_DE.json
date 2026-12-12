@@ -1,4 +1,6 @@
 {
   "SID_WOC_TITLE": "Karten im Kombiinstrument",
-  "SID_WOC_LOGS": "Protokolle"
+  "SID_WOC_LOGS": "Protokolle",
+  "SID_WOC_DIAG": "Diagnose",
+  "SID_WOC_RESULT": "Ergebnis"
 }

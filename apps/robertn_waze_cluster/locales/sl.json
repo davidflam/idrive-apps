@@ -109,6 +109,21 @@
     "Driver profile can't be read": "Profila voznika ni mogoče prebrati",
     "Keep HUD map over BMW's pop-ups": "Ohrani zemljevid na HUD nad pojavnimi okni BMW",
     "Instrument cluster › Central display area: Map view or Route preview": "Kombinirani zaslon › Osrednje prikazno območje: Pogled zemljevida ali Predogled poti",
-    "Map on the whole cluster (experimental)": "Zemljevid na celotni armaturi (eksperimentalno)"
+    "Map on the whole cluster (experimental)": "Zemljevid na celotni armaturi (eksperimentalno)",
+    "Smoother map (experimental)": "Bolj tekoč zemljevid (eksperimentalno)",
+    "Diagnostics": "Diagnostika",
+    "Result": "Rezultat",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Korak 1: v glavni enoti (brez tveganja, na armaturni plošči se nič ne prikaže)",
+    "Test what RAMSES accepts": "Preizkusi, kaj sprejme RAMSES",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "Korak 2: na armaturni plošči (vozilo parkirano; plošča lahko utripa)",
+    "Show the test grid on the cluster": "Prikaži preizkusno mrežo na armaturni plošči",
+    "Last result: {0}": "Zadnji rezultat: {0}",
+    "Testing…": "Preizkušanje…",
+    "{0} of {1} accepted": "{0} od {1} sprejetih",
+    "Versions": "Različice",
+    "Features": "Funkcije",
+    "{0}: accepted": "{0}: sprejeto",
+    "{0}: refused": "{0}: zavrnjeno",
+    "Interrupted": "Prekinjeno"
   }
 }

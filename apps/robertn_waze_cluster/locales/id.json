@@ -109,6 +109,21 @@
     "Driver profile can't be read": "Profil pengemudi tidak dapat dibaca",
     "Keep HUD map over BMW's pop-ups": "Pertahankan peta di HUD di atas pop-up BMW",
     "Instrument cluster › Central display area: Map view or Route preview": "Instrument cluster › Area tampilan sentral: Tampilan peta atau Prediksi rute",
-    "Map on the whole cluster (experimental)": "Peta di seluruh panel (eksperimental)"
+    "Map on the whole cluster (experimental)": "Peta di seluruh panel (eksperimental)",
+    "Smoother map (experimental)": "Peta lebih lancar (eksperimental)",
+    "Diagnostics": "Diagnostik",
+    "Result": "Hasil",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Langkah 1: di head unit (tanpa risiko, tidak ada yang tampil di panel instrumen)",
+    "Test what RAMSES accepts": "Uji apa yang diterima RAMSES",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "Langkah 2: di panel instrumen (mobil diparkir; panel bisa berkedip)",
+    "Show the test grid on the cluster": "Tampilkan kisi uji di panel instrumen",
+    "Last result: {0}": "Hasil terakhir: {0}",
+    "Testing…": "Menguji…",
+    "{0} of {1} accepted": "{0} dari {1} diterima",
+    "Versions": "Versi",
+    "Features": "Fitur",
+    "{0}: accepted": "{0}: diterima",
+    "{0}: refused": "{0}: ditolak",
+    "Interrupted": "Terputus"
   }
 }

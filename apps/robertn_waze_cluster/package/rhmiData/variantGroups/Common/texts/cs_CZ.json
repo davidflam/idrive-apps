@@ -1,4 +1,6 @@
 {
   "SID_WOC_TITLE": "Mapy na přístrojovém štítu",
-  "SID_WOC_LOGS": "Protokoly"
+  "SID_WOC_LOGS": "Protokoly",
+  "SID_WOC_DIAG": "Diagnostika",
+  "SID_WOC_RESULT": "Výsledek"
 }

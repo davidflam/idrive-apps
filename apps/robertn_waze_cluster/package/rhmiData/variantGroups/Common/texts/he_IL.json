@@ -1,4 +1,6 @@
 {
   "SID_WOC_TITLE": "מפות בלוח המחוונים",
-  "SID_WOC_LOGS": "יומנים"
+  "SID_WOC_LOGS": "יומנים",
+  "SID_WOC_DIAG": "אבחון",
+  "SID_WOC_RESULT": "תוצאה"
 }

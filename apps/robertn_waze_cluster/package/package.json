@@ -28,6 +28,7 @@
     "CHANGELOG.md",
     "LICENSE",
     "LICENSE-qrcodegen.txt",
+    "LICENSE-jpeg-js.txt",
     "LICENSE-OFL-1.1.txt"
   ],
   "dependencies": {

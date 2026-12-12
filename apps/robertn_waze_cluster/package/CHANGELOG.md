@@ -2,20 +2,64 @@
 
 ## Unreleased
 
+B shows as B, in blue, in the right box: the gearbox says D for it, and
+the cluster's gear display (`dataDisplayGearbox`, MDrive, subscribed to
+only) names B (`B_PROGRAMM`; an iX3, 2026-12-12). `DataPowerTrain2` is
+noted in the logs.
+
+A Diagnostics page (the main page's **Diagnostics**): **Test what RAMSES
+accepts** finds out which OpenGL ES shaders the head unit's RAMSES accepts
+(GLSL ES 1.00 to 3.20 and 23 features), on the head unit only, nothing
+shown on the cluster; **Last result** opens the Result page, accepted or
+refused for each. Needs waze-on-cluster with `woc-glprobe`. The test grid
+on the cluster is greyed for now.
+
+The selector's position in the right box lights in its colour: P red, R
+orange, N white, D green, B blue.
+
+Songs with Hebrew names show them: the song's font has Hebrew letters
+(drawn from Noto Sans Hebrew, OFL-1.1), written right to left, Latin words
+and digits among them left to right. Before, the letters the font lacked
+were left out, and a name all in Hebrew showed nothing. Vowel points are
+left out.
+
+The electric power shows one decimal, with the display language's decimal
+mark: `12,5 kW`, `-3,4 kW` recuperating.
+
+The driving mode, the driving behaviour, the ECO state and the high-voltage
+battery status are now declared in the app's manifest: the head unit
+blocked them without a word, so the driving mode never showed. The battery
+status is only subscribed to, never read: an iX3 has no getter for it, and
+the Store refuses a manifest that asks for one. A test checks that every car
+field the app reads is declared, with read only for what is read.
+
+The odometer shows: MileageSupreme sends metres (an iX3: 5109921 for
+5,109 km), read before as km and left out as past 2,000,000.
+
+The log's notes say which song the readouts show each time it changes, from
+which source (the phone's player or the head unit), and why the song was not
+updated when that fails.
+
+The driving mode in the band comes from the driving experience switch's
+position: the FES fields read before hold each mode's settings, and named
+SPORT (Sport's engine setting) on an iX3 in ECO PRO. Those, the driving
+behaviour and the ECO state are only noted in the log.
+
 New checkbox under CarPlay: "Map on the whole cluster (experimental)". Ticked,
 the map fills the whole instrument cluster, over the gauges, from the next
 head-unit start; unticked, the default, it stays in the centre of the
 cluster as before. While it fills the cluster, the app shows, in the Inter
-Display font, in one black box on the right built round the iX3 cluster's
-own black area there, the speed, large, above that area, and below it P R N
-D B (the selector's position lit); on an electric car or a plug-in
+Display font, in two black boxes as high, one on the left with the speed,
+large, and km/h under it, and one on the right built round the iX3
+cluster's own black area there, with P R N D B below that area (the
+selector's position lit); on an electric car or a plug-in
 hybrid, the electric power in kW, the battery's own from the eDrive app once it
 was opened, else estimated from the cluster's eDRIVE needle and
 the iX3's most (210 kW driving, 134 kW recuperating; recuperating negative,
-in green), small, on the stages' line, centred under a rounded upright
-bar as the eDrive app's "Live battery usage" on the box's right (the box
-wider to the right for it; -50 to 100 kW, a white line at 0, green down
-from 0 recuperating, blue up driving, magenta near 100 kW, with a glow); the high-voltage battery's charge and the range, from the eDrive
+in green), above that area in the right box, over a rounded level bar as
+the eDrive app's "Live battery usage" (-50 to 100 kW, its ends and 0
+under it, a white mark at 0, green left from 0 recuperating, blue right
+driving, magenta near 100 kW, with a glow); the high-voltage battery's charge and the range, from the eDrive
 app when it is installed (its range while it is open; otherwise the car's
 range and "-- %": the value read before was the 12 V battery's, and where
 the car sends the high-voltage battery's is not known yet; the log's notes
@@ -29,7 +73,11 @@ eDrive's power over the distance (without eDrive, the board computer's,
 which an iX3 sends as 0, shown as --; with the
 display language's decimal mark; the log's notes have what the car sends,
 to compare with the BC); on its right, after the cluster's own gear, the
-date and time ("11/12/26 14:41") next to the outside temperature; when
+date and time ("11/12/26 14:41") next to the outside temperature; in its
+middle, the odometer ("ODO 24.318 km", grouped as the display language
+does), from MileageSupreme's mileageSupreme, else SecureMileage's mileage,
+when the car gives a plausible number (their shapes not known yet, read
+by their names; the log's notes have them); when
 the app cannot show them (no speed from the car, the app not running), the
 map stays in the centre with the gauges around it. The box keeps clear of
 the cluster's parking brake light and the date and time of its gear at
@@ -37,8 +85,53 @@ the bottom; the band's texts are as small as the cluster's own and on the line o
 gear and its seat-belt light at the bottom, and the band is black at the bottom, so the cluster's
 own black area there blends in; the log's notes have what the car sends
 for the gear, for B; no electric power is shown while the car sends
-no reading for it (both shares above 0, as the iX3 parked does); Save logs has what the car sends for the electric power; a value the car sends is noted again only when more than its counters changed. Not yet
-tried on a car.
+no reading for it (both shares above 0, as the iX3 parked does); Save logs has what the car sends for the electric power; a value the car sends is noted again only when more than its counters changed. In
+the left box, between the speed and a faint line, the cruise control's
+set speed, centred: its icon (a car under three lines), the speed and
+km/h, green while it regulates, grey on standby, nothing while it is off
+(drawn once what the car sends for it is known: until then nothing); under
+the line, the song playing as the head unit shows it, from
+any source (HmiMediaState's playerMetadata, its lines with their types: on
+an iX3 with CarPlay, the artist and the album): the album's cover, a
+rounded square, then two lines in a smaller font, the artist
+above, dimmer, and the title below; the title and the cover from the
+phone's player (CarPlay's or Android Auto's MediaPlayer, the cover the
+JPEG the head unit writes for it under /tmp/mediaramdisk_hu/covers) while
+it plays the artist the head unit shows or changed after the head unit's
+lines (the head unit late), else, and when the head unit's changed and
+the phone's player did not follow within 1.5 s, the head unit's two lines
+and a note in the cover's place (one line, a radio station's, in the middle); each
+line cut with "…" to fit; nothing with no song, and the song never holds
+the map back. With the
+song's time (HmiMediaState's trackProgress, else the phone's player's
+currentItemTime; their shapes not known yet, read by their names, the log's
+notes have them), a row under the cover as a video player's: a bar (played white,
+a dot where it is) and "1:23 / 3:45", going on between what the car sends
+while it goes on. In the band, left of the cluster's own gear, the
+driving mode (ECO PRO in blue, SPORT in orange, COMFORT), from the
+driving experience switch (FES statusFESDisplay, statusFESDriveDynamics,
+statusFESDriveStrategy) when it names one; the log's notes have what they
+send. The driver assistance's longitudinal guidance (ACC) and its mode
+(FASuS) and the speed it shows (StatusDisplayXADAndSpeed) noted for the
+log; the cruise control's set speed is shown from them once what they
+send is known. The cover is
+decoded at an eighth of its size (about twice as fast), and the previous
+song's cover file, not yet written again for the next, not shown for it.
+Its font has every Latin-1 letter (accents included). The log's notes
+have what the head unit and the phone's player send for the song (each
+change), the
+head unit's main menu line, in short, the head unit's coverArt, and each
+cover shown, with the time its decoding took, or why not. The JPEG
+decoder is jpeg-js's (BSD-3 and Apache-2.0, `LICENSE-jpeg-js.txt`). Not yet tried on a car.
+
+New checkbox under General: "Smoother map (experimental)", under Cluster
+map. Ticked, the cluster map goes to the cluster as packed 4x4 colour
+blocks, only those that changed (waze-on-cluster's always_packed): about a
+third of the data, for more frames a second within the link's upload
+budget, with a slightly softer picture. Unticked, the default, nothing
+changes. It takes effect at the next head-unit start, and the row says
+"(after restart)" while the render runs the other choice. Not yet tried on
+a car.
 
 ## 0.7.1
 

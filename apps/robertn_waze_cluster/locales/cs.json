@@ -109,6 +109,21 @@
     "Driver profile can't be read": "Profil řidiče nelze načíst",
     "Keep HUD map over BMW's pop-ups": "Ponechat mapu na HUD přes vyskakovací okna BMW",
     "Instrument cluster › Central display area: Map view or Route preview": "Přístrojová deska › Střední část displeje: Režim mapy nebo Prohlídka trasy",
-    "Map on the whole cluster (experimental)": "Mapa na celém štítu (experimentální)"
+    "Map on the whole cluster (experimental)": "Mapa na celém štítu (experimentální)",
+    "Smoother map (experimental)": "Plynulejší mapa (experimentální)",
+    "Diagnostics": "Diagnostika",
+    "Result": "Výsledek",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Krok 1: v hlavní jednotce (bez rizika, na přístrojovém panelu se nic nezobrazí)",
+    "Test what RAMSES accepts": "Otestovat, co RAMSES přijímá",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "Krok 2: na přístrojovém panelu (vůz stojí; panel může blikat)",
+    "Show the test grid on the cluster": "Zobrazit testovací mřížku na přístrojovém panelu",
+    "Last result: {0}": "Poslední výsledek: {0}",
+    "Testing…": "Testuje se…",
+    "{0} of {1} accepted": "{0} z {1} přijato",
+    "Versions": "Verze",
+    "Features": "Funkce",
+    "{0}: accepted": "{0}: přijato",
+    "{0}: refused": "{0}: odmítnuto",
+    "Interrupted": "Přerušeno"
   }
 }

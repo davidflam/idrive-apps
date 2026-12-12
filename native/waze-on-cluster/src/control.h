@@ -17,11 +17,15 @@
  *                  (turn_card.h's kinds; "exit": a roundabout's, in degrees); kind "none": nothing
  *                  {"cmd":"note","text":...}  a line for this tool's log, "app: <text>", which
  *                  Save logs collects (app_note.h: made safe, at most 30 a minute)
+ *                  {"cmd":"glprobe"}  which shaders the unit's RAMSES accepts (glprobe_run.h): nothing
+ *                  reaches the cluster; the answers come as glprobe events
  *   tool -> owner  {"ev":"status",...,"hide_bmw_guidance":0|1,"guide_disabled":0|1,
  *                   "cluster":0|1,"hud":0|1,"hud_state":"off"|"disabled"|"idle"|"starting"|"showing"|...,
  *                   "hud_width_pct":...,"hud_x":...,"hud_y":...,"hud_keep_shown":0|1,
- *                   "turn_card":"off"|"bottom"|"top"}
+ *                   "turn_card":"off"|"bottom"|"top","always_packed":0|1}
  *                  {"ev":"log","line":...}
+ *                  {"ev":"glprobe","state":"running"|"done"|"failed"[,"ramses":...][,"why":...]} and,
+ *                  before "done", {"ev":"glprobe","id":...,"ok":0|1,"why":...} per case
  *
  * One connection is the owner; a second one is told "busy" and closed. */
 #ifndef WOC_CONTROL_H

@@ -1,4 +1,6 @@
 {
   "SID_WOC_TITLE": "Mappe sul quadro",
-  "SID_WOC_LOGS": "Log"
+  "SID_WOC_LOGS": "Log",
+  "SID_WOC_DIAG": "Diagnostica",
+  "SID_WOC_RESULT": "Risultato"
 }

@@ -109,6 +109,21 @@
     "Driver profile can't be read": "Không thể đọc hồ sơ người lái",
     "Keep HUD map over BMW's pop-ups": "Giữ bản đồ trên HUD phía trên cửa sổ bật lên của BMW",
     "Instrument cluster › Central display area: Map view or Route preview": "Cụm đồng hồ hiển thị › Miền hiển thị trung tâm: Kiểu bản đồ hoặc Kiểu dẫn đường",
-    "Map on the whole cluster (experimental)": "Bản đồ trên toàn bảng đồng hồ (thử nghiệm)"
+    "Map on the whole cluster (experimental)": "Bản đồ trên toàn bảng đồng hồ (thử nghiệm)",
+    "Smoother map (experimental)": "Bản đồ mượt hơn (thử nghiệm)",
+    "Diagnostics": "Chẩn đoán",
+    "Result": "Kết quả",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Bước 1: trên bộ điều khiển trung tâm (không rủi ro, không có gì hiện trên bảng đồng hồ)",
+    "Test what RAMSES accepts": "Kiểm tra những gì RAMSES chấp nhận",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "Bước 2: trên bảng đồng hồ (xe đang đỗ; bảng đồng hồ có thể nhấp nháy)",
+    "Show the test grid on the cluster": "Hiện lưới kiểm tra trên bảng đồng hồ",
+    "Last result: {0}": "Kết quả gần nhất: {0}",
+    "Testing…": "Đang kiểm tra…",
+    "{0} of {1} accepted": "Chấp nhận {0}/{1}",
+    "Versions": "Phiên bản",
+    "Features": "Tính năng",
+    "{0}: accepted": "{0}: chấp nhận",
+    "{0}: refused": "{0}: từ chối",
+    "Interrupted": "Bị gián đoạn"
   }
 }

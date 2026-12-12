@@ -154,7 +154,7 @@ the map slot only (not while hosted, not on the HUD). Over the map on the
 panel (`cluster_target = panel`), scaled there, the card is drawn at its own
 size (while the map fills the whole panel, the large card: drawn 1.4 times
 as large, in fonts of that size, `turn_card.h`),
-centred over the map at y 150, below the cluster's hood at the top
+centred over the map at y 176, below the cluster's hood and its turn signals at the top
 centre, whichever of the two is chosen. The app's **Turn
 card** sets where, kept in `turn_card_state_file`. Where the carplay
 build allows it, CarPlay's patch asks the phone for the map alone, so the phone draws no turn card or arrival
@@ -399,6 +399,12 @@ If one cannot be used, the log says why once, and the map goes as with 0:
   drops it, and the HUD map turning on all show the map from the phone's
   next frame.
 
+**The app's Smoother map (experimental)** checkbox turns `always_packed`
+on and off through patchd (`{"cmd":"packed"}`), which writes the line or
+removes it, the file's other lines kept; the render's status gives
+`always_packed` as it runs, so the app marks the row `(after restart)`
+until the next head-unit start.
+
 **Apps that host the map** can turn these on for their users by writing the
 lines into `features.conf`, never over a value the owner set. Remove the
 lines when the app is removed.
@@ -481,6 +487,14 @@ kernel's IPsec counters, the head unit's sockets to the cluster, vsomeipd's
 lines about services coming and going, and a ping of the cluster. Each
 command only reads and is stopped after 5 s; SPIs, long hex runs and hex
 dumps are left out. The cluster's fault codes are not read.
+`someip-media.txt` lists, from iDrive 7's SOME/IP interface database
+(`/etc/oap/someip/someip-interfaces.json`, which the head unit installs
+apps against), the interfaces whose names speak of media, audio, a player,
+the radio, a phone or a projection, and any other with a member speaking
+of a picture (an album's cover), each with its instances, fields (`r`
+getter, `w` setter, `s` notifier), broadcasts and methods: where an app
+can read the song playing and its cover. `someip-interfaces.txt` lists
+every interface the same way. Both only read the database.
 `incidents.txt` lists the tools' `INCIDENT` lines (each time the map was
 lost), the boots and the time of the export, oldest first. Every file is
 scrubbed before it goes in: VINs, MAC addresses, IP addresses outside the
@@ -620,7 +634,7 @@ It remounts `/` read-write only for the write.
 make test                         # host tests
 make test-preload                 # libwocpatch.so against a test program, with the unit's toolchain in Docker
 make test-x86                     # the C++ tests with the unit's toolchain in Docker (SSE2 paths)
-make target                       # build/target/waze-on-cluster and woc-aa-relays in Docker, imports checked
+make target                       # build/target/waze-on-cluster, woc-aa-relays and woc-glprobe in Docker, imports checked
 make test-firmware ROOTFS=<dir>   # DLT capture against the unit's own dlt-daemon in Docker
 ```
 

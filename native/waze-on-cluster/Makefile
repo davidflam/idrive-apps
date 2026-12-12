@@ -49,6 +49,8 @@ IMAGE   := cluster-render-build:$(shell cksum < $(CR)/docker/Dockerfile | cut -d
 DOCKER_IMAGE = docker image inspect $(IMAGE) >/dev/null 2>&1 || \
 	docker build --progress=plain --platform linux/amd64 -t $(IMAGE) $(CR)/docker
 CXXFLAGS = -std=c++14 -O2 -g -Wall -Wextra -Werror
+# The unit's libramses 19 (woc-glprobe links to it).
+RAMSES_SONAME = libramses-shared-lib-wayland-ivi-egl-es-3-0.so.19.0
 CPPFLAGS = -I. -Isrc -I$(KIT) -I$(CR)/include -Iabi/include -I$(CR)/src
 
 T = $(BUILD)/target
@@ -61,7 +63,7 @@ VERSION := $(shell sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' component.json)
 WOC_SRC = src/main.cpp src/refused.cpp src/video_producer.cpp src/freeze_watch.cpp src/alt_screen.cpp src/map_feed.cpp src/map_feeds.cpp src/atlas_scale.cpp src/control.cpp src/h264_source.cpp \
           src/guide_setting.cpp src/turn_card.cpp src/card_font.cpp src/card_font_data.cpp src/card_font_large_data.cpp src/card_pack.cpp src/turn_card_setting.cpp \
           src/route_box.cpp src/guidance_hook.cpp src/guidance_link.cpp \
-          src/keys.cpp src/map_state.cpp src/opt_in.cpp \
+          src/keys.cpp src/map_state.cpp src/opt_in.cpp src/glprobe_run.cpp \
           src/udp_source.cpp src/avb_source.cpp src/framing_probe.cpp src/rtp_h264.cpp src/sps_info.cpp \
           src/decoder_msdk.cpp src/nal_reader.cpp src/stream_health.cpp $(KIT)/map_geometry.cpp $(KIT)/yuv_atlas.cpp \
           $(KIT)/block_pack.cpp
@@ -80,10 +82,10 @@ CPP_TESTS = $(BUILD)/host/nal_reader_test $(BUILD)/host/rtp_h264_test $(BUILD)/h
 		$(BUILD)/host/decoder_test \
 		$(BUILD)/host/map_state_test $(BUILD)/host/opt_in_test $(BUILD)/host/atlas_scale_test $(BUILD)/host/sps_info_test \
 		$(BUILD)/host/picture_pace_test $(BUILD)/host/aa_relays_test $(BUILD)/host/keys_test \
-		$(BUILD)/host/app_note_test
+		$(BUILD)/host/app_note_test $(BUILD)/host/glprobe_run_test
 # The control socket (accept4) and the producer (pipe2) are Linux's: built and run on Linux only
 # (make test-x86).
-LINUX_TESTS = $(if $(filter Linux,$(shell uname -s)),$(BUILD)/host/refused_test $(BUILD)/host/video_producer_test)
+LINUX_TESTS = $(if $(filter Linux,$(shell uname -s)),$(BUILD)/host/refused_test $(BUILD)/host/video_producer_test $(BUILD)/host/glprobe/woc-glprobe)
 CPP_TESTS += $(LINUX_TESTS)
 
 all: test
@@ -105,7 +107,7 @@ test-bin: $(CPP_TESTS)
 # The patchers, patchd and boot recovery under the umask an installer may
 # set (077): every file they replace keeps the mode its service needs.
 NODE_TESTS = locate permissions file_mode mutation undo rollback_conf patch patchd_patch patchd_activate \
-	patchd_hud patchd_cluster_size patchd_profile patchd_profile_write patchd_dlt patchd_reboot patchd_wifi wifi_band projection dlt_capture capture_host recovery recovery_watcher recovery_boot \
+	patchd_hud patchd_cluster_size patchd_packed patchd_profile patchd_profile_write patchd_dlt patchd_reboot patchd_wifi wifi_band projection dlt_capture capture_host recovery recovery_watcher recovery_boot \
 	recovery_lock recmgr_list inmem journal_keep journal_keep_native logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit coding patch_report
 NODE_RUNS = $(addprefix node-,$(NODE_TESTS)) $(addprefix node-rollback.,$(ROLLBACK_PART_IDS))
 
@@ -149,7 +151,7 @@ run-%: $(BUILD)/host/%_test
 	$(BUILD)/host/$*_test
 
 run-linux: $(LINUX_TESTS)
-	$(if $(LINUX_TESTS),$(foreach t,$(LINUX_TESTS),$(t) &&) true,@echo 'refused_test, video_producer_test: Linux only (make test-x86)')
+	$(if $(LINUX_TESTS),$(foreach t,$(filter %_test,$(LINUX_TESTS)),$(t) &&) sh test/glprobe/glprobe_test.sh $(BUILD)/host/glprobe/woc-glprobe $(BUILD)/host/glprobe,@echo 'refused_test, video_producer_test, glprobe_test: Linux only (make test-x86)')
 
 run-kit:
 	$(MAKE) -C $(CR) test-kit BUILD=$(abspath $(BUILD))/kit
@@ -259,6 +261,21 @@ $(BUILD)/host/alt_screen_test: test/alt_screen_test.cpp src/alt_screen.cpp src/a
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/alt_screen_test.cpp src/alt_screen.cpp
 
+$(BUILD)/host/glprobe_run_test: test/glprobe_run_test.cpp src/glprobe_run.cpp src/glprobe_run.h
+	mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/glprobe_run_test.cpp src/glprobe_run.cpp
+
+# woc-glprobe built for this host against a stand-in libramses 19
+# (test/glprobe/fake_ramses19.cpp), for test/glprobe/glprobe_test.sh.
+GLPROBE_HOST_LIB = $(BUILD)/host/glprobe/$(RAMSES_SONAME)
+$(GLPROBE_HOST_LIB): test/glprobe/fake_ramses19.cpp
+	mkdir -p $(@D)
+	$(CXX) -std=c++14 -O1 -fPIC -shared -Wl,-soname,$(RAMSES_SONAME) -o $@ $<
+
+$(BUILD)/host/glprobe/woc-glprobe: src/glprobe.cpp $(CR)/src/ramses_dlt.cpp $(CR)/src/log.cpp $(GLPROBE_HOST_LIB)
+	$(CXX) $(CXXFLAGS) -I$(CR)/abi/include -I$(CR)/src -pthread -Wl,--dynamic-list=$(CR)/src/ramses_dlt.list -o $@ \
+		src/glprobe.cpp $(CR)/src/ramses_dlt.cpp $(CR)/src/log.cpp $(GLPROBE_HOST_LIB) -ldl
+
 $(BUILD)/host/packet_queue_test: test/packet_queue_test.cpp src/packet_queue.h
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/packet_queue_test.cpp -lpthread
@@ -328,7 +345,7 @@ target: daemons-target
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w" -v "$(abspath $(CR)):/cr" -w /w $(IMAGE) \
 		make -s -j$(JOBS) BUILD=$(BUILD) CR=/cr target-in-docker
 
-target-in-docker: $(T)/waze-on-cluster $(T)/woc-aa-relays $(T)/libwocpatch.so
+target-in-docker: $(T)/waze-on-cluster $(T)/woc-aa-relays $(T)/woc-glprobe $(T)/libwocpatch.so
 
 # The daemons for the head unit: static (musl), in the image
 # daemon/docker/Dockerfile pins, the crates Cargo.lock names; each checked
@@ -455,6 +472,26 @@ $(T)/woc-aa-relays: src/aa_relays.cpp src/aa_relays.h $(T)/stub/libvsomeip3.so.3
 	g++ $(RELAYS_FLAGS) $(WOC_LINK) -o $@ src/aa_relays.cpp $(T)/stub/libvsomeip3.so.3
 	strip $@
 	$(PYTHON) $(CR)/dcsm/tools/abi.py check $@ $(CR)/dcsm/abi/libvsomeip3.so.3.symbols
+
+# Which shaders the unit's RAMSES 19 accepts, for the app's Diagnostics
+# page (src/glprobe.cpp): against a stub of the unit's libramses, with the
+# shared renderer's DLT wrapper so the library's reasons reach its console
+# (cluster-render's src/ramses_dlt.h); every import checked.
+GLPROBE_FLAGS = $(filter-out -g,$(CXXFLAGS)) -g0 -Os -mtune=intel -fvisibility=hidden -ffunction-sections -fdata-sections \
+	-I$(CR)/abi/include -I$(CR)/src -pthread
+
+$(T)/stub/$(RAMSES_SONAME): $(CR)/abi/libramses19.symbols
+	mkdir -p $(@D)
+	$(PYTHON) $(CR)/tools/ramses_abi.py stub-source $< > $(@D)/ramses_stub.c
+	gcc -shared -Wl,-soname,$(RAMSES_SONAME) -o $@ $(@D)/ramses_stub.c
+
+$(T)/woc-glprobe: src/glprobe.cpp $(CR)/src/ramses_dlt.cpp $(CR)/src/ramses_dlt.h $(CR)/src/log.cpp $(CR)/src/ramses_dlt.list \
+		$(T)/stub/$(RAMSES_SONAME)
+	g++ $(GLPROBE_FLAGS) $(WOC_LINK) -Wl,--dynamic-list=$(CR)/src/ramses_dlt.list -o $@ \
+		src/glprobe.cpp $(CR)/src/ramses_dlt.cpp $(CR)/src/log.cpp $(T)/stub/$(RAMSES_SONAME) -ldl
+	strip $@
+	$(PYTHON) $(CR)/tools/ramses_abi.py check-imports $@ $(CR)/abi/libramses19.symbols
+	$(PYTHON) $(CR)/dcsm/tools/abi.py check $@ $(CR)/dcsm/abi/libvsomeip3.so.3.symbols   # loader, glibc/libstdc++ limits
 
 $(BUILD)/host/aa_relays_test: test/aa_relays_test.cpp src/aa_relays.h
 	mkdir -p $(@D)

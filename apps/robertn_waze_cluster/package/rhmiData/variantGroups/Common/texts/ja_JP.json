@@ -1,4 +1,6 @@
 {
   "SID_WOC_TITLE": "地図 メーター表示",
-  "SID_WOC_LOGS": "ログ"
+  "SID_WOC_LOGS": "ログ",
+  "SID_WOC_DIAG": "診断",
+  "SID_WOC_RESULT": "結果"
 }

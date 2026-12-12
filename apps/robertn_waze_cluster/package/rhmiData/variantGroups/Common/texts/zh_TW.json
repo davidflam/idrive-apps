@@ -1,4 +1,6 @@
 {
   "SID_WOC_TITLE": "地圖儀表板顯示",
-  "SID_WOC_LOGS": "記錄檔"
+  "SID_WOC_LOGS": "記錄檔",
+  "SID_WOC_DIAG": "診斷",
+  "SID_WOC_RESULT": "結果"
 }

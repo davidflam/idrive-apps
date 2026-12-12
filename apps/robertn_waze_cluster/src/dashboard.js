@@ -5,19 +5,24 @@
  * whole cluster", the render's cluster_target = panel), drawn through
  * cluster-render (cluster_render_client.js, text and effect layers) on the
  * 1920x720 panel:
- *   - the speed, large, in a translucent rounded box on the left, km/h
- *     under it;
- *   - the gear, large, in the same box on the right, P R N D under it with
- *     the selector's position lit;
- *   - the electric power in kW, estimated from the eDRIVE needle
+ *   - in a black rounded box on the left: the speed, large, km/h under
+ *     it, and, under a faint line, the song playing, as the head unit
+ *     shows it (HmiMediaState), with the phone's title (vehicle_data.js):
+ *     the album's cover (cover_art.js) or a note, then the artist, dimmer,
+ *     above the title, each cut with "..." to fit, and the song's time
+ *     under them (a bar as a video player's and "1:23 / 3:45"). It never
+ *     holds the map back;
+ *   - in a box as high on the right, round the cluster's own black area:
+ *     the electric power in kW, estimated from the eDRIVE needle
  *     (recuperating negative, in green), on an electric car or hybrid,
- *     small, at the stages' foot, centred under a bar as the eDrive app's
- *     upright on the box's right;
+ *     over a level bar as the eDrive app's (-50 to 100 kW), and P R N D B
+ *     under the black area, the selector's position lit;
  *   - in a dark band at the bottom, on the left: the range and the
  *     battery's charge over a bar as the eDrive app's, this drive's average consumption
  *     (eDrive's power over the distance, else the board computer's, kWh
- *     per 100 km); on the right, together: the date and time and the
- *     outside temperature.
+ *     per 100 km); in the middle, the odometer; left of the cluster's own
+ *     gear, the driving mode; on the right, together: the date and time
+ *     and the outside temperature.
  *
  * The map covers the gauges only while these readouts are on screen: the
  * render keeps it in the centre, the gauges around it, and fills the panel
@@ -52,15 +57,20 @@ const SMALL = 60;
  * built round it, black as it is, so they read as one: the speed and km/h
  * above it, the selector's stages (the one in use lit) and the power below
  * it. */
-/* The readouts centred on the cluster's black area (CONTENT); the box
- * further right for the power's bar and the power above it, centred
- * between that area (to x 1605) and the box's edge; from y 124 for the
- * power, down to just under the stages */
-const CONTENT = { x: 1388, w: 240 };
+/* Two boxes as high, from y 124 to 520: the right one round the cluster's
+ * black area (x 1388-1730), the left one as far in from the panel's left
+ * (x 190-532), clear of the bezel's top left corner (above y 97 at x 117,
+ * y 66 at x 280, on a photo of the car, 2026-12-11). The left box: the
+ * speed and km/h; under them the cruise control's set speed (ACC_Y),
+ * then the song. The right box:
+ * the power and its bar above the black area, the stages under it. */
 const BOX_R = 26;
-const BOXES = [{ x: 1388, y: 124, w: 342, h: 396 }];
-const BOX = BOXES[0];
-const SPEED_Y = 160, UNIT_Y = 280, STAGE_Y = 452;
+const LEFT = { x: 190, y: 124, w: 342, h: 396 };
+const RIGHT = { x: 1388, y: 124, w: 342, h: 396 };
+const BOXES = [LEFT, RIGHT];
+const SPEED_Y = 146, UNIT_Y = 262, STAGE_Y = 452;
+/* the faint line over the song */
+const SONG_LINE = { x: LEFT.x + 24, y: 400, w: LEFT.w - 48, h: 2 };
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
 /* The band's texts: on the left, left of the cluster's seat-belt light
  * (from about x 590-600), the range, its bar, the battery's charge and the
@@ -95,25 +105,87 @@ const CONS_UNIT_RECT = { x: CONS_X + CONS_W + 5, y: Math.round(footOf(BAND_TEXT_
  * its end. */
 const RANGE_BAR = { x: BAND_IN, y: Math.round(footOf(BAND_TEXT_Y, BAND_TEXT_H)) + 6, w: BATT_X + 104 - BAND_IN, h: 7 };
 /* The power's bar, as the eDrive app's "Live battery usage" and on its
- * scale (-50 to 100 kW, beyond clamped), upright on the box's right,
- * midway between the cluster's black area (to x 1605) and the box's edge:
- * a rounded bar 16 px wide from y 164 to 463, a white line across it at 0
- * (a third of the way up); filled from 0 up to the power driving (blue,
- * magenta near 100 kW) or down to it recuperating (green), darker at 0,
- * brighter at the power, with a glow; its track grey, faintly blue in its upper part.
- * The power in kW under it, small, centred on it, on the stages' foot (P R
- * N D B). */
+ * scale (-50 to 100 kW, beyond clamped), level in the right box, 28 px in
+ * from its sides, under the power: a rounded bar 18 px high, its middle at
+ * y 238, a white mark across it at 0 (a third of the way along); filled
+ * from 0 right to the power driving (blue, magenta near 100 kW) or left to
+ * it recuperating (green), darker at 0, brighter at the power, with a
+ * glow; its track grey, faintly blue in its right part. The scale's ends
+ * and 0 under it, small and dim. The power in kW above it, centred. */
 const POWER_BAR_MIN = -50, POWER_BAR_MAX = 100;
-const POWER_BAR_W = 16, POWER_BAR_TOP = 164, POWER_BAR_END = 463;
-const POWER_BAR_MID = Math.round((1605 + 1388 + 342) / 2);
-const STAGE_FOOT = footOf(452, 48);
-const POWER_TEXT = { x: POWER_BAR_MID - 57, y: Math.round(STAGE_FOOT - 26 * 1.74 / 2), w: 114, h: 26 };
-/* its layer 10 px wider each side (the 0 line, the glow), 8 px longer each end */
-const POWER_BAR = { x: POWER_BAR_MID - POWER_BAR_W / 2 - 10, y: POWER_BAR_TOP - 8, w: POWER_BAR_W + 20, h: POWER_BAR_END - POWER_BAR_TOP + 16 };
+const POWER_BAR_H = 18, POWER_BAR_X0 = RIGHT.x + 28, POWER_BAR_X1 = RIGHT.x + RIGHT.w - 28, POWER_BAR_MID = 238;
+const POWER_BAR_ZERO = Math.round(POWER_BAR_X0 + (POWER_BAR_X1 - POWER_BAR_X0) / 3);
+const POWER_TEXT = { x: RIGHT.x, y: 154, w: RIGHT.w, h: 52 };
+const POWER_SCALE_Y = 258, POWER_SCALE_H = 24;
+/* its layer 12 px longer each end (the glow), 20 px each side of its middle (the 0 mark) */
+const POWER_BAR = { x: POWER_BAR_X0 - 12, y: POWER_BAR_MID - 20, w: POWER_BAR_X1 - POWER_BAR_X0 + 24, h: 40 };
+/* The song in the left box, under its line: the album's cover (SONG_COVER
+ * square, its corners rounded SONG_COVER_R; cover_art.js) or, with none,
+ * the note in its place, 20 px in from the box's left; then two lines, the
+ * artist above, dimmer, the title below, in the TEXT font (SONG_TEXT_H
+ * high, its capitals from 9/40 to 31/40 of it down, make_dash_font.py), to
+ * 20 px from the box's right; a song of one line (the radio's station) in
+ * the cover's middle. */
+const SONG = { x: LEFT.x + 20, y: 414 };
+const SONG_COVER = 64, SONG_COVER_R = 10, SONG_COVER_GAP = 12, SONG_TEXT_H = 25;
+const SONG_NOTE = '\u266a', SONG_NOTE_H = 40;
+const SONG_TOP_Y = SONG.y + 6, SONG_BOTTOM_Y = SONG.y + 31, SONG_ONE_Y = SONG.y + 19;
+const SONG_TITLE_X = SONG.x + SONG_COVER + SONG_COVER_GAP;
+const SONG_RIGHT = LEFT.x + LEFT.w - 20;
+const SONG_ROOM = SONG_RIGHT - SONG_TITLE_X;
+const SONG_DIM = [1, 1, 1, 0.6];
+/* With the song's time: a row under the cover, a bar as a video player's
+ * (played white, the rest dim, a dot where it is) from the cover's left,
+ * then the time and the length ("1:23 / 3:45", the TEXT font at
+ * SONG_TIME_H, dimmer) ending at the lines' right; the bar's layer 6 px
+ * longer each end (its round ends, the dot). */
+const SONG_TIME_H = 22, SONG_TIME_Y = 483, SONG_TIME_W = 220;
+const SONG_BAR = { x: SONG.x - 6, y: 494 - 7, w: SONG_RIGHT - SONG.x + 12, h: 14 };
+const SONG_BAR_GAP = 12;
+/* The odometer in the band's middle: "ODO", small and dim, then the km
+ * ("24.318 km"), the group centred on ODO_MID. */
+const ODO_MID = 960, ODO_GAP = 10, ODO_LABEL = 'ODO', ODO_LABEL_H = 26, ODO_LABEL_Y = 676, ODO_W = 240;
+const ODO_COLOR = [1, 1, 1, 0.85];
+/* The cruise control's set speed in the left box, between km/h and the
+ * song's line: its icon (a car under three lines, ACC_ICON_W x ACC_ICON_H),
+ * then the speed ("110", ACC_SPEED_H) and km/h (ACC_UNIT_H, dim) on the
+ * speed's foot, the group centred in the box; green while it regulates,
+ * grey while it waits; nothing while it is off or what the car sends is
+ * not known (vehicle_data.js reading('acc')). */
+const ACC_Y = 330, ACC_ICON_W = 60, ACC_ICON_H = 54, ACC_ICON_GAP = 14, ACC_UNIT_GAP = 8;
+const ACC_SPEED_H = 46, ACC_UNIT_H = 26, ACC_SPEED_W = 120, ACC_UNIT_W = 90;
+const ACC_ON = [0.42, 0.9, 0.58, 1];
+/* the cruise control's icon, its colour u_on (1 green, 0 grey): three
+ * lines 4 px thick with round ends, 36, 29 and 22 px long, 9 px apart from
+ * y 3, over a car (its body 36 x 16 at y 37, its cabin 24 x 11 at y 30) */
+const ACC_ICON_FS = 'precision mediump float;varying vec2 v_uv;uniform float u_on;' +
+    'float seg(vec2 p,float y,float w){return length(vec2(p.x-clamp(p.x,30.0-w*0.5,30.0+w*0.5),p.y-y))-2.0;}' +
+    'float box(vec2 p,vec2 o,vec2 s,float r){vec2 q=abs(p-o-s*0.5)-(s*0.5-vec2(r));return length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;}' +
+    `void main(){vec2 p=v_uv*vec2(${ACC_ICON_W}.0,${ACC_ICON_H}.0);` +
+    'float d=min(min(seg(p,3.0,36.0),seg(p,12.0,29.0)),seg(p,21.0,22.0));' +
+    'd=min(d,min(box(p,vec2(12.0,37.0),vec2(36.0,16.0),5.0),box(p,vec2(18.0,30.0),vec2(24.0,11.0),4.0)));' +
+    'vec4 c=mix(vec4(1.0,1.0,1.0,0.55),vec4(' + ACC_ON.slice(0, 3).map((v) => v.toFixed(2)).join(',') + ',1.0),clamp(u_on,0.0,1.0));' +
+    'gl_FragColor=vec4(c.rgb,c.a*clamp(0.5-d,0.0,1.0));}';
+
+/* The cruise control as shown: { speed: "110", on } from its reading
+ * ({ state: 'on' | 'standby', speed: km/h, 5-250 }), or null. */
+function accShown(r) {
+    const v = r && r.value;
+    if (!v || typeof v !== 'object' || (v.state !== 'on' && v.state !== 'standby')) {
+        return null;
+    }
+    const k = v.speed;
+    return typeof k === 'number' && isFinite(k) && k >= 5 && k <= 250 ? { speed: String(Math.round(k)), on: v.state === 'on' } : null;
+}
+
 /* B (the iX3's D with the most recuperation) after D, as on its selector */
 const STAGES = ['P', 'R', 'N', 'D', 'B'];
-const STAGE_W = 44;
+const STAGE_W = 52;
 const WHITE = [1, 1, 1, 1], DIM = [1, 1, 1, 0.3];
+/* the stage in use lit in its colour: P red, R orange, D green, B blue; N white */
+const STAGE_COLORS = { P: [1, 0.3, 0.27, 1], R: [1, 0.62, 0.2, 1], D: [0.42, 0.9, 0.58, 1], B: [0.33, 0.66, 1, 1] };
+/* km/h, the power's scale, ODO */
+const LABEL = [1, 1, 1, 0.55];
 /* the power while it recuperates */
 const REGEN = [0.42, 0.9, 0.58, 1];
 
@@ -124,6 +196,148 @@ const boxFs = (w, h) => 'precision mediump float;varying vec2 v_uv;' +
     'vec2 q=abs(p-s*0.5)-(s*0.5-vec2(r));float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;' +
     'float inside=clamp(0.5-d,0.0,1.0);float edge=clamp(1.0-abs(d+1.5)/1.5,0.0,1.0);' +
     'gl_FragColor=vec4(vec3(edge),inside+edge*0.25);}';
+/* A faint line: white, 12 %. */
+const LINE_FS = 'precision mediump float;varying vec2 v_uv;void main(){gl_FragColor=vec4(1.0,1.0,1.0,0.12);}';
+
+/* The song's time bar: u_level (0-1) of the layer's width long from its
+ * left, u_pos (0-1) of it played: a line 4 px thick with round ends, white
+ * where played, the rest 30 %, a dot 10 px across where it is; nothing
+ * at 0. */
+const songBarFs = (w, h) => 'precision mediump float;varying vec2 v_uv;uniform float u_level;uniform float u_pos;' +
+    `void main(){if(u_level<=0.0){gl_FragColor=vec4(0.0);return;}vec2 p=v_uv*vec2(${w}.0,${h}.0);float cy=${(h / 2).toFixed(1)};` +
+    `float a0=6.0;float a1=max(a0,u_level*${w}.0-6.0);float hx=mix(a0,a1,clamp(u_pos,0.0,1.0));` +
+    'float d=length(p-vec2(clamp(p.x,a0,a1),cy))-2.0;float line=clamp(0.5-d,0.0,1.0)*(p.x<=hx?1.0:0.3);' +
+    'float dot=clamp(0.5-(length(p-vec2(hx,cy))-5.0),0.0,1.0);gl_FragColor=vec4(1.0,1.0,1.0,max(line,dot));}';
+
+/* seconds as "m:ss", "h:mm:ss" from an hour */
+function songTime(sec) {
+    const t = Math.max(0, Math.floor(sec)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, ss = t % 60;
+    const two = (n) => (n < 10 ? '0' : '') + n;
+    return h ? h + ':' + two(m) + ':' + two(ss) : m + ':' + two(ss);
+}
+
+/* The song's time row for a song laid out (songLayout) and the song's
+ * time ({ pos, total }, seconds): { text, barLevel (the bar's length over
+ * its layer's), pos (0-1) }, or null with no time. The bar's room kept for
+ * the longest time of the song, the text not moving it each second. */
+function songProgressLayout(l, p) {
+    if (!l || !p || !(p.total > 0)) {
+        return null;
+    }
+    const scale = SONG_TIME_H / SONG_TEXT_H_FONT;
+    const text = songTime(Math.min(p.pos, p.total)) + ' / ' + songTime(p.total);
+    const keep = Math.ceil(songWidth(songTime(p.total) + ' / ' + songTime(p.total)) * scale) + 2;
+    const end = SONG_RIGHT - keep - SONG_BAR_GAP;
+    return { text: text, barLevel: Math.round((end - SONG_BAR.x + 6) / SONG_BAR.w * 10000) / 10000,
+        pos: Math.min(1, Math.max(0, p.pos / p.total)) };
+}
+
+/* The driving mode (vehicle_data.js driveModeOf) in the band, left of the
+ * cluster's own gear (from about x 1420 on a photo of an iX3, 2026-12-11),
+ * in the TEXT font, its capitals 20 px on the band's line (SMALL's foot),
+ * coloured as the mode; nothing while the car names none. */
+const MODE_H = 37;
+const MODE = { x: 1330 - 260, y: Math.round(footOf(BAND_TEXT_Y, BAND_TEXT_H) - 30.5 / 40 * MODE_H), w: 260, h: MODE_H };
+const MODE_COLORS = { 'SPORT': [1, 0.45, 0.25, 1], 'SPORT+': [1, 0.3, 0.2, 1], 'ECO PRO': [0.42, 0.85, 1, 1],
+    'COMFORT': [1, 1, 1, 0.85], 'COMFORT+': [1, 1, 1, 0.85], 'PERSONAL': [1, 1, 1, 0.85] };
+function modeText(r) {
+    return r && typeof r.value === 'string' && MODE_COLORS[r.value] ? r.value : '';
+}
+
+/* The TEXT font's advances (make_dash_font.py), for fitting the song, at
+ * its own size (a line SONG_TEXT_H_FONT high). */
+const SONG_TEXT_H_FONT = 40;
+let textAdvances = null;
+function textAdvance(c) {
+    if (!textAdvances) {
+        textAdvances = new Map(require('./dash_font_inter.js').TEXT.glyphs.map((g) => [g.char, g.advance]));
+    }
+    return textAdvances.get(c);
+}
+/* text's width in the TEXT font at its own size */
+function songWidth(text) {
+    return Array.from(text).reduce((w, c) => w + (textAdvance(c) || 0), 0);
+}
+/* text with only what the TEXT font has (anything else left out), its
+ * spaces one */
+function songClean(text) {
+    return Array.from(String(text || '')).filter((c) => textAdvance(c) !== undefined).join('').replace(/\s+/g, ' ').trim();
+}
+/* A line as it is seen, left to right: Hebrew written right to left, the
+ * Latin letters and digits among it left to right (a simple bidi: the
+ * line's direction its first strong letter's; spaces and punctuation the
+ * direction of the letters round them, else the line's; brackets mirrored
+ * in Hebrew). A line without Hebrew as it came. */
+const SONG_RTL = /[\u0590-\u05ff]/;
+const SONG_LTR = /[0-9A-Za-z\u00aa\u00b5\u00ba\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff]/;
+const SONG_MIRROR = { '(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '<': '>', '>': '<', '\u00ab': '\u00bb', '\u00bb': '\u00ab' };
+function songVisual(text) {
+    const c = Array.from(String(text || ''));
+    if (!c.some((ch) => SONG_RTL.test(ch))) {
+        return c.join('');
+    }
+    const kind = c.map((ch) => (SONG_RTL.test(ch) ? 'R' : SONG_LTR.test(ch) ? 'L' : 'N'));
+    const base = kind.find((k) => k !== 'N');
+    for (let i = 0; i < c.length; i++) {
+        if (kind[i] !== 'N') {
+            continue;
+        }
+        let j = i;
+        while (j < c.length && kind[j] === 'N') {
+            j++;
+        }
+        const before = i > 0 ? kind[i - 1] : base, after = j < c.length ? kind[j] : base;
+        kind.fill(before === after ? before : base, i, j);
+        i = j - 1;
+    }
+    const runs = [];
+    for (let i = 0; i < c.length;) {
+        let j = i;
+        while (j < c.length && kind[j] === kind[i]) {
+            j++;
+        }
+        runs.push(kind[i] === 'R' ? c.slice(i, j).reverse().map((ch) => SONG_MIRROR[ch] || ch) : c.slice(i, j));
+        i = j;
+    }
+    return (base === 'R' ? runs.reverse() : runs).map((r) => r.join('')).join('');
+}
+/* text, cut with "..." to at most w wide */
+function songFit(text, w) {
+    if (songWidth(text) <= w) {
+        return text;
+    }
+    let t = Array.from(text);
+    while (t.length && songWidth(t.join('') + '\u2026') > w) {
+        t.pop();
+    }
+    return t.join('').trimEnd() + '\u2026';
+}
+/* The song reading ("first\nsecond\nartist\ncover": the title and the
+ * artist, or the head unit's two lines, the artist's first) laid out in
+ * the left box: { top (the artist, or ''), bottom (the title), song (its
+ * two names as they came), cover (its cover's file, or '') }, each line
+ * cut with "..." to the room; a song of one line in bottom alone; null
+ * with none. */
+function songLayout(r) {
+    if (!r || typeof r.value !== 'string') {
+        return null;
+    }
+    const parts = r.value.split('\n');
+    const first = songClean(parts[0]), second = songClean(parts[1]), artist = songClean(parts[2]);
+    let top = artist && first === artist ? first : second, bottom = artist && first === artist ? second : first;
+    if (!bottom) {
+        bottom = top;
+        top = '';
+    }
+    if (!bottom) {
+        return null;
+    }
+    const room = SONG_ROOM * SONG_TEXT_H_FONT / SONG_TEXT_H;
+    top = songVisual(songFit(top, room));
+    bottom = songVisual(songFit(bottom, room));
+    return { top: top, bottom: bottom, song: parts[0] + '\n' + (parts[1] || ''), cover: parts[3] || '' };
+}
+
 /* The range's bar: a slanted strip as the eDrive app's, u_level (0-1)
  * of it filled, none and no mark below 0. */
 const stripHead = (w, h) => 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
@@ -136,18 +350,18 @@ const stripTail = 'c=mix(c,vec4(1.0),mark);gl_FragColor=vec4(c.rgb,c.a*inside);}
 const rangeBarFs = (w, h) => stripHead(w, h) +
     'float filled=u_level<0.0?0.0:clamp(e-u+0.5,0.0,1.0);' +
     'c=mix(c,vec4(blue(clamp(u/max(e,1.0),0.0,1.0)),1.0),filled);' + stripTail;
-/* The power's bar in its layer (8 px in at each end, centred across): a
- * capsule; u from its foot, 0 a third of the way up (-50 to 100), u_level
- * the power's place (0-1), none below 0. */
+/* The power's bar in its layer (12 px in at each end, centred across): a
+ * capsule; u from its left, 0 a third of the way along (-50 to 100),
+ * u_level the power's place (0-1), none below 0. */
 const powerBarFs = (w, h) => 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
     'vec3 blue(float t){return mix(mix(vec3(0.16,0.38,0.95),vec3(0.33,0.66,1.0),smoothstep(0.0,0.55,t)),vec3(0.86,0.33,0.94),smoothstep(0.7,1.0,t));}' +
-    /* the distance to a capsule round x = cx from y a to b (a < b), r wide */
-    'float cap(vec2 p,float cx,float a,float b,float r){return length(vec2(p.x-cx,p.y-clamp(p.y,a,b)))-r;}' +
-    `void main(){vec2 s=vec2(${w}.0,${h}.0);vec2 p=v_uv*s;float r=${POWER_BAR_W / 2}.0;float cx=s.x*0.5;` +
-    'float top=8.0,bot=s.y-8.0;float L=bot-top;float u=bot-p.y;' +
-    'float d=cap(p,cx,top+r,bot-r,r);float inside=clamp(0.5-d,0.0,1.0);' +
+    /* the distance to a capsule along y = cy from x a to b (a < b), r high */
+    'float cap(vec2 p,float cy,float a,float b,float r){return length(vec2(p.x-clamp(p.x,a,b),p.y-cy))-r;}' +
+    `void main(){vec2 s=vec2(${w}.0,${h}.0);vec2 p=v_uv*s;float r=${(POWER_BAR_H / 2).toFixed(1)};float cy=s.y*0.5;` +
+    'float left=12.0,right=s.x-12.0;float L=right-left;float u=p.x-left;' +
+    'float d=cap(p,cy,left+r,right-r,r);float inside=clamp(0.5-d,0.0,1.0);' +
     'float z=L/3.0;float e=clamp(u_level,0.0,1.0)*L;bool on=u_level>=0.0;' +
-    /* the track: grey, faintly blue in its upper part */
+    /* the track: grey, faintly blue in its right part */
     'float hue=exp(-pow((u/L-0.62)/0.17,2.0));' +
     'vec3 track=mix(vec3(0.19),vec3(0.16,0.19,0.33),hue);' +
     /* the filled part, from 0 to the power: darker at 0, brighter at the power */
@@ -157,12 +371,12 @@ const powerBarFs = (w, h) => 'precision mediump float;varying vec2 v_uv;uniform 
     `vec3 fill=e<z?mix(vec3(0.08,0.21,0.14),vec3(0.33,0.88,0.50),t):blue(clamp((u-z)/(L-z),0.0,1.0))*(0.45+0.55*t);` +
     'vec3 tip=e<z?vec3(' + REGEN.slice(0, 3).map((v) => v.toFixed(2)).join(',') + '):blue(clamp((e-z)/(L-z),0.0,1.0));' +
     /* its glow round the filled part, outside the bar */
-    'float gd=cap(p,cx,bot-hi,bot-lo,r);' +
+    'float gd=cap(p,cy,left+lo,left+hi,r);' +
     'float glow=on&&abs(e-z)>1.0?0.4*exp(-max(gd,0.0)/3.0)*(1.0-inside):0.0;' +
     'vec4 c=vec4(tip,glow);' +
     'c=mix(c,vec4(track,1.0),inside);c=mix(c,vec4(fill,1.0),filled*inside);' +
-    /* the white line at 0, 34 px wide */
-    'float zero=clamp(1.5-abs(u-z),0.0,1.0)*clamp(17.5-abs(p.x-cx),0.0,1.0);' +
+    /* the white mark at 0, 3 px wide, 30 px high */
+    'float zero=clamp(2.0-abs(u-z),0.0,1.0)*clamp(15.5-abs(p.y-cy),0.0,1.0);' +
     'c=mix(c,vec4(1.0),zero);gl_FragColor=c;}';
 
 /* Where the power's bar puts the power: 0-1 along it (0 kW a third of the
@@ -215,21 +429,31 @@ function batteryText(r) {
  * either. r: the needle's reading; kw: eDrive's. */
 const POWER_DRIVE_KW = 210;
 const POWER_REGEN_KW = 134;
-function powerKw(r, kw) {
+function powerKwExact(r, kw) {
     if (kw && typeof kw.value === 'number' && isFinite(kw.value)) {
-        return Math.round(kw.value);
+        return kw.value;
     }
     if (!r || typeof r.value !== 'number' || !isFinite(r.value)) {
         return null;
     }
-    return Math.round(r.value / 100 * (r.value < 0 ? POWER_REGEN_KW : POWER_DRIVE_KW));
+    return r.value / 100 * (r.value < 0 ? POWER_REGEN_KW : POWER_DRIVE_KW);
 }
-function powerText(r, kw) {
-    const k = powerKw(r, kw);
-    return k === null ? ' ' : (k < 0 ? '-' : '') + Math.abs(k) + ' kW';
+function powerKw(r, kw) {
+    const k = powerKwExact(r, kw);
+    return k === null ? null : Math.round(k);
+}
+/* one decimal, with the decimal mark given ('.' or ','): "1,2 kW",
+ * "-12,5 kW"; under 0.05 either way "0,0 kW" */
+function powerTenths(r, kw) {
+    const k = powerKwExact(r, kw);
+    return k === null ? null : Math.round(k * 10) / 10;
+}
+function powerText(r, kw, mark) {
+    const k = powerTenths(r, kw);
+    return k === null ? ' ' : (k < 0 ? '-' : '') + Math.abs(k).toFixed(1).replace('.', mark === '.' ? '.' : ',') + ' kW';
 }
 function powerRegen(r, kw) {
-    const k = powerKw(r, kw);
+    const k = powerTenths(r, kw);
     return k !== null && k < 0;
 }
 
@@ -261,6 +485,16 @@ function clockText(r, now) {
         two(d.getUTCHours()) + ':' + two(d.getUTCMinutes());
 }
 
+/* The odometer (vehicle_data.js odometerOf), whole km with the thousands
+ * grouped by the mark the decimal mark is not ("24.318 km" with a decimal
+ * comma); '' with none. */
+function odometerText(r, mark) {
+    if (!r || typeof r.value !== 'number' || !isFinite(r.value) || r.value <= 0) {
+        return '';
+    }
+    return String(Math.floor(r.value)).replace(/\B(?=(\d{3})+(?!\d))/g, mark === ',' ? '.' : ',') + ' km';
+}
+
 /* The selector's position the gear readout names (D for D5), or null. */
 function stageOf(r) {
     const c = r && String(r.value).charAt(0);
@@ -273,14 +507,21 @@ function centred(box, y, h) {
     return { x: box.x, y: y, w: box.w, h: h };
 }
 const ITEMS = [
-    { key: 'speed', font: 'big', rect: centred(CONTENT, SPEED_Y, BIG), text: (v) => speedText(v.reading('speed')) },
-    { key: 'speedUnit', font: 'small', rect: centred(CONTENT, UNIT_Y, 36), text: () => 'km/h', color: () => DIM },
-    { key: 'power', font: 'small', rect: POWER_TEXT, text: (v) => powerText(v.reading('power'), v.reading('powerKw')),
-        color: (v) => (powerRegen(v.reading('power'), v.reading('powerKw')) ? REGEN : WHITE) }
+    { key: 'speed', font: 'big', rect: centred(LEFT, SPEED_Y, BIG), text: (v) => speedText(v.reading('speed')) },
+    { key: 'speedUnit', font: 'small', rect: centred(LEFT, UNIT_Y, 36), text: () => 'km/h', color: () => LABEL },
+    { key: 'power', font: 'small', rect: POWER_TEXT, text: (v, shown) => powerText(v.reading('power'), v.reading('powerKw'), shown && shown.decimal),
+        color: (v) => (powerRegen(v.reading('power'), v.reading('powerKw')) ? REGEN : WHITE) },
+    /* the power's scale under its bar: its ends and 0 */
+    { key: 'powerMin', font: 'small', align: 'left', rect: { x: POWER_BAR_X0 - 6, y: POWER_SCALE_Y, w: 60, h: POWER_SCALE_H },
+        text: () => String(POWER_BAR_MIN), color: () => LABEL },
+    { key: 'powerZero', font: 'small', rect: { x: POWER_BAR_ZERO - 20, y: POWER_SCALE_Y, w: 40, h: POWER_SCALE_H },
+        text: () => '0', color: () => LABEL },
+    { key: 'powerMax', font: 'small', align: 'right', rect: { x: POWER_BAR_X1 + 6 - 60, y: POWER_SCALE_Y, w: 60, h: POWER_SCALE_H },
+        text: () => String(POWER_BAR_MAX), color: () => LABEL }
 ].concat(STAGES.map((st, i) => ({
     key: 'stage' + st, font: 'small',
-    rect: { x: CONTENT.x + (CONTENT.w - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: STAGE_Y, w: STAGE_W, h: 48 },
-    text: () => st, color: (v) => (stageOf(v.reading('gear')) === st ? WHITE : DIM)
+    rect: { x: RIGHT.x + (RIGHT.w - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: STAGE_Y, w: STAGE_W, h: 48 },
+    text: () => st, color: (v) => (stageOf(v.reading('gear')) === st ? STAGE_COLORS[st] || WHITE : DIM)
 }))).concat([
     { key: 'battery', font: 'small', align: 'left', rect: { x: BATT_X, y: BAND_TEXT_Y, w: 112, h: BAND_TEXT_H }, text: (v) => batteryText(v.reading('battery')) },
     { key: 'range', font: 'small', align: 'left', rect: { x: BAND_IN, y: BAND_TEXT_Y, w: 140, h: BAND_TEXT_H }, text: (v) => rangeText(v.reading('range')) },
@@ -299,8 +540,8 @@ class Dashboard {
      * sendDash), vehicle (VehicleData), makeRender (() => a
      * ClusterRender), makeFont ('BIG' | 'SMALL' => a Font), makeText ((cr,
      * font, fontRef, opts) => a Text), language (() => the HMI's
-     * language, i18n.js language(), for the decimal mark), log, now,
-     * setInterval, clearInterval. */
+     * language, i18n.js language(), for the decimal mark), cover (a
+     * CoverArt, cover_art.js), log, now, setInterval, clearInterval. */
     constructor(options) {
         const o = options || {};
         this._control = o.control;
@@ -310,6 +551,8 @@ class Dashboard {
         this._setInterval = o.setInterval || setInterval;
         this._clearInterval = o.clearInterval || clearInterval;
         this._language = typeof o.language === 'function' ? o.language : () => 'en';
+        this._cover = o.cover || new (require('./cover_art.js').CoverArt)({ size: SONG_COVER, radius: SONG_COVER_R,
+            note: (line) => this._control && this._control.sendNote(line) });
         this._makeRender = o.makeRender || (() => {
             const { ClusterRender } = require('./cluster_render_client.js');
             return new ClusterRender(APP);
@@ -329,6 +572,10 @@ class Dashboard {
         this._bars = {};        /* 'range' and 'power' -> their bar's layer */
         this._levels = {};      /* each bar's u_level as last set */
         this._texts = {};       /* item key -> its Text */
+        this._mode = null;      /* the driving mode's layer: { text, shown, value } */
+        this._song = null;      /* the song's layers: { note, title, artist, cover, bar, time }, its layout as last set, shown */
+        this._acc = null;       /* the cruise control's layers: { icon, speed, unit, key, shown } */
+        this._odo = null;       /* the odometer's layers: { label, number, value, x, shown } */
         this._colors = {};      /* item key -> its colour as last set */
         this._states = {};      /* layer ref -> its state, as cluster-render says */
         this._shown = null;     /* the layers asked visible */
@@ -414,8 +661,191 @@ class Dashboard {
         return this._refs().every((r) => r && this._states[r] === 'shown');
     }
 
+    /* The song's pill: its text and width from the reading now, shown
+     * while the readouts are and there is a song. Never throws. */
+    _writeSong() {
+        const s = this._song;
+        if (!s) {
+            return;
+        }
+        try {
+            const l = songLayout(this._vehicle.reading('song'));
+            this._cover.want(l ? l.cover : null, l ? l.song : null);
+            const art = l && s.cover ? this._cover.current() : null;
+            if (art && art.version !== s.coverVersion && this._cr.pixels(s.cover, null, art.rgba)) {
+                s.coverVersion = art.version;
+            }
+            const pic = !!art && art.version === s.coverVersion;
+            const key = l ? l.top + '\n' + l.bottom : '';
+            if (key !== s.key) {
+                s.key = key;
+                this._sayNote(`readouts: song shown: ${l ? JSON.stringify(l.top + ' / ' + l.bottom) : 'none'}`);
+                if (l) {
+                    s.artist.set(l.top);
+                    s.title.set(l.bottom);
+                    this._cr.set(s.title.ref, { y: l.top ? SONG_BOTTOM_Y : SONG_ONE_Y });
+                }
+            }
+            const g = s.bar && s.time ? songProgressLayout(l, l ? this._progress() : null) : null;
+            if (g) {
+                const bar = Math.round(g.barLevel * 10000) / 10000 + ' ' + Math.round(g.pos * 1000) / 1000;
+                if (bar !== s.barKey) {
+                    s.barKey = bar;
+                    this._cr.uniform(s.bar, 'u_level', [g.barLevel]);
+                    this._cr.uniform(s.bar, 'u_pos', [g.pos]);
+                }
+                if (g.text !== s.timeText) {
+                    s.timeText = g.text;
+                    s.time.set(g.text);
+                }
+            }
+            const on = !!this._shown && !!l;
+            if (on !== s.shown) {
+                s.shown = on;
+                [s.title.ref, s.artist.ref].forEach((r) => { if (r) this._cr.set(r, { visible: on }); });
+            }
+            const rowOn = on && !!g;
+            if (rowOn !== s.rowOn) {
+                s.rowOn = rowOn;
+                [s.bar, s.time && s.time.ref].forEach((r) => { if (r) this._cr.set(r, { visible: rowOn }); });
+            }
+            const showPic = on && pic;
+            if (showPic !== s.pic || on !== s.noteOn) {
+                s.pic = showPic;
+                s.noteOn = on;
+                this._cr.set(s.note.ref, { visible: on && !showPic });
+                if (s.cover) {
+                    this._cr.set(s.cover, { visible: showPic });
+                }
+            }
+        } catch (e) {
+            /* the song is never worth the readouts: noted, once per reason */
+            const why = String(e && e.message);
+            if (why !== s.failed) {
+                s.failed = why;
+                this._log.warn(`readouts: the song not updated: ${why}`);
+                this._sayNote(`readouts: the song not updated: ${why}`);
+            }
+        }
+    }
+
+    /* A line for the render's log (the app's notes). Never throws. */
+    _sayNote(line) {
+        try {
+            if (this._control && this._control.sendNote) this._control.sendNote(line);
+        } catch (e) {
+            /* never worth the readouts */
+        }
+    }
+
+    /* The driving mode in the band: its name and colour, shown while the
+     * readouts are and the car names one. Never throws. */
+    _writeMode() {
+        const m = this._mode;
+        if (!m) {
+            return;
+        }
+        try {
+            const t = modeText(this._vehicle.reading('driveMode'));
+            if (t !== m.value) {
+                m.value = t;
+                if (t) {
+                    m.text.set(t);
+                    m.text.color(MODE_COLORS[t]);
+                }
+            }
+            const on = !!this._shown && !!t;
+            if (on !== m.shown) {
+                m.shown = on;
+                this._cr.set(m.text.ref, { visible: on });
+            }
+        } catch (e) {
+            /* never worth the readouts */
+        }
+    }
+
+    /* The odometer in the band's middle, the label and the km centred
+     * together, shown while the readouts are and the car gives it. Never
+     * throws. */
+    _writeOdo() {
+        const o = this._odo;
+        if (!o) {
+            return;
+        }
+        try {
+            const t = odometerText(this._vehicle.reading('odometer'), decimalMark(this._language()));
+            if (t !== o.value) {
+                o.value = t;
+                if (t) {
+                    o.number.set(t);
+                    const lw = o.labelFont.measure(ODO_LABEL, ODO_LABEL_H, 0).width;
+                    const nw = o.numberFont.measure(t, BAND_TEXT_H, 0).width;
+                    const x = Math.round(ODO_MID - (lw + ODO_GAP + nw) / 2);
+                    if (x !== o.x) {
+                        o.x = x;
+                        this._cr.set(o.label.ref, { x: x });
+                        this._cr.set(o.number.ref, { x: Math.round(x + lw + ODO_GAP) });
+                    }
+                }
+            }
+            const on = !!this._shown && !!t;
+            if (on !== o.shown) {
+                o.shown = on;
+                this._cr.set(o.label.ref, { visible: on });
+                this._cr.set(o.number.ref, { visible: on });
+            }
+        } catch (e) {
+            /* never worth the readouts */
+        }
+    }
+
+    /* The cruise control's set speed in the left box: its icon, the speed
+     * and km/h centred together, green or grey, shown while the readouts
+     * are and the car gives it. Never throws. */
+    _writeAcc() {
+        const a = this._acc;
+        if (!a) {
+            return;
+        }
+        try {
+            const s = accShown(this._vehicle.reading('acc'));
+            const key = s ? s.speed + (s.on ? ' on' : ' standby') : '';
+            if (key !== a.key) {
+                a.key = key;
+                if (s) {
+                    a.speed.set(s.speed);
+                    a.speed.color(s.on ? ACC_ON : LABEL);
+                    this._cr.uniform(a.icon, 'u_on', [s.on ? 1 : 0]);
+                    const sw = a.font.measure(s.speed, ACC_SPEED_H, 0).width;
+                    const uw = a.font.measure('km/h', ACC_UNIT_H, 0).width;
+                    const x = Math.round(LEFT.x + (LEFT.w - (ACC_ICON_W + ACC_ICON_GAP + sw + ACC_UNIT_GAP + uw)) / 2);
+                    this._cr.set(a.icon, { x: x });
+                    this._cr.set(a.speed.ref, { x: x + ACC_ICON_W + ACC_ICON_GAP });
+                    this._cr.set(a.unit.ref, { x: Math.round(x + ACC_ICON_W + ACC_ICON_GAP + sw + ACC_UNIT_GAP) });
+                }
+            }
+            const on = !!this._shown && !!s;
+            if (on !== a.shown) {
+                a.shown = on;
+                [a.icon, a.speed.ref, a.unit.ref].forEach((r) => this._cr.set(r, { visible: on }));
+            }
+        } catch (e) {
+            /* never worth the readouts */
+        }
+    }
+
+    /* the song's time now ({ pos, total }, seconds), or null */
+    _progress() {
+        const r = this._vehicle.reading('progress');
+        return r && r.value && typeof r.value === 'object' ? r.value : null;
+    }
+
     /* Each readout's text and colour from the readings now. */
     _write() {
+        this._writeSong();
+        this._writeMode();
+        this._writeOdo();
+        this._writeAcc();
         const levels = { range: rangeLevel(this._vehicle.reading('battery')),
             power: powerLevel(powerKw(this._vehicle.reading('power'), this._vehicle.reading('powerKw'))) };
         Object.keys(this._bars).forEach((k) => {
@@ -449,9 +879,14 @@ class Dashboard {
         cr.on('disconnected', () => { this._states = {}; });
         this._fonts = { big: this._makeFont('BIG'), small: this._makeFont('SMALL') };
         const refs = { big: this._fonts.big.asset(cr, 'panel'), small: this._fonts.small.asset(cr, 'panel') };
+        this._song = null;
+        this._mode = null;
+        this._odo = null;
+        this._acc = null;
         this._shapes = BOXES.map((b) => cr.effect({ target: 'panel', klass: 'overlay', x: b.x, y: b.y, w: b.w, h: b.h,
             fs: boxFs(b.w, b.h), visible: false })).concat([cr.effect({ target: 'panel', klass: 'overlay', x: BAND.x, y: BAND.y,
-            w: BAND.w, h: BAND.h, fs: BAND_FS, visible: false })]);
+            w: BAND.w, h: BAND.h, fs: BAND_FS, visible: false }), cr.effect(Object.assign({ target: 'panel', klass: 'overlay', z: 1,
+            fs: LINE_FS, visible: false }, SONG_LINE))]);
         const bar = (r, fs) => cr.effect(Object.assign({ target: 'panel', klass: 'overlay', z: 1, fs: fs(r.w, r.h), visible: false }, r));
         this._bars = { range: bar(RANGE_BAR, rangeBarFs), power: bar(POWER_BAR, powerBarFs) };
         this._levels = {};
@@ -463,8 +898,75 @@ class Dashboard {
             this._texts[it.key] = this._makeText(cr, this._fonts[it.font], refs[it.font], Object.assign({ target: 'panel',
                 klass: 'overlay', z: 1, align: it.align || 'center', maxGlyphs: it.maxGlyphs || 16, color: c, visible: false }, it.rect));
         });
+        this._drawSong(cr, refs.small);
+        this._drawAcc(cr, refs.small);
         cr.connect();
         this._log.info('readouts: drawn on the panel');
+    }
+
+    /* The song's, the driving mode's and the odometer's layers, after
+     * every readout's; none (and the readouts as they are) when the TEXT
+     * font fails. smallRef: the SMALL font's asset. */
+    _drawSong(cr, smallRef) {
+        try {
+            const font = this._makeFont('TEXT');
+            const ref = font.asset(cr, 'panel');
+            const text = (y, color) => this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2,
+                align: 'left', maxGlyphs: 64, color: color, visible: false, x: SONG_TITLE_X, y: y, w: SONG_ROOM, h: SONG_TEXT_H });
+            const note = this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2, align: 'center', maxGlyphs: 1,
+                color: SONG_DIM, visible: false, x: SONG.x, y: SONG.y + (SONG_COVER - SONG_NOTE_H) / 2, w: SONG_COVER, h: SONG_NOTE_H });
+            note.set(SONG_NOTE);
+            let cover = null;
+            try {
+                cover = cr.image({ target: 'panel', klass: 'overlay', z: 2, x: SONG.x, y: SONG.y,
+                    w: SONG_COVER, h: SONG_COVER, iw: SONG_COVER, ih: SONG_COVER, visible: false });
+            } catch (e) {
+                this._log.warn(`readouts: no cover: ${e && e.message}`);
+            }
+            this._song = { note: note, artist: text(SONG_TOP_Y, SONG_DIM), title: text(SONG_BOTTOM_Y, WHITE),
+                cover: cover, coverVersion: 0,
+                bar: cr.effect(Object.assign({ target: 'panel', klass: 'overlay', z: 2, fs: songBarFs(SONG_BAR.w, SONG_BAR.h),
+                    visible: false }, SONG_BAR)),
+                time: this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2, align: 'right', maxGlyphs: 24,
+                    color: SONG_DIM, visible: false, x: SONG_RIGHT - SONG_TIME_W, y: SONG_TIME_Y, w: SONG_TIME_W, h: SONG_TIME_H }),
+                barKey: null, timeText: null, rowOn: false,
+                key: null, shown: false, pic: false, noteOn: false };
+            this._mode = { text: this._makeText(cr, font, ref, Object.assign({ target: 'panel', klass: 'overlay', z: 1, align: 'right',
+                maxGlyphs: 10, color: WHITE, visible: false }, MODE)), shown: false, value: null };
+            const label = this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: 'left', maxGlyphs: 4,
+                color: LABEL, visible: false, x: ODO_MID - ODO_W / 2, y: ODO_LABEL_Y, w: 60, h: ODO_LABEL_H });
+            label.set(ODO_LABEL);
+            this._odo = { label: label, labelFont: font, numberFont: this._fonts.small,
+                number: this._makeText(cr, this._fonts.small, smallRef, { target: 'panel', klass: 'overlay', z: 1, align: 'left',
+                    maxGlyphs: 16, color: ODO_COLOR, visible: false, x: ODO_MID - ODO_W / 2 + 60, y: BAND_TEXT_Y, w: ODO_W, h: BAND_TEXT_H }),
+                value: null, x: null, shown: false };
+            cr.uniform(this._song.bar, 'u_level', [0]);
+            cr.uniform(this._song.bar, 'u_pos', [0]);
+        } catch (e) {
+            this._song = null;
+            this._mode = null;
+            this._odo = null;
+            this._log.warn(`readouts: no song: ${e && e.message}`);
+        }
+    }
+    /* The cruise control's layers, after every other; none (and the
+     * readouts as they are) if one fails. smallRef: the SMALL font's asset. */
+    _drawAcc(cr, smallRef) {
+        try {
+            const font = this._fonts.small;
+            const text = (x, y, w, h, color) => this._makeText(cr, font, smallRef, { target: 'panel', klass: 'overlay', z: 2,
+                align: 'left', maxGlyphs: 4, color: color, visible: false, x: x, y: y, w: w, h: h });
+            const icon = cr.effect({ target: 'panel', klass: 'overlay', z: 2, x: LEFT.x, y: ACC_Y - 3, w: ACC_ICON_W, h: ACC_ICON_H,
+                fs: ACC_ICON_FS, visible: false });
+            cr.uniform(icon, 'u_on', [0]);
+            const unit = text(LEFT.x, ACC_Y + 16, ACC_UNIT_W, ACC_UNIT_H, LABEL);
+            unit.set('km/h');
+            this._acc = { icon: icon, font: font, speed: text(LEFT.x, ACC_Y - 2, ACC_SPEED_W, ACC_SPEED_H, LABEL), unit: unit,
+                key: null, shown: false };
+        } catch (e) {
+            this._acc = null;
+            this._log.warn(`readouts: no cruise control: ${e && e.message}`);
+        }
     }
 
     _undraw() {
@@ -482,6 +984,10 @@ class Dashboard {
         this._bars = {};
         this._levels = {};
         this._texts = {};
+        this._song = null;
+        this._mode = null;
+        this._odo = null;
+        this._acc = null;
         this._colors = {};
         this._states = {};
         this._shown = null;
@@ -496,5 +1002,10 @@ class Dashboard {
     }
 }
 
-module.exports = { POWER_BAR_W, Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs, POWER_BAR, powerLevel, powerBarFs, BIG_CHARS, speedText, gearText, temperatureText,
-    rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN };
+module.exports = { songVisual, accShown, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, MODE, MODE_COLORS, modeText, odometerText, ODO_MID, ODO_GAP, ODO_LABEL, ODO_LABEL_H, ODO_LABEL_Y,
+    SONG_TIME_H, SONG_TIME_Y, SONG_TIME_W, SONG_BAR, SONG_RIGHT, songBarFs, songTime, songProgressLayout, SONG,
+    SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, SONG_LINE, songLayout, songWidth,
+    Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, LEFT, RIGHT, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs,
+    POWER_BAR, POWER_BAR_H, POWER_BAR_X0, POWER_BAR_X1, POWER_BAR_MID, POWER_BAR_ZERO, POWER_TEXT, powerLevel, powerBarFs, BIG_CHARS,
+    speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark,
+    POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN, LABEL, STAGE_W };

@@ -109,6 +109,21 @@
     "Driver profile can't be read": "Profilul șoferului nu poate fi citit",
     "Keep HUD map over BMW's pop-ups": "Păstrare hartă pe HUD peste ferestrele pop-up BMW",
     "Instrument cluster › Central display area: Map view or Route preview": "Panou de bord › Zonă de afișare centrală: Orientare hartă sau Previzualizare rută",
-    "Map on the whole cluster (experimental)": "Hartă pe tot bordul (experimental)"
+    "Map on the whole cluster (experimental)": "Hartă pe tot bordul (experimental)",
+    "Smoother map (experimental)": "Hartă mai fluidă (experimental)",
+    "Diagnostics": "Diagnostic",
+    "Result": "Rezultat",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Pasul 1: pe unitatea principală (fără risc, nimic nu apare pe bord)",
+    "Test what RAMSES accepts": "Testează ce acceptă RAMSES",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "Pasul 2: pe bord (mașina parcată; bordul poate pâlpâi)",
+    "Show the test grid on the cluster": "Afișează grila de test pe bord",
+    "Last result: {0}": "Ultimul rezultat: {0}",
+    "Testing…": "Se testează…",
+    "{0} of {1} accepted": "{0} din {1} acceptate",
+    "Versions": "Versiuni",
+    "Features": "Funcții",
+    "{0}: accepted": "{0}: acceptat",
+    "{0}: refused": "{0}: refuzat",
+    "Interrupted": "Întrerupt"
   }
 }

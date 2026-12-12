@@ -1,4 +1,6 @@
 {
   "SID_WOC_TITLE": "Peta di panel instrumen",
-  "SID_WOC_LOGS": "Log"
+  "SID_WOC_LOGS": "Log",
+  "SID_WOC_DIAG": "Diagnostik",
+  "SID_WOC_RESULT": "Hasil"
 }

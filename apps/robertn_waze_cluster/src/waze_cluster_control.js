@@ -93,6 +93,7 @@ const EventEmitter = require('events');
 const fs = require('fs');
 const net = require('net');
 const { t } = require('./i18n.js');
+const { GlProbe } = require('./glprobe.js');
 
 const RENDER_PATH = '/dev/shm/waze-on-cluster/ctl.sock';
 const PATCH_PATH = '/dev/shm/waze-on-cluster/patch.sock';
@@ -397,6 +398,7 @@ class WazeClusterControl extends EventEmitter {
         this._forget();
         this.captureState = { state: 'unavailable' };
         this.renderStatus = null;   /* the render tool's last status while connected */
+        this.glprobe = new GlProbe();   /* the Diagnostics page's shader test (glprobe.js) */
         /* what a map setting written now is for ({profile, own}), null while
          * none may be written; {} names none (a page without driver profiles) */
         this._writeTarget = () => ({});
@@ -430,7 +432,10 @@ class WazeClusterControl extends EventEmitter {
             this.emit('change');
         };
         this.render.on('connect', reset);
-        this.render.on('close', reset);
+        this.render.on('close', () => {
+            this.glprobe.interrupted();
+            reset();
+        });
         this.patch.on('connect', () => { this._forget(); this.emit('change'); });
         this.patch.on('close', () => { this._forget(); this._restartRequested = false; this.emit('change'); });
     }
@@ -998,6 +1003,43 @@ class WazeClusterControl extends EventEmitter {
             afterRestart(!!size && ((running !== null && running !== size) || (this.pending() === 'apply' && size === 'full')));
     }
 
+    /* ---- the smoother map (always_packed) ---- */
+    /* 'on' (the cluster map sent as packed 4x4 blocks, about a third of the
+     * bytes: more frames a second, a slightly softer picture) or 'off' (the
+     * default): as a change asked while it runs, else as patchd last said;
+     * null from a patchd without it. */
+    packed() {
+        if (this._packedAsked) {
+            return this._packedAsked;
+        }
+        const v = this.patchStatus && this.patchStatus.packed;
+        return v === 'on' || v === 'off' ? v : null;
+    }
+
+    /* While patchd takes it and runs no other operation. */
+    canSetPacked() {
+        const ps = this.patchStatus;
+        return this.connectedPatch() && !!ps && !this.busy() && !this._packedAsked && (ps.packed === 'on' || ps.packed === 'off');
+    }
+
+    /* Flips it: patchd saves it; the render takes it at the next head-unit
+     * start. */
+    togglePacked() {
+        if (this.canSetPacked()) {
+            this._packedAsked = this.packed() === 'on' ? 'off' : 'on';
+            this.patch.send({ cmd: 'packed', value: this._packedAsked });
+            this.emit('change');
+        }
+    }
+
+    /* The checkbox's text, marked while the render runs the other one (its
+     * status's always_packed, from a render that gives it). */
+    packedText() {
+        const v = this.packed(), rs = this.renderStatus;
+        const running = rs && (rs.always_packed === 0 || rs.always_packed === 1) ? (rs.always_packed === 1 ? 'on' : 'off') : null;
+        return t('Smoother map (experimental)') + afterRestart(!!v && running !== null && running !== v);
+    }
+
     /* ---- the turn card over the map ---- */
     /* Where the render draws the turn card, as it last said: 'off',
      * 'bottom' or 'top'; null while it has not (not connected, or a tool
@@ -1293,6 +1335,23 @@ class WazeClusterControl extends EventEmitter {
         }
     }
 
+    /* ---- the shader test (glprobe.js) ---- */
+    canGlprobe() {
+        return this.render.connected() && !this.glprobe.running();
+    }
+
+    startGlprobe() {
+        if (this.canGlprobe()) {
+            this.glprobe.asked();
+            this.render.send({ cmd: 'glprobe' });
+            this.emit('change');
+        }
+    }
+
+    glprobeText() {
+        return this.glprobe.statusText(this.render.connected());
+    }
+
     /* ---- capture ---- */
     canCapture() {
         return this.connectedPatch() && !this._restartRequested && this.captureState.state !== 'closing';
@@ -1395,6 +1454,7 @@ class WazeClusterControl extends EventEmitter {
         this._inEffect = { carplay: false, androidAuto: false };
         this._cardAsked = null;      /* the turn card an aa-card change asked for, while it runs */
         this._sizeAsked = null;      /* the cluster map size a cluster-size change asked for, while it runs */
+        this._packedAsked = null;    /* the smoother map a packed change asked for, until patchd answers */
     }
 
     /* From a status outside a change (neither busy nor an error): which
@@ -1423,7 +1483,11 @@ class WazeClusterControl extends EventEmitter {
     }
 
     _onRender(msg) {
-        if (msg.ev === 'status') {
+        if (msg.ev === 'glprobe') {
+            if (this.glprobe.onEvent(msg)) {
+                this.emit('change');
+            }
+        } else if (msg.ev === 'status') {
             this.renderStatus = msg;
             if (this._askedShownOn && this._askedShownOn === shownOnOf(msg)) {
                 this._askedShownOn = null;
@@ -1455,6 +1519,10 @@ class WazeClusterControl extends EventEmitter {
             /* the asked size goes when its change ends */
             if (msg.busy !== 'carplay' && msg.state !== 'busy') {
                 this._sizeAsked = null;
+            }
+            /* the asked smoother map goes once patchd says what it holds */
+            if (this._packedAsked && msg.packed === this._packedAsked) {
+                this._packedAsked = null;
             }
             this._wake();
             this.emit('change');
@@ -1490,6 +1558,10 @@ class WazeClusterControl extends EventEmitter {
             }
             if (msg.cmd === 'cluster-size') {
                 this._sizeAsked = null;
+                this.emit('change');
+            }
+            if (msg.cmd === 'packed') {
+                this._packedAsked = null;
                 this.emit('change');
             }
         }

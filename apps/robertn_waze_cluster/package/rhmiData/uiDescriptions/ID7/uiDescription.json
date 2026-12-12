@@ -165,6 +165,32 @@
             }
           ]
         },
+        "66": {
+          "type": "checkBox",
+          "name": "wocPacked",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Smoother map (experimental)",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": false,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
         "35": {
           "type": "checkBox",
           "name": "wocGuide",
@@ -274,6 +300,28 @@
             {
               "Text": {
                 "value": "Logs",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "95": {
+          "type": "button",
+          "name": "wocDiag",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Diagnostics",
                 "type": "Text"
               }
             }
@@ -1167,6 +1215,836 @@
             {
               "Text": {
                 "value": "",
+                "type": "Text"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "3": {
+      "type": "state",
+      "name": "ST_OnlineApps_WazeClusterDiag",
+      "properties": {
+        "ParentState": {
+          "value": 1,
+          "type": "UInt"
+        }
+      },
+      "components": {
+        "96": {
+          "type": "title",
+          "name": "wocDiagTitle",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "SID_WOC_DIAG",
+                "type": "StringId"
+              }
+            }
+          ]
+        },
+        "97": {
+          "type": "label",
+          "name": "wocDiagHead1",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Step 1: on the head unit (no risk, nothing shows on the cluster)",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "98": {
+          "type": "button",
+          "name": "wocGlprobe",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Test what RAMSES accepts",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "99": {
+          "type": "label",
+          "name": "wocDiagHead2",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Step 2: on the cluster (car parked; the cluster may flicker)",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "101": {
+          "type": "button",
+          "name": "wocGrid",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Show the test grid on the cluster",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "102": {
+          "type": "button",
+          "name": "wocGlprobeResult",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Last result: None",
+                "type": "Text"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "4": {
+      "type": "state",
+      "name": "ST_OnlineApps_WazeClusterResult",
+      "properties": {
+        "ParentState": {
+          "value": 3,
+          "type": "UInt"
+        }
+      },
+      "components": {
+        "103": {
+          "type": "title",
+          "name": "wocResultTitle",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "SID_WOC_RESULT",
+                "type": "StringId"
+              }
+            }
+          ]
+        },
+        "104": {
+          "type": "label",
+          "name": "wocResultHead",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "RAMSES —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "105": {
+          "type": "label",
+          "name": "wocResultVersions",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Versions",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "106": {
+          "type": "label",
+          "name": "wocResultV1",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "OpenGL ES 2.0 · GLSL 1.00: —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "107": {
+          "type": "label",
+          "name": "wocResultV2",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "OpenGL ES 3.0 · GLSL 3.00 es: —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "108": {
+          "type": "label",
+          "name": "wocResultV3",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "OpenGL ES 3.1 · GLSL 3.10 es: —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "109": {
+          "type": "label",
+          "name": "wocResultV4",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "OpenGL ES 3.2 · GLSL 3.20 es: —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "110": {
+          "type": "label",
+          "name": "wocResultFeatures",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Features",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "111": {
+          "type": "label",
+          "name": "wocResultF1",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "highp float (GLSL 1.00): —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "112": {
+          "type": "label",
+          "name": "wocResultF2",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "dFdx, fwidth (GL_OES_standard_derivatives): —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "113": {
+          "type": "label",
+          "name": "wocResultF3",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "texture2DLodEXT (GL_EXT_shader_texture_lod): —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "114": {
+          "type": "label",
+          "name": "wocResultF4",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "gl_FragDepthEXT (GL_EXT_frag_depth): —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "115": {
+          "type": "label",
+          "name": "wocResultF5",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "samplerExternalOES (GLSL 1.00): —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "116": {
+          "type": "label",
+          "name": "wocResultF6",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "samplerCube: —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "117": {
+          "type": "label",
+          "name": "wocResultF7",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "texelFetch, textureLod, textureSize: —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "118": {
+          "type": "label",
+          "name": "wocResultF8",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "uint, <<, ^, & (highp int): —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "119": {
+          "type": "label",
+          "name": "wocResultF9",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "gl_InstanceID, flat: —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "120": {
+          "type": "label",
+          "name": "wocResultF10",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "dFdx, fwidth (GLSL 3.00): —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "121": {
+          "type": "label",
+          "name": "wocResultF11",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "gl_FragDepth: —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "122": {
+          "type": "label",
+          "name": "wocResultF12",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "2 × layout(location) out (MRT): —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "123": {
+          "type": "label",
+          "name": "wocResultF13",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "sampler3D: —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "124": {
+          "type": "label",
+          "name": "wocResultF14",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "sampler2DArray: —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "125": {
+          "type": "label",
+          "name": "wocResultF15",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "sampler2DShadow: —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "126": {
+          "type": "label",
+          "name": "wocResultF16",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "usampler2D: —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "127": {
+          "type": "label",
+          "name": "wocResultF17",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "uniform block (UBO): —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "128": {
+          "type": "label",
+          "name": "wocResultF18",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "mat2x3: —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "129": {
+          "type": "label",
+          "name": "wocResultF19",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "uniform vec4[64], int index: —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "130": {
+          "type": "label",
+          "name": "wocResultF20",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "for, uniform bound, break: —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "131": {
+          "type": "label",
+          "name": "wocResultF21",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "samplerExternalOES (essl3): —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "132": {
+          "type": "label",
+          "name": "wocResultF22",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "textureGather (GLSL 3.10): —",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "133": {
+          "type": "label",
+          "name": "wocResultF23",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "bitCount, findMSB (GLSL 3.10): —",
                 "type": "Text"
               }
             }

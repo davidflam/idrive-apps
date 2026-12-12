@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { POWER_BAR_W, Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { accShown, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, LABEL, MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_TIME_H, SONG_TIME_Y, SONG_TIME_W, SONG_BAR, SONG_RIGHT, SONG_LINE, songTime, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, BOXES, LEFT, RIGHT, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, POWER_BAR_H, POWER_BAR_X0, POWER_BAR_X1, POWER_BAR_MID, POWER_BAR_ZERO, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -71,39 +71,30 @@ test('range bar: under the range and the charge, under the digits\' foot, inside
     assert.strictEqual(rangeLevel({ value: '87' }), -1);
 });
 
-test('power bar: rounded, upright on the box\'s right, the power under it on the stages\' foot, clear of the cluster\'s black area; on the eDrive app\'s scale, -50 to 100 kW', () => {
+test('power bar: level in the right box above the cluster\'s black area, the power above it and its scale under it; on the eDrive app\'s scale, -50 to 100 kW', () => {
     const at = (k) => ITEMS.find((i) => i.key === k).rect;
-    const box = BOXES[0];
-    const foot = (k) => at(k).y + at(k).h * 1.74 / 2;
-    /* the bar 10 px in from its layer's sides, 8 px from its ends */
-    const bar = { x: POWER_BAR.x + 10, y: POWER_BAR.y + 8, w: POWER_BAR.w - 20, h: POWER_BAR.h - 16 };
-    assert.deepStrictEqual(bar, { x: 1660, y: 164, w: 16, h: 299 }, 'as drawn: x 1660-1676, y 164-463');
-    const mid = bar.x + bar.w / 2;
-    assert.ok(Math.abs(mid - (1605 + box.x + box.w) / 2) <= 1, 'midway between the cluster\'s black area (to x 1605) and the box\'s edge');
-    assert.ok(POWER_BAR.y >= box.y + 26 && POWER_BAR.x + POWER_BAR.w <= box.x + box.w - 8, 'inside the box');
-    ['speed', 'speedUnit', 'stageN'].forEach((k) => assert.ok(Math.abs(at(k).x + at(k).w / 2 - (1410 + 195 / 2)) <= 1, `${k} centred on the cluster's black area`));
-    /* the power under it, centred, on the stages' foot */
+    const box = RIGHT;
+    const kombi = { x: 1410, y: 320, w: 195, h: 120 };
+    /* the bar 12 px in from its layer's ends, centred across it */
+    assert.deepStrictEqual({ x0: POWER_BAR.x + 12, x1: POWER_BAR.x + POWER_BAR.w - 12, mid: POWER_BAR.y + POWER_BAR.h / 2 },
+        { x0: 1416, x1: 1702, mid: 238 }, 'as drawn: x 1416-1702, its middle at y 238');
+    assert.strictEqual(POWER_BAR_X0 - box.x, box.x + box.w - POWER_BAR_X1, 'as far in from each side');
+    assert.strictEqual(POWER_BAR_ZERO, Math.round(1416 + 286 / 3), '0 a third of the way');
+    assert.ok(POWER_BAR.y >= box.y + 26 && POWER_BAR.x >= box.x && POWER_BAR.x + POWER_BAR.w <= box.x + box.w, 'inside the box');
+    assert.ok(POWER_BAR.y + POWER_BAR.h <= kombi.y - 30, 'above the cluster\'s black area');
     const p = at('power');
-    assert.strictEqual(p.x + p.w / 2, mid, 'the power centred on the bar');
-    assert.strictEqual(ITEMS.find((i) => i.key === 'power').align, undefined, 'centred');
-    assert.ok(Math.abs(foot('power') - foot('stageB')) <= 0.5, 'on the stages\' foot');
-    assert.ok(p.y >= bar.y + bar.h + 6, 'under the bar');
-    assert.ok(p.y + p.h <= box.y + box.h - 16 && p.x + p.w <= box.x + box.w - 4, 'inside the box');
-    assert.ok(p.h < at('speedUnit').h, 'small');
-    /* its widest (-340 kW, the needle's most) clear of B\'s ink */
-    const small = interGlyphs('SMALL'), sg = {};
-    small.glyphs.forEach((x) => { sg[x.char] = x; });
-    const width = (t, h) => Array.from(t).reduce((n, c) => n + sg[c].advance, 0) * h / small.line;
-    const bEnd = at('stageB').x + (at('stageB').w + width('B', at('stageB').h)) / 2;
-    assert.ok(mid - width('-340 kW', p.h) / 2 >= bEnd + 4, 'the power clear of B');
-    /* the speed up to 199 km/h (an iX3's most is 180) well clear of the bar */
-    const big = interGlyphs('BIG'), g = {};
-    big.glyphs.forEach((x) => { g[x.char] = x; });
-    const k = at('speed').h / big.line;
-    ['188', '199', '111'].forEach((t) => {
-        const w = Array.from(t).reduce((n, c) => n + g[c].advance * k, 0);
-        assert.ok(at('speed').x + (at('speed').w + w) / 2 <= POWER_BAR.x - 30, `${t} km/h well clear of the power's bar`);
+    assert.strictEqual(p.x + p.w / 2, box.x + box.w / 2, 'the power centred in the box');
+    assert.ok(p.y + p.h * 0.9 <= POWER_BAR_MID - POWER_BAR_H / 2 - 4, 'the power above the bar');
+    ['powerMin', 'powerZero', 'powerMax'].forEach((k) => {
+        assert.ok(at(k).y >= POWER_BAR_MID + 15 && at(k).y + at(k).h <= kombi.y - 8, `${k} under the bar, above the black area`);
     });
+    assert.strictEqual(at('powerZero').x + at('powerZero').w / 2, POWER_BAR_ZERO, '0 under the bar\'s 0');
+    assert.strictEqual(at('powerMin').x, POWER_BAR_X0 - 6, '-50 at its left');
+    assert.strictEqual(at('powerMax').x + at('powerMax').w, POWER_BAR_X1 + 6, '100 at its right');
+    /* P R N D B centred in the box under the black area */
+    const st = ['P', 'R', 'N', 'D', 'B'].map((c) => at('stage' + c));
+    assert.strictEqual(st[0].x - box.x, box.x + box.w - (st[4].x + st[4].w), 'the stages centred');
+    assert.ok(st.every((r) => r.y >= kombi.y + kombi.h + 8), 'the stages below the black area');
     assert.strictEqual(powerLevel(0), 0.333);
     assert.strictEqual(powerLevel(-50), 0);
     assert.strictEqual(powerLevel(-90), 0, 'clamped');
@@ -249,10 +240,11 @@ test('power: the eDRIVE needle as one share, in kW as the iX3 gives at most, rec
     assert.strictEqual(powerKw({ value: 0 }), 0);
     assert.strictEqual(powerKw(null), null);
     assert.strictEqual(powerKw({ value: NaN }), null);
-    assert.strictEqual(powerText({ value: 40 }), '84 kW');
-    assert.strictEqual(powerText({ value: -30 }), '-40 kW');
-    assert.strictEqual(powerText({ value: 0 }), '0 kW');
-    assert.strictEqual(powerText({ value: -0.2 }), '0 kW', 'no minus on a zero');
+    assert.strictEqual(powerText({ value: 40 }), '84,0 kW');
+    assert.strictEqual(powerText({ value: -30 }), '-40,2 kW');
+    assert.strictEqual(powerText({ value: -30 }, null, '.'), '-40.2 kW', 'the decimal point in a language that writes one');
+    assert.strictEqual(powerText({ value: 0 }), '0,0 kW');
+    assert.strictEqual(powerText(null, { value: -0.04 }), '0,0 kW', 'no minus on a zero');
     assert.strictEqual(powerText(null), ' ', 'a car without the needle: nothing');
     assert.ok(powerRegen({ value: -18 }) && !powerRegen({ value: 35 }) && !powerRegen({ value: 0 }) && !powerRegen(null));
     const it = ITEMS.find((i) => i.key === 'power');
@@ -344,6 +336,48 @@ test('notes: a value noted again only when more than its counters changed', () =
     assert.strictEqual(notes.length, 4, 'a change noted');
 });
 
+test('package/manifest.json declares every car field the app reads (the head unit blocks the rest, silently)', () => {
+    const path = require('path');
+    const man = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package', 'manifest.json'), 'utf8'));
+    const missing = [];
+    vd.SIGNALS.forEach((sg) => {
+        const p = man.proxies && man.proxies[sg.iface];
+        if (p === '*') return;
+        const ok = p && (p.instances || []).map(String).includes(String(sg.instance)) &&
+            p.attributes && Object.prototype.hasOwnProperty.call(p.attributes, sg.field);
+        if (!ok) { missing.push(sg.iface + '/' + sg.instance + ' ' + sg.field); return; }
+        /* the Store refuses a manifest asking more than the unit has: read only what is read */
+        const perm = String(p.attributes[sg.field]);
+        if (perm !== '*' && perm.includes('s') !== true) missing.push(sg.field + ': not subscribed');
+        if (perm !== '*' && perm.includes('r') !== !!sg.read) missing.push(sg.field + ': "r" ' + (sg.read ? 'missing' : 'asked, never read'));
+    });
+    assert.deepStrictEqual(missing, []);
+});
+
+test('songVisual: Hebrew right to left, Latin and digits among it left to right; a line without Hebrew as it came', () => {
+    const { songVisual } = require('../src/dashboard.js');
+    const rev = (t) => Array.from(t).reverse().join('');
+    assert.strictEqual(songVisual('Hello (world)'), 'Hello (world)');
+    assert.strictEqual(songVisual('\u05e9\u05d9\u05e8 \u05dc\u05d0\u05d4\u05d1\u05d4'), rev('\u05e9\u05d9\u05e8 \u05dc\u05d0\u05d4\u05d1\u05d4'));
+    assert.strictEqual(songVisual('\u05e9\u05d9\u05e8 (Live)'), '(Live) ' + rev('\u05e9\u05d9\u05e8'), 'brackets mirrored, the Latin word kept');
+    assert.strictEqual(songVisual('\u05de\u05e1\u05e4\u05e8 2024'), '2024 ' + rev('\u05de\u05e1\u05e4\u05e8'), 'digits left to right');
+    assert.strictEqual(songVisual('Static & Ben El - \u05d8\u05d5\u05d3\u05d5'), 'Static & Ben El - ' + rev('\u05d8\u05d5\u05d3\u05d5'), 'a Latin line keeps its order');
+    assert.strictEqual(songVisual('\u05d0\u05d1\u05d2\u2026'), '\u2026\u05d2\u05d1\u05d0', 'the cut at the line\'s end, on the left');
+    assert.strictEqual(songVisual(''), '');
+});
+
+test('songLayout: a Hebrew song shows (the font has its letters), cut in reading order, shown right to left', () => {
+    const { songLayout } = require('../src/dashboard.js');
+    const font = require('../src/dash_font_inter.js').TEXT.glyphs.map((g) => g.char);
+    for (let c = 0x5d0; c <= 0x5ea; c++) assert.ok(font.includes(String.fromCharCode(c)), 'the font has U+0' + c.toString(16));
+    const l = songLayout({ value: '\u05ea\u05dc \u05d0\u05d1\u05d9\u05d1\n\u05e2\u05d5\u05de\u05e8 \u05d0\u05d3\u05dd\n\u05e2\u05d5\u05de\u05e8 \u05d0\u05d3\u05dd\n' });
+    assert.strictEqual(l.bottom, '\u05d1\u05d9\u05d1\u05d0 \u05dc\u05ea');
+    assert.strictEqual(l.top, '\u05dd\u05d3\u05d0 \u05e8\u05de\u05d5\u05e2');
+    const long = songLayout({ value: '\u05e9'.repeat(80) + '\n' });
+    assert.ok(long.bottom.startsWith('\u2026') && long.bottom.length < 80, 'cut, the "..." on the left');
+    assert.strictEqual(songLayout({ value: '\u05e9\u05b8\u05c1\u05dc\u05d5\u05b9\u05dd\n' }).bottom, '\u05dd\u05d5\u05dc\u05e9', 'vowel points left out');
+});
+
 test('mgu-app.json lists every module the app requires (the head unit builds only those)', () => {
     const path = require('path');
     const root = path.join(__dirname, '..');
@@ -364,13 +398,18 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     const inside = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= 1920 && r.y + r.h <= 720;
     const over = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     const within = (a, b) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
-    assert.strictEqual(BOXES.length, 1, 'one box');
-    const box = BOXES[0];
+    assert.deepStrictEqual(BOXES, [LEFT, RIGHT], 'two boxes');
+    const box = RIGHT;
     assert.ok(BOXES.concat([BAND]).every(inside));
-    assert.ok(!over(box, BAND));
+    assert.ok(BOXES.every((b) => !over(b, BAND)) && !over(LEFT, RIGHT));
+    assert.ok(LEFT.y === RIGHT.y && LEFT.h === RIGHT.h && LEFT.w === RIGHT.w, 'as high and as wide');
+    assert.strictEqual(LEFT.x, 1920 - (RIGHT.x + RIGHT.w), 'as far in from the panel\'s sides');
+    /* clear of the bezel's top left corner (nothing seen above y 97 at x 117, y 66 at x 280) */
+    assert.ok(LEFT.x >= 150 && LEFT.y >= 112, 'clear of the bezel');
     const at = (k) => ITEMS.find((i) => i.key === k).rect;
     const stages = ['stageP', 'stageR', 'stageN', 'stageD', 'stageB'];
-    assert.ok(['speed', 'speedUnit', 'power'].concat(stages).every((k) => within(at(k), box)), 'every readout but the band in the box');
+    assert.ok(['speed', 'speedUnit'].every((k) => within(at(k), LEFT)), 'the speed in the left box');
+    assert.ok(['power', 'powerMin', 'powerZero', 'powerMax'].concat(stages).every((k) => within(at(k), box)), 'the power and stages in the right box');
     assert.deepStrictEqual(stages.map((k) => at(k).x), stages.map((k) => at(k).x).slice().sort((a, b) => a - b), 'P R N D B, in that order');
     /* the cluster's own black area inside the box, the speed and km/h above
      * it, the stages and the power below it (a big glyph's ink is within
@@ -379,7 +418,7 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     const inkTop = (k) => at(k).y + (ITEMS.find((i) => i.key === k).font === 'big' ? 15 : 5 * at(k).h / 48);
     const inkEnd = (k) => at(k).y + (ITEMS.find((i) => i.key === k).font === 'big' ? 105 : 42 * at(k).h / 48);
     assert.ok(within(kombi, box), "the iX3 cluster's own black area inside the box");
-    assert.ok(['speed', 'speedUnit'].every((k) => inkEnd(k) <= kombi.y - 8), 'the speed and km/h above it');
+    assert.ok(['speed', 'speedUnit'].every((k) => at(k).x + at(k).w <= kombi.x), 'the speed and km/h left of it');
     assert.ok(stages.every((k) => inkTop(k) >= kombi.y + kombi.h + 8), 'the stages below it');
     assert.ok(inkEnd('speed') <= inkTop('speedUnit'), 'km/h under the speed');
     assert.ok(['temperature', 'range', 'battery', 'consumption', 'clock'].every((k) => within(at(k), BAND)), 'the rest in the band');
@@ -397,8 +436,8 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     assert.ok(at('clock').x >= 1445 + 12, 'the date and time right of the cluster\'s P');
     for (let i = 0; i < ITEMS.length; i++)
         for (let j = i + 1; j < ITEMS.length; j++)
-            /* the power and B: their texts apart (the power bar's test) */
-            assert.ok(!over(ITEMS[i].rect, ITEMS[j].rect) || [ITEMS[i].key, ITEMS[j].key].sort().join() === 'power,stageB',
+            /* the speed's line and km/h's: their ink apart (above) */
+            assert.ok(!over(ITEMS[i].rect, ITEMS[j].rect) || [ITEMS[i].key, ITEMS[j].key].sort().join() === 'speed,speedUnit',
                 `${ITEMS[i].key} and ${ITEMS[j].key} apart`);
     assert.ok(at('speed').h >= 2 * at('temperature').h, 'the speed large');
     /* the range and the charge on the left, the temperature on the right */
@@ -430,7 +469,7 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
         ['consumption', consumptionText({ value: 99.9 }, ',')], ['consumption', consumptionText({ value: -9.9 }, ',')], ['consumption', consumptionText(null, '.')],
         ['consumptionUnit', CONS_UNIT],
         ['speed', speedText({ value: 250 })], ['speed', speedText(null)], ['speedUnit', 'km/h']].forEach(([k, t]) =>
-        assert.ok(drawn(k, t) <= at(k).w - (at(k).y < BAND.y ? (k === 'power' ? 8 : 16) : 0), `${k}: ${t} fits (in a box, with a margin)`));
+        assert.ok(drawn(k, t) <= at(k).w - (at(k).y < BAND.y ? 16 : 0), `${k}: ${t} fits (in a box, with a margin)`));
     assert.ok(at('battery').x - (at('range').x + drawn('range', rangeText({ value: 999 }))) >= 12, 'the range and the charge apart');
     assert.ok(at('consumption').x + at('consumption').w - drawn('consumption', consumptionText({ value: 99.9 }, ',')) -
         (at('battery').x + drawn('battery', batteryText({ value: 100 }))) >= 16, 'the charge and the consumption apart');
@@ -503,20 +542,32 @@ function fakeTimers() {
 test('VehicleData: readings from the car, none for no value; a missing service tried again, a missing field given up', async () => {
     let now = 1000;
     const speed = { value: { speedVehicleCentreOfGravity: 3200 } };
-    const gearbox = {}, temp = {}, range = { value: { range: 500 } };
+    const gearbox = {}, gearDisplay = {}, temp = {}, range = { value: { range: 500 } };
     const battery = { value: { actualValueVoltageHighVoltageStorage: 3871, x: 'y'.repeat(400) } };
     /* now 1000 ms is 00:00:01 UTC; the cluster shows 21:00 the day before: 3 h behind */
     const power = { value: [{ displayActualValuePowerRelativeDrivingElectric: 12, displayActualValuePowerRelativeRecuperation: 0 }] };
+    /* LSC has no getter on the unit: its value comes only as a notification */
+    const lsc = {};
     const infos = [];
     const notes = [];
     const clock = { value: { statusDisplayClockTimeDate: 1, displayHour: 21, displayMinute: 0, displaySecond: 1 } };
+    const odo = { value: { mileageSupreme: 24318420, qualifierMileageSupreme: "EVENT_DATA_AVAILABLE" } };
     const services = {
         'de.bmw.infotainment.vehicle.Vehicle2': { fields: { statusCarSpeed2: speed } },
         'de.bmw.infrastructure.VehicleInformation': { fields: { statusGearboxDrive: gearbox } },   /* no DataPowerTrain2 */
         'de.bmw.infrastructure.EnvironmentalInformation': { fail: 1, fields: { ExteriorTemperature: temp } },
         'de.bmw.infotainment.KombiIF': { fields: { statusRangeTankStatus: range, statusShowTimeDate: clock } },
-        'de.bmw.infotainment.lsc.LSCDataSink': { fields: { statusHighVoltageStorage: battery } },
-        'de.bmw.infotainment.drivingexcitement.Efficiencytainment2': { fields: { statusPowerRelativHybrid: power } }
+        'de.bmw.infotainment.lsc.LSCDataSink': { fields: { statusHighVoltageStorage: lsc } },
+        'de.bmw.infotainment.drivingexcitement.Efficiencytainment2': { fields: { statusPowerRelativHybrid: power } },
+        [vd.MEDIA_STATE]: { fields: { playerMetadata: {}, mainMenuMetadata: {}, coverArt: {} } },
+        [vd.MEDIA_PLAYER]: { fields: { currentItemMetadata: {} } },
+        [vd.FES]: { fields: { statusFESDisplay: {}, statusFESDriveDynamics: {}, statusFESDriveStrategy: {}, statusFESVehicleDynamicSwitchHMI: {} } },
+        [vd.EFFICIENCY]: { fields: { statusDrivingBehavior: {}, statusECOState1: {} } },
+        [vd.FASUS]: { fields: { displayDriverAssistenceSystemLongitudinalGuidance: {}, displayDrivingAssistentSystemsMode: {} } },
+        [vd.XAD_SPEED]: { fields: { statusDisplaySpeed: {} } },
+        [vd.MILEAGE_SUPREME]: { fields: { mileageSupreme: odo } },
+        [vd.SECURE_MILEAGE]: { fields: { mileage: {} } },
+        'de.bmw.infotainment.misc.MDrive': { fields: { dataDisplayGearbox: gearDisplay } }
     };
     const t = fakeTimers();
     const warns = [];
@@ -529,14 +580,20 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     await until('range read', () => v.reading('range'));
     assert.strictEqual(v.reading('speed').value, 50);
     assert.strictEqual(v.reading('range').value, 500);
+    await until('LSC subscribed', () => lsc.cb);
+    assert.ok(!lsc.reads, 'LSC never read');
+    lsc.cb(battery.value);
     await until('HV storage noted', () => notes.some((l) => /^vehicle: statusHighVoltageStorage \[3\/3\]/.test(l)));
     const hv = notes.filter((l) => /^vehicle: statusHighVoltageStorage /.test(l));
     assert.ok(hv.length === 3 && hv.every((l) => l.length <= 300) && /^vehicle: statusHighVoltageStorage \[1\/3\] \{"actualValueVoltageHighVoltageStorage":3871/.test(hv[0]) &&
         / speed (50|--)$/.test(hv[2]), 'a long value noted in parts, each within a log line');
     assert.ok(infos.some((m) => /statusHighVoltageStorage first sent: \{"actualValueVoltageHighVoltageStorage":3871,"x":"y{400}"\}/.test(m)), 'logged whole first');
     assert.strictEqual(v.reading('battery'), null, 'no battery charge shown');
+    await until('odometer read', () => v.reading('odometer'));
+    assert.strictEqual(v.reading('odometer').value, 24318, 'the odometer from MileageSupreme');
+    assert.ok(notes.some((l) => /^vehicle: mileageSupreme \{"mileageSupreme":24318420,/.test(l)), 'the odometer noted');
     for (let i = notes.length - 1; i >= 0; i--)
-        if (/^vehicle: statusHighVoltageStorage /.test(notes[i]))
+        if (/^vehicle: (statusHighVoltageStorage|mileage)/.test(notes[i]))
             notes.splice(i, 1);
     await until('power read', () => v.reading('power'));
     assert.strictEqual(v.reading('power').value, 12);
@@ -577,6 +634,16 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     /* notifications */
     gearbox.cb({ statusActualStageDrive: 4, statusActualGearDrive: 4 });
     assert.strictEqual(v.reading('gear').value, 'D2');
+    /* B: the gearbox says D, the cluster's gear display names B (an iX3) */
+    await until('gear display subscribed', () => gearDisplay.cb);
+    gearDisplay.cb({ displayProgramGearbox: 'B_PROGRAMM', displayDriveLogicGearbox: 'SIGNAL_UNGUELTIG' });
+    assert.strictEqual(v.reading('gear').value, 'B', 'B for D while the display names B');
+    gearbox.cb({ statusActualStageDrive: 'R', statusActualGearDrive: 'R' });
+    assert.strictEqual(v.reading('gear').value, 'R', 'B only in D');
+    gearbox.cb({ statusActualStageDrive: 'D', statusActualGearDrive: 'G1' });
+    assert.strictEqual(v.reading('gear').value, 'B');
+    gearDisplay.cb({ displayProgramGearbox: 'DUNKELSCHALTUNG', displayDriveLogicGearbox: 'SIGNAL_UNGUELTIG' });
+    assert.strictEqual(v.reading('gear').value, 'D1', 'back to D');
     gearbox.cb({ garbage: true });
     assert.strictEqual(v.reading('gear'), null);
     /* the temperature's service failed once: tried again */
@@ -594,6 +661,197 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     assert.strictEqual(t.intervals.length, 0, 'stop ends the re-reads');
     temp.cb({ temperatureExterior: 0 });
     assert.strictEqual(v.reading('temperature').value, 25, 'nothing taken after stop');
+});
+
+test('VehicleData: the song from HmiMediaState\'s lines, the title from the phone\'s player while the artist matches; the cover noted in short', async () => {
+    /* as an iX3 sent it with Tidal on CarPlay (its log, 2026-12-11) */
+    const hmiValue = { sink: 'FRONT', menuEntry: '0', trackId: '0', uiType: 'TWO_LINES', firstLineText: 'Alek Human', firstLineType: 'ARTIST',
+        secondLineText: 'BLACK MAMBA', secondLineType: 'ALBUM', threeRowText: '' };
+    const song = { value: hmiValue };
+    const cover = { value: { sink: 'FRONT', menuEntry: '0', trackId: '0', coverArt: Array(5000).fill(255), coverArtId: '7', totalSize: 20000, offset: 0 } };
+    const player = {};
+    const infos = [], notes = [];
+    const t = fakeTimers();
+    const sip = fakeSomeip({ [vd.MEDIA_STATE]: { fields: { playerMetadata: song, mainMenuMetadata: {}, coverArt: cover } },
+        [vd.MEDIA_PLAYER]: { fields: { currentItemMetadata: player } } });
+    let clock = 1000;
+    const v = new vd.VehicleData({ someip: sip, now: () => clock, log: { info: (m) => infos.push(m), warn() {} }, note: (l) => notes.push(l),
+        setTimeout: t.setTimeout, clearTimeout: t.clearTimeout, setInterval: t.setInterval, clearInterval: t.clearInterval });
+    v.start();
+    await until('song read', () => v.reading('song'));
+    assert.strictEqual(v.reading('song').value, 'Alek Human\nBLACK MAMBA\nAlek Human', 'the HMI\'s two lines without a title');
+    ['HMI_CID'].forEach((i) => assert.ok(sip.built.indexOf(vd.MEDIA_STATE + '/' + i) >= 0));
+    ['CarPlayMedia', 'AndroidAutoProjected'].forEach((i) => assert.ok(sip.built.indexOf(vd.MEDIA_PLAYER + '/' + i) >= 0, i));
+    assert.ok(sip.built.every((b) => !/FoMo/.test(b)), 'not the rear screens\'');
+    /* (the fake's two instances share one field: the last subscribed gets it) */
+    await until('player subscribed', () => player.cb);
+    player.cb({ title: 'Black Mamba', artist: 'Alek Human', album: 'BLACK MAMBA' });
+    assert.strictEqual(v.reading('song').value, 'Black Mamba\nAlek Human\nAlek Human\n', 'the phone\'s title with the same artist');
+    song.cb(Object.assign({}, hmiValue, { firstLineText: 'Radio Eldorado', firstLineType: 'STATION', secondLineText: '', secondLineType: '' }));
+    assert.strictEqual(v.reading('song').value, 'Radio Eldorado\n\n', 'another source: the HMI\'s');
+    song.cb(Object.assign({}, hmiValue, { firstLineText: '', secondLineText: '' }));
+    assert.strictEqual(v.reading('song').value, 'Black Mamba\nAlek Human\nAlek Human\n', 'the HMI without text: the phone\'s');
+    await until('cover noted', () => notes.some((l) => /^vehicle: coverArt@HMI_CID /.test(l)));
+    const c = notes.find((l) => /^vehicle: coverArt@HMI_CID /.test(l));
+    assert.ok(c.length <= 300 && c.indexOf('"coverArt":"<5000 numbers 255,255') > 0 && c.indexOf('"totalSize":20000') > 0, c);
+    assert.ok(notes.some((l) => /^vehicle: playerMetadata@HMI_CID \{"sink":"FRONT"/.test(l)), notes.join('\n'));
+    assert.ok(notes.some((l) => /^vehicle: currentItemMetadata@(CarPlayMedia|AndroidAutoProjected) \{"title":"Black Mamba"/.test(l)), notes.join('\n'));
+    assert.strictEqual(v.reading('cover'), null);
+    /* CarPlay's, as an iX3 sent it (its log, 2026-12-11): the title, the
+     * cover's file; then a cover alone, kept with the names before it */
+    const dir = '/tmp/mediaramdisk_hu/covers/';
+    song.cb(Object.assign({}, hmiValue, { firstLineText: 'Alphaville', secondLineText: 'Strange Attractor' }));
+    player.cb([{ key: 'ARTIST', value: { stringValue: 'Alphaville' } }, { key: 'ALBUM', value: { stringValue: 'Strange Attractor' } },
+        { key: 'TITLE', value: { stringValue: 'A Handful Of Darkness' } }, { key: 'COVER_FILE', value: { stringValue: dir + 'cover_MGU_MediaEngineWifi_19.jpg' } }]);
+    assert.strictEqual(v.reading('song').value, 'A Handful Of Darkness\nAlphaville\nAlphaville\n' + dir + 'cover_MGU_MediaEngineWifi_19.jpg');
+    player.cb([{ key: 'COVER_FILE', value: { stringValue: dir + 'cover_MGU_MediaEngineWifi_20.jpg' } }]);
+    assert.strictEqual(v.reading('song').value, 'A Handful Of Darkness\nAlphaville\nAlphaville\n' + dir + 'cover_MGU_MediaEngineWifi_20.jpg',
+        'a cover alone: with the names before it');
+    /* the next song: the phone's names first, the head unit's late (as on an iX3: its album a song behind) */
+    clock += 1000;
+    player.cb([{ key: 'ARTIST', value: { stringValue: 'Steven Roho' } }, { key: 'TITLE', value: { stringValue: 'Turn the Lights Off' } }]);
+    assert.strictEqual(v.reading('song').value, 'Turn the Lights Off\nSteven Roho\nSteven Roho\n', 'the phone\'s at once');
+    clock += 1000;
+    song.cb(Object.assign({}, hmiValue, { firstLineText: 'Steven Roho', secondLineText: 'Strange Attractor' }));
+    assert.strictEqual(v.reading('song').value, 'Turn the Lights Off\nSteven Roho\nSteven Roho\n', 'still the phone\'s');
+    /* a song the phone names nothing of: the head unit's */
+    clock += 1000;
+    player.cb([{ key: 'COVER_FILE', value: { stringValue: dir + 'cover_MGU_MediaEngineWifi_21.jpg' } }]);
+    song.cb(Object.assign({}, hmiValue, { firstLineText: 'Int\u00e9rprete desconhecido', secondLineText: 'Turn the Lights Off' }));
+    assert.strictEqual(v.reading('song').value, 'Int\u00e9rprete desconhecido\nTurn the Lights Off\nInt\u00e9rprete desconhecido');
+    /* the radio after the phone: the head unit's, newer */
+    clock += 1000;
+    player.cb([{ key: 'ARTIST', value: { stringValue: 'Azimov' } }, { key: 'TITLE', value: { stringValue: 'Deep Breath' } }]);
+    clock += 1000;
+    song.cb(Object.assign({}, hmiValue, { firstLineText: 'Radio Eldorado', firstLineType: 'STATION', secondLineText: '' }));
+    assert.strictEqual(v.reading('song').value, 'Radio Eldorado\n\n');
+    /* the next song from the steering wheel: the head unit's changes, the phone's player not following */
+    clock += 1000;
+    player.cb([{ key: 'ARTIST', value: { stringValue: 'Azimov' } }, { key: 'TITLE', value: { stringValue: 'Deep Breath' } }]);
+    song.cb(Object.assign({}, hmiValue, { firstLineText: 'Azimov', firstLineType: 'ARTIST', secondLineText: 'Deep Breath' }));
+    assert.strictEqual(v.reading('song').value, 'Deep Breath\nAzimov\nAzimov\n');
+    clock += 60000;
+    song.cb(Object.assign({}, hmiValue, { firstLineText: 'Azimov', firstLineType: 'ARTIST', secondLineText: 'Other Album' }));
+    clock += 1000;
+    assert.strictEqual(v.reading('song').value, 'Deep Breath\nAzimov\nAzimov\n', 'the phone\'s a while: it may follow');
+    clock += 600;
+    assert.strictEqual(v.reading('song').value, 'Azimov\nOther Album\nAzimov', 'not followed: the head unit\'s');
+    /* the phone's player then sends a cover alone, long after its names: another song's, not put with them */
+    player.cb([{ key: 'COVER_FILE', value: { stringValue: dir + 'cover_MGU_MediaEngineWifi_22.jpg' } }]);
+    assert.strictEqual(v.reading('song').value, 'Azimov\nOther Album\nAzimov');
+    v.stop();
+});
+
+test('songWithCover: the names and the cover as they came; a cover alone with the names before it; none without names', () => {
+    assert.strictEqual(vd.songWithCover(null, 'T\nA\nA\n/c.jpg', ''), 'T\nA\nA\n/c.jpg');
+    assert.strictEqual(vd.songWithCover('T\nA\nA\n/c.jpg', '\n\n\n/d.jpg', 'a'), 'T\nA\nA\n/d.jpg', 'the head unit still on its artist');
+    assert.strictEqual(vd.songWithCover('T\nA\nA\n/c.jpg', '\n\n\n/d.jpg', 'Int\u00e9rprete desconhecido'), null, 'another song');
+    assert.strictEqual(vd.songWithCover(null, '\n\n\n/d.jpg', 'A'), null);
+    assert.strictEqual(vd.songWithCover('T\nA\nA\n', null, 'A'), null);
+    assert.strictEqual(vd.songShown('Band\nAlbum\nBand', 'Song\nBand\nBand\n'), 'Song\nBand\nBand\n', 'the same artist: the phone\'s');
+    assert.strictEqual(vd.songShown('Old\nAlbum\nOld', 'Song\nNew\nNew\n', false), 'Old\nAlbum\nOld', 'another artist, the HMI\'s newer');
+    assert.strictEqual(vd.songShown('Old\nAlbum\nOld', 'Song\nNew\nNew\n', true), 'Song\nNew\nNew\n', 'the phone\'s newer: the HMI late');
+    assert.strictEqual(vd.songOf([{ key: 'COVER_FILE', value: { stringValue: '/x/y.jpg' } }]), '\n\n\n/x/y.jpg');
+    assert.strictEqual(vd.songOf([{ key: 'COVER_FILE', value: { stringValue: 'not a path' } }]), null);
+    assert.strictEqual(vd.songOf([{ key: 'TITLE', value: { stringValue: 'T' } }, { key: 'ALBUM', value: { stringValue: 'Al' } }]), 'T\n\n\n');
+});
+
+test('CoverArt: the head unit\'s covers only, read and made a rounded square; read again for another song or a changed file; failures noted once', async () => {
+    const { CoverArt, coverPath, squareOf, COVER_DIR, CHECK_MS, STALE_MS } = require('../src/cover_art.js');
+    assert.strictEqual(coverPath(COVER_DIR + 'cover_MGU_MediaEngineWifi_18.jpg'), COVER_DIR + 'cover_MGU_MediaEngineWifi_18.jpg');
+    ['/etc/passwd', COVER_DIR + '../x.jpg', COVER_DIR + 'a/b.jpg', COVER_DIR + 'x.png', '', null, 3].forEach((p) =>
+        assert.strictEqual(coverPath(p), null, String(p)));
+    /* a 4 x 2 picture: its middle 2 x 2 */
+    const img = { width: 4, height: 2, data: Buffer.from([].concat(...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => [i * 10, 0, 0, 255]))) };
+    const sq = squareOf(img, 2, 0);
+    assert.deepStrictEqual(Array.from(sq).filter((x, i) => i % 4 === 0), [10, 20, 50, 60]);
+    assert.ok(Array.from(sq).filter((x, i) => i % 4 === 3).every((a) => a === 255), 'no radius: opaque');
+    const round = squareOf({ width: 44, height: 44, data: Buffer.alloc(44 * 44 * 4, 255) }, 44, 8);
+    assert.strictEqual(round[3], 0, 'a corner clear');
+    assert.strictEqual(round[(22 * 44 + 22) * 4 + 3], 255, 'the middle opaque');
+    /* reading: a fake fs */
+    let now = 0, reads = 0, mtime = 1;
+    const notes = [];
+    const files = { [COVER_DIR + 'a.jpg']: Buffer.from('jpeg-a') };
+    const fsFake = {
+        stat: (p, cb) => setImmediate(() => (files[p] ? cb(null, { mtimeMs: mtime, size: files[p].length, isFile: () => true })
+            : cb(Object.assign(new Error('no'), { code: 'ENOENT' })))),
+        readFile: (p, cb) => setImmediate(() => { reads++; cb(null, files[p]); })
+    };
+    const decodes = [];
+    const decode = (b, o) => { decodes.push(o); if (String(b) === 'bad') throw new Error('not a JPEG'); return { width: 2, height: 2, data: Buffer.alloc(16, 200) }; };
+    const c = new CoverArt({ fs: fsFake, decode, note: (l) => notes.push(l), now: () => now });
+    c.want(COVER_DIR + 'a.jpg', 'song 1');
+    await until('read', () => c.current());
+    assert.strictEqual(c.current().rgba.length, 68 * 68 * 4);
+    assert.strictEqual(reads, 1);
+    assert.ok(decodes.length === 2 && decodes[0].eighth === true && !decodes[1].eighth, 'an eighth, then whole as that was too small');
+    assert.ok(notes.some((l) => /^cover: a\.jpg shown \(2x2, 6 bytes, \d+ ms\)$/.test(l)), notes.join('\n'));
+    c.want(COVER_DIR + 'a.jpg', 'song 1');
+    now += CHECK_MS;
+    c.want(COVER_DIR + 'a.jpg', 'song 1');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(reads, 1, 'unchanged: not read again');
+    const v1 = c.current().version;
+    c.want(COVER_DIR + 'a.jpg', 'song 2');
+    assert.strictEqual(c.current(), null, 'another song: none until read');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(c.current() === null && reads === 1, 'the previous song\'s file, not written again: not shown yet');
+    now += STALE_MS;
+    c.want(COVER_DIR + 'a.jpg', 'song 2');
+    await until('read again', () => c.current());
+    assert.ok(c.current().version > v1 && reads === 2, 'the same file shown for another song after a while (the same album)');
+    c.want(COVER_DIR + 'a.jpg', 'song 2b');
+    mtime = 1.5;
+    now += CHECK_MS;
+    c.want(COVER_DIR + 'a.jpg', 'song 2b');
+    await until('written again: read at once', () => reads === 3 && c.current());
+    c.want(COVER_DIR + 'a.jpg', 'song 2');
+    mtime = 2;
+    now += CHECK_MS;
+    c.want(COVER_DIR + 'a.jpg', 'song 2');
+    await until('changed file read', () => reads === 4);
+    c.want(COVER_DIR + 'missing.jpg', 'song 3');
+    await until('noted', () => notes.some((l) => /missing\.jpg unreadable \(ENOENT\)/.test(l)));
+    now += CHECK_MS;
+    c.want(COVER_DIR + 'missing.jpg', 'song 3');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(notes.filter((l) => /missing/.test(l)).length, 1, 'noted once');
+    files[COVER_DIR + 'bad.jpg'] = Buffer.from('bad');
+    c.want(COVER_DIR + 'bad.jpg', 'song 4');
+    await until('bad noted', () => notes.some((l) => /bad\.jpg not decoded \(not a JPEG\)/.test(l)));
+    assert.strictEqual(c.current(), null);
+    c.want('/etc/passwd', 'song 5');
+    assert.strictEqual(c.current(), null, 'not a cover\'s path: none, nothing read');
+    /* the real decoder on a real JPEG */
+    const jpeg = require('../src/jpeg_decoder.js');
+    const tiny = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDwKiiivzI/uM//2Q==', 'base64');
+    const im = jpeg(tiny, { maxResolutionInMP: 4, maxMemoryUsageInMB: 64, formatAsRGBA: true });
+    assert.ok(im.width === 2 && im.height === 1 && im.data.length === 8 && Math.abs(im.data[0] - 200) < 12 && im.data[3] === 255,
+        JSON.stringify([im.width, im.height, Array.from(im.data)]));
+});
+
+test('hmiSongOf: a title over its artist; else the first two lines as the HMI shows them; none without text', () => {
+    assert.strictEqual(vd.hmiSongOf({ firstLineText: 'Song', firstLineType: 'TITLE', secondLineText: 'Band', secondLineType: 'ARTIST' }), 'Song\nBand\nBand');
+    assert.strictEqual(vd.hmiSongOf({ firstLineText: 'Band', firstLineType: 'ARTIST', secondLineText: 'Song', secondLineType: 'TITLE' }), 'Song\nBand\nBand');
+    assert.strictEqual(vd.hmiSongOf({ firstLineText: '  Band ', firstLineType: 'ARTIST', secondLineText: 'Album', secondLineType: 'ALBUM' }), 'Band\nAlbum\nBand');
+    assert.strictEqual(vd.hmiSongOf({ firstLineText: '', secondLineText: 'Only', secondLineType: 'X' }), 'Only\n\n');
+    assert.strictEqual(vd.hmiSongOf({ firstLineText: '', threeRowText: '' }), null);
+    assert.strictEqual(vd.hmiSongOf(null), null);
+    assert.strictEqual(vd.songShown(null, null), null);
+    assert.strictEqual(vd.songShown('A\nB\n', 'T\nX\nX'), 'A\nB\n', 'the HMI naming no artist (the radio): the HMI\'s');
+    assert.strictEqual(vd.songShown(null, 'T\nX\nX'), 'T\nX\nX', 'the phone\'s alone');
+});
+
+test('songOf: title and artist by their names or in pairs; album and others left out; none without a title', () => {
+    assert.strictEqual(vd.songOf({ title: 'A', artist: 'B', album: 'C' }), 'A\nB\nB\n');
+    assert.strictEqual(vd.songOf({ items: [{ type: 'TITLE', value: 'Song' }, { type: 'ALBUM', value: 'Al' }, { type: 'ARTIST', value: 'Band' }] }), 'Song\nBand\nBand\n');
+    assert.strictEqual(vd.songOf({ source: { name: 'CarPlay' }, track: { title: 'T' } }), 'T\n\n\n', 'a title before a bare name');
+    assert.strictEqual(vd.songOf({ name: 'Radio Eldorado' }), 'Radio Eldorado\n\n\n', 'a bare name without a title');
+    assert.strictEqual(vd.songOf({ albumTitle: 'X', artist: 'B' }), null);
+    assert.strictEqual(vd.songOf({ title: '   ' }), null);
+    assert.strictEqual(vd.songOf(null), null);
+    assert.strictEqual(vd.songOf({ title: 'a\n  b' + 'c'.repeat(300) }).length, 203, 'one line, at most 200 characters');
 });
 
 test('VehicleData: a decoder that throws or a subscribe that fails never throws out', async () => {
@@ -623,13 +881,21 @@ class FakeCr extends EventEmitter {
     close() { this.closed = true; this.ready = false; }
     effect(o) { const r = this.next++; this.layers[r] = Object.assign({ kind: 'effect' }, o); return r; }
     text(o) { const r = this.next++; this.layers[r] = Object.assign({ kind: 'text' }, o); return r; }
+    image(o) { const r = this.next++; this.layers[r] = Object.assign({ kind: 'image' }, o); return r; }
+    pixels(r, rects, px) {
+        const l = this.layers[r];
+        if (!l || l.kind !== 'image' || rects || px.length !== l.iw * l.ih * 4) return false;
+        l.pixels = px;
+        l.sent = (l.sent || 0) + 1;
+        return true;
+    }
     set(r, o) { Object.assign(this.layers[r], o); }
     uniform(r, name, v) { (this.layers[r].uniforms = this.layers[r].uniforms || {})[name] = v; }
     /* cluster-render says each visible layer is shown */
     showAll(state) { Object.keys(this.layers).forEach((r) => this.emit('layer', Number(r), this.layers[r].visible ? state || 'shown' : 'hidden')); }
 }
 function fakeFont() {
-    return { asset: () => 99 };
+    return { asset: () => 99, measure: (t, h) => ({ width: Array.from(String(t)).length * h * 0.55, glyphs: Array.from(String(t)).length }) };
 }
 function fakeText(cr, font, ref, opts) {
     return { ref: cr.text(Object.assign({ font: ref }, opts)), set(t) { cr.layers[this.ref].text = t; return true; },
@@ -644,15 +910,24 @@ function fakeVehicle() {
     return v;
 }
 
+/* a CoverArt: what it was asked for (wants), its cover (art) */
+function fakeCover() {
+    const c = { wants: [], art: null };
+    c.want = (path, key) => c.wants.push([path, key]);
+    c.current = () => c.art;
+    return c;
+}
+
 function dashRig(render) {
     const control = new WazeClusterControl({ renderPath: RSOCK, patchPath: PSOCK, retryMs: 100 });
     const vehicle = fakeVehicle();
     const crs = [];
     const t = fakeTimers();
+    const cover = fakeCover();
     const d = new Dashboard({ control, vehicle, makeRender: () => { const c = new FakeCr(); crs.push(c); return c; },
-        makeFont: fakeFont, makeText: fakeText, setInterval: t.setInterval, clearInterval: t.clearInterval });
+        makeFont: fakeFont, makeText: fakeText, setInterval: t.setInterval, clearInterval: t.clearInterval, cover });
     const dash = () => render.received.filter((m) => m.cmd === 'dash').map((m) => m.live);
-    return { control, vehicle, crs, d, dash, timers: t };
+    return { control, vehicle, crs, d, dash, timers: t, cover };
 }
 
 test('eDrive: asked while on the panel (its other askers kept), its charge and range used while fresh', () => {
@@ -717,10 +992,10 @@ test('eDrive: asked while on the panel (its other askers kept), its charge and r
     assert.strictEqual(v2.reading('battery'), null);
     assert.strictEqual(batteryText(v.reading('battery')), '87 %');
     /* the power: eDrive's kW first, else the needle's estimate */
-    assert.strictEqual(powerText({ value: 40 }, { value: -23.4 }), '-23 kW');
+    assert.strictEqual(powerText({ value: 40 }, { value: -23.4 }), '-23,4 kW');
     assert.ok(powerRegen(null, { value: -23.4 }) && !powerRegen(null, { value: 12 }));
-    assert.strictEqual(powerText(null, { value: 0.4 }), '0 kW');
-    assert.strictEqual(powerText({ value: 40 }, null), '84 kW');
+    assert.strictEqual(powerText(null, { value: 0.4 }), '0,4 kW');
+    assert.strictEqual(powerText({ value: 40 }, null), '84,0 kW');
     assert.strictEqual(powerText(null, null), ' ');
     const v3 = new vd.VehicleData({ someip: fakeSomeip({}), edrive: { poll() {}, soc: () => null, range: () => null, power: () => ({ value: 55, at: 1 }) } });
     assert.strictEqual(v3.reading('powerKw').value, 55);
@@ -748,6 +1023,304 @@ test('dashboard: nothing drawn or sent while the map is not on the panel; the re
         assert.strictEqual(vehicle.stopped, 1);
     });
 
+test('dashboard: the song in the left box under the speed, shown only with a song, never holding the map back; the mode and the odometer in the band',
+    async (render) => {
+        render._set('showing', 'panel', 'p', null);
+        const { control, vehicle, crs, d, dash, cover } = dashRig(render);
+        vehicle.r.speed = { value: 50 };
+        d.start();
+        await until('status', () => control.renderStatus && control.renderStatus.state === 'showing');
+        d.tick();
+        const cr = crs[0];
+        const refs = Object.keys(cr.layers);
+        const songRefs = refs.slice(BOXES.length + 4 + ITEMS.length, BOXES.length + 4 + ITEMS.length + 9);
+        assert.strictEqual(songRefs.length, 9);
+        const [note, pic, artist, title, bar, time, mode, odoLabel, odo] = songRefs.map((r) => cr.layers[r]);
+        songRefs.splice(6);
+        /* the driving mode in the band: shown only with a mode the car names */
+        assert.ok(mode.kind === 'text' && mode.visible === false && mode.align === 'right');
+        assert.ok(bar.kind === 'effect' && time.kind === 'text');
+        const inBox = (l) => l.x >= LEFT.x && l.y >= LEFT.y && l.x + l.w <= LEFT.x + LEFT.w && l.y + l.h <= LEFT.y + LEFT.h;
+        assert.ok([note, pic, artist, title, bar, time].every(inBox), 'the song inside the left box');
+        assert.ok(SONG_LINE.y < SONG.y && SONG_LINE.y > ITEMS.find((i) => i.key === 'speedUnit').rect.y + 36, 'under a line under km/h');
+        assert.strictEqual(pic.kind, 'image');
+        assert.deepStrictEqual([pic.x, pic.y, pic.w, pic.h, pic.iw, pic.ih], [SONG.x, SONG.y, SONG_COVER, SONG_COVER, SONG_COVER, SONG_COVER]);
+        assert.ok(title.x >= pic.x + pic.w + 8 && artist.x === title.x && title.x + title.w === SONG_RIGHT, 'the cover before the lines');
+        assert.ok(artist.y < title.y && artist.y >= SONG.y && title.y + SONG_TEXT_H <= SONG.y + SONG_COVER, 'the artist above the title, by the cover');
+        assert.ok(note.x >= pic.x && note.x + note.w <= pic.x + pic.w, 'the note in the cover\'s place');
+        assert.ok(bar.y >= pic.y + pic.h && time.y >= pic.y + pic.h - 2 && time.x + time.w === SONG_RIGHT, 'the time row under the cover');
+        assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: none');
+        assert.ok(odoLabel.visible === false && odo.visible === false && odoLabel.text === 'ODO', 'no odometer: none');
+        assert.strictEqual(note.text, '\u266a');
+        cr.showAll();
+        d.tick();
+        await until('live', () => dash().length === 1);
+        assert.strictEqual(d.live, true, 'live without a song');
+        vehicle.r.song = { value: 'Evidências\nChitãozinho & Xororó\nChitãozinho & Xororó\n/tmp/mediaramdisk_hu/covers/c.jpg' };
+        d.tick();
+        assert.ok([note, title, artist].every((l) => l.visible === true), 'shown with a song');
+        assert.ok(bar.visible === false && time.visible === false, 'no time: no bar');
+        /* the song's time: the bar and the time under the cover */
+        vehicle.r.progress = { value: { pos: 83, total: 225 } };
+        d.tick();
+        assert.ok(bar.visible === true && time.visible === true);
+        assert.strictEqual(time.text, '1:23 / 3:45');
+        const pg = songProgressLayout(songLayout(vehicle.r.song), vehicle.r.progress.value);
+        assert.deepStrictEqual(bar.uniforms.u_pos, [83 / 225]);
+        assert.deepStrictEqual(bar.uniforms.u_level, [pg.barLevel]);
+        /* the odometer: "ODO" and the km centred in the band together */
+        vehicle.r.odometer = { value: 24318 };
+        d.tick();
+        assert.ok(odoLabel.visible === true && odo.visible === true && odo.text === '24,318 km', 'the odometer, grouped as the language (en) does');
+        assert.ok(odoLabel.x < odo.x && odoLabel.x < ODO_MID && odo.x < ODO_MID, 'ODO, then the km, round the band\'s middle');
+        const x0 = odoLabel.x;
+        vehicle.r.odometer = { value: 1024318 };
+        d.tick();
+        assert.ok(odo.text === '1,024,318 km' && odoLabel.x < x0, 'a longer one: moved left to stay centred');
+        delete vehicle.r.odometer;
+        d.tick();
+        assert.ok(odoLabel.visible === false && odo.visible === false, 'none again: hidden');
+        delete vehicle.r.progress;
+        vehicle.r.driveMode = { value: 'ECO PRO' };
+        d.tick();
+        assert.ok(mode.visible === true && mode.text === 'ECO PRO' && mode.color === MODE_COLORS['ECO PRO']);
+        vehicle.r.driveMode = { value: 'SPORT' };
+        d.tick();
+        assert.ok(mode.text === 'SPORT' && mode.color === MODE_COLORS.SPORT);
+        delete vehicle.r.driveMode;
+        d.tick();
+        assert.strictEqual(mode.visible, false, 'no mode: none');
+        assert.ok(bar.visible === false && time.visible === false, 'no time again: no bar');
+        assert.strictEqual(pic.visible, false, 'no cover yet: the note');
+        assert.deepStrictEqual(cover.wants[cover.wants.length - 1], ['/tmp/mediaramdisk_hu/covers/c.jpg', 'Evidências\nChitãozinho & Xororó']);
+        /* the cover read: sent once, shown in the note's place */
+        cover.art = { rgba: Buffer.alloc(SONG_COVER * SONG_COVER * 4, 7), version: 1 };
+        d.tick();
+        d.tick();
+        assert.strictEqual(pic.sent, 1, 'sent once');
+        assert.strictEqual(pic.pixels, cover.art.rgba);
+        assert.ok(pic.visible === true && note.visible === false, 'the cover, not the note');
+        cover.art = { rgba: Buffer.alloc(SONG_COVER * SONG_COVER * 4, 9), version: 2 };
+        d.tick();
+        assert.strictEqual(pic.sent, 2, 'a new cover sent');
+        cover.art = null;
+        d.tick();
+        assert.ok(pic.visible === false && note.visible === true, 'no cover (another song): the note again');
+        assert.strictEqual(title.text, 'Evidências');
+        assert.strictEqual(artist.text, 'Chitãozinho & Xororó');
+        assert.strictEqual(title.y, SONG_BOTTOM_Y);
+        d.tick();
+        assert.strictEqual(d.live, true, 'the song layers not shown yet: still live');
+        vehicle.r.song = { value: 'Sem artista\n' };
+        d.tick();
+        assert.strictEqual(title.text, 'Sem artista');
+        assert.strictEqual(artist.text, '');
+        assert.strictEqual(title.y, SONG_ONE_Y, 'one line: in the middle');
+        delete vehicle.r.song;
+        d.tick();
+        assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: hidden again');
+        assert.deepStrictEqual(cover.wants[cover.wants.length - 1], [null, null], 'no song: no cover wanted');
+        /* the map not shown: hidden even with a song */
+        vehicle.r.song = { value: 'A\nB' };
+        render._set('starting', 'panel', null, null);
+        await until('not showing', () => control.renderStatus.state !== 'showing');
+        d.tick();
+        assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'hidden with the readouts');
+        d.stop();
+    });
+
+test('the song\'s time: progressOf by names, in s or ms; m:ss; the row inside the box, the bar at least its least, steady while the time runs', () => {
+    assert.strictEqual(vd.progressOf({ elapsedTime: 83, totalTime: 225 }), '83/225');
+    assert.strictEqual(vd.progressOf({ position: 83500, duration: 225000 }), '83/225', 'in ms');
+    assert.strictEqual(vd.progressOf({ current: '1:23', total: '3:45' }), '83/225', 'as m:ss');
+    assert.strictEqual(vd.progressOf({ trackProgress: { value: 10, max: 200 } }), '10/200');
+    assert.strictEqual(vd.progressOf({ position: 83 }), null, 'no length');
+    assert.strictEqual(vd.progressOf({ position: 300, duration: 225 }), null, 'past the length');
+    assert.strictEqual(vd.progressOf({ position: 0, duration: 0 }), null);
+    assert.strictEqual(vd.progressOf(null), null);
+    assert.strictEqual(songTime(83), '1:23');
+    assert.strictEqual(songTime(5), '0:05');
+    assert.strictEqual(songTime(3725), '1:02:05');
+    const l = songLayout({ value: 'A\nB\nB' });
+    const a = songProgressLayout(l, { pos: 3, total: 225 }), b = songProgressLayout(l, { pos: 224, total: 225 });
+    assert.ok(a.barLevel === b.barLevel, 'steady while the time runs');
+    const end = (g) => SONG_BAR.x + g.barLevel * SONG_BAR.w - 6;   /* the bar's end on the panel */
+    assert.ok(end(a) - SONG.x >= 150, 'the bar long enough');
+    const time = (t) => Array.from(t).reduce((n, c) => n + require('../src/dash_font_inter.js').TEXT.glyphs.find((g) => g.char === c).advance, 0) * SONG_TIME_H / 40;
+    assert.ok(SONG_RIGHT - time('3:45 / 3:45') - end(a) >= 10, 'the bar ends before the time');
+    const hour = songProgressLayout(l, { pos: 1, total: 3725 });
+    assert.ok(SONG_RIGHT - time('1:02:05 / 1:02:05') - end(hour) >= 10 && end(hour) < end(a), 'shorter for a longer time');
+    assert.strictEqual(songProgressLayout(l, null), null);
+    assert.strictEqual(songProgressLayout(null, { pos: 1, total: 2 }), null);
+    assert.ok(SONG_TIME_Y + SONG_TIME_H <= LEFT.y + LEFT.h - 2 && SONG_BAR.y + SONG_BAR.h <= LEFT.y + LEFT.h - 2, 'the row inside the box');
+    assert.ok(SONG_BAR.y >= SONG.y + SONG_COVER && SONG_TIME_Y >= SONG.y + SONG_COVER - 2, 'under the cover');
+    assert.ok(SONG_BAR.x + SONG_BAR.w <= LEFT.x + LEFT.w, 'the bar\'s layer inside the box');
+    /* GLSL ES 1.00 has no int to float: every number a float (a bar's half height was 7, not 7.0) */
+    const { songBarFs, powerBarFs } = require('../src/dashboard.js');
+    [songBarFs(SONG_BAR.w, SONG_BAR.h), songBarFs(528, 15), powerBarFs(POWER_BAR.w, POWER_BAR.h)].forEach((fs) =>
+        assert.ok(!/(float \w+=|vec\d\(|mix\(|[-+*\/<>,]\s*)-?\d+(?![\d.])/.test(fs.replace(/vec[234]|mat\d/g, 'V')), fs));
+});
+
+test('accShown: on or standby with a set speed of 5-250 km/h; else nothing', () => {
+    assert.deepStrictEqual(accShown({ value: { state: 'on', speed: 110 } }), { speed: '110', on: true });
+    assert.deepStrictEqual(accShown({ value: { state: 'standby', speed: 89.6 } }), { speed: '90', on: false });
+    [null, { value: null }, { value: 110 }, { value: { state: 'off', speed: 110 } }, { value: { state: 'on' } },
+        { value: { state: 'on', speed: 0 } }, { value: { state: 'on', speed: 300 } }, { value: { state: 'on', speed: NaN } },
+        { value: { state: 'on', speed: '110' } }].forEach((r) => assert.strictEqual(accShown(r), null, JSON.stringify(r)));
+    assert.ok(!/[^.0-9]\d+[^.0-9\d]/.test(ACC_ICON_FS.replace(/vec[234]|\d+\.\d+/g, '')), 'GLSL ES 1.00: every number a float');
+});
+
+test('dashboard: the cruise control in the left box between km/h and the song, centred, green on, grey standby, none off', async (render) => {
+    render._set('showing', 'panel', 'p', null);
+    const { control, vehicle, crs, d } = dashRig(render);
+    vehicle.r.speed = { value: 50 };
+    d.start();
+    await until('status', () => control.renderStatus && control.renderStatus.state === 'showing');
+    d.tick();
+    const cr = crs[0];
+    const refs = Object.keys(cr.layers);
+    const [icon, unit, speed] = refs.slice(-3).map((r) => cr.layers[r]);
+    assert.ok(icon.kind === 'effect' && icon.fs === ACC_ICON_FS && icon.w === ACC_ICON_W && icon.h === ACC_ICON_H);
+    assert.ok(speed.kind === 'text' && unit.kind === 'text' && unit.text === 'km/h');
+    assert.ok([icon, speed, unit].every((l) => l.visible === false), 'none off');
+    vehicle.r.acc = { value: { state: 'on', speed: 110 } };
+    cr.showAll();
+    d.tick();
+    assert.ok([icon, speed, unit].every((l) => l.visible === true), 'shown on');
+    assert.ok(speed.text === '110' && speed.color === ACC_ON && icon.uniforms.u_on[0] === 1);
+    const unitY = ITEMS.find((i) => i.key === 'speedUnit').rect.y + 36;
+    [icon, speed, unit].forEach((l) => assert.ok(l.x >= LEFT.x + 20 && l.x + Math.min(l.w, 60) <= LEFT.x + LEFT.w - 20 &&
+        l.y >= unitY && l.y + l.h <= SONG_LINE.y, 'between km/h and the song\'s line: ' + JSON.stringify([l.x, l.y, l.w, l.h])));
+    assert.ok(icon.x < speed.x && speed.x < unit.x, 'icon, speed, km/h');
+    const left = icon.x - LEFT.x, right = LEFT.x + LEFT.w - (unit.x + 'km/h'.length * 26 * 0.55);
+    assert.ok(Math.abs(left - right) <= 1, 'centred: ' + left + ' ' + right);
+    vehicle.r.acc = { value: { state: 'standby', speed: 90 } };
+    d.tick();
+    assert.ok(speed.text === '90' && speed.color === LABEL && icon.uniforms.u_on[0] === 0 && icon.visible === true, 'grey standby');
+    vehicle.r.acc = { value: { state: 'off', speed: 90 } };
+    d.tick();
+    assert.ok([icon, speed, unit].every((l) => l.visible === false), 'none off again');
+    assert.strictEqual(d.live, true, 'never holding the map back');
+    d.stop();
+});
+
+test('VehicleData: the cruise control from the driver assistance, none until what it sends is known', () => {
+    const v = new vd.VehicleData({});
+    assert.strictEqual(v.reading('acc'), null);
+});
+
+test('odometerSupremeOf: MileageSupreme in metres, as an iX3 sent it (2026-12-12), whole km', () => {
+    assert.strictEqual(vd.odometerSupremeOf({ mileageSupreme: 5109921, qualifierMileageSupreme: 'EVENT_DATA_AVAILABLE' }), 5109);
+    assert.strictEqual(vd.odometerSupremeOf({ mileageSupreme: 999, qualifierMileageSupreme: 'EVENT_DATA_AVAILABLE' }), null, 'under 1 km: none');
+    assert.strictEqual(vd.odometerSupremeOf({ mileageSupreme: 5109921, qualifierMileageSupreme: 'SIGNAL_UNGUELTIG' }), null, 'not valid: none');
+    assert.strictEqual(vd.odometerSupremeOf({ qualifierMileageSupreme: 'EVENT_DATA_AVAILABLE' }), null);
+    assert.strictEqual(vd.odometerSupremeOf(null), null);
+    assert.strictEqual(vd.SIGNALS.find((x) => x.field === 'mileageSupreme').decode, vd.odometerSupremeOf);
+});
+
+test('odometerOf and odometerText: km by name or alone, plausible only; grouped by the mark the decimal one is not', () => {
+    assert.strictEqual(vd.odometerOf(24318), 24318, 'a number alone');
+    assert.strictEqual(vd.odometerOf({ mileageSupreme: 24318.7, cRC: 5 }), 24318, 'by name, whole km');
+    assert.strictEqual(vd.odometerOf({ alive: 3, data: { valueMileage: 120 } }), 120, 'deeper, a named one before any other');
+    assert.strictEqual(vd.odometerOf({ mileage: 30000, unit: 'MILES' }), null, 'miles: none');
+    assert.strictEqual(vd.odometerOf({ mileage: 0 }), null, 'zero: none');
+    assert.strictEqual(vd.odometerOf({ mileage: 16777215 }), null, 'past 2,000,000: none');
+    assert.strictEqual(vd.odometerOf('x'), null);
+    assert.strictEqual(vd.odometerOf(null), null);
+    assert.strictEqual(odometerText({ value: 24318 }, ','), '24.318 km');
+    assert.strictEqual(odometerText({ value: 1234567 }, '.'), '1,234,567 km');
+    assert.strictEqual(odometerText({ value: 999 }, ','), '999 km');
+    assert.strictEqual(odometerText(null, ','), '');
+    /* "ODO" and the widest km in the band's middle, clear of the consumption's unit (to x 588) and the mode (from x 1070) */
+    const small = {};
+    interGlyphs('SMALL').glyphs.forEach((g) => { small[g.char] = g; });
+    const text = {};
+    interGlyphs('TEXT').glyphs.forEach((g) => { text[g.char] = g; });
+    const w = Array.from('ODO').reduce((n, c) => n + text[c].advance, 0) * ODO_LABEL_H / 40 + 10 +
+        Array.from(odometerText({ value: 1999999 }, ',')).reduce((n, c) => n + small[c].advance, 0) * BAND.h / 96 * 38 / 60;
+    const modeLeft = 1330 - Array.from('COMFORT+').reduce((n, c) => n + text[c].advance, 0) * 37 / 40;
+    assert.ok(ODO_MID - w / 2 >= 640 && ODO_MID + w / 2 <= modeLeft - 40, 'the odometer clear of its neighbours');
+    assert.ok(ODO_LABEL_Y >= BAND.y && ODO_LABEL_Y + ODO_LABEL_H <= BAND.y + BAND.h, 'in the band');
+});
+
+test('the driving mode: the FES settings name no mode (an iX3 in ECO PRO, 2026-12-12); the switch\'s position does', () => {
+    const sig = (f) => vd.SIGNALS.find((x) => x.field === f);
+    const strategy = { statusECOFunctionSailingDrivingExperience: 'SIGNAL_UNGUELTIG', statusSportClusterGroupEngineDrivingExperience: 'SPORT__S',
+        statusAdjustEngineSoundVehicle: 'MOTORSOUND_FES_ABHAENGIG' };
+    assert.strictEqual(sig('statusFESDriveStrategy').decode(strategy), null, 'Sport\'s setting is not the mode');
+    assert.strictEqual(sig('statusFESDriveDynamics').decode({ statusSportClusterGroupVerticalDynamicsDrivingExperience: 'STRAFF' }), null);
+    assert.strictEqual(sig('statusFESVehicleDynamicSwitchHMI').reading, 'modeSwitch');
+    const v = Object.create(vd.VehicleData.prototype);
+    v._readings = { modeStrategy: null, modeSwitch: { value: 'ECO PRO' } };
+    assert.strictEqual(v.reading('driveMode').value, 'ECO PRO');
+    v._readings = { modeSwitch: null };
+    assert.strictEqual(v.reading('driveMode'), null, 'no switch position: no mode shown');
+});
+
+test('driveModeOf: the mode a value names; none for what names none', () => {
+    assert.strictEqual(vd.driveModeOf('SPORT'), 'SPORT');
+    assert.strictEqual(vd.driveModeOf({ mode: 'ECO_PRO' }), 'ECO PRO');
+    assert.strictEqual(vd.driveModeOf({ fesDriveStrategy: 'EFFICIENT' }), 'ECO PRO');
+    assert.strictEqual(vd.driveModeOf({ a: 'COMFORT_PLUS' }), 'COMFORT+');
+    assert.strictEqual(vd.driveModeOf(['SPORT_PLUS']), 'SPORT+');
+    assert.strictEqual(vd.driveModeOf({ x: 'NOT_SPORT', y: 'COMFORT' }), 'COMFORT');
+    assert.strictEqual(vd.driveModeOf({ mode: 3 }), null, 'a number: not known yet');
+    assert.strictEqual(vd.driveModeOf(null), null);
+    /* in the band, left of the cluster's own gear, on the band's line */
+    assert.ok(MODE.x + MODE.w <= 1410 && MODE.x >= 700 && MODE.y >= 624 && MODE.y + MODE.h <= 720);
+});
+
+test('VehicleData: the song\'s time on from the last while it went on, to its length; still when it did not', () => {
+    let clock = 0;
+    const v = new vd.VehicleData({ someip: fakeSomeip({}), now: () => clock });
+    const put = (val) => v._put(vd.SIGNALS.find((x) => x.reading === 'progressHmi'), val);
+    put({ elapsed: 10, total: 200 });
+    assert.deepStrictEqual(v.reading('progress').value, { pos: 10, total: 200 });
+    clock += 3000;
+    assert.deepStrictEqual(v.reading('progress').value, { pos: 10, total: 200 }, 'one value: still');
+    put({ elapsed: 13, total: 200 });
+    clock += 2500;
+    assert.deepStrictEqual(v.reading('progress').value, { pos: 15, total: 200 }, 'going on: on from it');
+    clock += 1000000;
+    assert.deepStrictEqual(v.reading('progress').value, { pos: 200, total: 200 }, 'at most its length');
+    put({ elapsed: 12, total: 200 });
+    clock += 5000;
+    assert.deepStrictEqual(v.reading('progress').value, { pos: 12, total: 200 }, 'gone back (paused, sought): still');
+    put(null);
+    assert.strictEqual(v.reading('progress'), null);
+});
+
+test('songLayout: the artist above, the title below, each cut to the room; one line alone; what the font lacks left out; none without a name', () => {
+    const h = songLayout({ value: 'A Handful Of Darkness\nAlphaville\nAlphaville\n/c.jpg' });
+    assert.deepStrictEqual([h.top, h.bottom, h.cover, h.song], ['Alphaville', 'A Handful Of Darkness', '/c.jpg',
+        'A Handful Of Darkness\nAlphaville'], 'as on an iX3 (2026-12-11)');
+    const room = SONG_ROOM * 40 / SONG_TEXT_H;   /* the room at the font's own size */
+    assert.ok(!h.bottom.endsWith('…'), 'that title whole');
+    const hmi = songLayout({ value: 'Alphaville\nStrange Attractor\nAlphaville' });
+    assert.deepStrictEqual([hmi.top, hmi.bottom], ['Alphaville', 'Strange Attractor'], 'the head unit\'s lines: the artist above');
+    const a = songLayout({ value: 'Bohemian Rhapsody - Remastered 2011 (Live at Wembley Stadium)\nQueen' });
+    assert.ok(a.bottom.endsWith('…') && a.top === 'Queen' && songWidth(a.bottom) <= room, JSON.stringify(a));
+    const b = songLayout({ value: 'Song\n' + 'Very Long Artist Name '.repeat(6) });
+    assert.ok(b.top.endsWith('…') && songWidth(b.top) <= room && b.bottom === 'Song', JSON.stringify(b));
+    const radio = songLayout({ value: 'Radio Eldorado\n\n' });
+    assert.deepStrictEqual([radio.top, radio.bottom], ['', 'Radio Eldorado'], 'one line');
+    assert.strictEqual(songLayout({ value: '漢字\n漢' }), null, 'nothing the font has: none');
+    assert.strictEqual(songLayout({ value: 'Café 🎵  Noir\nArtist' }).bottom, 'Café Noir');
+    assert.strictEqual(songLayout(null), null);
+    assert.strictEqual(songLayout({ value: 3 }), null);
+    /* the lines' capitals (9/40 to 31/40 of a line down) round the cover's middle, by it */
+    const capMid = (y) => y + (9 + 31) / 2 / 40 * SONG_TEXT_H;
+    assert.ok(Math.abs((capMid(SONG_TOP_Y) + capMid(SONG_BOTTOM_Y)) / 2 - (SONG.y + SONG_COVER / 2)) <= 1.5, 'two lines round the cover\'s middle');
+    assert.ok(Math.abs(capMid(SONG_ONE_Y) - (SONG.y + SONG_COVER / 2)) <= 1, 'one line in its middle');
+    assert.ok(SONG_BOTTOM_Y - SONG_TOP_Y >= SONG_TEXT_H, 'the lines apart');
+    assert.ok(SONG_TITLE_X + SONG_ROOM === SONG_RIGHT && SONG_RIGHT <= LEFT.x + LEFT.w - 16, 'the lines inside the box');
+    assert.ok(SONG_COVER_R > 0 && SONG_COVER_R <= SONG_COVER / 4);
+    /* the cluster's bezel over the panel's top left (a photo of an iX3): y 210 at x 0, 97 at x 117, 66 at x 280, 0 at x 640 */
+    const hidden = (x) => (x < 117 ? 210 - x * (113 / 117) : x < 280 ? 97 - (x - 117) * (31 / 163) : Math.max(0, 66 - (x - 280) * (66 / 360)));
+    for (let x = LEFT.x; x <= LEFT.x + LEFT.w; x += 10) assert.ok(LEFT.y >= hidden(x) + 36, 'the left box clear of the bezel at x ' + x);
+    assert.ok(LEFT.x + LEFT.w <= 697 - 16, 'left of the turn card');
+});
+
 test('dashboard: live 1 only with the map shown on the panel, every readout shown and the speed fresh; live 0 once each time it ends',
     async (render) => {
         render._set('starting', 'panel', null, null);
@@ -759,7 +1332,10 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, BOXES.length + 3 + ITEMS.length, 'the box, the band, the two bars and every readout');
+        assert.strictEqual(refs.length, BOXES.length + 4 + ITEMS.length + 9 + 3,
+            'the boxes, the band, the line, the two bars, every readout, the song\'s six, the mode, the odometer\'s two and the cruise control\'s three');
+        const songRefs = refs.slice(BOXES.length + 4 + ITEMS.length);
+        const readoutRefs = refs.slice(0, BOXES.length + 4 + ITEMS.length);
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));
         assert.ok(refs.every((r) => cr.layers[r].visible === false), 'hidden while the map is not shown');
         assert.ok(refs.every((r) => { const l = cr.layers[r]; return l.x >= 0 && l.y >= 0 && l.x + l.w <= 1920 && l.y + l.h <= 720; }),
@@ -771,16 +1347,17 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         vehicle.r.speed = { value: 87.4 };
         vehicle.r.gear = { value: 'D5' };
         d.tick();
-        assert.ok(refs.every((r) => cr.layers[r].visible === true));
+        assert.ok(readoutRefs.every((r) => cr.layers[r].visible === true));
+        assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: none');
         assert.deepStrictEqual(dash(), [], 'no layer shown yet');
-        const byKey = (k) => cr.layers[refs[BOXES.length + 3 + ITEMS.findIndex((i) => i.key === k)]];
-        const bar = cr.layers[refs[BOXES.length + 1]];
+        const byKey = (k) => cr.layers[refs[BOXES.length + 4 + ITEMS.findIndex((i) => i.key === k)]];
+        const bar = cr.layers[refs[BOXES.length + 2]];
         assert.deepStrictEqual(bar.uniforms.u_level, [-1], 'the range bar empty with no charge');
         vehicle.r.battery = { value: 84.6 };
         d.tick();
         assert.deepStrictEqual(bar.uniforms.u_level, [0.85], 'filled as far as the charge');
         delete vehicle.r.battery;
-        const pbar = cr.layers[refs[BOXES.length + 2]];
+        const pbar = cr.layers[refs[BOXES.length + 3]];
         assert.deepStrictEqual(pbar.uniforms.u_level, [-1], 'the power bar empty with no power');
         vehicle.r.powerKw = { value: -25 };
         d.tick();
@@ -791,12 +1368,21 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
             ['87', 'km/h', '-- °C', '-- km', '-- %']);
         assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).text), ['P', 'R', 'N', 'D', 'B']);
         assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).color[3]), [0.3, 0.3, 0.3, 1, 0.3], 'D lit');
+        assert.deepStrictEqual(byKey('stageD').color, [0.42, 0.9, 0.58, 1], 'D green');
         vehicle.r.gear = { value: 'R' };
         d.tick();
         assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).color[3]), [0.3, 1, 0.3, 0.3, 0.3], 'R lit');
+        assert.deepStrictEqual(byKey('stageR').color, [1, 0.62, 0.2, 1], 'R orange');
         vehicle.r.gear = { value: 'B' };
         d.tick();
         assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).color[3]), [0.3, 0.3, 0.3, 0.3, 1], 'B lit');
+        assert.deepStrictEqual(byKey('stageB').color, [0.33, 0.66, 1, 1], 'B blue');
+        vehicle.r.gear = { value: 'P' };
+        d.tick();
+        assert.deepStrictEqual(byKey('stageP').color, [1, 0.3, 0.27, 1], 'P red');
+        vehicle.r.gear = { value: 'N' };
+        d.tick();
+        assert.deepStrictEqual(byKey('stageN').color, [1, 1, 1, 1], 'N white');
         vehicle.r.gear = { value: 'D5' };
         cr.showAll('waiting');
         d.tick();

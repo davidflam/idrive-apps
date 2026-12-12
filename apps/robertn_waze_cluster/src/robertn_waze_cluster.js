@@ -9,7 +9,9 @@
  * header row: General, HUD, CarPlay, Android Auto, then the restart's two
  * rows. General: Show on (a drop-down of Cluster, HUD, both and Off), the Own
  * settings for this driver checkbox (profile_sync.js; greyed while no driver
- * profile is detected), Cluster map (the shared render's map), the Hide
+ * profile is detected), Cluster map (the shared render's map), the
+ * Smoother map (experimental) checkbox (always_packed, which patchd keeps:
+ * the cluster map sent as packed blocks, from the next head-unit start), the Hide
  * BMW's turn box checkbox (the render's setting; a press asks the render to
  * flip it), Logs. While any driver has own settings, Show on and the HUD's
  * checkbox, slider and position buttons are greyed until the driver profile
@@ -79,6 +81,7 @@ const { ProfileSync, sessionReader } = require('./profile_sync.js');
 const { VehicleData } = require('./vehicle_data.js');
 const { EdriveShare } = require('./edrive_share.js');
 const { Dashboard } = require('./dashboard.js');
+const { VERSIONS, FEATURES } = require('./glprobe.js');
 
 let qrPngFn = null;
 function getQrPng() {
@@ -107,6 +110,7 @@ const AA_ZOOM_OUT_NAME = 'wocAaZoomOut';
 const AA_ZOOM_IN_NAME = 'wocAaZoomIn';
 const AA_CARD_NAME = 'wocAaCard';
 const CLUSTER_FULL_NAME = 'wocClusterFull';
+const PACKED_NAME = 'wocPacked';
 const GUIDE_NAME = 'wocGuide';
 const TURN_CARD_NAME = 'wocTurnCard';
 const TURN_CARD_SHOW_NAME = 'wocTurnCardShow';
@@ -131,6 +135,19 @@ const LOGS_STATUS = 'wocLogsStatus';
 const LOGS_QR = 'wocLogsQr';
 const LOGS_URL = 'wocLogsUrl';
 const LOGS_ROW_NAMES = Array.from({ length: LOGS_ROWS }, (_, i) => `wocLogsRow${i + 1}`);
+const DIAG_NAME = 'wocDiag';
+const DIAG_STATE = 'ST_OnlineApps_WazeClusterDiag';
+const DIAG_HEAD1 = 'wocDiagHead1';
+const DIAG_HEAD2 = 'wocDiagHead2';
+const GLPROBE_NAME = 'wocGlprobe';
+const GRID_NAME = 'wocGrid';
+const GLPROBE_RESULT = 'wocGlprobeResult';
+const RESULT_STATE = 'ST_OnlineApps_WazeClusterResult';
+const RESULT_HEAD = 'wocResultHead';
+const RESULT_VERSIONS = 'wocResultVersions';
+const RESULT_FEATURES = 'wocResultFeatures';
+const RESULT_V_NAMES = VERSIONS.map((_, i) => `wocResultV${i + 1}`);
+const RESULT_F_NAMES = FEATURES.map((_, i) => `wocResultF${i + 1}`);
 const ROW_CHARS = 90;
 const PRESS_DEDUPE_MS = 400;
 const HIDE_SETTLE_MS = 800;
@@ -161,7 +178,7 @@ class WazeClusterApp extends OnlineApp {
         this._lastPress = {};
         this._written = {};
         this._visible = false;
-        this._pages = { main: false, logs: false };
+        this._pages = { main: false, logs: false, diag: false, result: false };
         this._shownPage = 'main';   /* the page last shown, which shows again when the app does */
         this._hideTimer = null;
         this._qr = { url: undefined, file: null, chain: Promise.resolve() };
@@ -246,14 +263,18 @@ class WazeClusterApp extends OnlineApp {
         const rhmi = this.rhmiApplication;
         this._state = rhmi.getByName(STATE_NAME);
         this._logsState = rhmi.getByName(LOGS_STATE);
-        if (!this._state || !this._logsState) {
-            return Promise.reject(new Error(`uiDescription has no ${STATE_NAME} or ${LOGS_STATE}`));
+        this._diagState = rhmi.getByName(DIAG_STATE);
+        this._resultState = rhmi.getByName(RESULT_STATE);
+        if (!this._state || !this._logsState || !this._diagState || !this._resultState) {
+            return Promise.reject(new Error(`uiDescription has no ${STATE_NAME}, ${LOGS_STATE}, ${DIAG_STATE} or ${RESULT_STATE}`));
         }
         const names = [STATUS_NAME, MAP_NAME, RESTART_STATUS_NAME, ENABLE_NAME, DISABLE_NAME, WIFI_NAME, WIFI_HINT_NAME, AA_STATUS_NAME,
-            AA_ENABLE_NAME, AA_DISABLE_NAME, AA_ZOOM_NAME, AA_ZOOM_OUT_NAME, AA_ZOOM_IN_NAME, AA_CARD_NAME, CLUSTER_FULL_NAME, RESTART_NAME, GUIDE_NAME, TURN_CARD_NAME, TURN_CARD_SHOW_NAME, TURN_CARD_HINT_NAME,
+            AA_ENABLE_NAME, AA_DISABLE_NAME, AA_ZOOM_NAME, AA_ZOOM_OUT_NAME, AA_ZOOM_IN_NAME, AA_CARD_NAME, CLUSTER_FULL_NAME, PACKED_NAME, RESTART_NAME, GUIDE_NAME, TURN_CARD_NAME, TURN_CARD_SHOW_NAME, TURN_CARD_HINT_NAME,
             HEAD_GENERAL_NAME, HEAD_HUD_NAME, SHOW_ON_NAME, PROFILE_NAME, PROFILE_STATUS_NAME, HUD_NAME, HUD_KEEP_NAME, HUD_SIZE_NAME, HUD_POS_NAME]
             .concat(Object.values(HUD_MOVE_NAMES), [HUD_CENTRE_NAME, CAPTURE_NAME, CAPTURE_STATUS,
-                LOGS_NAME, LOGS_SAVE, LOGS_STATUS, LOGS_QR, LOGS_URL], LOGS_ROW_NAMES);
+                LOGS_NAME, LOGS_SAVE, LOGS_STATUS, LOGS_QR, LOGS_URL], LOGS_ROW_NAMES,
+            [DIAG_NAME, DIAG_HEAD1, DIAG_HEAD2, GLPROBE_NAME, GRID_NAME, GLPROBE_RESULT, RESULT_HEAD, RESULT_VERSIONS, RESULT_FEATURES],
+            RESULT_V_NAMES, RESULT_F_NAMES);
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
         const missing = names.filter((name) => !this._components[name]);
         if (missing.length) {
@@ -274,6 +295,11 @@ class WazeClusterApp extends OnlineApp {
             /* as for the turn card: patchd's answer decides the tick */
             delete this._written[`selected:${CLUSTER_FULL_NAME}`];
             this._control.toggleClusterSize();
+        });
+        this._bind(PACKED_NAME, () => {
+            /* as for the cluster map size: patchd's answer decides the tick */
+            delete this._written[`selected:${PACKED_NAME}`];
+            this._control.togglePacked();
         });
         this._bind(RESTART_NAME, () => this._control.requestRestart());
         this._bind(GUIDE_NAME, () => {
@@ -321,6 +347,17 @@ class WazeClusterApp extends OnlineApp {
         this._bind(LOGS_NAME, () => Promise.resolve(rhmi.openState(LOGS_STATE))
             .catch((err) => logger.warn(`openState ${LOGS_STATE} failed: ${err && err.message}`)));
         this._bind(LOGS_SAVE, () => this._logs.save());
+        /* the Diagnostics page: the shader test on the head unit (glprobe.js);
+         * the test grid on the cluster stays greyed */
+        this._bind(DIAG_NAME, () => Promise.resolve(rhmi.openState(DIAG_STATE))
+            .catch((err) => logger.warn(`openState ${DIAG_STATE} failed: ${err && err.message}`)));
+        this._bind(GLPROBE_NAME, () => this._control.startGlprobe());
+        this._bind(GLPROBE_RESULT, () => {
+            if (this._control.glprobe.hasResult()) {
+                Promise.resolve(rhmi.openState(RESULT_STATE))
+                    .catch((err) => logger.warn(`openState ${RESULT_STATE} failed: ${err && err.message}`));
+            }
+        });
         // Presses also arrive as the application's raw 'userEvent'; both paths
         // land in _press, which keeps a press delivered twice to one.
         rhmi.on('userEvent', (ev) => {
@@ -352,6 +389,8 @@ class WazeClusterApp extends OnlineApp {
         });
         this._state.on('visible', (event) => this._pageVisible('main', isTrue(event && event.visible)));
         this._logsState.on('visible', (event) => this._pageVisible('logs', isTrue(event && event.visible)));
+        this._diagState.on('visible', (event) => this._pageVisible('diag', isTrue(event && event.visible)));
+        this._resultState.on('visible', (event) => this._pageVisible('result', isTrue(event && event.visible)));
         this._removeStaleQr();
         const waitLang = langReady ? Promise.race([langReady, new Promise((resolve) => {
             const tm = setTimeout(resolve, LANG_INIT_WAIT_MS);
@@ -359,7 +398,8 @@ class WazeClusterApp extends OnlineApp {
                 tm.unref();
             }
         })]) : Promise.resolve();
-        return Promise.all([this._state.updateResources(), this._logsState.updateResources(), waitLang]).then(() => {
+        return Promise.all([this._state.updateResources(), this._logsState.updateResources(), this._diagState.updateResources(),
+            this._resultState.updateResources(), waitLang]).then(() => {
             logger.info(`page ready: ${names.length} components found`);
             this._rhmiReady = true;
             this._render();
@@ -460,7 +500,7 @@ class WazeClusterApp extends OnlineApp {
 
     /* ---- visibility ---- */
     /* One page shown or hidden. The logs socket follows the Logs page; the
-     * app counts as hidden once neither page has shown for HIDE_SETTLE_MS. */
+     * app counts as hidden once no page has shown for HIDE_SETTLE_MS. */
     _pageVisible(page, visible) {
         if (this._shutdownPromise) {
             return;
@@ -486,7 +526,7 @@ class WazeClusterApp extends OnlineApp {
             if (this._control.connectedPatch() && !this._profiles.loading() && (page === 'main' || !wasVisible)) {
                 this._profiles.load();
             }
-        } else if (!this._pages.main && !this._pages.logs) {
+        } else if (!Object.values(this._pages).some((shown) => shown)) {
             this._hideTimer = setTimeout(() => {
                 this._hideTimer = null;
                 this._setVisible(false);
@@ -496,7 +536,7 @@ class WazeClusterApp extends OnlineApp {
 
     _setVisible(visible) {
         if (!visible) {
-            this._pages = { main: false, logs: false };
+            this._pages = { main: false, logs: false, diag: false, result: false };
             this._logs.close();
         }
         if (this._shutdownPromise || this._visible === visible) {
@@ -605,12 +645,14 @@ class WazeClusterApp extends OnlineApp {
         this._setSelected(AA_CARD_NAME, c.cardHidden());
         this._write(CLUSTER_FULL_NAME, c.clusterSizeText());
         this._setSelected(CLUSTER_FULL_NAME, c.clusterSize() === 'full');
+        this._write(PACKED_NAME, c.packedText());
+        this._setSelected(PACKED_NAME, c.packed() === 'on');
         this._write(CAPTURE_NAME, c.captureButtonText());
         this._write(CAPTURE_STATUS, c.captureText());
         [[ENABLE_NAME, c.canEnable()], [DISABLE_NAME, c.canDisable()],
             [AA_ENABLE_NAME, c.canEnableAa()], [AA_DISABLE_NAME, c.canDisableAa()],
             [AA_ZOOM_OUT_NAME, c.canZoom(-ZOOM_STEP)], [AA_ZOOM_IN_NAME, c.canZoom(ZOOM_STEP)],
-            [AA_CARD_NAME, c.canToggleCard()], [CLUSTER_FULL_NAME, c.canSetClusterSize()], [CAPTURE_NAME, c.canCapture()], [RESTART_NAME, c.canRestart()]]
+            [AA_CARD_NAME, c.canToggleCard()], [CLUSTER_FULL_NAME, c.canSetClusterSize()], [PACKED_NAME, c.canSetPacked()], [CAPTURE_NAME, c.canCapture()], [RESTART_NAME, c.canRestart()]]
             .forEach(([name, enabled]) => this._setEnabled(name, enabled));
         const restartText = c.restartText();
         this._setVisibleComp(RESTART_NAME, c.restartNeeded() || c.restartRequested());
@@ -663,6 +705,27 @@ class WazeClusterApp extends OnlineApp {
         this._write(HUD_POS_NAME, c.hudPositionText());
         Object.values(HUD_MOVE_NAMES).forEach((n) => this._setEnabled(n, adjust));
         this._setEnabled(HUD_CENTRE_NAME, c.canCentreHud());
+        this._renderDiag();
+    }
+
+    /* The Diagnostics and Result pages, from the control's shader test. */
+    _renderDiag() {
+        const c = this._control;
+        const probe = c.glprobe;
+        this._write(DIAG_NAME, t('Diagnostics'));
+        this._write(DIAG_HEAD1, t('Step 1: on the head unit (no risk, nothing shows on the cluster)'));
+        this._write(GLPROBE_NAME, t('Test what RAMSES accepts'));
+        this._setEnabled(GLPROBE_NAME, c.canGlprobe());
+        this._write(DIAG_HEAD2, t('Step 2: on the cluster (car parked; the cluster may flicker)'));
+        this._write(GRID_NAME, t('Show the test grid on the cluster'));
+        this._setEnabled(GRID_NAME, false);
+        this._write(GLPROBE_RESULT, oneRow(c.glprobeText()));
+        this._setEnabled(GLPROBE_RESULT, probe.hasResult());
+        this._write(RESULT_HEAD, oneRow(probe.headText()));
+        this._write(RESULT_VERSIONS, t('Versions'));
+        this._write(RESULT_FEATURES, t('Features'));
+        probe.versionRows().forEach((text, i) => this._write(RESULT_V_NAMES[i], oneRow(text)));
+        probe.featureRows().forEach((text, i) => this._write(RESULT_F_NAMES[i], oneRow(text)));
     }
 
     _renderLogs() {

@@ -109,6 +109,21 @@
     "Driver profile can't be read": "Δεν είναι δυνατή η ανάγνωση του προφίλ οδηγού",
     "Keep HUD map over BMW's pop-ups": "Διατήρηση χάρτη στο HUD πάνω από τα αναδυόμενα της BMW",
     "Instrument cluster › Central display area: Map view or Route preview": "Ταμπλό οργάνων › Κεντρική περιοχή ενδείξεων: Προβολή χάρτη ή Προεπισκόπηση διαδρομής",
-    "Map on the whole cluster (experimental)": "Χάρτης σε όλα τα όργανα (πειραματικό)"
+    "Map on the whole cluster (experimental)": "Χάρτης σε όλα τα όργανα (πειραματικό)",
+    "Smoother map (experimental)": "Πιο ομαλός χάρτης (πειραματικό)",
+    "Diagnostics": "Διαγνωστικά",
+    "Result": "Αποτέλεσμα",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Βήμα 1: στην κεντρική μονάδα (χωρίς κίνδυνο, τίποτα δεν εμφανίζεται στον πίνακα οργάνων)",
+    "Test what RAMSES accepts": "Έλεγχος του τι δέχεται το RAMSES",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "Βήμα 2: στον πίνακα οργάνων (σταθμευμένο όχημα· ο πίνακας μπορεί να τρεμοπαίξει)",
+    "Show the test grid on the cluster": "Εμφάνιση του πλέγματος ελέγχου στον πίνακα οργάνων",
+    "Last result: {0}": "Τελευταίο αποτέλεσμα: {0}",
+    "Testing…": "Έλεγχος…",
+    "{0} of {1} accepted": "{0} από {1} αποδεκτά",
+    "Versions": "Εκδόσεις",
+    "Features": "Λειτουργίες",
+    "{0}: accepted": "{0}: αποδεκτό",
+    "{0}: refused": "{0}: απορρίφθηκε",
+    "Interrupted": "Διακόπηκε"
   }
 }

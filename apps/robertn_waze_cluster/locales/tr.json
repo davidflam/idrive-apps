@@ -109,6 +109,21 @@
     "Driver profile can't be read": "Sürücü profili okunamıyor",
     "Keep HUD map over BMW's pop-ups": "HUD haritasını BMW açılır pencerelerinin üstünde tut",
     "Instrument cluster › Central display area: Map view or Route preview": "Gösterge paneli › Merkezi gösterge alanı: Harita görünümü veya Rota önizleme",
-    "Map on the whole cluster (experimental)": "Tüm göstergede harita (deneysel)"
+    "Map on the whole cluster (experimental)": "Tüm göstergede harita (deneysel)",
+    "Smoother map (experimental)": "Daha akıcı harita (deneysel)",
+    "Diagnostics": "Tanılama",
+    "Result": "Sonuç",
+    "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Adım 1: ana ünitede (risksiz, gösterge panelinde hiçbir şey görünmez)",
+    "Test what RAMSES accepts": "RAMSES’in neyi kabul ettiğini test et",
+    "Step 2: on the cluster (car parked; the cluster may flicker)": "Adım 2: gösterge panelinde (araç park halinde; panel titreyebilir)",
+    "Show the test grid on the cluster": "Test ızgarasını gösterge panelinde göster",
+    "Last result: {0}": "Son sonuç: {0}",
+    "Testing…": "Test ediliyor…",
+    "{0} of {1} accepted": "{1} içinden {0} kabul edildi",
+    "Versions": "Sürümler",
+    "Features": "Özellikler",
+    "{0}: accepted": "{0}: kabul edildi",
+    "{0}: refused": "{0}: reddedildi",
+    "Interrupted": "Kesildi"
   }
 }
