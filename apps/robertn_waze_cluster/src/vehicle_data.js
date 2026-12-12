@@ -808,6 +808,12 @@ class VehicleData extends EventEmitter {
                 mine = null;
             }
             const v = songShown(hmi && hmi.value, mine, !!mine && !!hmi && phone.since > hmi.since);
+            /* which source the song shown came from, noted when it changes */
+            const from = !v ? 'none' : v === mine ? 'phone' : 'head unit';
+            if (from !== this._songFrom) {
+                this._songFrom = from;
+                if (this._note) this._note(`vehicle: the song shown from ${from}` + (from === 'head unit' && phone ? ' (the phone\'s player not followed)' : ''));
+            }
             return v ? { value: v, at: Math.max(hmi ? hmi.at : 0, phone ? phone.at : 0) } : null;
         }
         return this._readings[name] || null;

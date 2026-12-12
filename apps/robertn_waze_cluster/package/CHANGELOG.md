@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The log's notes say which song the readouts show each time it changes, from
+which source (the phone's player or the head unit), and why the song was not
+updated when that fails.
+
 The driving mode in the band comes from the driving experience switch's
 position: the FES fields read before hold each mode's settings, and named
 SPORT (Sport's engine setting) on an iX3 in ECO PRO. Those, the driving

@@ -629,6 +629,7 @@ class Dashboard {
             const key = l ? l.top + '\n' + l.bottom : '';
             if (key !== s.key) {
                 s.key = key;
+                this._sayNote(`readouts: song shown: ${l ? JSON.stringify(l.top + ' / ' + l.bottom) : 'none'}`);
                 if (l) {
                     s.artist.set(l.top);
                     s.title.set(l.bottom);
@@ -668,7 +669,22 @@ class Dashboard {
                 }
             }
         } catch (e) {
-            /* the song is never worth the readouts */
+            /* the song is never worth the readouts: noted, once per reason */
+            const why = String(e && e.message);
+            if (why !== s.failed) {
+                s.failed = why;
+                this._log.warn(`readouts: the song not updated: ${why}`);
+                this._sayNote(`readouts: the song not updated: ${why}`);
+            }
+        }
+    }
+
+    /* A line for the render's log (the app's notes). Never throws. */
+    _sayNote(line) {
+        try {
+            if (this._control && this._control.sendNote) this._control.sendNote(line);
+        } catch (e) {
+            /* never worth the readouts */
         }
     }
 

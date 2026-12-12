@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The turn card over the map on the whole cluster at y 176, below the
+cluster's turn signals beside its hood (at y 150 the right one covered the
+card's end, on an iX3, 2026-12-12).
+
 CarPlay's cluster map at about 30 frames a second again: the patch no
 longer writes the max FPS edit (Edit 7). Told the cluster display takes at
 most 30 frames a second, an iPhone sent about 15 (H.264 level 4.0, an iX3,
