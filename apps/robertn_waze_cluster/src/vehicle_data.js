@@ -562,6 +562,42 @@ function withoutCounters(v) {
 
 const MEDIA_STATE = 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState';
 const MEDIA_PLAYER = 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer';
+/* the driving mode (the driving experience switch's) and the driver
+ * assistance's, both in the iX3's interfaces (Save logs, 2026-12-11) */
+const FES = 'de.bmw.infotainment.drivingexcitement.FES';
+const FASUS = 'de.bmw.infotainment.fasus.FASuS';
+const XAD_SPEED = 'de.bmw.dass.driverassistanceapplications.StatusDisplayXADAndSpeed';
+/* what the driver assistance sends: noted on each change, at most this often */
+const ASSIST_NOTE_MS = 5000;
+
+/* The driving mode a value names ("SPORT", "SPORT+", "COMFORT",
+ * "COMFORT+", "ECO PRO", "PERSONAL"), its strings (at most 6 deep) read
+ * as names; null when none names one (a number: what it means not known
+ * yet, the log's notes have it). */
+function driveModeOf(v) {
+    const names = [];
+    const walk = (x, depth) => {
+        if (depth > 6 || x === null || x === undefined) {
+            return;
+        }
+        if (typeof x === 'string') {
+            names.push(x.toUpperCase().replace(/[\s-]+/g, '_'));
+        } else if (typeof x === 'object') {
+            (Array.isArray(x) ? x : Object.keys(x).map((k) => x[k])).forEach((y) => walk(y, depth + 1));
+        }
+    };
+    walk(v, 0);
+    for (const n of names) {
+        if (/NOT|INVALID|UNKNOWN|INACTIVE|NONE/.test(n)) {
+            continue;
+        }
+        if (/ECO_?PRO|ECOPRO|EFFICIEN/.test(n)) return 'ECO PRO';
+        if (/SPORT/.test(n)) return /PLUS|\+/.test(n) ? 'SPORT+' : 'SPORT';
+        if (/COMFORT/.test(n)) return /PLUS|\+/.test(n) ? 'COMFORT+' : 'COMFORT';
+        if (/PERSONAL|INDIVIDUAL/.test(n)) return 'PERSONAL';
+    }
+    return null;
+}
 
 /* Each signal: where it comes from, which reading it gives and how; read:
  * the field may also be read (getValue), not only subscribed to. */
@@ -598,6 +634,21 @@ const SIGNALS = [
         decode: progressOf, read: true, logFirst: true, noteMs: PROGRESS_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: MEDIA_PLAYER, instance: 'AndroidAutoProjected', field: 'currentItemTime', reading: 'progressAndroidAuto',
         decode: progressOf, read: true, logFirst: true, noteMs: PROGRESS_NOTE_MS, noteLen: 600, shape: shapeOf },
+    { iface: FES, instance: '1', field: 'statusFESDisplay', reading: 'modeDisplay',
+        decode: driveModeOf, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
+    { iface: FES, instance: '1', field: 'statusFESDriveDynamics', reading: 'modeDynamics',
+        decode: driveModeOf, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
+    { iface: FES, instance: '1', field: 'statusFESDriveStrategy', reading: 'modeStrategy',
+        decode: driveModeOf, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
+    /* the driver assistance (ACC: its longitudinal guidance): noted only,
+     * not shown until what they send is known (subscribed to only, as the
+     * unit has them) */
+    { iface: FASUS, instance: '1', field: 'displayDriverAssistenceSystemLongitudinalGuidance', reading: 'accGuidance',
+        decode: () => null, logFirst: true, noteMs: ASSIST_NOTE_MS, noteLen: 1000, shape: shapeOf },
+    { iface: FASUS, instance: '1', field: 'displayDrivingAssistentSystemsMode', reading: 'assistMode',
+        decode: () => null, logFirst: true, noteMs: ASSIST_NOTE_MS, noteLen: 1000, shape: shapeOf },
+    { iface: XAD_SPEED, instance: '1', field: 'statusDisplaySpeed', reading: 'assistSpeed',
+        decode: () => null, logFirst: true, noteMs: ASSIST_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: MEDIA_PLAYER, instance: 'CarPlayMedia', field: 'currentItemMetadata', reading: 'songCarPlay',
         decode: songOf, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: MEDIA_PLAYER, instance: 'AndroidAutoProjected', field: 'currentItemMetadata', reading: 'songAndroidAuto',
@@ -625,7 +676,8 @@ class VehicleData extends EventEmitter {
         };
         this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null, power: null, clock: null, consumption: null, hvStorage: null,
             songHmi: null, songMenu: null, cover: null, songCarPlay: null, songAndroidAuto: null,
-            progressHmi: null, progressCarPlay: null, progressAndroidAuto: null };
+            progressHmi: null, progressCarPlay: null, progressAndroidAuto: null,
+            modeDisplay: null, modeDynamics: null, modeStrategy: null, accGuidance: null, assistMode: null, assistSpeed: null };
         this._logged = {};      /* the readings whose first value was logged (logFirst) */
         this._proxies = {};     /* iface -> Promise<proxy> */
         this._pollers = [];
@@ -668,6 +720,10 @@ class VehicleData extends EventEmitter {
         }
         if (name === 'range') {
             return (this._edrive && this._edrive.range()) || this._readings.range || null;
+        }
+        if (name === 'driveMode') {
+            const r = this._readings;
+            return r.modeDisplay || r.modeDynamics || r.modeStrategy || null;
         }
         if (name === 'progress') {
             return this._progress();
@@ -867,6 +923,6 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
-    songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
+    driveModeOf, FES, FASUS, XAD_SPEED, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
     speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
 };

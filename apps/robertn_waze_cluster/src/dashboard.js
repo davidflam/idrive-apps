@@ -208,6 +208,18 @@ function songProgressLayout(l, p) {
     return { text: text, w: w, barLevel: bar / SONG_MAX_W, pos: Math.min(1, Math.max(0, p.pos / p.total)), textRight: SONG.x + w - SONG_PAD };
 }
 
+/* The driving mode (vehicle_data.js driveModeOf) in the band, left of the
+ * cluster's own gear (from about x 1420 on a photo of an iX3, 2026-12-11),
+ * in the TEXT font, its capitals 20 px on the band's line (SMALL's foot),
+ * coloured as the mode; nothing while the car names none. */
+const MODE_H = 37;
+const MODE = { x: 1330 - 260, y: Math.round(footOf(BAND_TEXT_Y, BAND_TEXT_H) - 30.5 / 40 * MODE_H), w: 260, h: MODE_H };
+const MODE_COLORS = { 'SPORT': [1, 0.45, 0.25, 1], 'SPORT+': [1, 0.3, 0.2, 1], 'ECO PRO': [0.42, 0.85, 1, 1],
+    'COMFORT': [1, 1, 1, 0.85], 'COMFORT+': [1, 1, 1, 0.85], 'PERSONAL': [1, 1, 1, 0.85] };
+function modeText(r) {
+    return r && typeof r.value === 'string' && MODE_COLORS[r.value] ? r.value : '';
+}
+
 /* The TEXT font's advances (make_dash_font.py), for fitting the song. */
 let textAdvances = null;
 function textAdvance(c) {
@@ -469,6 +481,7 @@ class Dashboard {
         this._bars = {};        /* 'range' and 'power' -> their bar's layer */
         this._levels = {};      /* each bar's u_level as last set */
         this._texts = {};       /* item key -> its Text */
+        this._mode = null;      /* the driving mode's layer: { text, shown, value } */
         this._song = null;      /* the song's layers: { pill, note, title, artist, cover }, its layout as last set, shown */
         this._colors = {};      /* item key -> its colour as last set */
         this._states = {};      /* layer ref -> its state, as cluster-render says */
@@ -626,6 +639,32 @@ class Dashboard {
         }
     }
 
+    /* The driving mode in the band: its name and colour, shown while the
+     * readouts are and the car names one. Never throws. */
+    _writeMode() {
+        const m = this._mode;
+        if (!m) {
+            return;
+        }
+        try {
+            const t = modeText(this._vehicle.reading('driveMode'));
+            if (t !== m.value) {
+                m.value = t;
+                if (t) {
+                    m.text.set(t);
+                    m.text.color(MODE_COLORS[t]);
+                }
+            }
+            const on = !!this._shown && !!t;
+            if (on !== m.shown) {
+                m.shown = on;
+                this._cr.set(m.text.ref, { visible: on });
+            }
+        } catch (e) {
+            /* never worth the readouts */
+        }
+    }
+
     /* the song's time now ({ pos, total }, seconds), or null */
     _progress() {
         const r = this._vehicle.reading('progress');
@@ -635,6 +674,7 @@ class Dashboard {
     /* Each readout's text and colour from the readings now. */
     _write() {
         this._writeSong();
+        this._writeMode();
         const levels = { range: rangeLevel(this._vehicle.reading('battery')),
             power: powerLevel(powerKw(this._vehicle.reading('power'), this._vehicle.reading('powerKw'))) };
         Object.keys(this._bars).forEach((k) => {
@@ -669,6 +709,7 @@ class Dashboard {
         this._fonts = { big: this._makeFont('BIG'), small: this._makeFont('SMALL') };
         const refs = { big: this._fonts.big.asset(cr, 'panel'), small: this._fonts.small.asset(cr, 'panel') };
         this._song = null;
+        this._mode = null;
         this._shapes = BOXES.map((b) => cr.effect({ target: 'panel', klass: 'overlay', x: b.x, y: b.y, w: b.w, h: b.h,
             fs: boxFs(b.w, b.h), visible: false })).concat([cr.effect({ target: 'panel', klass: 'overlay', x: BAND.x, y: BAND.y,
             w: BAND.w, h: BAND.h, fs: BAND_FS, visible: false })]);
@@ -716,12 +757,15 @@ class Dashboard {
                     color: SONG_DIM, visible: false, x: SONG.x, y: SONG_TIME_Y, w: SONG_TIME_W, h: SONG_TIME_H }),
                 box: null, barKey: null, timeText: null, timeRight: null, rowOn: false,
                 key: null, shown: false, pic: false, noteOn: false };
+            this._mode = { text: this._makeText(cr, font, ref, Object.assign({ target: 'panel', klass: 'overlay', z: 1, align: 'right',
+                maxGlyphs: 10, color: WHITE, visible: false }, MODE)), shown: false, value: null };
             cr.uniform(pill, 'u_level', [0]);
             cr.uniform(pill, 'u_tall', [0]);
             cr.uniform(this._song.bar, 'u_level', [0]);
             cr.uniform(this._song.bar, 'u_pos', [0]);
         } catch (e) {
             this._song = null;
+            this._mode = null;
             this._log.warn(`readouts: no song: ${e && e.message}`);
         }
     }
@@ -742,6 +786,7 @@ class Dashboard {
         this._levels = {};
         this._texts = {};
         this._song = null;
+        this._mode = null;
         this._colors = {};
         this._states = {};
         this._shown = null;
@@ -756,5 +801,5 @@ class Dashboard {
     }
 }
 
-module.exports = { SONG_TALL_H, SONG_TIME_H, SONG_TIME_Y, SONG_TIME_W, SONG_BAR, songBarFs, songTime, songProgressLayout, SONG, SONG_MAX_W, SONG_R, SONG_COVER, SONG_COVER_IN, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, songPillFs, POWER_BAR_W, Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs, POWER_BAR, powerLevel, powerBarFs, BIG_CHARS, speedText, gearText, temperatureText,
+module.exports = { MODE, MODE_COLORS, modeText, SONG_TALL_H, SONG_TIME_H, SONG_TIME_Y, SONG_TIME_W, SONG_BAR, songBarFs, songTime, songProgressLayout, SONG, SONG_MAX_W, SONG_R, SONG_COVER, SONG_COVER_IN, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, songPillFs, POWER_BAR_W, Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs, POWER_BAR, powerLevel, powerBarFs, BIG_CHARS, speedText, gearText, temperatureText,
     rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN };

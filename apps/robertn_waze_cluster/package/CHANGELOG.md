@@ -56,7 +56,13 @@ song's time (HmiMediaState's trackProgress, else the phone's player's
 currentItemTime; their shapes not known yet, read by their names, the log's
 notes have them), a row under it as a video player's: a bar (played white,
 a dot where it is) and "1:23 / 3:45", going on between what the car sends
-while it goes on. The cover is
+while it goes on. In the band, left of the cluster's own gear, the
+driving mode (ECO PRO in blue, SPORT in orange, COMFORT), from the
+driving experience switch (FES statusFESDisplay, statusFESDriveDynamics,
+statusFESDriveStrategy) when it names one; the log's notes have what they
+send. The driver assistance's longitudinal guidance (ACC) and its mode
+(FASuS) and the speed it shows (StatusDisplayXADAndSpeed) noted for the
+log only, not shown until what they send is known. The cover is
 decoded at an eighth of its size (about twice as fast), and the previous
 song's cover file, not yet written again for the next, not shown for it.
 Its font has every Latin-1 letter (accents included). The log's notes

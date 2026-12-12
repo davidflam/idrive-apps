@@ -146,7 +146,10 @@ The app is in the head unit's display language.
   place), in a dark box with rounded corners as wide as them, each line cut
   with `…` to fit; no box with no song. With the song's time (the head
   unit's, else the phone's player's), a row under it as a video player's:
-  a bar and `1:23 / 3:45`. The log's notes have what the head
+  a bar and `1:23 / 3:45`. In the band, left of the cluster's own gear,
+  the driving mode (`ECO PRO`, `SPORT`, `COMFORT`) when the car names one.
+  The log's notes have what the car sends for the driving mode and for the
+  driver assistance (ACC), which is not shown yet. The log's notes have what the head
   unit and the phone's player send for the song and each cover shown, with
   the time its decoding took, or why not.
   The map covers the gauges only while those are on screen: if the app is not

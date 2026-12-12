@@ -87,6 +87,33 @@
         "currentItemTime": "rs"
       }
     },
+    "de.bmw.infotainment.drivingexcitement.FES": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "statusFESDisplay": "rs",
+        "statusFESDriveDynamics": "rs",
+        "statusFESDriveStrategy": "rs"
+      }
+    },
+    "de.bmw.infotainment.fasus.FASuS": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "displayDriverAssistenceSystemLongitudinalGuidance": "s",
+        "displayDrivingAssistentSystemsMode": "s"
+      }
+    },
+    "de.bmw.dass.driverassistanceapplications.StatusDisplayXADAndSpeed": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "statusDisplaySpeed": "s"
+      }
+    },
     "de.bmw.infotainment.vehicle.CDS": "*",
     "de.bmw.infrastructure.EnvironmentalInformation": "*",
     "de.bmw.infotainment.certification.Certification": "*",

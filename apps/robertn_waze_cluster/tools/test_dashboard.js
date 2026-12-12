@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { SONG_TALL_H, SONG_TIME_H, SONG_TIME_Y, SONG_BAR, songTime, songProgressLayout, SONG, SONG_MAX_W, SONG_R, SONG_COVER, SONG_COVER_IN, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, POWER_BAR_W, Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { MODE, MODE_COLORS, SONG_TALL_H, SONG_TIME_H, SONG_TIME_Y, SONG_BAR, songTime, songProgressLayout, SONG, SONG_MAX_W, SONG_R, SONG_COVER, SONG_COVER_IN, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, POWER_BAR_W, Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -518,7 +518,10 @@ test('VehicleData: readings from the car, none for no value; a missing service t
         'de.bmw.infotainment.lsc.LSCDataSink': { fields: { statusHighVoltageStorage: battery } },
         'de.bmw.infotainment.drivingexcitement.Efficiencytainment2': { fields: { statusPowerRelativHybrid: power } },
         [vd.MEDIA_STATE]: { fields: { playerMetadata: {}, mainMenuMetadata: {}, coverArt: {} } },
-        [vd.MEDIA_PLAYER]: { fields: { currentItemMetadata: {} } }
+        [vd.MEDIA_PLAYER]: { fields: { currentItemMetadata: {} } },
+        [vd.FES]: { fields: { statusFESDisplay: {}, statusFESDriveDynamics: {}, statusFESDriveStrategy: {} } },
+        [vd.FASUS]: { fields: { displayDriverAssistenceSystemLongitudinalGuidance: {}, displayDrivingAssistentSystemsMode: {} } },
+        [vd.XAD_SPEED]: { fields: { statusDisplaySpeed: {} } }
     };
     const t = fakeTimers();
     const warns = [];
@@ -969,8 +972,11 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         const cr = crs[0];
         const refs = Object.keys(cr.layers);
         const songRefs = refs.slice(BOXES.length + 3 + ITEMS.length);
-        assert.strictEqual(songRefs.length, 7);
-        const [pill, note, pic, artist, title, bar, time] = songRefs.map((r) => cr.layers[r]);
+        assert.strictEqual(songRefs.length, 8);
+        const [pill, note, pic, artist, title, bar, time, mode] = songRefs.map((r) => cr.layers[r]);
+        songRefs.pop();
+        /* the driving mode in the band: shown only with a mode the car names */
+        assert.ok(mode.kind === 'text' && mode.visible === false && mode.align === 'right');
         assert.ok(bar.kind === 'effect' && time.kind === 'text');
         assert.strictEqual(pill.kind, 'effect');
         assert.deepStrictEqual([pill.x, pill.y, pill.w, pill.h], [SONG.x, SONG.y, SONG_MAX_W, SONG_TALL_H]);
@@ -1003,7 +1009,15 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         assert.strictEqual(time.x + time.w, pg.textRight);
         assert.deepStrictEqual(pill.uniforms.u_level, [pg.w / SONG_MAX_W]);
         delete vehicle.r.progress;
+        vehicle.r.driveMode = { value: 'ECO PRO' };
         d.tick();
+        assert.ok(mode.visible === true && mode.text === 'ECO PRO' && mode.color === MODE_COLORS['ECO PRO']);
+        vehicle.r.driveMode = { value: 'SPORT' };
+        d.tick();
+        assert.ok(mode.text === 'SPORT' && mode.color === MODE_COLORS.SPORT);
+        delete vehicle.r.driveMode;
+        d.tick();
+        assert.strictEqual(mode.visible, false, 'no mode: none');
         assert.ok(bar.visible === false && time.visible === false, 'no time again: no bar');
         assert.deepStrictEqual(pill.uniforms.u_tall, [0]);
         assert.strictEqual(pic.visible, false, 'no cover yet: the note');
@@ -1075,6 +1089,19 @@ test('the song\'s time: progressOf by names, in s or ms; m:ss; the row inside th
         assert.ok(!/(float \w+=|vec\d\(|mix\(|[-+*\/<>,]\s*)-?\d+(?![\d.])/.test(fs.replace(/vec[234]|mat\d/g, 'V')), fs));
 });
 
+test('driveModeOf: the mode a value names; none for what names none', () => {
+    assert.strictEqual(vd.driveModeOf('SPORT'), 'SPORT');
+    assert.strictEqual(vd.driveModeOf({ mode: 'ECO_PRO' }), 'ECO PRO');
+    assert.strictEqual(vd.driveModeOf({ fesDriveStrategy: 'EFFICIENT' }), 'ECO PRO');
+    assert.strictEqual(vd.driveModeOf({ a: 'COMFORT_PLUS' }), 'COMFORT+');
+    assert.strictEqual(vd.driveModeOf(['SPORT_PLUS']), 'SPORT+');
+    assert.strictEqual(vd.driveModeOf({ x: 'NOT_SPORT', y: 'COMFORT' }), 'COMFORT');
+    assert.strictEqual(vd.driveModeOf({ mode: 3 }), null, 'a number: not known yet');
+    assert.strictEqual(vd.driveModeOf(null), null);
+    /* in the band, left of the cluster's own gear, on the band's line */
+    assert.ok(MODE.x + MODE.w <= 1410 && MODE.x >= 700 && MODE.y >= 624 && MODE.y + MODE.h <= 720);
+});
+
 test('VehicleData: the song\'s time on from the last while it went on, to its length; still when it did not', () => {
     let clock = 0;
     const v = new vd.VehicleData({ someip: fakeSomeip({}), now: () => clock });
@@ -1142,7 +1169,7 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, BOXES.length + 3 + ITEMS.length + 7, 'the box, the band, the two bars, every readout and the song\'s seven');
+        assert.strictEqual(refs.length, BOXES.length + 3 + ITEMS.length + 8, 'the box, the band, the two bars, every readout, the song\'s seven and the mode');
         const songRefs = refs.slice(BOXES.length + 3 + ITEMS.length);
         const readoutRefs = refs.slice(0, BOXES.length + 3 + ITEMS.length);
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));
