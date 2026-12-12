@@ -389,21 +389,31 @@ function batteryText(r) {
  * either. r: the needle's reading; kw: eDrive's. */
 const POWER_DRIVE_KW = 210;
 const POWER_REGEN_KW = 134;
-function powerKw(r, kw) {
+function powerKwExact(r, kw) {
     if (kw && typeof kw.value === 'number' && isFinite(kw.value)) {
-        return Math.round(kw.value);
+        return kw.value;
     }
     if (!r || typeof r.value !== 'number' || !isFinite(r.value)) {
         return null;
     }
-    return Math.round(r.value / 100 * (r.value < 0 ? POWER_REGEN_KW : POWER_DRIVE_KW));
+    return r.value / 100 * (r.value < 0 ? POWER_REGEN_KW : POWER_DRIVE_KW);
 }
-function powerText(r, kw) {
-    const k = powerKw(r, kw);
-    return k === null ? ' ' : (k < 0 ? '-' : '') + Math.abs(k) + ' kW';
+function powerKw(r, kw) {
+    const k = powerKwExact(r, kw);
+    return k === null ? null : Math.round(k);
+}
+/* one decimal, with the decimal mark given ('.' or ','): "1,2 kW",
+ * "-12,5 kW"; under 0.05 either way "0,0 kW" */
+function powerTenths(r, kw) {
+    const k = powerKwExact(r, kw);
+    return k === null ? null : Math.round(k * 10) / 10;
+}
+function powerText(r, kw, mark) {
+    const k = powerTenths(r, kw);
+    return k === null ? ' ' : (k < 0 ? '-' : '') + Math.abs(k).toFixed(1).replace('.', mark === '.' ? '.' : ',') + ' kW';
 }
 function powerRegen(r, kw) {
-    const k = powerKw(r, kw);
+    const k = powerTenths(r, kw);
     return k !== null && k < 0;
 }
 
@@ -459,7 +469,7 @@ function centred(box, y, h) {
 const ITEMS = [
     { key: 'speed', font: 'big', rect: centred(LEFT, SPEED_Y, BIG), text: (v) => speedText(v.reading('speed')) },
     { key: 'speedUnit', font: 'small', rect: centred(LEFT, UNIT_Y, 36), text: () => 'km/h', color: () => LABEL },
-    { key: 'power', font: 'small', rect: POWER_TEXT, text: (v) => powerText(v.reading('power'), v.reading('powerKw')),
+    { key: 'power', font: 'small', rect: POWER_TEXT, text: (v, shown) => powerText(v.reading('power'), v.reading('powerKw'), shown && shown.decimal),
         color: (v) => (powerRegen(v.reading('power'), v.reading('powerKw')) ? REGEN : WHITE) },
     /* the power's scale under its bar: its ends and 0 */
     { key: 'powerMin', font: 'small', align: 'left', rect: { x: POWER_BAR_X0 - 6, y: POWER_SCALE_Y, w: 60, h: POWER_SCALE_H },

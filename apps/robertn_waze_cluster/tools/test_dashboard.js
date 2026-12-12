@@ -240,10 +240,11 @@ test('power: the eDRIVE needle as one share, in kW as the iX3 gives at most, rec
     assert.strictEqual(powerKw({ value: 0 }), 0);
     assert.strictEqual(powerKw(null), null);
     assert.strictEqual(powerKw({ value: NaN }), null);
-    assert.strictEqual(powerText({ value: 40 }), '84 kW');
-    assert.strictEqual(powerText({ value: -30 }), '-40 kW');
-    assert.strictEqual(powerText({ value: 0 }), '0 kW');
-    assert.strictEqual(powerText({ value: -0.2 }), '0 kW', 'no minus on a zero');
+    assert.strictEqual(powerText({ value: 40 }), '84,0 kW');
+    assert.strictEqual(powerText({ value: -30 }), '-40,2 kW');
+    assert.strictEqual(powerText({ value: -30 }, null, '.'), '-40.2 kW', 'the decimal point in a language that writes one');
+    assert.strictEqual(powerText({ value: 0 }), '0,0 kW');
+    assert.strictEqual(powerText(null, { value: -0.04 }), '0,0 kW', 'no minus on a zero');
     assert.strictEqual(powerText(null), ' ', 'a car without the needle: nothing');
     assert.ok(powerRegen({ value: -18 }) && !powerRegen({ value: 35 }) && !powerRegen({ value: 0 }) && !powerRegen(null));
     const it = ITEMS.find((i) => i.key === 'power');
@@ -333,6 +334,20 @@ test('notes: a value noted again only when more than its counters changed', () =
     now += 5000;
     v._put(s, { cRCStatusGearboxDrive: 4, alivStatusGearboxDrive: 3, statusActualStageDrive: 'B', x: 'z'.repeat(300) });
     assert.strictEqual(notes.length, 4, 'a change noted');
+});
+
+test('package/manifest.json declares every car field the app reads (the head unit blocks the rest, silently)', () => {
+    const path = require('path');
+    const man = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package', 'manifest.json'), 'utf8'));
+    const missing = [];
+    vd.SIGNALS.forEach((sg) => {
+        const p = man.proxies && man.proxies[sg.iface];
+        if (p === '*') return;
+        const ok = p && (p.instances || []).map(String).includes(String(sg.instance)) &&
+            p.attributes && Object.prototype.hasOwnProperty.call(p.attributes, sg.field);
+        if (!ok) missing.push(sg.iface + '/' + sg.instance + ' ' + sg.field);
+    });
+    assert.deepStrictEqual(missing, []);
 });
 
 test('mgu-app.json lists every module the app requires (the head unit builds only those)', () => {
@@ -933,10 +948,10 @@ test('eDrive: asked while on the panel (its other askers kept), its charge and r
     assert.strictEqual(v2.reading('battery'), null);
     assert.strictEqual(batteryText(v.reading('battery')), '87 %');
     /* the power: eDrive's kW first, else the needle's estimate */
-    assert.strictEqual(powerText({ value: 40 }, { value: -23.4 }), '-23 kW');
+    assert.strictEqual(powerText({ value: 40 }, { value: -23.4 }), '-23,4 kW');
     assert.ok(powerRegen(null, { value: -23.4 }) && !powerRegen(null, { value: 12 }));
-    assert.strictEqual(powerText(null, { value: 0.4 }), '0 kW');
-    assert.strictEqual(powerText({ value: 40 }, null), '84 kW');
+    assert.strictEqual(powerText(null, { value: 0.4 }), '0,4 kW');
+    assert.strictEqual(powerText({ value: 40 }, null), '84,0 kW');
     assert.strictEqual(powerText(null, null), ' ');
     const v3 = new vd.VehicleData({ someip: fakeSomeip({}), edrive: { poll() {}, soc: () => null, range: () => null, power: () => ({ value: 55, at: 1 }) } });
     assert.strictEqual(v3.reading('powerKw').value, 55);

@@ -117,8 +117,8 @@ The app is in the head unit's display language.
   electric power in kW: the battery's own as the eDrive app shares it, once
   eDrive was opened, else estimated from the cluster's eDRIVE needle
   (a share of the most) and the iX3's (G08) most: 210 kW driving, 134 kW
-  recuperating (as spec databases give it, not measured): `84 kW`
-  driving, `-40 kW` in green recuperating; nothing on a car without the
+  recuperating (as spec databases give it, not measured): `84,0 kW`
+  driving, `-40,2 kW` in green recuperating; nothing on a car without the
   needle; on another car the kW are off by its own most against these),
   over a rounded level bar as the eDrive app's "Live battery usage" (its
   scale -50 to 100 kW, its ends and 0 under it, beyond held at the ends, a

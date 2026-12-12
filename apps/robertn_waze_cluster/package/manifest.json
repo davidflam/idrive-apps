@@ -110,7 +110,8 @@
       "attributes": {
         "statusFESDisplay": "rs",
         "statusFESDriveDynamics": "rs",
-        "statusFESDriveStrategy": "rs"
+        "statusFESDriveStrategy": "rs",
+        "statusFESVehicleDynamicSwitchHMI": "rs"
       }
     },
     "de.bmw.infotainment.fasus.FASuS": {
@@ -139,6 +140,23 @@
       "broadcasts": [
         "currentUserOnChange"
       ]
+    },
+    "de.bmw.infotainment.drivingexcitement.Efficiencytainment": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "statusDrivingBehavior": "rs",
+        "statusECOState1": "rs"
+      }
+    },
+    "de.bmw.infotainment.lsc.LSCDataSink": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "statusHighVoltageStorage": "rs"
+      }
     }
   },
   "services": {
