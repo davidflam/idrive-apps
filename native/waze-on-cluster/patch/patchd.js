@@ -41,6 +41,12 @@
  *                                   saved, and CarPlay's patch, when on,
  *                                   planned again on its panel (full: mid);
  *                                   the status carries it as cluster_size
+ *                  {"cmd":"packed","value":"on"|"off"}
+ *                                   the app's smoother map (packedCmd):
+ *                                   always_packed = 1 in FEATURES, or the
+ *                                   key removed; the render takes it at its
+ *                                   next start; the status carries it as
+ *                                   packed
  *                  {"cmd":"aa-apply"} | {"cmd":"aa-revert"}   the Android Auto patch
  *                  {"cmd":"aa-density","value":n} | {"cmd":"aa-card","value":"shown"|"hidden"}
  *                                   save the choice and, with the patch on,
@@ -394,6 +400,31 @@ function moveFeatures() {
         }).join(', '));
     } catch (e) { log('moving the opt-in settings out of ' + LOCAL_CONF + ' failed: ' + e.message); }
     return !FEATURE_KEYS.some(function (k) { return k in readConf(LOCAL_CONF); });
+}
+
+/* The app's smoother map: "on" while FEATURES has always_packed = 1, else
+ * "off" (the render's default). */
+function packed() {
+    var v = readConf(FEATURES).always_packed;
+    return v !== undefined && v.replace(/\s*#.*$/, '') === '1' ? 'on' : 'off';
+}
+
+/* {"cmd":"packed","value":"on"|"off"}: the owner's choice in FEATURES,
+ * always_packed = 1 or the key removed (its other lines kept); the render
+ * reads it at its next start (the next head-unit start). Not an operation
+ * on CarPlay: no lock, no patch planned. Kept, as every opt-in setting, by
+ * a removal, Undo update and a reinstall (rollback_conf_test.js); with the
+ * tool gone nothing reads it. */
+function packedCmd(msg, refuse) {
+    var v = String(msg.value);
+    if (v !== 'on' && v !== 'off') { refuse('value must be on or off'); return; }
+    try {
+        if (v === 'on') rewriteConf(FEATURES, { always_packed: '1' }, []);
+        else rewriteConf(FEATURES, {}, ['always_packed']);
+    } catch (e) { log('smoother map: saving failed: ' + e.message); refuse('saving failed: ' + e.message); return; }
+    log('smoother map (always_packed): ' + v + ', from the next head-unit start');
+    status();
+    quitWhenIdle();
 }
 
 /* A HUD offset: a whole number in -800..800. */
@@ -1285,6 +1316,7 @@ function status(extra, aaExtra, opts) {
         msg.wifi = wifi ? wifi.current() : null;
         msg.own_settings = ownSettings();
         msg.cluster_size = clusterSize();
+        msg.packed = packed();
         if (sock) reply(sock, msg); else send(msg);
     }
     readState(function (s) { st = s; done(); }, fresh);
@@ -2812,6 +2844,8 @@ function handle(line, sock) {
             } : function (cb) { inmemRevert(CP, false, false, cb); });
     } else if (msg.cmd === 'cluster-size') {
         clusterSizeCmd(msg, refuse);
+    } else if (msg.cmd === 'packed') {
+        packedCmd(msg, refuse);
     } else if (msg.cmd === 'aa-apply') {
         operate('aa', 'applying', aaEnable);
     } else if (msg.cmd === 'aa-revert') {

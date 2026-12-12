@@ -27,6 +27,14 @@ so Save logs has what the car sent for the readouts. The turn card shows over th
 cluster too, at the top centre, below the cluster's hood, drawn 1.4 times
 as large there (in larger fonts, not scaled up). Not yet tried on a car.
 
+patchd takes `{"cmd":"packed","value":"on"|"off"}`: on writes
+`always_packed = 1` into `features.conf`, off removes the key, the file's
+other lines kept; its status carries the choice as `packed`, and the
+render's status gives `always_packed` as it runs. It is the app's
+"Smoother map (experimental)" checkbox; it takes effect at the next
+head-unit start, and is kept like every opt-in setting (a removal, Undo
+update, a reinstall).
+
 ## 0.16.2
 
 CarPlay and Android Auto ask the phone to send the cluster map at most 30

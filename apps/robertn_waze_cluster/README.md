@@ -65,6 +65,16 @@ The app is in the head unit's display language.
   also greyed for a moment after a driver change and while this checkbox's
   change is saved, and if the driver profile can't be read, they stay
   greyed and the page says `Driver profile can't be read`.
+- **Smoother map (experimental):** ticked, the cluster map is sent to the
+  cluster as packed 4x4 colour blocks, only the parts that changed: about a
+  third of the data, so more frames a second fit in what the link to the
+  cluster takes, and thin lines and small text on the map look a little
+  softer. Unticked (the default), nothing changes. It takes effect at the
+  next head-unit start; until then the row says `(after restart)`. It
+  applies to the cluster map from CarPlay and Android Auto, in the centre
+  and on the whole cluster, not to the HUD. Removing the app leaves the
+  choice saved for a later install (nothing reads it while the app is
+  removed): untick it first to start over unticked. Not yet tried on a car.
 - **Hide BMW's turn box:** ticked (the default), BMW's turn-by-turn box on
   the cluster is hidden while the map shows.
 - **Turn card:** the next manoeuvre (arrow, distance, road), the arrival

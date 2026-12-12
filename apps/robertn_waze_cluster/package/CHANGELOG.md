@@ -81,6 +81,15 @@ head unit's main menu line, in short, the head unit's coverArt, and each
 cover shown, with the time its decoding took, or why not. The JPEG
 decoder is jpeg-js's (BSD-3 and Apache-2.0, `LICENSE-jpeg-js.txt`). Not yet tried on a car.
 
+New checkbox under General: "Smoother map (experimental)", under Cluster
+map. Ticked, the cluster map goes to the cluster as packed 4x4 colour
+blocks, only those that changed (waze-on-cluster's always_packed): about a
+third of the data, for more frames a second within the link's upload
+budget, with a slightly softer picture. Unticked, the default, nothing
+changes. It takes effect at the next head-unit start, and the row says
+"(after restart)" while the render runs the other choice. Not yet tried on
+a car.
+
 ## 0.7.1
 
 While the turn card is on and the navigation guides with the map on the

@@ -109,6 +109,7 @@
     "Driver profile can't be read": "Sürücü profili okunamıyor",
     "Keep HUD map over BMW's pop-ups": "HUD haritasını BMW açılır pencerelerinin üstünde tut",
     "Instrument cluster › Central display area: Map view or Route preview": "Gösterge paneli › Merkezi gösterge alanı: Harita görünümü veya Rota önizleme",
-    "Map on the whole cluster (experimental)": "Tüm göstergede harita (deneysel)"
+    "Map on the whole cluster (experimental)": "Tüm göstergede harita (deneysel)",
+    "Smoother map (experimental)": "Daha akıcı harita (deneysel)"
   }
 }

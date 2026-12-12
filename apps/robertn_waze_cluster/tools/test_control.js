@@ -223,6 +223,58 @@ test('the cluster map size from a patchd without it: not known, greyed, Patch on
     c.close();
 });
 
+test('the smoother map: unticked by default; ticked, saved by patchd, marked until the render runs it; unticked again', async (render, patch) => {
+    patch.packed = 'off';
+    patch.announce('patched', 'high', null);
+    render.alwaysPacked = 0;
+    const c = control();
+    c.open();
+    await until('patched', () => c.statusText() === 'Status: Patched' && c.renderStatus && c.renderStatus.always_packed === 0);
+    assert.strictEqual(c.packed(), 'off', 'the default: off');
+    assert.strictEqual(c.canSetPacked(), true);
+    assert.strictEqual(c.packedText(), 'Smoother map (experimental)');
+    c.togglePacked();
+    assert.strictEqual(c.packed(), 'on', 'ticked at once, as asked');
+    assert.strictEqual(c.canSetPacked(), false, 'greyed until patchd answers');
+    await until('saved', () => patch.packed === 'on' && c.patchStatus.packed === 'on' && c.canSetPacked());
+    assert.deepStrictEqual(patch.received.filter((m) => m.cmd === 'packed'), [{ cmd: 'packed', value: 'on' }]);
+    assert.strictEqual(c.packedText(), 'Smoother map (experimental) (after restart)', 'the render still runs without it');
+    assert.strictEqual(c.statusText(), 'Status: Patched', 'CarPlay\'s patch untouched');
+    /* the next start: the render runs it */
+    render.alwaysPacked = 1;
+    render.announce('idle');
+    await until('the render runs it', () => c.renderStatus && c.renderStatus.always_packed === 1);
+    assert.strictEqual(c.packedText(), 'Smoother map (experimental)');
+    /* back to the default: marked again until the next start */
+    c.togglePacked();
+    await until('off again', () => patch.packed === 'off' && c.packed() === 'off' && c.canSetPacked());
+    assert.strictEqual(c.packedText(), 'Smoother map (experimental) (after restart)');
+    assert.deepStrictEqual(patch.received.filter((m) => m.cmd === 'packed').map((m) => m.value), ['on', 'off']);
+    c.close();
+});
+
+test('the smoother map: refused, back as it was; from a patchd or render without it, greyed or unmarked', async (render, patch) => {
+    patch.packed = 'off';
+    patch.refusePacked = 'saving failed: read-only';
+    const c = control();
+    c.open();
+    await until('status', () => c.patchStatus && c.patchStatus.packed === 'off');
+    c.togglePacked();
+    await until('refused', () => patch.count('packed') === 1 && c.packed() === 'off' && c.canSetPacked());
+    assert.strictEqual(c.packedText(), 'Smoother map (experimental)', 'a render that does not say: never marked');
+    c.close();
+    patch.packed = undefined;
+    const d = control();
+    d.open();
+    await until('status', () => !!d.patchStatus);
+    assert.strictEqual(d.packed(), null);
+    assert.strictEqual(d.canSetPacked(), false);
+    d.togglePacked();
+    await sleep(50);
+    assert.strictEqual(patch.count('packed'), 1, 'nothing more sent');
+    d.close();
+});
+
 test('the map follows the stream; the app sends the render nothing for it', async (render, patch) => {
     const c = control();
     const seen = [];

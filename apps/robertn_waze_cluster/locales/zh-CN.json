@@ -111,6 +111,7 @@
     "Driver profile can't be read": "无法读取驾驶员档案",
     "Keep HUD map over BMW's pop-ups": "HUD 地图保持在 BMW 弹窗之上",
     "Instrument cluster › Central display area: Map view or Route preview": "组合仪表 › 中央显示区域：地图模式或路线预览",
-    "Map on the whole cluster (experimental)": "地图占满整个仪表盘（实验性）"
+    "Map on the whole cluster (experimental)": "地图占满整个仪表盘（实验性）",
+    "Smoother map (experimental)": "更流畅的地图（实验性）"
   }
 }

@@ -146,6 +146,7 @@ class FakeRender extends LineServer {
         /* the HUD map kept shown over BMW's pop-ups (null: a tool without the field) */
         this.hudKeep = 0;
         this.turnCard = 'top';   /* as shipped; null: a tool without the turn card */
+        this.alwaysPacked = undefined;   /* 0 | 1 as the render runs; undefined: a tool that does not say */
         this.turnCardBlocked = null;   /* the cluster setting that keeps the card empty: 'off' or 'assisted_driving_view' */
         this._showTimer = null;
     }
@@ -175,6 +176,7 @@ class FakeRender extends LineServer {
         }
         /* turnCard null: a tool without the turn card */
         if (this.turnCard !== null && this.turnCard !== undefined) s.turn_card = this.turnCard;
+        if (this.alwaysPacked === 0 || this.alwaysPacked === 1) s.always_packed = this.alwaysPacked;
         if (this.turnCardBlocked) s.turn_card_blocked = this.turnCardBlocked;
         if (this.hide !== null) {
             s.hide_bmw_guidance = this.hide;
@@ -263,6 +265,8 @@ class FakePatch extends LineServer {
         this.releaseAa = null;
         this.map = { cluster: 1, hud: 0, hud_width_pct: 0, hud_offset_x: 0, hud_offset_y: 0, hud_keep_shown: 0 };
         this.clusterSize = undefined;   /* 'center' | 'full'; undefined: a daemon without cluster-size */
+        this.packed = undefined;        /* 'on' | 'off'; undefined: a daemon without packed */
+        this.refusePacked = null;       /* a reason to refuse packed with */
         this.shared = null;
         this.own = {};
         this.active = null;
@@ -318,7 +322,7 @@ class FakePatch extends LineServer {
             pending: this.pending, conflict: this.conflict, recovered: this.recovered, removed: this.removed, aa: this.aa,
             removable: this.removable !== null ? this.removable : this.pending === 'apply' || (!this.pending && ['patched', 'unknown', 'error'].includes(this.state)),
             busy: this.busy ? 'carplay' : this.aa.state === 'busy' ? 'aa' : this._rebooting ? 'restart' : null,
-            restart: this.restart, wifi: this.wifi, own_settings: this._ownSettings(), cluster_size: this.clusterSize };
+            restart: this.restart, wifi: this.wifi, own_settings: this._ownSettings(), cluster_size: this.clusterSize, packed: this.packed };
     }
 
     _ownSettings() {
@@ -456,6 +460,16 @@ class FakePatch extends LineServer {
                 this.log('apply done');
                 this._broadcast(this._status());
             }, STEP_MS);
+        } else if (msg.cmd === 'packed') {
+            /* saved at once, no operation; the render takes it at its next start */
+            if (this.refusePacked) {
+                this._send(socket, { ev: 'refused', cmd: 'packed', reason: this.refusePacked });
+            } else {
+                setTimeout(() => {
+                    this.packed = msg.value;
+                    this._broadcast(this._status());
+                }, STEP_MS);
+            }
         } else if (msg.cmd === 'cluster-size') {
             /* saved; with CarPlay's patch on, planned again on the size's
              * panel, waiting for the next head-unit start */

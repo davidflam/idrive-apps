@@ -396,6 +396,12 @@ If one cannot be used, the log says why once, and the map goes as with 0:
   drops it, and the HUD map turning on all show the map from the phone's
   next frame.
 
+**The app's Smoother map (experimental)** checkbox turns `always_packed`
+on and off through patchd (`{"cmd":"packed"}`), which writes the line or
+removes it, the file's other lines kept; the render's status gives
+`always_packed` as it runs, so the app marks the row `(after restart)`
+until the next head-unit start.
+
 **Apps that host the map** can turn these on for their users by writing the
 lines into `features.conf`, never over a value the owner set. Remove the
 lines when the app is removed.

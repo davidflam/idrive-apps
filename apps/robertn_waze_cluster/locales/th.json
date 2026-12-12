@@ -109,6 +109,7 @@
     "Driver profile can't be read": "ไม่สามารถอ่านโปรไฟล์ผู้ขับขี่ได้",
     "Keep HUD map over BMW's pop-ups": "คงแผนที่บน HUD ไว้เหนือป๊อปอัปของ BMW",
     "Instrument cluster › Central display area: Map view or Route preview": "แผงหน้าปัด › ส่วนการแสดงผลหลัก: มุมมองแผนที่ หรือ ดูภาพรวมของเส้นทาง",
-    "Map on the whole cluster (experimental)": "แผนที่เต็มหน้าปัด (ทดลอง)"
+    "Map on the whole cluster (experimental)": "แผนที่เต็มหน้าปัด (ทดลอง)",
+    "Smoother map (experimental)": "แผนที่ลื่นไหลขึ้น (ทดลอง)"
   }
 }

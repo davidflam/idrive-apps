@@ -109,6 +109,7 @@
     "Driver profile can't be read": "A vezetői profil nem olvasható",
     "Keep HUD map over BMW's pop-ups": "Térkép megtartása a HUD-on a BMW felugró ablakai felett",
     "Instrument cluster › Central display area: Map view or Route preview": "Műszerfal › Központi kijelzőterület: Térképnézet vagy Útvonal előnézete",
-    "Map on the whole cluster (experimental)": "Térkép a teljes műszerfalon (kísérleti)"
+    "Map on the whole cluster (experimental)": "Térkép a teljes műszerfalon (kísérleti)",
+    "Smoother map (experimental)": "Gördülékenyebb térkép (kísérleti)"
   }
 }

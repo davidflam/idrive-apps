@@ -109,6 +109,7 @@
     "Driver profile can't be read": "Δεν είναι δυνατή η ανάγνωση του προφίλ οδηγού",
     "Keep HUD map over BMW's pop-ups": "Διατήρηση χάρτη στο HUD πάνω από τα αναδυόμενα της BMW",
     "Instrument cluster › Central display area: Map view or Route preview": "Ταμπλό οργάνων › Κεντρική περιοχή ενδείξεων: Προβολή χάρτη ή Προεπισκόπηση διαδρομής",
-    "Map on the whole cluster (experimental)": "Χάρτης σε όλα τα όργανα (πειραματικό)"
+    "Map on the whole cluster (experimental)": "Χάρτης σε όλα τα όργανα (πειραματικό)",
+    "Smoother map (experimental)": "Πιο ομαλός χάρτης (πειραματικό)"
   }
 }

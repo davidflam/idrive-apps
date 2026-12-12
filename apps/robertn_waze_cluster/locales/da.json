@@ -109,6 +109,7 @@
     "Driver profile can't be read": "Førerprofilen kan ikke læses",
     "Keep HUD map over BMW's pop-ups": "Behold kort i HUD over BMW's pop-ups",
     "Instrument cluster › Central display area: Map view or Route preview": "Instrumentkombination › Centralt visningsområde: Kortvisning eller Rute-preview",
-    "Map on the whole cluster (experimental)": "Kort i hele instrumentpanelet (eksperimentel)"
+    "Map on the whole cluster (experimental)": "Kort i hele instrumentpanelet (eksperimentel)",
+    "Smoother map (experimental)": "Mere flydende kort (eksperimentel)"
   }
 }

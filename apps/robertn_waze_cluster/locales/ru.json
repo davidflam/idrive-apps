@@ -109,6 +109,7 @@
     "Driver profile can't be read": "Не удаётся прочитать профиль водителя",
     "Keep HUD map over BMW's pop-ups": "Оставлять карту на HUD поверх всплывающих окон BMW",
     "Instrument cluster › Central display area: Map view or Route preview": "Панель приборов › Центр. обл. индикации: Вид карты или Просмотр маршрута",
-    "Map on the whole cluster (experimental)": "Карта на всех приборах (экспериментально)"
+    "Map on the whole cluster (experimental)": "Карта на всех приборах (экспериментально)",
+    "Smoother map (experimental)": "Более плавная карта (экспериментально)"
   }
 }
