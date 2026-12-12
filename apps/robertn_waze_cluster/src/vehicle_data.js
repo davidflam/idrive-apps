@@ -569,6 +569,45 @@ const FASUS = 'de.bmw.infotainment.fasus.FASuS';
 const XAD_SPEED = 'de.bmw.dass.driverassistanceapplications.StatusDisplayXADAndSpeed';
 /* what the driver assistance sends: noted on each change, at most this often */
 const ASSIST_NOTE_MS = 5000;
+/* the car's total distance (the odometer), both in the iX3's interfaces
+ * (Save logs, 2026-12-11), read and noted to learn their shape */
+const MILEAGE_SUPREME = 'de.bmw.infrastructure.MileageSupreme';
+const SECURE_MILEAGE = 'de.bmw.infrastructure.SecureMileage';
+const ODO_NOTE_MS = 60000;
+const ODO_MAX_KM = 2000000;
+
+/* The odometer in km from a value: a number, or (at most 4 deep) the first
+ * number under a key naming it (mileage, odometer, km, value), else the
+ * first number at all; null when none is a plausible one (above 0, under
+ * ODO_MAX_KM) or the unit says miles. */
+function odometerOf(v) {
+    const named = [], any = [];
+    let miles = false;
+    const walk = (x, key, depth) => {
+        if (depth > 4 || x === null || x === undefined) {
+            return;
+        }
+        if (typeof x === 'number') {
+            (/mileage|odometer|km|value/i.test(key) ? named : any).push(x);
+        } else if (typeof x === 'string') {
+            if (/unit/i.test(key) && /MILE|MI$/i.test(x)) {
+                miles = true;
+            }
+        } else if (typeof x === 'object' && !Array.isArray(x)) {
+            Object.keys(x).forEach((k) => {
+                if (!COUNTER_KEY.test(k)) {
+                    walk(x[k], k, depth + 1);
+                }
+            });
+        }
+    };
+    walk(v, 'value', 0);
+    if (miles) {
+        return null;
+    }
+    const ok = named.concat(any).filter((n) => isFinite(n) && n > 0 && n < ODO_MAX_KM);
+    return ok.length ? Math.floor(ok[0]) : null;
+}
 
 /* The driving mode a value names ("SPORT", "SPORT+", "COMFORT",
  * "COMFORT+", "ECO PRO", "PERSONAL"), its strings (at most 6 deep) read
@@ -649,6 +688,10 @@ const SIGNALS = [
         decode: () => null, logFirst: true, noteMs: ASSIST_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: XAD_SPEED, instance: '1', field: 'statusDisplaySpeed', reading: 'assistSpeed',
         decode: () => null, logFirst: true, noteMs: ASSIST_NOTE_MS, noteLen: 1000, shape: shapeOf },
+    { iface: MILEAGE_SUPREME, instance: '1', field: 'mileageSupreme', reading: 'odoSupreme',
+        decode: odometerOf, read: true, logFirst: true, noteMs: ODO_NOTE_MS, noteLen: 600, shape: shapeOf },
+    { iface: SECURE_MILEAGE, instance: '1', field: 'mileage', reading: 'odoSecure',
+        decode: odometerOf, read: true, logFirst: true, noteMs: ODO_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: MEDIA_PLAYER, instance: 'CarPlayMedia', field: 'currentItemMetadata', reading: 'songCarPlay',
         decode: songOf, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: MEDIA_PLAYER, instance: 'AndroidAutoProjected', field: 'currentItemMetadata', reading: 'songAndroidAuto',
@@ -677,7 +720,8 @@ class VehicleData extends EventEmitter {
         this._readings = { speed: null, gear: null, gear2: null, temperature: null, range: null, battery: null, power: null, clock: null, consumption: null, hvStorage: null,
             songHmi: null, songMenu: null, cover: null, songCarPlay: null, songAndroidAuto: null,
             progressHmi: null, progressCarPlay: null, progressAndroidAuto: null,
-            modeDisplay: null, modeDynamics: null, modeStrategy: null, accGuidance: null, assistMode: null, assistSpeed: null };
+            modeDisplay: null, modeDynamics: null, modeStrategy: null, accGuidance: null, assistMode: null, assistSpeed: null,
+            odoSupreme: null, odoSecure: null };
         this._logged = {};      /* the readings whose first value was logged (logFirst) */
         this._proxies = {};     /* iface -> Promise<proxy> */
         this._pollers = [];
@@ -724,6 +768,9 @@ class VehicleData extends EventEmitter {
         if (name === 'driveMode') {
             const r = this._readings;
             return r.modeDisplay || r.modeDynamics || r.modeStrategy || null;
+        }
+        if (name === 'odometer') {
+            return this._readings.odoSupreme || this._readings.odoSecure || null;
         }
         if (name === 'progress') {
             return this._progress();
@@ -923,6 +970,6 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
-    driveModeOf, FES, FASUS, XAD_SPEED, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
+    driveModeOf, odometerOf, MILEAGE_SUPREME, SECURE_MILEAGE, FES, FASUS, XAD_SPEED, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
     speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
 };

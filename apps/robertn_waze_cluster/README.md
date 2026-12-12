@@ -99,23 +99,22 @@ The app is in the head unit's display language.
   [above](#do-i-need-to-press-patch-or-remove-patch).
 - **Map on the whole cluster (experimental)** (CarPlay only): ticked, the
   map fills the whole instrument cluster, over the gauges, from the next
-  head-unit restart. The app then shows, in one black box on the right
-  built round the iX3 cluster's own black area there, the speed, large,
-  with km/h above that area, and below it P R N D B (the selector's
-  position lit); on an electric car or a plug-in hybrid, the
+  head-unit restart. The app then shows two black boxes as high: on the
+  left the speed, large, with km/h, and the song (below); on the right,
+  built round the iX3 cluster's own black area there, P R N D B below
+  that area (the selector's position lit) and, above it, on an electric
+  car or a plug-in hybrid, the
   electric power in kW: the battery's own as the eDrive app shares it, once
   eDrive was opened, else estimated from the cluster's eDRIVE needle
   (a share of the most) and the iX3's (G08) most: 210 kW driving, 134 kW
   recuperating (as spec databases give it, not measured): `84 kW`
   driving, `-40 kW` in green recuperating; nothing on a car without the
   needle; on another car the kW are off by its own most against these),
-  small, on the line of P R N D B, centred under a rounded upright bar as
-  the eDrive app's "Live battery usage" on the box's right (the box wider
-  to the right for it, the bar midway between the cluster's black area and
-  the box's edge; its scale -50 to 100 kW, beyond held at the ends, a white
-  line at 0; filled from 0 up to the power driving, blue, magenta near
-  100 kW, or down to it recuperating, green, darker at 0 and brighter at
-  the power, with a glow),
+  over a rounded level bar as the eDrive app's "Live battery usage" (its
+  scale -50 to 100 kW, its ends and 0 under it, beyond held at the ends, a
+  white mark at 0; filled from 0 right to the power driving, blue, magenta
+  near 100 kW, or left to it recuperating, green, darker at 0 and brighter
+  at the power, with a glow),
   and in a band at the bottom of the cluster, on the left (left of the
   cluster's seat-belt light), the range and the high-voltage battery's
   charge over a bar, and the consumption, the range and the charge from the
@@ -134,18 +133,22 @@ The app is in the head unit's display language.
   decimal mark; `--` from 100 or at -10 or less; the log's notes have what
   the car sends, to compare), and on the right, after the cluster's own
   gear, the date and time (`11/12/26 14:41`: the car's clock, as the head unit shows it)
-  next to the outside temperature. At the top left, clear of the cluster's
-  bezel over the panel's corner, the song playing, as the head unit shows
-  it whatever its source (CarPlay, the radio, Bluetooth...): the album's
-  cover, as tall as the box, then the artist, dimmer, above the title (the
+  next to the outside temperature; in the band's middle, the odometer
+  (`ODO 24.318 km`, from the car's MileageSupreme, else SecureMileage,
+  when it gives a plausible number; the log's notes have what it sends).
+  In the left box, under a faint line under the speed (room kept for the
+  cruise control's set speed, not shown yet), the song playing, as the
+  head unit shows it whatever its source (CarPlay, the radio,
+  Bluetooth...): the album's cover, a rounded square, then the artist,
+  dimmer, above the title (the
   title and the cover from the phone's player, CarPlay's or Android
   Auto's, while it plays what the head unit shows or changed after it, the
   cover the JPEG the head unit writes for it; else, and when the head
   unit's changed and the phone's player did not follow, the head unit's two
   lines, such as the artist and the album, and a note in the cover's
-  place), in a dark box with rounded corners as wide as them, each line cut
-  with `…` to fit; no box with no song. With the song's time (the head
-  unit's, else the phone's player's), a row under it as a video player's:
+  place), each line cut with `…` to fit; nothing with no song. With the
+  song's time (the head unit's, else the phone's player's), a row under
+  the cover as a video player's:
   a bar and `1:23 / 3:45`. In the band, left of the cluster's own gear,
   the driving mode (`ECO PRO`, `SPORT`, `COMFORT`) when the car names one.
   The log's notes have what the car sends for the driving mode and for the
@@ -305,7 +308,7 @@ Enter starts or stops a fake CarPlay stream.
 | `src/logs_control.js` | the logs socket client |
 | `src/profile_sync.js` | the driver profile in use and its own map settings |
 | `src/edrive_share.js` | the battery's charge and the range as the eDrive app shares them and the battery's power (`/tmp/mgu-edrive.json`, asked for in `/tmp/mgu-edrive-wanted.json`) |
-| `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption, and the song playing (HmiMediaState, and the phone's MediaPlayer for its title), over SOME/IP; this drive's average consumption from eDrive's power |
+| `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption, and the song playing (HmiMediaState, and the phone's MediaPlayer for its title), over SOME/IP; the odometer; this drive's average consumption from eDrive's power |
 | `src/dashboard.js`, `src/dash_font.js`, `src/dash_font_inter.js` | the readouts over the map on the whole cluster, and their fonts: Inter Display, drawn ahead of time by `tools/make_dash_font.py` (OFL 1.1, `package/LICENSE-OFL-1.1.txt`) |
 | `src/cluster_render_client.js`, `src/cluster_render_text.js` | copies of cluster-render's Node client (MPL-2.0) and text helper (`native/cluster-render/js/`) |
 | `src/cover_art.js`, `src/jpeg_decoder.js` | the album's cover beside the song: the head unit's JPEG for the phone's player, read and made a small rounded square; jpeg-js's decoder (BSD-3 and Apache-2.0, `LICENSE-jpeg-js.txt`) |

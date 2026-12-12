@@ -87,6 +87,22 @@
         "currentItemTime": "rs"
       }
     },
+    "de.bmw.infrastructure.MileageSupreme": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "mileageSupreme": "rs"
+      }
+    },
+    "de.bmw.infrastructure.SecureMileage": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "mileage": "rs"
+      }
+    },
     "de.bmw.infotainment.drivingexcitement.FES": {
       "instances": [
         "1"

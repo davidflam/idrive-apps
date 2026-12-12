@@ -6,16 +6,17 @@ New checkbox under CarPlay: "Map on the whole cluster (experimental)". Ticked,
 the map fills the whole instrument cluster, over the gauges, from the next
 head-unit start; unticked, the default, it stays in the centre of the
 cluster as before. While it fills the cluster, the app shows, in the Inter
-Display font, in one black box on the right built round the iX3 cluster's
-own black area there, the speed, large, above that area, and below it P R N
-D B (the selector's position lit); on an electric car or a plug-in
+Display font, in two black boxes as high, one on the left with the speed,
+large, and km/h under it, and one on the right built round the iX3
+cluster's own black area there, with P R N D B below that area (the
+selector's position lit); on an electric car or a plug-in
 hybrid, the electric power in kW, the battery's own from the eDrive app once it
 was opened, else estimated from the cluster's eDRIVE needle and
 the iX3's most (210 kW driving, 134 kW recuperating; recuperating negative,
-in green), small, on the stages' line, centred under a rounded upright
-bar as the eDrive app's "Live battery usage" on the box's right (the box
-wider to the right for it; -50 to 100 kW, a white line at 0, green down
-from 0 recuperating, blue up driving, magenta near 100 kW, with a glow); the high-voltage battery's charge and the range, from the eDrive
+in green), above that area in the right box, over a rounded level bar as
+the eDrive app's "Live battery usage" (-50 to 100 kW, its ends and 0
+under it, a white mark at 0, green left from 0 recuperating, blue right
+driving, magenta near 100 kW, with a glow); the high-voltage battery's charge and the range, from the eDrive
 app when it is installed (its range while it is open; otherwise the car's
 range and "-- %": the value read before was the 12 V battery's, and where
 the car sends the high-voltage battery's is not known yet; the log's notes
@@ -29,7 +30,11 @@ eDrive's power over the distance (without eDrive, the board computer's,
 which an iX3 sends as 0, shown as --; with the
 display language's decimal mark; the log's notes have what the car sends,
 to compare with the BC); on its right, after the cluster's own gear, the
-date and time ("11/12/26 14:41") next to the outside temperature; when
+date and time ("11/12/26 14:41") next to the outside temperature; in its
+middle, the odometer ("ODO 24.318 km", grouped as the display language
+does), from MileageSupreme's mileageSupreme, else SecureMileage's mileage,
+when the car gives a plausible number (their shapes not known yet, read
+by their names; the log's notes have them); when
 the app cannot show them (no speed from the car, the app not running), the
 map stays in the centre with the gauges around it. The box keeps clear of
 the cluster's parking brake light and the date and time of its gear at
@@ -37,24 +42,25 @@ the bottom; the band's texts are as small as the cluster's own and on the line o
 gear and its seat-belt light at the bottom, and the band is black at the bottom, so the cluster's
 own black area there blends in; the log's notes have what the car sends
 for the gear, for B; no electric power is shown while the car sends
-no reading for it (both shares above 0, as the iX3 parked does); Save logs has what the car sends for the electric power; a value the car sends is noted again only when more than its counters changed. At
-the top left, clear of the iX3 cluster's bezel over the panel's corner and
-left of the turn card, the song playing as the head unit shows it, from
+no reading for it (both shares above 0, as the iX3 parked does); Save logs has what the car sends for the electric power; a value the car sends is noted again only when more than its counters changed. In
+the left box, under a faint line under the speed (room kept between them
+for the cruise control's set speed, once what the car sends for it is
+known), the song playing as the head unit shows it, from
 any source (HmiMediaState's playerMetadata, its lines with their types: on
-an iX3 with CarPlay, the artist and the album): the album's cover, as
-tall as the box, its corners round the box's, then two lines, the artist
+an iX3 with CarPlay, the artist and the album): the album's cover, a
+rounded square, then two lines in a smaller font, the artist
 above, dimmer, and the title below; the title and the cover from the
 phone's player (CarPlay's or Android Auto's MediaPlayer, the cover the
 JPEG the head unit writes for it under /tmp/mediaramdisk_hu/covers) while
 it plays the artist the head unit shows or changed after the head unit's
 lines (the head unit late), else, and when the head unit's changed and
 the phone's player did not follow within 1.5 s, the head unit's two lines
-and a note in the cover's place (one line, a radio station's, in the middle); in a dark
-box with rounded corners as wide as them, each line cut with "…" to fit;
-no box with no song, and the song never holds the map back. With the
+and a note in the cover's place (one line, a radio station's, in the middle); each
+line cut with "…" to fit; nothing with no song, and the song never holds
+the map back. With the
 song's time (HmiMediaState's trackProgress, else the phone's player's
 currentItemTime; their shapes not known yet, read by their names, the log's
-notes have them), a row under it as a video player's: a bar (played white,
+notes have them), a row under the cover as a video player's: a bar (played white,
 a dot where it is) and "1:23 / 3:45", going on between what the car sends
 while it goes on. In the band, left of the cluster's own gear, the
 driving mode (ECO PRO in blue, SPORT in orange, COMFORT), from the

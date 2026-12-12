@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { MODE, MODE_COLORS, SONG_TALL_H, SONG_TIME_H, SONG_TIME_Y, SONG_BAR, songTime, songProgressLayout, SONG, SONG_MAX_W, SONG_R, SONG_COVER, SONG_COVER_IN, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, POWER_BAR_W, Dashboard, ITEMS, BOXES, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_TIME_H, SONG_TIME_Y, SONG_TIME_W, SONG_BAR, SONG_RIGHT, SONG_LINE, songTime, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, BOXES, LEFT, RIGHT, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, POWER_BAR_H, POWER_BAR_X0, POWER_BAR_X1, POWER_BAR_MID, POWER_BAR_ZERO, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -71,39 +71,30 @@ test('range bar: under the range and the charge, under the digits\' foot, inside
     assert.strictEqual(rangeLevel({ value: '87' }), -1);
 });
 
-test('power bar: rounded, upright on the box\'s right, the power under it on the stages\' foot, clear of the cluster\'s black area; on the eDrive app\'s scale, -50 to 100 kW', () => {
+test('power bar: level in the right box above the cluster\'s black area, the power above it and its scale under it; on the eDrive app\'s scale, -50 to 100 kW', () => {
     const at = (k) => ITEMS.find((i) => i.key === k).rect;
-    const box = BOXES[0];
-    const foot = (k) => at(k).y + at(k).h * 1.74 / 2;
-    /* the bar 10 px in from its layer's sides, 8 px from its ends */
-    const bar = { x: POWER_BAR.x + 10, y: POWER_BAR.y + 8, w: POWER_BAR.w - 20, h: POWER_BAR.h - 16 };
-    assert.deepStrictEqual(bar, { x: 1660, y: 164, w: 16, h: 299 }, 'as drawn: x 1660-1676, y 164-463');
-    const mid = bar.x + bar.w / 2;
-    assert.ok(Math.abs(mid - (1605 + box.x + box.w) / 2) <= 1, 'midway between the cluster\'s black area (to x 1605) and the box\'s edge');
-    assert.ok(POWER_BAR.y >= box.y + 26 && POWER_BAR.x + POWER_BAR.w <= box.x + box.w - 8, 'inside the box');
-    ['speed', 'speedUnit', 'stageN'].forEach((k) => assert.ok(Math.abs(at(k).x + at(k).w / 2 - (1410 + 195 / 2)) <= 1, `${k} centred on the cluster's black area`));
-    /* the power under it, centred, on the stages' foot */
+    const box = RIGHT;
+    const kombi = { x: 1410, y: 320, w: 195, h: 120 };
+    /* the bar 12 px in from its layer's ends, centred across it */
+    assert.deepStrictEqual({ x0: POWER_BAR.x + 12, x1: POWER_BAR.x + POWER_BAR.w - 12, mid: POWER_BAR.y + POWER_BAR.h / 2 },
+        { x0: 1416, x1: 1702, mid: 238 }, 'as drawn: x 1416-1702, its middle at y 238');
+    assert.strictEqual(POWER_BAR_X0 - box.x, box.x + box.w - POWER_BAR_X1, 'as far in from each side');
+    assert.strictEqual(POWER_BAR_ZERO, Math.round(1416 + 286 / 3), '0 a third of the way');
+    assert.ok(POWER_BAR.y >= box.y + 26 && POWER_BAR.x >= box.x && POWER_BAR.x + POWER_BAR.w <= box.x + box.w, 'inside the box');
+    assert.ok(POWER_BAR.y + POWER_BAR.h <= kombi.y - 30, 'above the cluster\'s black area');
     const p = at('power');
-    assert.strictEqual(p.x + p.w / 2, mid, 'the power centred on the bar');
-    assert.strictEqual(ITEMS.find((i) => i.key === 'power').align, undefined, 'centred');
-    assert.ok(Math.abs(foot('power') - foot('stageB')) <= 0.5, 'on the stages\' foot');
-    assert.ok(p.y >= bar.y + bar.h + 6, 'under the bar');
-    assert.ok(p.y + p.h <= box.y + box.h - 16 && p.x + p.w <= box.x + box.w - 4, 'inside the box');
-    assert.ok(p.h < at('speedUnit').h, 'small');
-    /* its widest (-340 kW, the needle's most) clear of B\'s ink */
-    const small = interGlyphs('SMALL'), sg = {};
-    small.glyphs.forEach((x) => { sg[x.char] = x; });
-    const width = (t, h) => Array.from(t).reduce((n, c) => n + sg[c].advance, 0) * h / small.line;
-    const bEnd = at('stageB').x + (at('stageB').w + width('B', at('stageB').h)) / 2;
-    assert.ok(mid - width('-340 kW', p.h) / 2 >= bEnd + 4, 'the power clear of B');
-    /* the speed up to 199 km/h (an iX3's most is 180) well clear of the bar */
-    const big = interGlyphs('BIG'), g = {};
-    big.glyphs.forEach((x) => { g[x.char] = x; });
-    const k = at('speed').h / big.line;
-    ['188', '199', '111'].forEach((t) => {
-        const w = Array.from(t).reduce((n, c) => n + g[c].advance * k, 0);
-        assert.ok(at('speed').x + (at('speed').w + w) / 2 <= POWER_BAR.x - 30, `${t} km/h well clear of the power's bar`);
+    assert.strictEqual(p.x + p.w / 2, box.x + box.w / 2, 'the power centred in the box');
+    assert.ok(p.y + p.h * 0.9 <= POWER_BAR_MID - POWER_BAR_H / 2 - 4, 'the power above the bar');
+    ['powerMin', 'powerZero', 'powerMax'].forEach((k) => {
+        assert.ok(at(k).y >= POWER_BAR_MID + 15 && at(k).y + at(k).h <= kombi.y - 8, `${k} under the bar, above the black area`);
     });
+    assert.strictEqual(at('powerZero').x + at('powerZero').w / 2, POWER_BAR_ZERO, '0 under the bar\'s 0');
+    assert.strictEqual(at('powerMin').x, POWER_BAR_X0 - 6, '-50 at its left');
+    assert.strictEqual(at('powerMax').x + at('powerMax').w, POWER_BAR_X1 + 6, '100 at its right');
+    /* P R N D B centred in the box under the black area */
+    const st = ['P', 'R', 'N', 'D', 'B'].map((c) => at('stage' + c));
+    assert.strictEqual(st[0].x - box.x, box.x + box.w - (st[4].x + st[4].w), 'the stages centred');
+    assert.ok(st.every((r) => r.y >= kombi.y + kombi.h + 8), 'the stages below the black area');
     assert.strictEqual(powerLevel(0), 0.333);
     assert.strictEqual(powerLevel(-50), 0);
     assert.strictEqual(powerLevel(-90), 0, 'clamped');
@@ -364,13 +355,18 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     const inside = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= 1920 && r.y + r.h <= 720;
     const over = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     const within = (a, b) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
-    assert.strictEqual(BOXES.length, 1, 'one box');
-    const box = BOXES[0];
+    assert.deepStrictEqual(BOXES, [LEFT, RIGHT], 'two boxes');
+    const box = RIGHT;
     assert.ok(BOXES.concat([BAND]).every(inside));
-    assert.ok(!over(box, BAND));
+    assert.ok(BOXES.every((b) => !over(b, BAND)) && !over(LEFT, RIGHT));
+    assert.ok(LEFT.y === RIGHT.y && LEFT.h === RIGHT.h && LEFT.w === RIGHT.w, 'as high and as wide');
+    assert.strictEqual(LEFT.x, 1920 - (RIGHT.x + RIGHT.w), 'as far in from the panel\'s sides');
+    /* clear of the bezel's top left corner (nothing seen above y 97 at x 117, y 66 at x 280) */
+    assert.ok(LEFT.x >= 150 && LEFT.y >= 112, 'clear of the bezel');
     const at = (k) => ITEMS.find((i) => i.key === k).rect;
     const stages = ['stageP', 'stageR', 'stageN', 'stageD', 'stageB'];
-    assert.ok(['speed', 'speedUnit', 'power'].concat(stages).every((k) => within(at(k), box)), 'every readout but the band in the box');
+    assert.ok(['speed', 'speedUnit'].every((k) => within(at(k), LEFT)), 'the speed in the left box');
+    assert.ok(['power', 'powerMin', 'powerZero', 'powerMax'].concat(stages).every((k) => within(at(k), box)), 'the power and stages in the right box');
     assert.deepStrictEqual(stages.map((k) => at(k).x), stages.map((k) => at(k).x).slice().sort((a, b) => a - b), 'P R N D B, in that order');
     /* the cluster's own black area inside the box, the speed and km/h above
      * it, the stages and the power below it (a big glyph's ink is within
@@ -379,7 +375,7 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     const inkTop = (k) => at(k).y + (ITEMS.find((i) => i.key === k).font === 'big' ? 15 : 5 * at(k).h / 48);
     const inkEnd = (k) => at(k).y + (ITEMS.find((i) => i.key === k).font === 'big' ? 105 : 42 * at(k).h / 48);
     assert.ok(within(kombi, box), "the iX3 cluster's own black area inside the box");
-    assert.ok(['speed', 'speedUnit'].every((k) => inkEnd(k) <= kombi.y - 8), 'the speed and km/h above it');
+    assert.ok(['speed', 'speedUnit'].every((k) => at(k).x + at(k).w <= kombi.x), 'the speed and km/h left of it');
     assert.ok(stages.every((k) => inkTop(k) >= kombi.y + kombi.h + 8), 'the stages below it');
     assert.ok(inkEnd('speed') <= inkTop('speedUnit'), 'km/h under the speed');
     assert.ok(['temperature', 'range', 'battery', 'consumption', 'clock'].every((k) => within(at(k), BAND)), 'the rest in the band');
@@ -397,8 +393,8 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     assert.ok(at('clock').x >= 1445 + 12, 'the date and time right of the cluster\'s P');
     for (let i = 0; i < ITEMS.length; i++)
         for (let j = i + 1; j < ITEMS.length; j++)
-            /* the power and B: their texts apart (the power bar's test) */
-            assert.ok(!over(ITEMS[i].rect, ITEMS[j].rect) || [ITEMS[i].key, ITEMS[j].key].sort().join() === 'power,stageB',
+            /* the speed's line and km/h's: their ink apart (above) */
+            assert.ok(!over(ITEMS[i].rect, ITEMS[j].rect) || [ITEMS[i].key, ITEMS[j].key].sort().join() === 'speed,speedUnit',
                 `${ITEMS[i].key} and ${ITEMS[j].key} apart`);
     assert.ok(at('speed').h >= 2 * at('temperature').h, 'the speed large');
     /* the range and the charge on the left, the temperature on the right */
@@ -430,7 +426,7 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
         ['consumption', consumptionText({ value: 99.9 }, ',')], ['consumption', consumptionText({ value: -9.9 }, ',')], ['consumption', consumptionText(null, '.')],
         ['consumptionUnit', CONS_UNIT],
         ['speed', speedText({ value: 250 })], ['speed', speedText(null)], ['speedUnit', 'km/h']].forEach(([k, t]) =>
-        assert.ok(drawn(k, t) <= at(k).w - (at(k).y < BAND.y ? (k === 'power' ? 8 : 16) : 0), `${k}: ${t} fits (in a box, with a margin)`));
+        assert.ok(drawn(k, t) <= at(k).w - (at(k).y < BAND.y ? 16 : 0), `${k}: ${t} fits (in a box, with a margin)`));
     assert.ok(at('battery').x - (at('range').x + drawn('range', rangeText({ value: 999 }))) >= 12, 'the range and the charge apart');
     assert.ok(at('consumption').x + at('consumption').w - drawn('consumption', consumptionText({ value: 99.9 }, ',')) -
         (at('battery').x + drawn('battery', batteryText({ value: 100 }))) >= 16, 'the charge and the consumption apart');
@@ -510,6 +506,7 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     const infos = [];
     const notes = [];
     const clock = { value: { statusDisplayClockTimeDate: 1, displayHour: 21, displayMinute: 0, displaySecond: 1 } };
+    const odo = { value: { mileageSupreme: 24318 } };
     const services = {
         'de.bmw.infotainment.vehicle.Vehicle2': { fields: { statusCarSpeed2: speed } },
         'de.bmw.infrastructure.VehicleInformation': { fields: { statusGearboxDrive: gearbox } },   /* no DataPowerTrain2 */
@@ -521,7 +518,9 @@ test('VehicleData: readings from the car, none for no value; a missing service t
         [vd.MEDIA_PLAYER]: { fields: { currentItemMetadata: {} } },
         [vd.FES]: { fields: { statusFESDisplay: {}, statusFESDriveDynamics: {}, statusFESDriveStrategy: {} } },
         [vd.FASUS]: { fields: { displayDriverAssistenceSystemLongitudinalGuidance: {}, displayDrivingAssistentSystemsMode: {} } },
-        [vd.XAD_SPEED]: { fields: { statusDisplaySpeed: {} } }
+        [vd.XAD_SPEED]: { fields: { statusDisplaySpeed: {} } },
+        [vd.MILEAGE_SUPREME]: { fields: { mileageSupreme: odo } },
+        [vd.SECURE_MILEAGE]: { fields: { mileage: {} } }
     };
     const t = fakeTimers();
     const warns = [];
@@ -540,8 +539,11 @@ test('VehicleData: readings from the car, none for no value; a missing service t
         / speed (50|--)$/.test(hv[2]), 'a long value noted in parts, each within a log line');
     assert.ok(infos.some((m) => /statusHighVoltageStorage first sent: \{"actualValueVoltageHighVoltageStorage":3871,"x":"y{400}"\}/.test(m)), 'logged whole first');
     assert.strictEqual(v.reading('battery'), null, 'no battery charge shown');
+    await until('odometer read', () => v.reading('odometer'));
+    assert.strictEqual(v.reading('odometer').value, 24318, 'the odometer from MileageSupreme');
+    assert.ok(notes.some((l) => /^vehicle: mileageSupreme \{"mileageSupreme":24318\}/.test(l)), 'the odometer noted');
     for (let i = notes.length - 1; i >= 0; i--)
-        if (/^vehicle: statusHighVoltageStorage /.test(notes[i]))
+        if (/^vehicle: (statusHighVoltageStorage|mileage)/.test(notes[i]))
             notes.splice(i, 1);
     await until('power read', () => v.reading('power'));
     assert.strictEqual(v.reading('power').value, 12);
@@ -833,7 +835,7 @@ class FakeCr extends EventEmitter {
     showAll(state) { Object.keys(this.layers).forEach((r) => this.emit('layer', Number(r), this.layers[r].visible ? state || 'shown' : 'hidden')); }
 }
 function fakeFont() {
-    return { asset: () => 99 };
+    return { asset: () => 99, measure: (t, h) => ({ width: Array.from(String(t)).length * h * 0.55, glyphs: Array.from(String(t)).length }) };
 }
 function fakeText(cr, font, ref, opts) {
     return { ref: cr.text(Object.assign({ font: ref }, opts)), set(t) { cr.layers[this.ref].text = t; return true; },
@@ -961,7 +963,7 @@ test('dashboard: nothing drawn or sent while the map is not on the panel; the re
         assert.strictEqual(vehicle.stopped, 1);
     });
 
-test('dashboard: the song at the top left in a pill as wide as it, shown only with a song, never holding the map back',
+test('dashboard: the song in the left box under the speed, shown only with a song, never holding the map back; the mode and the odometer in the band',
     async (render) => {
         render._set('showing', 'panel', 'p', null);
         const { control, vehicle, crs, d, dash, cover } = dashRig(render);
@@ -971,22 +973,24 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         d.tick();
         const cr = crs[0];
         const refs = Object.keys(cr.layers);
-        const songRefs = refs.slice(BOXES.length + 3 + ITEMS.length);
-        assert.strictEqual(songRefs.length, 8);
-        const [pill, note, pic, artist, title, bar, time, mode] = songRefs.map((r) => cr.layers[r]);
-        songRefs.pop();
+        const songRefs = refs.slice(BOXES.length + 4 + ITEMS.length);
+        assert.strictEqual(songRefs.length, 9);
+        const [note, pic, artist, title, bar, time, mode, odoLabel, odo] = songRefs.map((r) => cr.layers[r]);
+        songRefs.splice(6);
         /* the driving mode in the band: shown only with a mode the car names */
         assert.ok(mode.kind === 'text' && mode.visible === false && mode.align === 'right');
         assert.ok(bar.kind === 'effect' && time.kind === 'text');
-        assert.strictEqual(pill.kind, 'effect');
-        assert.deepStrictEqual([pill.x, pill.y, pill.w, pill.h], [SONG.x, SONG.y, SONG_MAX_W, SONG_TALL_H]);
+        const inBox = (l) => l.x >= LEFT.x && l.y >= LEFT.y && l.x + l.w <= LEFT.x + LEFT.w && l.y + l.h <= LEFT.y + LEFT.h;
+        assert.ok([note, pic, artist, title, bar, time].every(inBox), 'the song inside the left box');
+        assert.ok(SONG_LINE.y < SONG.y && SONG_LINE.y > ITEMS.find((i) => i.key === 'speedUnit').rect.y + 36, 'under a line under km/h');
         assert.strictEqual(pic.kind, 'image');
-        assert.deepStrictEqual([pic.x, pic.y, pic.w, pic.h, pic.iw, pic.ih], [SONG.x + SONG_COVER_IN, SONG.y + SONG_COVER_IN,
-            SONG_COVER, SONG_COVER, SONG_COVER, SONG_COVER]);
-        assert.ok(pic.y + pic.h <= SONG.y + SONG.h && title.x >= pic.x + pic.w + 8 && artist.x === title.x, 'the cover inside the pill, before the lines');
-        assert.ok(artist.y < title.y && artist.y >= SONG.y && title.y + SONG_TEXT_H <= SONG.y + SONG.h, 'the artist above the title, both inside');
+        assert.deepStrictEqual([pic.x, pic.y, pic.w, pic.h, pic.iw, pic.ih], [SONG.x, SONG.y, SONG_COVER, SONG_COVER, SONG_COVER, SONG_COVER]);
+        assert.ok(title.x >= pic.x + pic.w + 8 && artist.x === title.x && title.x + title.w === SONG_RIGHT, 'the cover before the lines');
+        assert.ok(artist.y < title.y && artist.y >= SONG.y && title.y + SONG_TEXT_H <= SONG.y + SONG_COVER, 'the artist above the title, by the cover');
         assert.ok(note.x >= pic.x && note.x + note.w <= pic.x + pic.w, 'the note in the cover\'s place');
-        assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: no pill');
+        assert.ok(bar.y >= pic.y + pic.h && time.y >= pic.y + pic.h - 2 && time.x + time.w === SONG_RIGHT, 'the time row under the cover');
+        assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: none');
+        assert.ok(odoLabel.visible === false && odo.visible === false && odoLabel.text === 'ODO', 'no odometer: none');
         assert.strictEqual(note.text, '\u266a');
         cr.showAll();
         d.tick();
@@ -994,20 +998,28 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         assert.strictEqual(d.live, true, 'live without a song');
         vehicle.r.song = { value: 'Evidências\nChitãozinho & Xororó\nChitãozinho & Xororó\n/tmp/mediaramdisk_hu/covers/c.jpg' };
         d.tick();
-        assert.ok([pill, note, title, artist].every((l) => l.visible === true), 'shown with a song');
+        assert.ok([note, title, artist].every((l) => l.visible === true), 'shown with a song');
         assert.ok(bar.visible === false && time.visible === false, 'no time: no bar');
-        assert.deepStrictEqual(pill.uniforms.u_tall, [0]);
-        /* the song's time: the box taller, the bar and the time under the lines */
+        /* the song's time: the bar and the time under the cover */
         vehicle.r.progress = { value: { pos: 83, total: 225 } };
         d.tick();
         assert.ok(bar.visible === true && time.visible === true);
-        assert.deepStrictEqual(pill.uniforms.u_tall, [1]);
         assert.strictEqual(time.text, '1:23 / 3:45');
         const pg = songProgressLayout(songLayout(vehicle.r.song), vehicle.r.progress.value);
         assert.deepStrictEqual(bar.uniforms.u_pos, [83 / 225]);
         assert.deepStrictEqual(bar.uniforms.u_level, [pg.barLevel]);
-        assert.strictEqual(time.x + time.w, pg.textRight);
-        assert.deepStrictEqual(pill.uniforms.u_level, [pg.w / SONG_MAX_W]);
+        /* the odometer: "ODO" and the km centred in the band together */
+        vehicle.r.odometer = { value: 24318 };
+        d.tick();
+        assert.ok(odoLabel.visible === true && odo.visible === true && odo.text === '24,318 km', 'the odometer, grouped as the language (en) does');
+        assert.ok(odoLabel.x < odo.x && odoLabel.x < ODO_MID && odo.x < ODO_MID, 'ODO, then the km, round the band\'s middle');
+        const x0 = odoLabel.x;
+        vehicle.r.odometer = { value: 1024318 };
+        d.tick();
+        assert.ok(odo.text === '1,024,318 km' && odoLabel.x < x0, 'a longer one: moved left to stay centred');
+        delete vehicle.r.odometer;
+        d.tick();
+        assert.ok(odoLabel.visible === false && odo.visible === false, 'none again: hidden');
         delete vehicle.r.progress;
         vehicle.r.driveMode = { value: 'ECO PRO' };
         d.tick();
@@ -1019,7 +1031,6 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         d.tick();
         assert.strictEqual(mode.visible, false, 'no mode: none');
         assert.ok(bar.visible === false && time.visible === false, 'no time again: no bar');
-        assert.deepStrictEqual(pill.uniforms.u_tall, [0]);
         assert.strictEqual(pic.visible, false, 'no cover yet: the note');
         assert.deepStrictEqual(cover.wants[cover.wants.length - 1], ['/tmp/mediaramdisk_hu/covers/c.jpg', 'Evidências\nChitãozinho & Xororó']);
         /* the cover read: sent once, shown in the note's place */
@@ -1035,11 +1046,9 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         cover.art = null;
         d.tick();
         assert.ok(pic.visible === false && note.visible === true, 'no cover (another song): the note again');
-        const lay = songLayout(vehicle.r.song);
         assert.strictEqual(title.text, 'Evidências');
         assert.strictEqual(artist.text, 'Chitãozinho & Xororó');
         assert.strictEqual(title.y, SONG_BOTTOM_Y);
-        assert.deepStrictEqual(pill.uniforms.u_level, [lay.w / SONG_MAX_W]);
         d.tick();
         assert.strictEqual(d.live, true, 'the song layers not shown yet: still live');
         vehicle.r.song = { value: 'Sem artista\n' };
@@ -1050,7 +1059,6 @@ test('dashboard: the song at the top left in a pill as wide as it, shown only wi
         delete vehicle.r.song;
         d.tick();
         assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: hidden again');
-        assert.deepStrictEqual(pill.uniforms.u_level, [0]);
         assert.deepStrictEqual(cover.wants[cover.wants.length - 1], [null, null], 'no song: no cover wanted');
         /* the map not shown: hidden even with a song */
         vehicle.r.song = { value: 'A\nB' };
@@ -1075,18 +1083,47 @@ test('the song\'s time: progressOf by names, in s or ms; m:ss; the row inside th
     assert.strictEqual(songTime(3725), '1:02:05');
     const l = songLayout({ value: 'A\nB\nB' });
     const a = songProgressLayout(l, { pos: 3, total: 225 }), b = songProgressLayout(l, { pos: 224, total: 225 });
-    assert.ok(a.w === b.w && a.barLevel === b.barLevel, 'steady while the time runs');
-    assert.ok(a.barLevel * SONG_MAX_W >= 120 && a.w <= SONG_MAX_W && a.w >= l.w);
-    const long = songLayout({ value: 'A Handful Of Darkness\nAlphaville\nAlphaville' });
-    assert.strictEqual(songProgressLayout(long, { pos: 1, total: 225 }).w, long.w, 'as wide as the lines when they are wider');
+    assert.ok(a.barLevel === b.barLevel, 'steady while the time runs');
+    const end = (g) => SONG_BAR.x + g.barLevel * SONG_BAR.w - 6;   /* the bar's end on the panel */
+    assert.ok(end(a) - SONG.x >= 150, 'the bar long enough');
+    const time = (t) => Array.from(t).reduce((n, c) => n + require('../src/dash_font_inter.js').TEXT.glyphs.find((g) => g.char === c).advance, 0) * SONG_TIME_H / 40;
+    assert.ok(SONG_RIGHT - time('3:45 / 3:45') - end(a) >= 10, 'the bar ends before the time');
+    const hour = songProgressLayout(l, { pos: 1, total: 3725 });
+    assert.ok(SONG_RIGHT - time('1:02:05 / 1:02:05') - end(hour) >= 10 && end(hour) < end(a), 'shorter for a longer time');
     assert.strictEqual(songProgressLayout(l, null), null);
-    assert.ok(SONG_TIME_Y + SONG_TIME_H <= SONG.y + SONG_TALL_H - 2 && SONG_BAR.y + SONG_BAR.h <= SONG.y + SONG_TALL_H - 2, 'the row inside the box');
-    assert.ok(SONG_TIME_Y >= SONG.y + SONG_COVER_IN + SONG_COVER && SONG_BAR.y >= SONG.y + SONG_COVER_IN + SONG_COVER, 'under the cover');
-    assert.ok(SONG.x + SONG_MAX_W <= 697 - 16, 'left of the turn card');
+    assert.strictEqual(songProgressLayout(null, { pos: 1, total: 2 }), null);
+    assert.ok(SONG_TIME_Y + SONG_TIME_H <= LEFT.y + LEFT.h - 2 && SONG_BAR.y + SONG_BAR.h <= LEFT.y + LEFT.h - 2, 'the row inside the box');
+    assert.ok(SONG_BAR.y >= SONG.y + SONG_COVER && SONG_TIME_Y >= SONG.y + SONG_COVER - 2, 'under the cover');
+    assert.ok(SONG_BAR.x + SONG_BAR.w <= LEFT.x + LEFT.w, 'the bar\'s layer inside the box');
     /* GLSL ES 1.00 has no int to float: every number a float (a bar's half height was 7, not 7.0) */
-    const { songBarFs, songPillFs } = require('../src/dashboard.js');
-    [songBarFs(528, 14), songBarFs(528, 15), songPillFs(528, 84, 18, 110)].forEach((fs) =>
+    const { songBarFs, powerBarFs } = require('../src/dashboard.js');
+    [songBarFs(SONG_BAR.w, SONG_BAR.h), songBarFs(528, 15), powerBarFs(POWER_BAR.w, POWER_BAR.h)].forEach((fs) =>
         assert.ok(!/(float \w+=|vec\d\(|mix\(|[-+*\/<>,]\s*)-?\d+(?![\d.])/.test(fs.replace(/vec[234]|mat\d/g, 'V')), fs));
+});
+
+test('odometerOf and odometerText: km by name or alone, plausible only; grouped by the mark the decimal one is not', () => {
+    assert.strictEqual(vd.odometerOf(24318), 24318, 'a number alone');
+    assert.strictEqual(vd.odometerOf({ mileageSupreme: 24318.7, cRC: 5 }), 24318, 'by name, whole km');
+    assert.strictEqual(vd.odometerOf({ alive: 3, data: { valueMileage: 120 } }), 120, 'deeper, a named one before any other');
+    assert.strictEqual(vd.odometerOf({ mileage: 30000, unit: 'MILES' }), null, 'miles: none');
+    assert.strictEqual(vd.odometerOf({ mileage: 0 }), null, 'zero: none');
+    assert.strictEqual(vd.odometerOf({ mileage: 16777215 }), null, 'past 2,000,000: none');
+    assert.strictEqual(vd.odometerOf('x'), null);
+    assert.strictEqual(vd.odometerOf(null), null);
+    assert.strictEqual(odometerText({ value: 24318 }, ','), '24.318 km');
+    assert.strictEqual(odometerText({ value: 1234567 }, '.'), '1,234,567 km');
+    assert.strictEqual(odometerText({ value: 999 }, ','), '999 km');
+    assert.strictEqual(odometerText(null, ','), '');
+    /* "ODO" and the widest km in the band's middle, clear of the consumption's unit (to x 588) and the mode (from x 1070) */
+    const small = {};
+    interGlyphs('SMALL').glyphs.forEach((g) => { small[g.char] = g; });
+    const text = {};
+    interGlyphs('TEXT').glyphs.forEach((g) => { text[g.char] = g; });
+    const w = Array.from('ODO').reduce((n, c) => n + text[c].advance, 0) * ODO_LABEL_H / 40 + 10 +
+        Array.from(odometerText({ value: 1999999 }, ',')).reduce((n, c) => n + small[c].advance, 0) * BAND.h / 96 * 38 / 60;
+    const modeLeft = 1330 - Array.from('COMFORT+').reduce((n, c) => n + text[c].advance, 0) * 37 / 40;
+    assert.ok(ODO_MID - w / 2 >= 640 && ODO_MID + w / 2 <= modeLeft - 40, 'the odometer clear of its neighbours');
+    assert.ok(ODO_LABEL_Y >= BAND.y && ODO_LABEL_Y + ODO_LABEL_H <= BAND.y + BAND.h, 'in the band');
 });
 
 test('driveModeOf: the mode a value names; none for what names none', () => {
@@ -1126,36 +1163,31 @@ test('songLayout: the artist above, the title below, each cut to the room; one l
     const h = songLayout({ value: 'A Handful Of Darkness\nAlphaville\nAlphaville\n/c.jpg' });
     assert.deepStrictEqual([h.top, h.bottom, h.cover, h.song], ['Alphaville', 'A Handful Of Darkness', '/c.jpg',
         'A Handful Of Darkness\nAlphaville'], 'as on an iX3 (2026-12-11)');
-    assert.strictEqual(h.w, Math.round(SONG_TITLE_X - SONG.x + songWidth('A Handful Of Darkness') + 18));
+    const room = SONG_ROOM * 40 / SONG_TEXT_H;   /* the room at the font's own size */
+    assert.ok(!h.bottom.endsWith('…'), 'that title whole');
     const hmi = songLayout({ value: 'Alphaville\nStrange Attractor\nAlphaville' });
     assert.deepStrictEqual([hmi.top, hmi.bottom], ['Alphaville', 'Strange Attractor'], 'the head unit\'s lines: the artist above');
     const a = songLayout({ value: 'Bohemian Rhapsody - Remastered 2011 (Live at Wembley Stadium)\nQueen' });
-    assert.ok(a.bottom.endsWith('\u2026') && a.top === 'Queen' && songWidth(a.bottom) <= SONG_ROOM && a.w <= SONG_MAX_W, JSON.stringify(a));
+    assert.ok(a.bottom.endsWith('…') && a.top === 'Queen' && songWidth(a.bottom) <= room, JSON.stringify(a));
     const b = songLayout({ value: 'Song\n' + 'Very Long Artist Name '.repeat(6) });
-    assert.ok(b.top.endsWith('\u2026') && songWidth(b.top) <= SONG_ROOM && b.bottom === 'Song' && b.w <= SONG_MAX_W, JSON.stringify(b));
+    assert.ok(b.top.endsWith('…') && songWidth(b.top) <= room && b.bottom === 'Song', JSON.stringify(b));
     const radio = songLayout({ value: 'Radio Eldorado\n\n' });
     assert.deepStrictEqual([radio.top, radio.bottom], ['', 'Radio Eldorado'], 'one line');
-    assert.strictEqual(songLayout({ value: '\u6f22\u5b57\n\u6f22' }), null, 'nothing the font has: none');
-    assert.strictEqual(songLayout({ value: 'Caf\u00e9 \ud83c\udfb5  Noir\nArtist' }).bottom, 'Caf\u00e9 Noir');
+    assert.strictEqual(songLayout({ value: '漢字\n漢' }), null, 'nothing the font has: none');
+    assert.strictEqual(songLayout({ value: 'Café 🎵  Noir\nArtist' }).bottom, 'Café Noir');
     assert.strictEqual(songLayout(null), null);
     assert.strictEqual(songLayout({ value: 3 }), null);
-    /* the lines' capitals (9 to 31 px down a line) in the middle of the pill, inside it */
-    assert.strictEqual(SONG_TOP_Y + 9 + (SONG_BOTTOM_Y + 31 - SONG_TOP_Y - 9) / 2, SONG.y + SONG.h / 2);
-    assert.strictEqual(SONG_ONE_Y + 20, SONG.y + SONG.h / 2);
-    assert.ok(SONG_TOP_Y >= SONG.y && SONG_BOTTOM_Y + SONG_TEXT_H <= SONG.y + SONG.h, 'the lines inside the pill');
-    /* the cover inside the pill, its corners round the pill's: never past its edge (2 px) */
-    assert.ok(SONG_COVER_IN >= 4 && SONG_COVER === SONG.h - 2 * SONG_COVER_IN && SONG_R - SONG_COVER_IN >= 0);
-    const inPill = (x, y) => { const qx = Math.max(Math.abs(x - SONG_MAX_W / 2) - (SONG_MAX_W / 2 - SONG_R), 0), qy = Math.max(Math.abs(y - SONG.h / 2) - (SONG.h / 2 - SONG_R), 0);
-        return Math.sqrt(qx * qx + qy * qy) <= SONG_R - 2; };
-    const cr = SONG_R - SONG_COVER_IN;
-    for (let t = 0; t <= Math.PI / 2; t += 0.05) {
-        const x = SONG_COVER_IN + cr - cr * Math.cos(t), y = SONG_COVER_IN + cr - cr * Math.sin(t);
-        assert.ok(inPill(x, y) && inPill(x, SONG.h - y), 'the cover\'s corner inside at ' + t.toFixed(2));
-    }
+    /* the lines' capitals (9/40 to 31/40 of a line down) round the cover's middle, by it */
+    const capMid = (y) => y + (9 + 31) / 2 / 40 * SONG_TEXT_H;
+    assert.ok(Math.abs((capMid(SONG_TOP_Y) + capMid(SONG_BOTTOM_Y)) / 2 - (SONG.y + SONG_COVER / 2)) <= 1.5, 'two lines round the cover\'s middle');
+    assert.ok(Math.abs(capMid(SONG_ONE_Y) - (SONG.y + SONG_COVER / 2)) <= 1, 'one line in its middle');
+    assert.ok(SONG_BOTTOM_Y - SONG_TOP_Y >= SONG_TEXT_H, 'the lines apart');
+    assert.ok(SONG_TITLE_X + SONG_ROOM === SONG_RIGHT && SONG_RIGHT <= LEFT.x + LEFT.w - 16, 'the lines inside the box');
+    assert.ok(SONG_COVER_R > 0 && SONG_COVER_R <= SONG_COVER / 4);
     /* the cluster's bezel over the panel's top left (a photo of an iX3): y 210 at x 0, 97 at x 117, 66 at x 280, 0 at x 640 */
     const hidden = (x) => (x < 117 ? 210 - x * (113 / 117) : x < 280 ? 97 - (x - 117) * (31 / 163) : Math.max(0, 66 - (x - 280) * (66 / 360)));
-    for (let x = SONG.x; x <= SONG.x + SONG_MAX_W; x += 10) assert.ok(SONG.y >= hidden(x) + 36, 'clear of the bezel at x ' + x + ' (a box 18 px nearer lost its corner)');
-    assert.ok(SONG.x + SONG_MAX_W <= 697 - 16, 'left of the turn card');
+    for (let x = LEFT.x; x <= LEFT.x + LEFT.w; x += 10) assert.ok(LEFT.y >= hidden(x) + 36, 'the left box clear of the bezel at x ' + x);
+    assert.ok(LEFT.x + LEFT.w <= 697 - 16, 'left of the turn card');
 });
 
 test('dashboard: live 1 only with the map shown on the panel, every readout shown and the speed fresh; live 0 once each time it ends',
@@ -1169,9 +1201,10 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, BOXES.length + 3 + ITEMS.length + 8, 'the box, the band, the two bars, every readout, the song\'s seven and the mode');
-        const songRefs = refs.slice(BOXES.length + 3 + ITEMS.length);
-        const readoutRefs = refs.slice(0, BOXES.length + 3 + ITEMS.length);
+        assert.strictEqual(refs.length, BOXES.length + 4 + ITEMS.length + 9,
+            'the boxes, the band, the line, the two bars, every readout, the song\'s six, the mode and the odometer\'s two');
+        const songRefs = refs.slice(BOXES.length + 4 + ITEMS.length);
+        const readoutRefs = refs.slice(0, BOXES.length + 4 + ITEMS.length);
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));
         assert.ok(refs.every((r) => cr.layers[r].visible === false), 'hidden while the map is not shown');
         assert.ok(refs.every((r) => { const l = cr.layers[r]; return l.x >= 0 && l.y >= 0 && l.x + l.w <= 1920 && l.y + l.h <= 720; }),
@@ -1184,16 +1217,16 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         vehicle.r.gear = { value: 'D5' };
         d.tick();
         assert.ok(readoutRefs.every((r) => cr.layers[r].visible === true));
-        assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: no pill');
+        assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: none');
         assert.deepStrictEqual(dash(), [], 'no layer shown yet');
-        const byKey = (k) => cr.layers[refs[BOXES.length + 3 + ITEMS.findIndex((i) => i.key === k)]];
-        const bar = cr.layers[refs[BOXES.length + 1]];
+        const byKey = (k) => cr.layers[refs[BOXES.length + 4 + ITEMS.findIndex((i) => i.key === k)]];
+        const bar = cr.layers[refs[BOXES.length + 2]];
         assert.deepStrictEqual(bar.uniforms.u_level, [-1], 'the range bar empty with no charge');
         vehicle.r.battery = { value: 84.6 };
         d.tick();
         assert.deepStrictEqual(bar.uniforms.u_level, [0.85], 'filled as far as the charge');
         delete vehicle.r.battery;
-        const pbar = cr.layers[refs[BOXES.length + 2]];
+        const pbar = cr.layers[refs[BOXES.length + 3]];
         assert.deepStrictEqual(pbar.uniforms.u_level, [-1], 'the power bar empty with no power');
         vehicle.r.powerKw = { value: -25 };
         d.tick();
