@@ -155,7 +155,7 @@
         "1"
       ],
       "attributes": {
-        "statusHighVoltageStorage": "rs"
+        "statusHighVoltageStorage": "s"
       }
     }
   },

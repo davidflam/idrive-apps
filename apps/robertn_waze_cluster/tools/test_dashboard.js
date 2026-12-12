@@ -345,7 +345,11 @@ test('package/manifest.json declares every car field the app reads (the head uni
         if (p === '*') return;
         const ok = p && (p.instances || []).map(String).includes(String(sg.instance)) &&
             p.attributes && Object.prototype.hasOwnProperty.call(p.attributes, sg.field);
-        if (!ok) missing.push(sg.iface + '/' + sg.instance + ' ' + sg.field);
+        if (!ok) { missing.push(sg.iface + '/' + sg.instance + ' ' + sg.field); return; }
+        /* the Store refuses a manifest asking more than the unit has: read only what is read */
+        const perm = String(p.attributes[sg.field]);
+        if (perm !== '*' && perm.includes('s') !== true) missing.push(sg.field + ': not subscribed');
+        if (perm !== '*' && perm.includes('r') !== !!sg.read) missing.push(sg.field + ': "r" ' + (sg.read ? 'missing' : 'asked, never read'));
     });
     assert.deepStrictEqual(missing, []);
 });
@@ -518,6 +522,8 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     const battery = { value: { actualValueVoltageHighVoltageStorage: 3871, x: 'y'.repeat(400) } };
     /* now 1000 ms is 00:00:01 UTC; the cluster shows 21:00 the day before: 3 h behind */
     const power = { value: [{ displayActualValuePowerRelativeDrivingElectric: 12, displayActualValuePowerRelativeRecuperation: 0 }] };
+    /* LSC has no getter on the unit: its value comes only as a notification */
+    const lsc = {};
     const infos = [];
     const notes = [];
     const clock = { value: { statusDisplayClockTimeDate: 1, displayHour: 21, displayMinute: 0, displaySecond: 1 } };
@@ -527,7 +533,7 @@ test('VehicleData: readings from the car, none for no value; a missing service t
         'de.bmw.infrastructure.VehicleInformation': { fields: { statusGearboxDrive: gearbox } },   /* no DataPowerTrain2 */
         'de.bmw.infrastructure.EnvironmentalInformation': { fail: 1, fields: { ExteriorTemperature: temp } },
         'de.bmw.infotainment.KombiIF': { fields: { statusRangeTankStatus: range, statusShowTimeDate: clock } },
-        'de.bmw.infotainment.lsc.LSCDataSink': { fields: { statusHighVoltageStorage: battery } },
+        'de.bmw.infotainment.lsc.LSCDataSink': { fields: { statusHighVoltageStorage: lsc } },
         'de.bmw.infotainment.drivingexcitement.Efficiencytainment2': { fields: { statusPowerRelativHybrid: power } },
         [vd.MEDIA_STATE]: { fields: { playerMetadata: {}, mainMenuMetadata: {}, coverArt: {} } },
         [vd.MEDIA_PLAYER]: { fields: { currentItemMetadata: {} } },
@@ -549,6 +555,9 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     await until('range read', () => v.reading('range'));
     assert.strictEqual(v.reading('speed').value, 50);
     assert.strictEqual(v.reading('range').value, 500);
+    await until('LSC subscribed', () => lsc.cb);
+    assert.ok(!lsc.reads, 'LSC never read');
+    lsc.cb(battery.value);
     await until('HV storage noted', () => notes.some((l) => /^vehicle: statusHighVoltageStorage \[3\/3\]/.test(l)));
     const hv = notes.filter((l) => /^vehicle: statusHighVoltageStorage /.test(l));
     assert.ok(hv.length === 3 && hv.every((l) => l.length <= 300) && /^vehicle: statusHighVoltageStorage \[1\/3\] \{"actualValueVoltageHighVoltageStorage":3871/.test(hv[0]) &&

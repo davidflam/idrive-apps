@@ -672,7 +672,8 @@ const SIGNALS = [
     { iface: 'de.bmw.infotainment.vehicle.Vehicle2', instance: '1', field: 'highVoltageStorageInfoToExternal', reading: 'battery',
         decode: hvChargeOf, read: true, logFirst: true, noteMs: HV_NOTE_MS, noteLen: 1000 },
     { iface: 'de.bmw.infotainment.lsc.LSCDataSink', instance: '1', field: 'statusHighVoltageStorage', reading: 'hvStorage',
-        decode: hvChargeOf, read: true, logFirst: true, noteMs: HV_NOTE_MS, noteLen: 1000 },
+        /* the unit has no getter for it, only the notifier: subscribed, never read */
+        decode: hvChargeOf, logFirst: true, noteMs: HV_NOTE_MS, noteLen: 1000 },
     { iface: 'de.bmw.infotainment.drivingexcitement.Efficiencytainment2', instance: '1', field: 'statusPowerRelativHybrid',
         reading: 'power', decode: powerOf, read: true, logFirst: true, noteMs: NOTE_MS },
     { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusShowTimeDate', reading: 'clock',

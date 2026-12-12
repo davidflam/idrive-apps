@@ -7,8 +7,10 @@ mark: `12,5 kW`, `-3,4 kW` recuperating.
 
 The driving mode, the driving behaviour, the ECO state and the high-voltage
 battery status are now declared in the app's manifest: the head unit
-blocked them without a word, so the driving mode never showed. A test checks
-that every car field the app reads is declared.
+blocked them without a word, so the driving mode never showed. The battery
+status is only subscribed to, never read: an iX3 has no getter for it, and
+the Store refuses a manifest that asks for one. A test checks that every car
+field the app reads is declared, with read only for what is read.
 
 The odometer shows: MileageSupreme sends metres (an iX3: 5109921 for
 5,109 km), read before as km and left out as past 2,000,000.
