@@ -61,8 +61,8 @@ const SMALL = 60;
  * black area (x 1388-1730), the left one as far in from the panel's left
  * (x 190-532), clear of the bezel's top left corner (above y 97 at x 117,
  * y 66 at x 280, on a photo of the car, 2026-12-11). The left box: the
- * speed and km/h; under them room for the cruise control's set speed (not
- * shown until what the car sends is known), then the song. The right box:
+ * speed and km/h; under them the cruise control's set speed (ACC_Y),
+ * then the song. The right box:
  * the power and its bar above the black area, the stages under it. */
 const BOX_R = 26;
 const LEFT = { x: 190, y: 124, w: 342, h: 396 };
@@ -146,6 +146,38 @@ const SONG_BAR_GAP = 12;
  * ("24.318 km"), the group centred on ODO_MID. */
 const ODO_MID = 960, ODO_GAP = 10, ODO_LABEL = 'ODO', ODO_LABEL_H = 26, ODO_LABEL_Y = 676, ODO_W = 240;
 const ODO_COLOR = [1, 1, 1, 0.85];
+/* The cruise control's set speed in the left box, between km/h and the
+ * song's line: its icon (a car under three lines, ACC_ICON_W x ACC_ICON_H),
+ * then the speed ("110", ACC_SPEED_H) and km/h (ACC_UNIT_H, dim) on the
+ * speed's foot, the group centred in the box; green while it regulates,
+ * grey while it waits; nothing while it is off or what the car sends is
+ * not known (vehicle_data.js reading('acc')). */
+const ACC_Y = 330, ACC_ICON_W = 60, ACC_ICON_H = 54, ACC_ICON_GAP = 14, ACC_UNIT_GAP = 8;
+const ACC_SPEED_H = 46, ACC_UNIT_H = 26, ACC_SPEED_W = 120, ACC_UNIT_W = 90;
+const ACC_ON = [0.42, 0.9, 0.58, 1];
+/* the cruise control's icon, its colour u_on (1 green, 0 grey): three
+ * lines 4 px thick with round ends, 36, 29 and 22 px long, 9 px apart from
+ * y 3, over a car (its body 36 x 16 at y 37, its cabin 24 x 11 at y 30) */
+const ACC_ICON_FS = 'precision mediump float;varying vec2 v_uv;uniform float u_on;' +
+    'float seg(vec2 p,float y,float w){return length(vec2(p.x-clamp(p.x,30.0-w*0.5,30.0+w*0.5),p.y-y))-2.0;}' +
+    'float box(vec2 p,vec2 o,vec2 s,float r){vec2 q=abs(p-o-s*0.5)-(s*0.5-vec2(r));return length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;}' +
+    `void main(){vec2 p=v_uv*vec2(${ACC_ICON_W}.0,${ACC_ICON_H}.0);` +
+    'float d=min(min(seg(p,3.0,36.0),seg(p,12.0,29.0)),seg(p,21.0,22.0));' +
+    'd=min(d,min(box(p,vec2(12.0,37.0),vec2(36.0,16.0),5.0),box(p,vec2(18.0,30.0),vec2(24.0,11.0),4.0)));' +
+    'vec4 c=mix(vec4(1.0,1.0,1.0,0.55),vec4(' + ACC_ON.slice(0, 3).map((v) => v.toFixed(2)).join(',') + ',1.0),clamp(u_on,0.0,1.0));' +
+    'gl_FragColor=vec4(c.rgb,c.a*clamp(0.5-d,0.0,1.0));}';
+
+/* The cruise control as shown: { speed: "110", on } from its reading
+ * ({ state: 'on' | 'standby', speed: km/h, 5-250 }), or null. */
+function accShown(r) {
+    const v = r && r.value;
+    if (!v || typeof v !== 'object' || (v.state !== 'on' && v.state !== 'standby')) {
+        return null;
+    }
+    const k = v.speed;
+    return typeof k === 'number' && isFinite(k) && k >= 5 && k <= 250 ? { speed: String(Math.round(k)), on: v.state === 'on' } : null;
+}
+
 /* B (the iX3's D with the most recuperation) after D, as on its selector */
 const STAGES = ['P', 'R', 'N', 'D', 'B'];
 const STAGE_W = 52;
@@ -492,6 +524,7 @@ class Dashboard {
         this._texts = {};       /* item key -> its Text */
         this._mode = null;      /* the driving mode's layer: { text, shown, value } */
         this._song = null;      /* the song's layers: { note, title, artist, cover, bar, time }, its layout as last set, shown */
+        this._acc = null;       /* the cruise control's layers: { icon, speed, unit, key, shown } */
         this._odo = null;       /* the odometer's layers: { label, number, value, x, shown } */
         this._colors = {};      /* item key -> its colour as last set */
         this._states = {};      /* layer ref -> its state, as cluster-render says */
@@ -700,6 +733,41 @@ class Dashboard {
         }
     }
 
+    /* The cruise control's set speed in the left box: its icon, the speed
+     * and km/h centred together, green or grey, shown while the readouts
+     * are and the car gives it. Never throws. */
+    _writeAcc() {
+        const a = this._acc;
+        if (!a) {
+            return;
+        }
+        try {
+            const s = accShown(this._vehicle.reading('acc'));
+            const key = s ? s.speed + (s.on ? ' on' : ' standby') : '';
+            if (key !== a.key) {
+                a.key = key;
+                if (s) {
+                    a.speed.set(s.speed);
+                    a.speed.color(s.on ? ACC_ON : LABEL);
+                    this._cr.uniform(a.icon, 'u_on', [s.on ? 1 : 0]);
+                    const sw = a.font.measure(s.speed, ACC_SPEED_H, 0).width;
+                    const uw = a.font.measure('km/h', ACC_UNIT_H, 0).width;
+                    const x = Math.round(LEFT.x + (LEFT.w - (ACC_ICON_W + ACC_ICON_GAP + sw + ACC_UNIT_GAP + uw)) / 2);
+                    this._cr.set(a.icon, { x: x });
+                    this._cr.set(a.speed.ref, { x: x + ACC_ICON_W + ACC_ICON_GAP });
+                    this._cr.set(a.unit.ref, { x: Math.round(x + ACC_ICON_W + ACC_ICON_GAP + sw + ACC_UNIT_GAP) });
+                }
+            }
+            const on = !!this._shown && !!s;
+            if (on !== a.shown) {
+                a.shown = on;
+                [a.icon, a.speed.ref, a.unit.ref].forEach((r) => this._cr.set(r, { visible: on }));
+            }
+        } catch (e) {
+            /* never worth the readouts */
+        }
+    }
+
     /* the song's time now ({ pos, total }, seconds), or null */
     _progress() {
         const r = this._vehicle.reading('progress');
@@ -711,6 +779,7 @@ class Dashboard {
         this._writeSong();
         this._writeMode();
         this._writeOdo();
+        this._writeAcc();
         const levels = { range: rangeLevel(this._vehicle.reading('battery')),
             power: powerLevel(powerKw(this._vehicle.reading('power'), this._vehicle.reading('powerKw'))) };
         Object.keys(this._bars).forEach((k) => {
@@ -747,6 +816,7 @@ class Dashboard {
         this._song = null;
         this._mode = null;
         this._odo = null;
+        this._acc = null;
         this._shapes = BOXES.map((b) => cr.effect({ target: 'panel', klass: 'overlay', x: b.x, y: b.y, w: b.w, h: b.h,
             fs: boxFs(b.w, b.h), visible: false })).concat([cr.effect({ target: 'panel', klass: 'overlay', x: BAND.x, y: BAND.y,
             w: BAND.w, h: BAND.h, fs: BAND_FS, visible: false }), cr.effect(Object.assign({ target: 'panel', klass: 'overlay', z: 1,
@@ -763,6 +833,7 @@ class Dashboard {
                 klass: 'overlay', z: 1, align: it.align || 'center', maxGlyphs: it.maxGlyphs || 16, color: c, visible: false }, it.rect));
         });
         this._drawSong(cr, refs.small);
+        this._drawAcc(cr, refs.small);
         cr.connect();
         this._log.info('readouts: drawn on the panel');
     }
@@ -812,6 +883,26 @@ class Dashboard {
             this._log.warn(`readouts: no song: ${e && e.message}`);
         }
     }
+    /* The cruise control's layers, after every other; none (and the
+     * readouts as they are) if one fails. smallRef: the SMALL font's asset. */
+    _drawAcc(cr, smallRef) {
+        try {
+            const font = this._fonts.small;
+            const text = (x, y, w, h, color) => this._makeText(cr, font, smallRef, { target: 'panel', klass: 'overlay', z: 2,
+                align: 'left', maxGlyphs: 4, color: color, visible: false, x: x, y: y, w: w, h: h });
+            const icon = cr.effect({ target: 'panel', klass: 'overlay', z: 2, x: LEFT.x, y: ACC_Y - 3, w: ACC_ICON_W, h: ACC_ICON_H,
+                fs: ACC_ICON_FS, visible: false });
+            cr.uniform(icon, 'u_on', [0]);
+            const unit = text(LEFT.x, ACC_Y + 16, ACC_UNIT_W, ACC_UNIT_H, LABEL);
+            unit.set('km/h');
+            this._acc = { icon: icon, font: font, speed: text(LEFT.x, ACC_Y - 2, ACC_SPEED_W, ACC_SPEED_H, LABEL), unit: unit,
+                key: null, shown: false };
+        } catch (e) {
+            this._acc = null;
+            this._log.warn(`readouts: no cruise control: ${e && e.message}`);
+        }
+    }
+
     _undraw() {
         if (!this._cr) {
             return;
@@ -830,6 +921,7 @@ class Dashboard {
         this._song = null;
         this._mode = null;
         this._odo = null;
+        this._acc = null;
         this._colors = {};
         this._states = {};
         this._shown = null;
@@ -844,7 +936,7 @@ class Dashboard {
     }
 }
 
-module.exports = { MODE, MODE_COLORS, modeText, odometerText, ODO_MID, ODO_GAP, ODO_LABEL, ODO_LABEL_H, ODO_LABEL_Y,
+module.exports = { accShown, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, MODE, MODE_COLORS, modeText, odometerText, ODO_MID, ODO_GAP, ODO_LABEL, ODO_LABEL_H, ODO_LABEL_Y,
     SONG_TIME_H, SONG_TIME_Y, SONG_TIME_W, SONG_BAR, SONG_RIGHT, songBarFs, songTime, songProgressLayout, SONG,
     SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, SONG_LINE, songLayout, songWidth,
     Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, LEFT, RIGHT, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs,

@@ -43,9 +43,11 @@ gear and its seat-belt light at the bottom, and the band is black at the bottom,
 own black area there blends in; the log's notes have what the car sends
 for the gear, for B; no electric power is shown while the car sends
 no reading for it (both shares above 0, as the iX3 parked does); Save logs has what the car sends for the electric power; a value the car sends is noted again only when more than its counters changed. In
-the left box, under a faint line under the speed (room kept between them
-for the cruise control's set speed, once what the car sends for it is
-known), the song playing as the head unit shows it, from
+the left box, between the speed and a faint line, the cruise control's
+set speed, centred: its icon (a car under three lines), the speed and
+km/h, green while it regulates, grey on standby, nothing while it is off
+(drawn once what the car sends for it is known: until then nothing); under
+the line, the song playing as the head unit shows it, from
 any source (HmiMediaState's playerMetadata, its lines with their types: on
 an iX3 with CarPlay, the artist and the album): the album's cover, a
 rounded square, then two lines in a smaller font, the artist
@@ -68,7 +70,8 @@ driving experience switch (FES statusFESDisplay, statusFESDriveDynamics,
 statusFESDriveStrategy) when it names one; the log's notes have what they
 send. The driver assistance's longitudinal guidance (ACC) and its mode
 (FASuS) and the speed it shows (StatusDisplayXADAndSpeed) noted for the
-log only, not shown until what they send is known. The cover is
+log; the cruise control's set speed is shown from them once what they
+send is known. The cover is
 decoded at an eighth of its size (about twice as fast), and the previous
 song's cover file, not yet written again for the next, not shown for it.
 Its font has every Latin-1 letter (accents included). The log's notes

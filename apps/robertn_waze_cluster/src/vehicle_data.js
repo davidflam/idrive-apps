@@ -769,6 +769,13 @@ class VehicleData extends EventEmitter {
             const r = this._readings;
             return r.modeDisplay || r.modeDynamics || r.modeStrategy || null;
         }
+        /* the cruise control: { state: 'on' | 'standby', speed: km/h }
+         * from what the driver assistance sends (its decoders give null
+         * until what it sends is known: nothing is shown) */
+        if (name === 'acc') {
+            const r = this._readings;
+            return r.accGuidance || r.assistMode || r.assistSpeed || null;
+        }
         if (name === 'odometer') {
             return this._readings.odoSupreme || this._readings.odoSecure || null;
         }

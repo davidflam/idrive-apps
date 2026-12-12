@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_TIME_H, SONG_TIME_Y, SONG_TIME_W, SONG_BAR, SONG_RIGHT, SONG_LINE, songTime, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, BOXES, LEFT, RIGHT, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, POWER_BAR_H, POWER_BAR_X0, POWER_BAR_X1, POWER_BAR_MID, POWER_BAR_ZERO, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { accShown, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, LABEL, MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_TIME_H, SONG_TIME_Y, SONG_TIME_W, SONG_BAR, SONG_RIGHT, SONG_LINE, songTime, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, BOXES, LEFT, RIGHT, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, POWER_BAR_H, POWER_BAR_X0, POWER_BAR_X1, POWER_BAR_MID, POWER_BAR_ZERO, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -973,7 +973,7 @@ test('dashboard: the song in the left box under the speed, shown only with a son
         d.tick();
         const cr = crs[0];
         const refs = Object.keys(cr.layers);
-        const songRefs = refs.slice(BOXES.length + 4 + ITEMS.length);
+        const songRefs = refs.slice(BOXES.length + 4 + ITEMS.length, BOXES.length + 4 + ITEMS.length + 9);
         assert.strictEqual(songRefs.length, 9);
         const [note, pic, artist, title, bar, time, mode, odoLabel, odo] = songRefs.map((r) => cr.layers[r]);
         songRefs.splice(6);
@@ -1101,6 +1101,54 @@ test('the song\'s time: progressOf by names, in s or ms; m:ss; the row inside th
         assert.ok(!/(float \w+=|vec\d\(|mix\(|[-+*\/<>,]\s*)-?\d+(?![\d.])/.test(fs.replace(/vec[234]|mat\d/g, 'V')), fs));
 });
 
+test('accShown: on or standby with a set speed of 5-250 km/h; else nothing', () => {
+    assert.deepStrictEqual(accShown({ value: { state: 'on', speed: 110 } }), { speed: '110', on: true });
+    assert.deepStrictEqual(accShown({ value: { state: 'standby', speed: 89.6 } }), { speed: '90', on: false });
+    [null, { value: null }, { value: 110 }, { value: { state: 'off', speed: 110 } }, { value: { state: 'on' } },
+        { value: { state: 'on', speed: 0 } }, { value: { state: 'on', speed: 300 } }, { value: { state: 'on', speed: NaN } },
+        { value: { state: 'on', speed: '110' } }].forEach((r) => assert.strictEqual(accShown(r), null, JSON.stringify(r)));
+    assert.ok(!/[^.0-9]\d+[^.0-9\d]/.test(ACC_ICON_FS.replace(/vec[234]|\d+\.\d+/g, '')), 'GLSL ES 1.00: every number a float');
+});
+
+test('dashboard: the cruise control in the left box between km/h and the song, centred, green on, grey standby, none off', async (render) => {
+    render._set('showing', 'panel', 'p', null);
+    const { control, vehicle, crs, d } = dashRig(render);
+    vehicle.r.speed = { value: 50 };
+    d.start();
+    await until('status', () => control.renderStatus && control.renderStatus.state === 'showing');
+    d.tick();
+    const cr = crs[0];
+    const refs = Object.keys(cr.layers);
+    const [icon, unit, speed] = refs.slice(-3).map((r) => cr.layers[r]);
+    assert.ok(icon.kind === 'effect' && icon.fs === ACC_ICON_FS && icon.w === ACC_ICON_W && icon.h === ACC_ICON_H);
+    assert.ok(speed.kind === 'text' && unit.kind === 'text' && unit.text === 'km/h');
+    assert.ok([icon, speed, unit].every((l) => l.visible === false), 'none off');
+    vehicle.r.acc = { value: { state: 'on', speed: 110 } };
+    cr.showAll();
+    d.tick();
+    assert.ok([icon, speed, unit].every((l) => l.visible === true), 'shown on');
+    assert.ok(speed.text === '110' && speed.color === ACC_ON && icon.uniforms.u_on[0] === 1);
+    const unitY = ITEMS.find((i) => i.key === 'speedUnit').rect.y + 36;
+    [icon, speed, unit].forEach((l) => assert.ok(l.x >= LEFT.x + 20 && l.x + Math.min(l.w, 60) <= LEFT.x + LEFT.w - 20 &&
+        l.y >= unitY && l.y + l.h <= SONG_LINE.y, 'between km/h and the song\'s line: ' + JSON.stringify([l.x, l.y, l.w, l.h])));
+    assert.ok(icon.x < speed.x && speed.x < unit.x, 'icon, speed, km/h');
+    const left = icon.x - LEFT.x, right = LEFT.x + LEFT.w - (unit.x + 'km/h'.length * 26 * 0.55);
+    assert.ok(Math.abs(left - right) <= 1, 'centred: ' + left + ' ' + right);
+    vehicle.r.acc = { value: { state: 'standby', speed: 90 } };
+    d.tick();
+    assert.ok(speed.text === '90' && speed.color === LABEL && icon.uniforms.u_on[0] === 0 && icon.visible === true, 'grey standby');
+    vehicle.r.acc = { value: { state: 'off', speed: 90 } };
+    d.tick();
+    assert.ok([icon, speed, unit].every((l) => l.visible === false), 'none off again');
+    assert.strictEqual(d.live, true, 'never holding the map back');
+    d.stop();
+});
+
+test('VehicleData: the cruise control from the driver assistance, none until what it sends is known', () => {
+    const v = new vd.VehicleData({});
+    assert.strictEqual(v.reading('acc'), null);
+});
+
 test('odometerOf and odometerText: km by name or alone, plausible only; grouped by the mark the decimal one is not', () => {
     assert.strictEqual(vd.odometerOf(24318), 24318, 'a number alone');
     assert.strictEqual(vd.odometerOf({ mileageSupreme: 24318.7, cRC: 5 }), 24318, 'by name, whole km');
@@ -1201,8 +1249,8 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, BOXES.length + 4 + ITEMS.length + 9,
-            'the boxes, the band, the line, the two bars, every readout, the song\'s six, the mode and the odometer\'s two');
+        assert.strictEqual(refs.length, BOXES.length + 4 + ITEMS.length + 9 + 3,
+            'the boxes, the band, the line, the two bars, every readout, the song\'s six, the mode, the odometer\'s two and the cruise control\'s three');
         const songRefs = refs.slice(BOXES.length + 4 + ITEMS.length);
         const readoutRefs = refs.slice(0, BOXES.length + 4 + ITEMS.length);
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));

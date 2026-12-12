@@ -136,8 +136,10 @@ The app is in the head unit's display language.
   next to the outside temperature; in the band's middle, the odometer
   (`ODO 24.318 km`, from the car's MileageSupreme, else SecureMileage,
   when it gives a plausible number; the log's notes have what it sends).
-  In the left box, under a faint line under the speed (room kept for the
-  cruise control's set speed, not shown yet), the song playing, as the
+  In the left box, under the speed, the cruise control's set speed (its
+  icon, the speed and km/h, green while it regulates, grey on standby;
+  drawn once what the car sends for it is known), then, under a faint
+  line, the song playing, as the
   head unit shows it whatever its source (CarPlay, the radio,
   Bluetooth...): the album's cover, a rounded square, then the artist,
   dimmer, above the title (the
@@ -152,7 +154,7 @@ The app is in the head unit's display language.
   a bar and `1:23 / 3:45`. In the band, left of the cluster's own gear,
   the driving mode (`ECO PRO`, `SPORT`, `COMFORT`) when the car names one.
   The log's notes have what the car sends for the driving mode and for the
-  driver assistance (ACC), which is not shown yet. The log's notes have what the head
+  driver assistance (ACC), whose set speed is not shown until that is known. The log's notes have what the head
   unit and the phone's player send for the song and each cover shown, with
   the time its decoding took, or why not.
   The map covers the gauges only while those are on screen: if the app is not
