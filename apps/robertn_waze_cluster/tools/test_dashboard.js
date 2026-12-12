@@ -506,7 +506,7 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     const infos = [];
     const notes = [];
     const clock = { value: { statusDisplayClockTimeDate: 1, displayHour: 21, displayMinute: 0, displaySecond: 1 } };
-    const odo = { value: { mileageSupreme: 24318 } };
+    const odo = { value: { mileageSupreme: 24318420, qualifierMileageSupreme: "EVENT_DATA_AVAILABLE" } };
     const services = {
         'de.bmw.infotainment.vehicle.Vehicle2': { fields: { statusCarSpeed2: speed } },
         'de.bmw.infrastructure.VehicleInformation': { fields: { statusGearboxDrive: gearbox } },   /* no DataPowerTrain2 */
@@ -542,7 +542,7 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     assert.strictEqual(v.reading('battery'), null, 'no battery charge shown');
     await until('odometer read', () => v.reading('odometer'));
     assert.strictEqual(v.reading('odometer').value, 24318, 'the odometer from MileageSupreme');
-    assert.ok(notes.some((l) => /^vehicle: mileageSupreme \{"mileageSupreme":24318\}/.test(l)), 'the odometer noted');
+    assert.ok(notes.some((l) => /^vehicle: mileageSupreme \{"mileageSupreme":24318420,/.test(l)), 'the odometer noted');
     for (let i = notes.length - 1; i >= 0; i--)
         if (/^vehicle: (statusHighVoltageStorage|mileage)/.test(notes[i]))
             notes.splice(i, 1);
@@ -1148,6 +1148,15 @@ test('dashboard: the cruise control in the left box between km/h and the song, c
 test('VehicleData: the cruise control from the driver assistance, none until what it sends is known', () => {
     const v = new vd.VehicleData({});
     assert.strictEqual(v.reading('acc'), null);
+});
+
+test('odometerSupremeOf: MileageSupreme in metres, as an iX3 sent it (2026-12-12), whole km', () => {
+    assert.strictEqual(vd.odometerSupremeOf({ mileageSupreme: 5109921, qualifierMileageSupreme: 'EVENT_DATA_AVAILABLE' }), 5109);
+    assert.strictEqual(vd.odometerSupremeOf({ mileageSupreme: 999, qualifierMileageSupreme: 'EVENT_DATA_AVAILABLE' }), null, 'under 1 km: none');
+    assert.strictEqual(vd.odometerSupremeOf({ mileageSupreme: 5109921, qualifierMileageSupreme: 'SIGNAL_UNGUELTIG' }), null, 'not valid: none');
+    assert.strictEqual(vd.odometerSupremeOf({ qualifierMileageSupreme: 'EVENT_DATA_AVAILABLE' }), null);
+    assert.strictEqual(vd.odometerSupremeOf(null), null);
+    assert.strictEqual(vd.SIGNALS.find((x) => x.field === 'mileageSupreme').decode, vd.odometerSupremeOf);
 });
 
 test('odometerOf and odometerText: km by name or alone, plausible only; grouped by the mark the decimal one is not', () => {

@@ -144,7 +144,7 @@ The app is in the head unit's display language.
   the car sends, to compare), and on the right, after the cluster's own
   gear, the date and time (`11/12/26 14:41`: the car's clock, as the head unit shows it)
   next to the outside temperature; in the band's middle, the odometer
-  (`ODO 24.318 km`, from the car's MileageSupreme, else SecureMileage,
+  (`ODO 24.318 km`, from the car's MileageSupreme (in metres), else SecureMileage,
   when it gives a plausible number; the log's notes have what it sends).
   In the left box, under the speed, the cruise control's set speed (its
   icon, the speed and km/h, green while it regulates, grey on standby;

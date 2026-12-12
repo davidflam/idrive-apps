@@ -610,6 +610,23 @@ function odometerOf(v) {
     return ok.length ? Math.floor(ok[0]) : null;
 }
 
+/* MileageSupreme's odometer in km: mileageSupreme is in metres (an iX3,
+ * 2026-12-12: 5109921, about 300 more each minute at 20-40 km/h), whole km
+ * shown; null without a plausible one or with a qualifier saying it is not
+ * valid. */
+function odometerSupremeOf(v) {
+    const m = v && typeof v === 'object' ? v.mileageSupreme : v;
+    if (typeof m !== 'number' || !isFinite(m) || m <= 0) {
+        return null;
+    }
+    const q = v && typeof v === 'object' ? String(v.qualifierMileageSupreme || '') : '';
+    if (/INVALID|UNGUELTIG|NICHT|NOT_AVAIL|UNAVAIL/i.test(q)) {
+        return null;
+    }
+    const km = Math.floor(m / 1000);
+    return km > 0 && km < ODO_MAX_KM ? km : null;
+}
+
 /* The driving mode a value names ("SPORT", "SPORT+", "COMFORT",
  * "COMFORT+", "ECO PRO", "PERSONAL"), its strings (at most 6 deep) read
  * as names; null when none names one (a number: what it means not known
@@ -701,7 +718,7 @@ const SIGNALS = [
     { iface: XAD_SPEED, instance: '1', field: 'statusDisplaySpeed', reading: 'assistSpeed',
         decode: () => null, logFirst: true, noteMs: ASSIST_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: MILEAGE_SUPREME, instance: '1', field: 'mileageSupreme', reading: 'odoSupreme',
-        decode: odometerOf, read: true, logFirst: true, noteMs: ODO_NOTE_MS, noteLen: 600, shape: shapeOf },
+        decode: odometerSupremeOf, read: true, logFirst: true, noteMs: ODO_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: SECURE_MILEAGE, instance: '1', field: 'mileage', reading: 'odoSecure',
         decode: odometerOf, read: true, logFirst: true, noteMs: ODO_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: MEDIA_PLAYER, instance: 'CarPlayMedia', field: 'currentItemMetadata', reading: 'songCarPlay',
@@ -995,6 +1012,6 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
-    driveModeOf, odometerOf, MILEAGE_SUPREME, SECURE_MILEAGE, FES, EFFICIENCY, FASUS, XAD_SPEED, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
+    driveModeOf, odometerOf, odometerSupremeOf, MILEAGE_SUPREME, SECURE_MILEAGE, FES, EFFICIENCY, FASUS, XAD_SPEED, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
     speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
 };

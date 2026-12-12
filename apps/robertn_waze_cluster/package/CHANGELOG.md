@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+The odometer shows: MileageSupreme sends metres (an iX3: 5109921 for
+5,109 km), read before as km and left out as past 2,000,000.
+
 The log's notes say which song the readouts show each time it changes, from
 which source (the phone's player or the head unit), and why the song was not
 updated when that fails.
