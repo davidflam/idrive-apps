@@ -139,6 +139,10 @@ var PLANS_MAP_ALONE = '0.15.0';
 /* The first release whose plan also gives the cluster display a max FPS of
  * 30 (Edit 7, PLAN_PATCH). */
 var PLANS_MAX_FPS = '0.16.2';
+/* The first release whose plan leaves the max FPS stock again (an iPhone
+ * sent about 15 frames a second at 30, about 30 at the stock 60): its plan
+ * is PLAN_MAP_ALONE. */
+var PLANS_STOCK_FPS = '0.16.4';
 /* The first release that reads a v 3 record (inmem.js readRecord), whose
  * preload library applies the plan's redirect (preload/wocpatch.c). */
 var READS_V3 = '0.14.20';
@@ -360,8 +364,8 @@ clear(); fs.writeFileSync(TGT, STOCK, { mode: 0o755 });
 (function () {
     var mp = makePlan(), laid = null;
     try { laid = require(path.join(NEW, 'carplay_patch.js')).overlay(STOCK, fs.readFileSync(path.join(SD, 'inmem-carplay.plan'), 'utf8')); } catch (e) { laid = { err: e.message }; }
-    ok('this version\'s plan of the app\'s patch laid over stock is that patch with its safe area, the ShowUI URL the map alone and the max FPS 30, carplay untouched',
-        mp === 'OK' && !laid.err && laid.buf.equals(PLAN_PATCH) && holds() === 'stock',
+    ok('this version\'s plan of the app\'s patch laid over stock is that patch with its safe area and the ShowUI URL the map alone, the max FPS stock, carplay untouched',
+        mp === 'OK' && !laid.err && laid.buf.equals(PLAN_MAP_ALONE) && holds() === 'stock',
         mp + ' ' + (laid.err || ''));
     clearInmem();
 })();
@@ -457,7 +461,7 @@ function inMemRelease(v, d) {
     live = plannedBy(d) === 'planned' && live; r = uninstall(d); var unH = r.code ? 'refused-' + holds() : holds(), unKind = inmemKind(d);
     var laid = null;
     try { laid = require(path.join(d, 'carplay_patch.js')).overlay(STOCK, relPlan); } catch (e) { laid = { err: e.message }; }
-    var isApp = !!laid && !laid.err && laid.buf.equals(cmp(v, PLANS_MAX_FPS) >= 0 ? PLAN_PATCH : cmp(v, PLANS_MAP_ALONE) >= 0 ? PLAN_MAP_ALONE : APP_PATCH['']);
+    var isApp = !!laid && !laid.err && laid.buf.equals(cmp(v, PLANS_STOCK_FPS) >= 0 ? PLAN_MAP_ALONE : cmp(v, PLANS_MAX_FPS) >= 0 ? PLAN_PATCH : cmp(v, PLANS_MAP_ALONE) >= 0 ? PLAN_MAP_ALONE : APP_PATCH['']);
     ok(v + ' (I) after this version\'s deactivate: its activate plans the app\'s patch in memory over stock carplay; its file restore, revert and removal leave carplay stock and the plan in place',
         up === 'planned' && isApp && live && relKind !== 'null' && recH === 'stock' && recKind !== 'null' && /stock$/.test(rmH) && rmKind !== 'null' && /stock$/.test(unH) && unKind !== 'null',
         [up, laid && laid.err || isApp, live, relKind, rec, recH, recKind, rmH, rmKind, unH, unKind].join(' '));
