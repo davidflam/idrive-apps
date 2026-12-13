@@ -181,6 +181,7 @@ class FakeRender extends LineServer {
         /* perf null or unset: a tool before the map's performance techniques */
         if (this.perf) {
             Object.keys(this.perf).forEach((k) => { s[`perf_${k}`] = this.perf[k]; });
+            if (this.perfGpuFailed !== undefined) s.perf_gpu_failed = this.perfGpuFailed;
             if (this.perf.stats && this.mapFps !== undefined) {
                 s.map_fps = this.mapFps;
                 s.map_kb = this.mapKb;

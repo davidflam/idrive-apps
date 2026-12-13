@@ -274,6 +274,12 @@ longer offered.
   smaller (1536x576, 1280x480 or 960x360 instead of 1920x720) and the
   cluster enlarges it to the whole panel: fewer bytes an update, so more
   updates a second, and a softer picture. 1x until changed.
+- **Reduce on the GPU (experimental):** the smaller map (Adaptive
+  resolution, or a Fixed resolution above 1x) is made by the head unit's
+  GPU instead of its processor, while the HUD map is off. Off until
+  ticked. Not yet tried on every car, so the map service turns it off by
+  itself if the GPU refuses the size or the service stops while trying it;
+  the line under it then says it failed, until ticked again.
 - **Stats for nerds in the bottom band:** the map's updates a second and
   KB an update (`9,8 fps  214 KB/quadro`) in the odometer's place.
 

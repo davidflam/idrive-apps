@@ -82,7 +82,7 @@ CPP_TESTS = $(BUILD)/host/nal_reader_test $(BUILD)/host/rtp_h264_test $(BUILD)/h
 		$(BUILD)/host/decoder_test \
 		$(BUILD)/host/map_state_test $(BUILD)/host/opt_in_test $(BUILD)/host/atlas_scale_test $(BUILD)/host/sps_info_test \
 		$(BUILD)/host/picture_pace_test $(BUILD)/host/aa_relays_test $(BUILD)/host/keys_test \
-		$(BUILD)/host/app_note_test $(BUILD)/host/glprobe_run_test
+		$(BUILD)/host/app_note_test $(BUILD)/host/glprobe_run_test $(BUILD)/host/gpu_trial_test
 # The control socket (accept4) and the producer (pipe2) are Linux's: built and run on Linux only
 # (make test-x86).
 LINUX_TESTS = $(if $(filter Linux,$(shell uname -s)),$(BUILD)/host/refused_test $(BUILD)/host/video_producer_test $(BUILD)/host/glprobe/woc-glprobe)
@@ -293,6 +293,10 @@ $(BUILD)/host/refused_test: test/refused_test.cpp src/refused.cpp src/refused.h 
 $(BUILD)/host/guide_setting_test: test/guide_setting_test.cpp src/guide_setting.cpp src/guide_setting.h $(CR)/src/log.cpp
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -I$(CR)/src -o $@ test/guide_setting_test.cpp src/guide_setting.cpp $(CR)/src/log.cpp -lpthread
+
+$(BUILD)/host/gpu_trial_test: test/gpu_trial_test.cpp src/gpu_trial.h src/map_rect.h
+	mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/gpu_trial_test.cpp
 
 $(BUILD)/host/perf_setting_test: test/perf_setting_test.cpp src/perf_setting.cpp src/perf_setting.h src/map_feed.h $(CR)/src/log.cpp
 	mkdir -p $(@D)

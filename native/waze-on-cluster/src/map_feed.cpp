@@ -154,6 +154,7 @@ MapFeed::MapFeed(const FeedConfig &cfg)
 void MapFeed::make_layer()
 {
     part_ = OutputPart();
+    gpu_part_ = false;
     uint32_t tw = 0, th = 0;
     if (!target_size(client_.targets, cfg_.target, &tw, &th)) {
         refused_ = "the cluster renderer has no target " + cfg_.target;
@@ -270,6 +271,12 @@ void MapFeed::make_layer()
         shape_.dw = pw;
         shape_.dh = ph;
         shape_.level_bits = cfg_.video.level_bits;
+        /* perf gpu: VPP makes it; the worker stays for the whole frames
+         * that come while VPP has not taken the part, or refused it */
+        if (cfg_.perf.gpu) {
+            part_ = OutputPart{0, 0, cfg_.video.w, cfg_.video.h, pw, ph};
+            gpu_part_ = true;
+        }
     }
     /* a VPP-made picture is of no use to a layer of another part, or none */
     if (held_part_.set() && held_part_ != part_) {
@@ -468,6 +475,7 @@ void MapFeed::set_host(const cr::Host &h)
     host_ = h;
     host_unusable_ = remake_ = false;
     part_ = OutputPart();   /* the next layer's, if any */
+    gpu_part_ = false;
     if (!hosted())
         log_info("render: %s is not hosted any more: the map on its own target", cfg_.target.c_str());
     else
@@ -963,8 +971,16 @@ void MapFeed::send_pending(int64_t now_ms)
         adapt(now_ms);
     /* a VPP-made picture goes as it is, after the worker's */
     if (held_part_.set()) {
-        if (held_new_ && sending() && worker_.idle() && !unseen() && !awaiting(now_ms))
-            held_new_ = !client_.frame(layer_, &held_, id_);
+        if (held_new_ && sending() && worker_.idle() && !unseen() && !awaiting(now_ms)) {
+            if (panel_scale_ && !cover_v_.empty()) {
+                /* masked in a copy: held_ stays whole for another cover */
+                scaled_ = held_;
+                mask(&scaled_);
+                held_new_ = !client_.frame(layer_, &scaled_, id_);
+            } else {
+                held_new_ = !client_.frame(layer_, &held_, id_);
+            }
+        }
         return;
     }
     if (!scaling_ || !held_new_ || elsewhere_ || in_worker_ || !sending() || now_ms < next_send_ms_ ||

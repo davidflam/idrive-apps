@@ -490,7 +490,12 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
   `make codec-bench` 38.9 against 42.6 dB on a real map at 1280x480;
   `scroll`, `smooth`, `fovea` and the smooth enlarging are the palette's,
   so off with it; on until the state file says `blocks = 0`, as the palette
-  cost the car more CPU). The status has the five as `perf_*`; the map layer's log line names them. The
+  cost the car more CPU). `gpu` (off until set; status `perf_gpu`): the
+  smaller whole-panel map made by the decoder's VPP instead of the CPU's
+  scaling worker, while the HUD is off; turned off by the service itself
+  (`perf_gpu_failed` 1, `gpu_failed = 1` saved) when VPP refuses the size
+  or a run stops while VPP first makes one (`<perf_state_file>.gpu-trial`
+  left behind). The status has the five as `perf_*`; the map layer's log line names them. The
   page's Map resolution (`scale`: 100, 125, 150 or 200, 100 until set,
   status `perf_scale`) sends the whole panel's map that many hundredths
   smaller (1536x576, 1280x480 or 960x360): the scaling worker makes each

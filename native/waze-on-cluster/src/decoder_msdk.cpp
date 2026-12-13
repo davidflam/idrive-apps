@@ -68,6 +68,8 @@ struct Free {
 /* GPU copy failed once in this process: no session asks for it again,
  * whatever a decoder is set up with. */
 std::atomic<bool> g_gpu_copy_failed{false};
+/* parts refused in this process (Decoder::parts_refused) */
+std::atomic<unsigned> g_parts_refused{0};
 
 /* How far VPP's output planes are moved off 16-byte alignment, so that the
  * unit's library copies into them on the CPU. */
@@ -938,6 +940,7 @@ bool Decoder::State::reset_vpp(const OutputPart &p, std::string *why)
 void Decoder::State::refuse_part(const OutputPart &p, const std::string &why, bool reset)
 {
     part_refused = p;
+    g_parts_refused++;
     log_warn("decoder: VPP cannot make the output's %ux%u at %u,%u as %ux%u (%s): whole pictures for this stream, "
              "the part scaled on the CPU", p.w, p.h, p.x, p.y, p.dw, p.dh, why.c_str());
     std::string whole;
@@ -1071,6 +1074,11 @@ void Decoder::forget_last()
 {
     if (s_)
         s_->have_last = false;
+}
+
+unsigned Decoder::parts_refused()
+{
+    return g_parts_refused.load();
 }
 
 void Decoder::set_part(const OutputPart &p)

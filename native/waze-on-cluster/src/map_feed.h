@@ -171,10 +171,14 @@ struct FeedConfig {
         /* the map on the whole panel sent this many hundredths smaller
          * (100, 125, 150 or 200) and enlarged by the renderer */
         unsigned scale = 100;
+        /* the smaller whole-panel map made by the decoder's VPP on the GPU
+         * instead of the CPU's scaling worker (while the HUD is off) */
+        bool gpu = false;
         bool operator==(const Perf &o) const
         {
             return scroll == o.scroll && smooth == o.smooth && fovea == o.fovea && stats == o.stats &&
-                   blocks == o.blocks && scale == o.scale && adaptive == o.adaptive && profile == o.profile;
+                   blocks == o.blocks && scale == o.scale && adaptive == o.adaptive && profile == o.profile &&
+                   gpu == o.gpu;
         }
         bool operator!=(const Perf &o) const { return !(*this == o); }
     };
@@ -310,6 +314,8 @@ public:
      * the size it is sent at, for the decoder to make; unset unless hosted,
      * shown and vpp_scale. */
     const OutputPart &part() const { return part_; }
+    /* part() is the whole panel's smaller map asked of VPP (perf gpu) */
+    bool gpu_part() const { return gpu_part_; }
     /* The newest decoded frame as that part (part's size), taken as offer()
      * takes it; dropped unless it is part(). */
     void offer_part(std::vector<uint8_t> *atlas, uint64_t id, const OutputPart &part, int64_t now_ms);
@@ -461,6 +467,7 @@ private:
     std::vector<uint8_t> scaled_;
     int64_t next_send_ms_ = 0;
     OutputPart part_;
+    bool gpu_part_ = false;
     /* Set: the newest picture is a VPP-made frame of this part, held_ while
      * held_new_ (else the layer's last), never a whole picture. */
     OutputPart held_part_;

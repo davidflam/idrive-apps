@@ -366,6 +366,7 @@ async function main() {
     assert.deepStrictEqual(xmlIds('5').map(([id, , w]) => `${perfPage.components[id].name} ${w || ''}`.trim()), ['wocPerfTitle',
         'wocPerfHead0 LT_Label_Header_1Row', 'wocPerfAdaptive LT_CheckBox_1Row', 'wocPerfAdaptiveHint LT_Label_1Row',
         'wocPerfProfile LT_Button_1Row', 'wocPerfProfileHint LT_Label_1Row', 'wocPerfScale LT_Button_1Row', 'wocPerfScaleHint LT_Label_1Row',
+        'wocPerfGpu LT_CheckBox_1Row', 'wocPerfGpuHint LT_Label_1Row',
         'wocPerfHead2 LT_Label_Header_1Row', 'wocPerfStats LT_CheckBox_1Row', 'wocPerfStatsHint LT_Label_1Row']);
     assert.deepStrictEqual(perfPage.components['135'].rows[0].Text, { value: 'SID_WOC_PERF', type: 'StringId' });
     console.log('ok   the Map performance page: the adaptive resolution box, the profile and fixed resolution buttons, each with its hint line, under a header; the statistics box and its line under another; a child of the main page');
@@ -392,7 +393,7 @@ async function main() {
         const bound = logs.filter((l) => l.startsWith('info: BIND OK: ')).map((l) => l.split(' ')[3]).sort();
         assert.deepStrictEqual(bound, ['wocAaCard', 'wocAaDisable', 'wocAaEnable', 'wocAaZoomIn', 'wocAaZoomOut', 'wocCapture', 'wocClusterFull', 'wocDiag', 'wocDisable', 'wocEnable',
             'wocGlprobe', 'wocGlprobeResult', 'wocGuide', 'wocHudCentre', 'wocHudDown', 'wocHudKeep', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocLogs', 'wocLogsSave', 'wocPacked', 'wocPerf',
-            'wocPerfAdaptive', 'wocPerfProfile', 'wocPerfScale', 'wocPerfStats', 'wocProfile', 'wocRestart', 'wocTurnCard', 'wocTurnCardShow'],
+            'wocPerfAdaptive', 'wocPerfGpu', 'wocPerfProfile', 'wocPerfScale', 'wocPerfStats', 'wocProfile', 'wocRestart', 'wocTurnCard', 'wocTurnCardShow'],
             'bound buttons and checkbox');
         assert.strictEqual(byName.wocRestart.visible, false, 'restart button hidden while the map shows');
         assert.strictEqual(rhmi.handles.size, 0, 'no QR PNG generated before the Logs page opens');
@@ -990,6 +991,26 @@ async function main() {
         assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'perf'), [{ cmd: 'perf', stats: '1' }], 'one perf command a press, the one box');
         assert.ok(!byName.wocPerfScroll && !byName.wocPerfBlocks && !byName.wocPerfHead1, 'no palette techniques on the page');
         console.log('ok   Map performance: Statistics one perf command, ticked as the render then says; no palette techniques');
+        assert.strictEqual(byName.wocPerfGpu.enabled, false, 'Reduce on the GPU greyed with a service before it');
+        render.perf.gpu = 0;
+        render._broadcast(render._status());
+        await until('gpu offered, off', () => byName.wocPerfGpu.enabled === true && byName.wocPerfGpu.selected === false &&
+            byName.wocPerfGpu.text === 'Reduce on the GPU (experimental)' &&
+            byName.wocPerfGpuHint.text === 'Reduces the map on the GPU, not the processor; turns itself off if it fails');
+        await sleep(450);
+        byName.wocPerfGpu.emit('action');
+        await until('gpu on', () => byName.wocPerfGpu.selected === true);
+        assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'perf' && m.gpu), [{ cmd: 'perf', gpu: '1' }]);
+        /* the service turns it off itself: the box unticked, the hint says why */
+        render.perf.gpu = 0;
+        render.perfGpuFailed = 1;
+        render._broadcast(render._status());
+        await until('gpu failed', () => byName.wocPerfGpu.selected === false && byName.wocPerfGpu.enabled === true &&
+            byName.wocPerfGpuHint.text === 'Off: it failed in this car; press to try again');
+        render.perfGpuFailed = 0;
+        render._broadcast(render._status());
+        await until('gpu failure gone', () => byName.wocPerfGpuHint.text.startsWith('Reduces the map'));
+        console.log('ok   Reduce on the GPU: one perf command a press; turned off by the service, the hint says it failed');
         assert.strictEqual(byName.wocPerfScale.text, 'Fixed resolution: 1x');
         assert.strictEqual(byName.wocPerfScaleHint.text, '1x sharp · 1.25x · 1.5x · 2x lighter and smoother; press to change');
         const scales = [];

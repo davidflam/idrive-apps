@@ -187,6 +187,9 @@ public:
      * (unset: the whole output); kept across init(). The header's "A
      * part". */
     void set_part(const OutputPart &p);
+    /* The parts VPP refused in this process, in every session (a reset or
+     * a VPP run with one failing, or one it cannot make). */
+    static unsigned parts_refused();
 
     /* Gives the newest frame that came out, when it came out without a
      * picture (feed's picture false), its picture now, through cb as feed()

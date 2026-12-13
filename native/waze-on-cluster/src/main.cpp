@@ -45,6 +45,7 @@
 #include "guidance_link.h"
 #include "turn_card_setting.h"
 #include "perf_setting.h"
+#include "gpu_trial.h"
 #include "head_unit.h"
 #include "keys.h"
 #include "log.h"
@@ -78,7 +79,7 @@ const char kUnreadLocalConf[] = "/var/opt/waze-on-cluster/waze-on-cluster.local.
 /* turn_card_blocked: why the turn card gets no manoeuvres
  * (cluster_nav_view.h), "" when nothing keeps them away. */
 std::string status_line(const FeedStatus &s, const char *turn_card, const char *turn_card_blocked, bool always_packed,
-                        const FeedConfig::Perf &perf = FeedConfig::Perf())
+                        const FeedConfig::Perf &perf = FeedConfig::Perf(), bool gpu_failed = false)
 {
     /* stats: the map's updates a second and KB an update, once cluster-render
      * reported them */
@@ -107,7 +108,8 @@ std::string status_line(const FeedStatus &s, const char *turn_card, const char *
            ",\"perf_scroll\":" + (perf.scroll ? "1" : "0") + ",\"perf_smooth\":" + (perf.smooth ? "1" : "0") +
            ",\"perf_adaptive\":" + (perf.adaptive ? "1" : "0") + ",\"perf_profile\":" + std::to_string(perf.profile) +
            ",\"perf_effective_scale\":" + std::to_string(s.effective_scale) +
-           ",\"perf_fovea\":" + (perf.fovea ? "1" : "0") + ",\"perf_stats\":" + (perf.stats ? "1" : "0") + ",\"perf_blocks\":" + (perf.blocks ? "1" : "0") + ",\"perf_scale\":" + std::to_string(perf.scale) + stats +
+           ",\"perf_fovea\":" + (perf.fovea ? "1" : "0") + ",\"perf_stats\":" + (perf.stats ? "1" : "0") + ",\"perf_blocks\":" + (perf.blocks ? "1" : "0") + ",\"perf_scale\":" + std::to_string(perf.scale) +
+           ",\"perf_gpu\":" + (perf.gpu ? "1" : "0") + ",\"perf_gpu_failed\":" + (gpu_failed ? "1" : "0") + stats +
            /* only while a cluster setting keeps the card's manoeuvres away */
            (*turn_card_blocked ? ",\"turn_card_blocked\":" + json_escape(turn_card_blocked) : std::string()) +
            /* only while hosted: otherwise the line is as it always was */
@@ -511,6 +513,12 @@ int serve(Config cfg)
     TurnCardSetting card(cfg.str("turn_card"), cfg.str("turn_card_state_file"));
     feed.set_turn_card(card.mode() != TurnCardSetting::Off, card.mode() == TurnCardSetting::Top);
     PerfSetting perf(cfg.str("perf_state_file"));
+    const std::string perf_path = cfg.str("perf_state_file");
+    GpuTrial gpu_trial(perf_path.empty() ? std::string() : perf_path + ".gpu-trial");
+    if (gpu_trial.interrupted() && perf.perf().gpu) {
+        log_warn("perf: gpu off: the last run stopped while VPP was first making the map's smaller size");
+        perf.gpu_failed();
+    }
     feed.set_perf(perf.perf());
     Server server(&feed, &guide, &card, &perf);
     Control control(&server);
@@ -608,11 +616,14 @@ int serve(Config cfg)
         uint64_t id = 0;
         bool same = false;
         OutputPart part;
+        bool gpu_pictured = false;
         if (producer.take(&frame, &id, &same, &part)) {
             if (same)
                 feed.repeat(id, now);
-            else if (part.set())
+            else if (part.set()) {
+                gpu_pictured = part == feed.part();
                 feed.offer_part(&frame, id, part, now);
+            }
             else
                 feed.offer(&frame, id, now);
         }
@@ -670,8 +681,29 @@ int serve(Config cfg)
         producer.set_picture_fps(feed.unseen() ? kUnseenFps
                                                : picture_rate(vc.picture_fps, picture_cap(fps_cap, adaptive_fps),
                                                               target_fps, picture_floor));
-        if (fc.vpp_scale)
-            producer.set_part(feed.part());
+        {
+            const MapFeed *cf = feed.cluster();
+            const OutputPart gpu_asked = cf && cf->gpu_part() ? feed.part() : OutputPart();
+            switch (gpu_trial.step(gpu_asked, gpu_pictured, Decoder::parts_refused())) {
+            case GpuTrial::Started:
+                log_info("perf: gpu: VPP asked for the map at %ux%u", gpu_asked.dw, gpu_asked.dh);
+                break;
+            case GpuTrial::Confirmed:
+                log_info("perf: gpu: VPP made the map at %ux%u", gpu_asked.dw, gpu_asked.dh);
+                break;
+            case GpuTrial::Refused:
+                log_warn("perf: gpu off: VPP refused the map at %ux%u; the CPU scales it", gpu_asked.dw, gpu_asked.dh);
+                perf.gpu_failed();
+                feed.set_perf(perf.perf());
+                break;
+            case GpuTrial::None:
+                break;
+            }
+        }
+        /* hosted_vpp_scale's part, or perf gpu's (the whole panel's
+         * smaller map; its marker written above, before VPP sees it):
+         * neither, unset */
+        producer.set_part(feed.part());
         producer.retry_sources(now);
         const bool stream_changed = live != last_live || st.frozen != last_frozen || st.picture != last_picture ||
                                     st.stream_lost != last_stream_lost;
@@ -690,7 +722,7 @@ int serve(Config cfg)
                                  turn_card_blocked(guided && !guidance.on_hook() && card.mode() != TurnCardSetting::Off &&
                                                        feed.card_has_map(),
                                                    guidance.guiding(), guidance.nav_view()),
-                                 fc.always_packed, perf.perf());
+                                 fc.always_packed, perf.perf(), perf.gpu_has_failed());
             /* The frame rate changes the status every second; the log keeps
              * to its state, reason and target, so the app's last lines are not
              * all status. */

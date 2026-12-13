@@ -517,7 +517,9 @@ int main()
         fake_msdk::reset_status = -15;
         fake_msdk::reset_faults = 1;
         r.dec.set_part(host);
+        const unsigned refused_before = Decoder::parts_refused();
         r.sequence(kCarPlay, 3, 1);
+        expect(Decoder::parts_refused() == refused_before + 1, "reset refused: counted once (perf gpu's guard)");
         expect(count("vpp-reset 24,0,1040,480 936x432") == 1 && count("vpp-reset 0,0,1088,480 1088x480") == 1,
                "reset refused: asked once in the sequence, VPP reset whole");
         expect(count("vpp 0,0,1088,480") == 3 && r.pictures == std::vector<uint8_t>({1, 2, 3}),

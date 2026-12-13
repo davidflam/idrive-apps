@@ -19,7 +19,7 @@
  *                    "target","page","reason","hide_bmw_guidance","guide_disabled","cluster","hud",
  *                    "hud_state","hud_width_pct","hud_x","hud_y","hud_keep_shown"}
  *                   (hud_keep_shown 0|1, absent from a tool before it)
- *                   {"cmd":"perf","adaptive"|"stats":"0"|"1"}: the map's
+ *                   {"cmd":"perf","adaptive"|"stats"|"gpu":"0"|"1"}: the map's
  *                   performance techniques; the status's perf_* (0|1) and, with stats,
  *                   map_fps ("9.8") and map_kb (absent from a tool before them)
  *                   (unsupported: the head unit refuses the tool, which stays idle)
@@ -378,7 +378,7 @@ function renderShows(rs, s) {
 
 /* After a zoom or turn-card value that waits for the next head-unit start. */
 /* The map's performance techniques (the render's "perf"). */
-const PERF_KEYS = ['adaptive', 'stats'];
+const PERF_KEYS = ['adaptive', 'stats', 'gpu'];
 /* The map's resolutions (waze-on-cluster's perf scale): sent that many
  * hundredths smaller, in the order a press goes through them. */
 const PERF_SCALES = [100, 125, 150, 200];
@@ -839,7 +839,7 @@ class WazeClusterControl extends EventEmitter {
     }
 
     /* ---- the map's performance techniques (waze-on-cluster's perf) ---- */
-    /* key: 'adaptive' or 'stats' (the palette's techniques and the compact
+    /* key: 'adaptive', 'stats' or 'gpu' (the palette's techniques and the compact
      * blocks are no longer the app's: the map always goes as blocks). True or false as the
      * render's status says; null while it has not (or a render before them). */
     perf(key) {
@@ -851,6 +851,11 @@ class WazeClusterControl extends EventEmitter {
     }
     canSetPerf(key) {
         return this.perf(key) !== null;
+    }
+    /* The map service turned Reduce on the GPU off itself: it failed in
+     * this car (waze-on-cluster's perf_gpu_failed), until turned on again. */
+    perfGpuFailed() {
+        return !this._loading() && !!this.renderStatus && this.renderStatus.perf_gpu_failed === 1;
     }
     /* The map's resolution, 100, 125, 150 or 200 (hundredths smaller), or
      * null while the render says none (an older one). */

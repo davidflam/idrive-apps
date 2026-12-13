@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Map performance has **Reduce on the GPU (experimental)**, off by default:
+the smaller map is made by the GPU instead of the processor. The map
+service turns it off by itself if it fails; the line under it then says
+so, until ticked again.
+
 Map performance is simpler: Smart scrolling, Smooth motion, Less detail
 at the sides, Compact blocks and their header are gone, as the map always
 goes as compact blocks (the palette cost the head unit more CPU).

@@ -64,6 +64,28 @@ int main()
                                         p.perf().blocks && p.perf().scale == 150);
     }
     {
+        /* gpu: off by default; turned off by the service, gpu_failed kept
+         * across a restart until the app asks for gpu again */
+        PerfSetting p(path);
+        bool bad = false;
+        ok("gpu: off by default, then on", !p.perf().gpu && !p.gpu_has_failed() &&
+                                               p.set({{"cmd", "perf"}, {"gpu", "1"}}, &bad) && !bad && p.perf().gpu);
+        p.gpu_failed();
+        ok("gpu failed: off, said", !p.perf().gpu && p.gpu_has_failed());
+    }
+    {
+        PerfSetting p(path);
+        bool bad = false;
+        ok("gpu failed: kept across a restart, the rest as it was", !p.perf().gpu && p.gpu_has_failed() &&
+                                                                        p.perf().scale == 150 && p.perf().blocks);
+        ok("gpu asked for again: on, the failure forgotten",
+           p.set({{"gpu", "1"}}, &bad) && p.perf().gpu && !p.gpu_has_failed());
+    }
+    {
+        PerfSetting p(path);
+        ok("gpu on across a restart, no failure", p.perf().gpu && !p.gpu_has_failed());
+    }
+    {
         std::ofstream(path) << "scroll = 2\nsmooth = 1\nother = 1\nscale = 3\n";
         PerfSetting p(path);
         ok("a state file's other values: off, scale 100; its 1s on",

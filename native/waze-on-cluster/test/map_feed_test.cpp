@@ -2077,6 +2077,61 @@ static void perf_techniques()
        vl && vl->video().palette && vl->video().scroll && vl->video().smooth);
 }
 
+/* perf gpu: the whole panel's smaller map asked of the decoder's VPP (the
+ * feed's part); whole frames, before VPP takes it or once it refused it,
+ * go through the CPU worker as without gpu; VPP's pictures go as they are,
+ * masked in a copy, the worker idle; gpu off, or at 1x: no part. */
+static void perf_gpu()
+{
+    std::vector<uint8_t> f(1920 * 1080);
+    for (size_t i = 0; i < f.size(); i++)
+        f[i] = (uint8_t)(i < 1920 * 720 ? ((i % 1920) / 16 * 37 + (i / 1920) / 16 * 11) & 0xff : 128);
+    Rig r;
+    FeedConfig fc;
+    fc.socket = r.path;
+    fc.video.level_bits = 0;
+    fc.video.stall_ms = 6000;
+    fc.video.w = 1920;
+    fc.video.h = 720;
+    fc.target = "panel";
+    fc.full_panel = true;
+    fc.always_packed = true;
+    fc.perf.blocks = true;
+    fc.perf.scale = 150;
+    fc.perf.gpu = true;
+    r.feed.reset(new MapFeed(fc));
+    r.feed->set_stream(true, false, Picture::Shown);
+    std::vector<crk::QuadRect> c;
+    parse_cover("200,132,324,380;1396,132,324,380;0,660,1920,60;0,0,96,120", &c);
+    r.feed->set_cover(c);
+    r.feed->set_full_live(true);
+    r.pump(1500, &f);
+    const OutputPart want{0, 0, 1920, 720, 1280, 480};
+    ok("gpu: the part asked of VPP, the whole panel at 1280x480", r.feed->gpu_part() && r.feed->part() == want);
+    const uint64_t scaled = r.feed->scaled_frames();
+    ok("gpu: whole frames before VPP takes it: scaled on the CPU, shown", scaled > 0 && r.st().state == "showing");
+    std::vector<uint8_t> small(1280 * 720);
+    for (size_t i = 0; i < small.size(); i++)
+        small[i] = (uint8_t)(i < 1280 * 480 ? ((i % 1280) / 8 * 29 + (i / 1280) / 8 * 7) & 0xff : 128);
+    r.part = want;
+    const unsigned long long got = r.received();
+    r.pump(1500, &small);
+    ok("gpu: VPP's pictures written, the CPU worker idle",
+       r.received() > got + 5 && r.feed->scaled_frames() == scaled && r.st().state == "showing");
+    r.part = OutputPart();
+    FeedConfig::Perf p = fc.perf;
+    p.gpu = false;
+    r.feed->set_perf(p);
+    r.pump(800, &f);
+    ok("gpu off: no part, the CPU scales again",
+       !r.feed->gpu_part() && !r.feed->part().set() && r.feed->scaled_frames() > scaled && r.st().state == "showing");
+    p.gpu = true;
+    p.scale = 100;
+    r.feed->set_perf(p);
+    r.pump(800, &f);
+    ok("gpu at 1x: nothing to scale, no part", !r.feed->gpu_part() && !r.feed->part().set());
+}
+
 /* The app's scale: the whole panel's map sent smaller (150: 1280x480),
  * scaled on the head unit, drawn on the whole panel enlarged smoothly, with
  * half-size sides; the cover in the scaled frame's pixels; 100 again sends
@@ -2175,6 +2230,7 @@ int main()
     readouts_cover();
     perf_techniques();
     perf_scale();
+    perf_gpu();
     hosting();
     layers_hosting();
     hosted_wake();

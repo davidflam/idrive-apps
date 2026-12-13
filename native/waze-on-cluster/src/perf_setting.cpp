@@ -22,7 +22,8 @@ const Key kKeys[] = {{"scroll", &FeedConfig::Perf::scroll},
                      {"fovea", &FeedConfig::Perf::fovea},
                      {"stats", &FeedConfig::Perf::stats},
                      {"adaptive", &FeedConfig::Perf::adaptive},
-                     {"blocks", &FeedConfig::Perf::blocks}};
+                     {"blocks", &FeedConfig::Perf::blocks},
+                     {"gpu", &FeedConfig::Perf::gpu}};
 
 bool valid_profile(const std::string &v, unsigned *out)
 {
@@ -59,6 +60,8 @@ PerfSetting::PerfSetting(const std::string &state_path) : path_(state_path)
     }
     std::string line;
     while (std::getline(f, line)) {
+        if (line == "gpu_failed = 1")
+            gpu_failed_ = true;
         if (line.compare(0, 10, "profile = ") == 0 && !valid_profile(line.substr(10), &perf_.profile))
             log_warn("%s: ignoring invalid map profile", path_.c_str());
         if (line.compare(0, 8, "scale = ") == 0 && !valid_scale(line.substr(8), &perf_.scale))
@@ -98,12 +101,29 @@ bool PerfSetting::set(const std::map<std::string, std::string> &msg, bool *bad)
         *bad = true;
     if (p == perf_)
         return false;
+    if (p.gpu && !perf_.gpu)
+        gpu_failed_ = false;   /* asked for again */
     perf_ = p;
+    save();
+    return true;
+}
+
+void PerfSetting::gpu_failed()
+{
+    perf_.gpu = false;
+    gpu_failed_ = true;
+    save();
+}
+
+void PerfSetting::save()
+{
     std::string text;
     for (const Key &k : kKeys)
         text += std::string(k.name) + " = " + (perf_.*k.field ? "1" : "0") + "\n";
     text += "profile = " + std::to_string(perf_.profile) + "\n";
     text += "scale = " + std::to_string(perf_.scale) + "\n";
+    if (gpu_failed_)
+        text += "gpu_failed = 1\n";
     const std::string tmp = path_ + ".tmp";
     const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     const bool whole = fd >= 0 && write(fd, text.data(), text.size()) == (ssize_t)text.size() && fsync(fd) == 0;
@@ -113,7 +133,6 @@ bool PerfSetting::set(const std::map<std::string, std::string> &msg, bool *bad)
         unlink(tmp.c_str());
         log_warn("perf: cannot write %s; the choice lasts until the service stops", path_.c_str());
     }
-    return true;
 }
 
 }  // namespace woc

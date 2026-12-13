@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+New `perf` key `gpu` (status `perf_gpu`), off by default: the whole
+panel's smaller map (a scale above 100, fixed or adaptive) is made by the
+decoder's VPP on the GPU instead of the CPU's scaling worker, while the
+HUD is off. It has not run on a car yet, so the service turns it off by
+itself (status `perf_gpu_failed`, `gpu_failed = 1` in the state file,
+until the app asks for gpu again) when VPP refuses the size, or when the
+last run stopped while VPP was first making a size (a marker file beside
+the state file). Whole frames, before VPP takes the size or after it
+refused it, are scaled on the CPU as before. Logged as `perf: gpu: ...`.
+
 With adaptive resolution on, the decoder makes at most as many pictures a
 second as the profile's frame rate (20, 25 or 30), as it does for the
 renderer's fps_cap: the frames between are decoded without a picture, so

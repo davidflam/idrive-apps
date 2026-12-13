@@ -162,6 +162,9 @@ function scaleLabel(scale, mark) {
 const PERF_BOXES = {
     adaptive: { name: 'wocPerfAdaptive', hint: 'wocPerfAdaptiveHint', text: () => t('Adaptive resolution'),
         says: () => t('Adjusts map detail to keep motion smooth') },
+    gpu: { name: 'wocPerfGpu', hint: 'wocPerfGpuHint', text: () => t('Reduce on the GPU (experimental)'),
+        says: (c) => c.perfGpuFailed() ? t('Off: it failed in this car; press to try again') :
+            t('Reduces the map on the GPU, not the processor; turns itself off if it fails') },
     stats: { name: 'wocPerfStats', hint: 'wocPerfStatsHint', text: () => t('Stats for nerds in the bottom band'),
         says: () => t('fps and frame size in place of the ODO') }
 };
@@ -779,7 +782,7 @@ class WazeClusterApp extends OnlineApp {
         Object.keys(PERF_BOXES).forEach((key) => {
             const b = PERF_BOXES[key];
             this._write(b.name, b.text());
-            this._write(b.hint, b.says());
+            this._write(b.hint, b.says(c));
             this._setSelected(b.name, c.perf(key) === true);
             this._setEnabled(b.name, c.canSetPerf(key));
         });
