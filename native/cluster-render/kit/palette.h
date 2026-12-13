@@ -22,6 +22,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <vector>
+#include <string>
 
 namespace crk {
 
@@ -31,6 +32,7 @@ static const unsigned kPaletteColours = 64;
  * buffer, u_palette the 64x1 RGBA8 palette, both sampled nearest; u_size the
  * picture's w x h; u_opacity as the atlas shader's. */
 extern const char *const kPaletteFragmentShader;
+std::string map_palette_shader(bool motion, bool upscale);
 
 inline uint32_t palette_texels_w(uint32_t w) { return w / 4 * 3; }
 inline size_t palette_bytes(uint32_t w, uint32_t h) { return (size_t)palette_texels_w(w) * h; }

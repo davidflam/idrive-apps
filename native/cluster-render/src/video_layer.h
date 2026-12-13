@@ -161,7 +161,7 @@ public:
     static const int64_t kGlideMinMs = 50, kGlideMaxMs = 250;
 
     VideoLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &pacer, int atlas_effect, int block_effect,
-               const VideoParams &p, int64_t now_ms, bool dictionary = false);
+               const VideoParams &p, int64_t now_ms, bool dictionary = false, bool cache = false);
     LayerKind layer_kind() const override { return LayerKind::Video; }
     const char *kind() const override { return "video"; }
     static const char *size_error(uint32_t w, uint32_t h);
@@ -372,9 +372,11 @@ private:
      * target holds its flushes until the next whole write. first_: the
      * scene's first write is still to go. source_: drawn by the composite. */
     bool buffer_stale_ = false, parked_ = false, first_ = false, source_ = false;
-    bool dictionary_;
-    MapUpload map_;
-    bool map_banks() const { return p_.map_updates && p_.w == 1088 && p_.h == 480; }
+    bool dictionary_, cache_;
+    MapUpload map_, sides_;
+    bool map_banks() const { return cache_ && !p_.always_packed; }
+    bool patch_map(MapUpload &plane, int buffer, const std::vector<crk::PixelRect> &blocks,
+                   const std::vector<uint8_t> &source, uint32_t roll, size_t &bytes);
     std::vector<uint8_t> block_src_, packed_;
     std::vector<uint8_t> block_mask_, block_scratch_;   /* always_packed's blocks to write, packed */
     std::vector<crk::PixelRect> packed_out_;

@@ -255,7 +255,7 @@ $(H)/map_upload_test: $(KO)/test/map_upload_test.o $(KO)/kit/map_geometry.o $(KO
 $(H)/yuv_atlas_test: $(KO)/test/yuv_atlas_test.o $(KO)/kit/yuv_atlas.o
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
-$(H)/block_gl_check: $(KO)/test/block_gl_check.o $(KO)/kit/palette.o $(KO)/kit/block_pack.o $(KO)/kit/yuv_atlas.o
+$(H)/block_gl_check: $(KO)/test/block_gl_check.o $(KO)/src/map_upload.o $(KO)/kit/dirty_tiles.o $(KO)/kit/palette.o $(KO)/kit/block_pack.o $(KO)/kit/yuv_atlas.o
 	$(CXX) $(CXXFLAGS) -o $@ $^ -ldl -lpthread
 
 $(H)/palette_test: $(KO)/test/palette_test.o $(KO)/kit/palette.o $(KO)/kit/block_pack.o $(KO)/kit/yuv_atlas.o

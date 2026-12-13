@@ -254,11 +254,16 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   The service keeps at most one waiting shared slot and releases superseded
   pictures without copying them. It trims exact writes to changed bytes,
   subdividing small regions along 32-pixel luma and 16-sample chroma
-  boundaries when the savings cover the extra writes. A direct 1088×480
-  map compares each packed update with its destination buffer. When cheaper
-  it sends a table of distinct 4×4 blocks and their indices in that same
-  buffer. This preserves the packed colours and detail. A refused map shader
-  falls back to direct blocks. A whole exact refresh can span several
+  boundaries when the savings cover the extra writes. Packed maps of any supported block
+  size can reuse 4×4 tiles through a table of 16-bit indices. This works
+  for transient banks, Compact Blocks and palette maps. A palette map
+  keeps separate tables for the centre and half-size sides. It updates
+  the physical rows after scrolling, before the shader applies glide
+  and smooth enlargement. The table and its tiles fit inside the same
+  texture. Direct uploads remain available when indexing costs more,
+  memory is tight or a shader is unavailable. The video status reports
+  `map: indexed`, `sparse` or `direct` and the side plane's mode when used.
+  A whole exact refresh can span several
   flushes while the packed picture stays visible. At 30 fps the map leaves
   at least 16 ms between ordinary writes even when a deadline was missed.
 - **Always packed.** A video layer sent with `always_packed` 1 (optional,

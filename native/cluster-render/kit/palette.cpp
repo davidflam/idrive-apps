@@ -29,7 +29,11 @@ void main() {
     float g = floor(p.x * 0.25);
     float k = p.x - g * 4.0;
     float tw = u_size.x * 0.75;
-    float ty = (p.y + 0.5) / u_size.y;
+    float t = p.y;
+#ifdef MAP_INDEX
+    lookup_main(g, t);
+#endif
+    float ty = (t + 0.5) / u_size.y;
     float i0 = g * 3.0 + (k < 1.5 ? 0.0 : 1.0);
     float lo = floor(texture2D(u_image, vec2((i0 + 0.5) / tw, ty)).r * 255.0 + 0.5);
     float hi = floor(texture2D(u_image, vec2((i0 + 1.5) / tw, ty)).r * 255.0 + 0.5);
@@ -66,6 +70,9 @@ void main() {
         float g = floor(p.x * 0.25);
         k = p.x - g * 4.0;
         float tw = u_size.x * 0.75;
+#ifdef MAP_INDEX
+        lookup_main(g, t);
+#endif
         float ty = (t + 0.5) / u_size.y;
         float i0 = g * 3.0 + (k < 1.5 ? 0.0 : 1.0);
         lo = floor(texture2D(u_image, vec2((i0 + 0.5) / tw, ty)).r * 255.0 + 0.5);
@@ -78,6 +85,9 @@ void main() {
         float g = floor(x * 0.25);
         k = x - g * 4.0;
         float tw = u_size.x * 0.375;
+#ifdef MAP_INDEX
+        lookup_side(g, t);
+#endif
         float ty = (t + 0.5) / hh;
         float i0 = g * 3.0 + (k < 1.5 ? 0.0 : 1.0);
         lo = floor(texture2D(u_half, vec2((i0 + 0.5) / tw, ty)).r * 255.0 + 0.5);
@@ -115,6 +125,9 @@ vec3 texel(vec2 p) {
         float g = floor(p.x * 0.25);
         k = p.x - g * 4.0;
         float tw = u_size.x * 0.75;
+#ifdef MAP_INDEX
+        lookup_main(g, t);
+#endif
         float ty = (t + 0.5) / u_size.y;
         float i0 = g * 3.0 + (k < 1.5 ? 0.0 : 1.0);
         lo = floor(texture2D(u_image, vec2((i0 + 0.5) / tw, ty)).r * 255.0 + 0.5);
@@ -127,6 +140,9 @@ vec3 texel(vec2 p) {
         float g = floor(x * 0.25);
         k = x - g * 4.0;
         float tw = u_size.x * 0.375;
+#ifdef MAP_INDEX
+        lookup_side(g, t);
+#endif
         float ty = (t + 0.5) / hh;
         float i0 = g * 3.0 + (k < 1.5 ? 0.0 : 1.0);
         lo = floor(texture2D(u_half, vec2((i0 + 0.5) / tw, ty)).r * 255.0 + 0.5);
@@ -147,6 +163,43 @@ void main() {
     vec3 bottom = mix(texel(vec2(p0.x, p1.y)), texel(p1), t.x);
     gl_FragColor = vec4(mix(top, bottom, t.y), u_opacity);
 })";
+
+// Resolve the physical row after scroll and glide. Each 3x4 R8 tile
+// of the prefix addresses six tiles. Keep sampler names static for ES 2.
+static std::string lookup(bool side)
+{
+    const std::string sampler = side ? "u_half" : "u_image";
+    return std::string("void ") + (side ? "lookup_side" : "lookup_main") +
+           "(inout float g, inout float t) {\n    if (" + (side ? "u_side_indexed" : "u_indexed") +
+           " < 0.5) return;\n    vec2 size = u_size * " + (side ? "0.5" : "1.0") + R"(;
+    float cols = size.x * 0.25;
+    float by = floor(t * 0.25);
+    float bank = floor((by + 0.5) / 6.0);
+    float local = by - bank * 6.0;
+    float pair = step(3.0, local);
+    vec2 uv = vec2(g * 3.0 + local - pair * 3.0, bank * 4.0 + pair * 2.0) + 0.5;
+    vec2 dim = vec2(cols * 3.0, size.y);
+    float lo = floor(texture2D()" + sampler + R"(, uv / dim).r * 255.0 + 0.5);
+    float hi = floor(texture2D()" + sampler + R"(, (uv + vec2(0.0, 1.0)) / dim).r * 255.0 + 0.5);
+    float id = lo + 256.0 * hi;
+    float row = floor((id + 0.5) / cols);
+    g = id - row * cols;
+    t = t - 4.0 * by + 4.0 * (floor((size.y * 0.25 + 5.5) / 6.0) + row);
+}
+)";
+}
+
+std::string map_palette_shader(bool motion, bool upscale)
+{
+    std::string shader = upscale ? kPaletteUpscaleFragmentShader :
+                         motion ? kPaletteMotionFragmentShader : kPaletteFragmentShader;
+    const std::string marker = "varying vec2 v_uv;";
+    std::string header = "#define MAP_INDEX\nuniform float u_indexed;\n" + lookup(false);
+    if (motion || upscale)
+        header += "uniform float u_side_indexed;\n" + lookup(true);
+    shader.insert(shader.find(marker), header);
+    return shader;
+}
 
 int scroll_estimate(const uint8_t *prev, const uint8_t *cur, uint32_t w, uint32_t h, int max)
 {

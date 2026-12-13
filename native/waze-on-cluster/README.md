@@ -489,7 +489,8 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
   pixel against 6: a third fewer bytes an update, a little softer, by
   `make codec-bench` 38.9 against 42.6 dB on a real map at 1280x480;
   `scroll`, `smooth`, `fovea` and the smooth enlarging are the palette's,
-  so off with it). The status has the five as `perf_*`; the map layer's log line names them. The
+  so off with it; on until the state file says `blocks = 0`, as the palette
+  cost the car more CPU). The status has the five as `perf_*`; the map layer's log line names them. The
   page's Map resolution (`scale`: 100, 125, 150 or 200, 100 until set,
   status `perf_scale`) sends the whole panel's map that many hundredths
   smaller (1536x576, 1280x480 or 960x360): the scaling worker makes each

@@ -453,7 +453,7 @@ int serve(Config cfg)
     const unsigned target_fps = (unsigned)cfg.num("target_fps");
     const unsigned picture_floor = std::max((unsigned)cfg.num("hud_fps"),
                                             cfg.num("freeze_ms") ? (unsigned)cfg.num("freeze_min_fps") : 0u);
-    unsigned fps_cap = 0;
+    unsigned fps_cap = 0, adaptive_fps = 0;
     vc.freeze.ms = (unsigned)cfg.num("freeze_ms");
     vc.freeze.min_fps = (unsigned)cfg.num("freeze_min_fps");
     vc.freeze.blank_ms = (unsigned)cfg.num("blank_ms");
@@ -659,8 +659,17 @@ int serve(Config cfg)
             else
                 log_info("render: the map back at %u updates a second, pictures as configured", target_fps);
         }
+        /* the adaptive resolution's rate holds the pictures as a cap does */
+        if (feed.adaptive_fps() != adaptive_fps) {
+            adaptive_fps = feed.adaptive_fps();
+            log_info("render: adaptive resolution %s", adaptive_fps ? ("at " + std::to_string(adaptive_fps) +
+                                                                       " updates a second, pictures at most as many")
+                                                                          .c_str()
+                                                                    : "off, pictures as configured");
+        }
         producer.set_picture_fps(feed.unseen() ? kUnseenFps
-                                               : picture_rate(vc.picture_fps, fps_cap, target_fps, picture_floor));
+                                               : picture_rate(vc.picture_fps, picture_cap(fps_cap, adaptive_fps),
+                                                              target_fps, picture_floor));
         if (fc.vpp_scale)
             producer.set_part(feed.part());
         producer.retry_sources(now);

@@ -131,6 +131,14 @@
         "statusDisplaySpeed": "s"
       }
     },
+    "de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "displayDriverAssistanceLongitudinal": "s"
+      }
+    },
     "de.bmw.infotainment.vehicle.CDS": "*",
     "de.bmw.infrastructure.EnvironmentalInformation": "*",
     "de.bmw.infotainment.certification.Certification": "*",

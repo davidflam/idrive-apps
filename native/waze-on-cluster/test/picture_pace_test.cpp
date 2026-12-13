@@ -69,6 +69,11 @@ int main()
         ok("off: every frame", simulate(0, phone(30, 10, 0)) == 300);
     }
     {
+        ok("picture_cap: the lower of fps_cap and the adaptive rate, either 0 for none",
+           picture_cap(0, 0) == 0 && picture_cap(15, 0) == 15 && picture_cap(0, 20) == 20 &&
+               picture_cap(15, 20) == 15 && picture_cap(25, 20) == 20);
+        ok("picture_rate: adaptive at 20 of picture_fps 30, target_fps 30: 20",
+           picture_rate(30, picture_cap(0, 20), 30, 10) == 20 && picture_rate(30, picture_cap(0, 30), 30, 10) == 30);
         /* picture_rate: picture_fps, target_fps 30, floor 10 (the HUD's) */
         ok("picture_rate: not held: picture_fps as loaded",
            picture_rate(0, 0, 30, 10) == 0 && picture_rate(30, 0, 30, 10) == 30);

@@ -437,8 +437,8 @@ static void map_uploads()
     ok("aligned map writes reconstruct narrow changes and both sides of each plane boundary",
        aligned && a == b && exact.bytes < 512);
 
-    MapUpload m;
-    Bytes blocks(MapUpload::kBytes), banks[2];
+    MapUpload m(W, H);
+    Bytes blocks(crk::block_bytes(W, H)), banks[2];
     for (size_t i = 0; i < blocks.size(); i += 8) {
         blocks[i] = (uint8_t)(i / 8);
         blocks[i + 1] = (uint8_t)(i / 2048);
@@ -475,6 +475,36 @@ static void map_uploads()
     ok("indexed banks also reuse unchanged regions", m.indexed(0) && delta < packed);
     m.reset();
     ok("a new scene cannot reuse a previous scene's bank", send(0, true) >= 65280);
+}
+
+// A large Compact Blocks plane can have more tiles than 16-bit ids.
+// Switch layouts twice and verify the actual bytes sent to the texture.
+static void compact_updates()
+{
+    const unsigned w = 1920, h = 720, cols = w / 4, rows = h / 4;
+    MapUpload plane(w, h);
+    MapUpload::Bytes raw(crk::block_bytes(w, h)), gpu(raw.size());
+    auto send = [&](crk::PixelRect rect) {
+        const auto p = plane.patch(raw, {rect}, 0, true);
+        crk::copy_rects(gpu.data(), plane.pixels(0).data(), plane.width(), plane.bpp(), p.rects);
+        return p.bytes;
+    };
+    const crk::PixelRect all{0, 0, cols, rows};
+    ok("full panel compact: repeated blocks indexed", send(all) < raw.size() / 2 && plane.indexed(0));
+    for (uint64_t i = 0; i < raw.size() / 8; ++i)
+        std::memcpy(raw.data() + 8 * i, &i, 8);
+    send(all);
+    ok("full panel compact: unique blocks fall back without wrapping indices", !plane.indexed(0) && raw == gpu);
+    raw.back() ^= 1;
+    ok("full panel compact: one block stays one write", send({cols - 1, rows - 1, 1, 1}) == 8 && raw == gpu);
+    std::fill(raw.begin(), raw.end(), 33);
+    send(all);
+    raw.back() = 17;
+    const auto bytes = send({cols - 1, rows - 1, 1, 1});
+    const auto last = (cols * rows - 1) * 2;
+    const size_t offset = (rows + 3) / 4 * cols * 8 + 8 * (gpu[last] + gpu[last + 1] * 256);
+    ok("full panel compact: sparse indexed update after fallback",
+       plane.indexed(0) && bytes < 1024 && offset + 8 <= gpu.size() && gpu[offset + 7] == 17);
 }
 
 static void map_stream()
@@ -671,8 +701,8 @@ static void palette()
         std::string err;
         const auto id = r.comp->add_video(1, r.map, params(Klass::Content, R(0, 0, W, H)), map, r.now, &err);
         auto *v = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
-        ok("map updates keep the palette shader instead of the block dictionary",
-           v && v->video().palette && v->video().always_packed && !v->dictionary());
+        ok("map updates select the palette dictionary even without an explicit always_packed",
+           v && v->video().palette && v->video().always_packed && v->dictionary());
     }
     VideoParams vp;
     vp.always_packed = true;   /* as waze-on-cluster sends it */
@@ -766,9 +796,9 @@ static void palette()
 
 /* A picture of 16x16 squares of many levels, chroma grey, which moved down
  * by dy rows (its top rows new). */
-static std::vector<uint8_t> squares(int dy)
+static std::vector<uint8_t> squares(int dy, uint32_t W = ::W, uint32_t H = ::H)
 {
-    std::vector<uint8_t> f((size_t)W * AH, 128);
+    std::vector<uint8_t> f((size_t)W * crk::atlas_height(H), 128);
     for (uint32_t y = 0; y < H; y++)
         for (uint32_t x = 0; x < W; x++) {
             const uint32_t sy = (uint32_t)((int)y - dy + 4096) / 16, sx = x / 16;
@@ -780,12 +810,36 @@ static std::vector<uint8_t> squares(int dy)
 /* What the motion shader draws from the map's buffers, against the same
  * frame packed whole with the same palette and no roll: the pixels whose
  * colour differs, out of W x H. */
-static size_t motion_misses(FakeGraph *g, const std::vector<uint8_t> &f, uint32_t fx0, uint32_t fx1)
+// Read back the R8 texture as the GPU sees it, independently of the
+// encoder. Decode in physical row order before applying the motion shader.
+static std::vector<uint8_t> unpack_plane(const FakeBuffer &plane, bool indexed)
+{
+    if (!indexed)
+        return plane.px;
+    std::vector<uint8_t> raw(plane.px.size());
+    const unsigned stride = plane.w, cols = stride / 3, start = (plane.h / 4 + 5) / 6 * 4;
+    for (unsigned y = 0; y < plane.h; ++y)
+        for (unsigned x = 0; x < stride; ++x) {
+            const unsigned by = y / 4, addr = (by / 6 * 4 + by % 6 / 3 * 2) * stride + (x / 3) * 3 + by % 3;
+            const unsigned id = plane.px.at(addr) + plane.px.at(addr + stride) * 256;
+            raw[y * stride + x] = plane.px.at((start + id / cols * 4 + y % 4) * stride + id % cols * 3 + x % 3);
+        }
+    return raw;
+}
+
+static size_t motion_misses(FakeGraph *g, const std::vector<uint8_t> &f, uint32_t fx0, uint32_t fx1,
+                            uint32_t W = ::W, uint32_t H = ::H)
 {
     const PaletteView v = palette_view(g);
     const auto &q = g->shown.quads.at(v.quad);
     auto ht = q.textures.find("u_half");   /* the plain palette: no motion */
     const FakeBuffer &half = ht == q.textures.end() ? *v.indexes : g->shown.buffers.at(ht->second);
+    auto indexed = [&](const char *name) {
+        const auto u = q.uniforms.find(name);
+        return u != q.uniforms.end() && u->second.at(0) > 0;
+    };
+    const auto centre = unpack_plane(*v.indexes, indexed("u_indexed"));
+    const auto sides = unpack_plane(half, indexed("u_side_indexed"));
     auto ru = q.uniforms.find("u_roll");
     const uint32_t roll = ru == q.uniforms.end() ? 0 : (uint32_t)ru->second.at(0);
     std::vector<uint8_t> full(crk::palette_bytes(W, H)), hidx(crk::palette_bytes(W / 2, H / 2));
@@ -804,7 +858,7 @@ static size_t motion_misses(FakeGraph *g, const std::vector<uint8_t> &f, uint32_
     for (uint32_t y = 0; y < H; y++)
         for (uint32_t x = 0; x < W; x++) {
             uint8_t a[3], b[3];
-            crk::palette_motion_rgb(v.indexes->px.data(), half.px.data(), v.colours->px.data(), W, H, roll, 0, fx0,
+            crk::palette_motion_rgb(centre.data(), sides.data(), v.colours->px.data(), W, H, roll, 0, fx0,
                                     fx1, x, y, a);
             crk::palette_motion_rgb(full.data(), hidx.data(), v.colours->px.data(), W, H, 0, 0, fx0, fx1, x, y, b);
             miss += a[0] != b[0] || a[1] != b[1] || a[2] != b[2];
@@ -817,11 +871,80 @@ static size_t motion_misses(FakeGraph *g, const std::vector<uint8_t> &f, uint32_
  * rolled by u_roll, drawn as the frame; smooth glides it with an animation
  * of u_glide; fovea's sides drawn from a half-size buffer; off without the
  * palette; the motion shader refused: the plain palette. */
+static void panel_updates()
+{
+    // All automatic sizes; send the same map to a 1920x720 quad.
+    for (unsigned scale : {100u, 110u, 125u, 150u, 175u, 200u}) {
+        const unsigned w = (192000 / scale) & ~7u, h = (72000 / scale) & ~7u;
+        uint64_t total[2] = {};
+        for (int indexed : {0, 1}) {
+            Rig r(5500 * 1024, CompositorLimits(), false, true);
+            VideoParams vp;
+            vp.w = w;
+            vp.h = h;
+            vp.fps = 25;
+            vp.always_packed = vp.palette = vp.scroll = vp.smooth = vp.fovea = vp.stats = true;
+            vp.upscale = scale > 100;
+            vp.map_updates = indexed;
+            std::string err;
+            const auto id = r.comp->add_video(1, r.panel, params(Klass::Content, R(0, 0, 1920, 720)), vp, r.now, &err);
+            auto *v = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
+            if (!v) {
+                ok("panel map admitted", false);
+                continue;
+            }
+            for (int dy : {0, 16, 32, 48}) {
+                v->offer(squares(dy, w, h).data(), r.now);
+                r.run(200);
+            }
+            auto *g = r.g("panel");
+            const unsigned edge = (w / 4) & ~7u;
+            ok("full panel: centre and sides match after scrolling",
+               g && v->write_stats().frames == 4 && !motion_misses(g, squares(48, w, h), edge, w - edge, w, h));
+            total[indexed] = v->write_stats().bytes;
+        }
+        std::printf("    panel %ux%u, initial and three moves: %llu direct, %llu indexed bytes\n",
+                    w, h, (unsigned long long)total[0], (unsigned long long)total[1]);
+        ok("full panel: fewer bytes for repeated tiles", total[1] && total[1] < total[0]);
+    }
+}
+
 static void motion()
 {
-    auto bytes_for = [](bool scroll, bool fovea, size_t *miss, uint64_t *first, int *anims, std::string *stats) {
+    for (int mode : {0, 1, 2}) {
+        CompositorLimits lim;
+        if (mode == 2)
+            lim.pixel_bytes = 600000;
+        Rig r(0, lim);
+        if (mode == 1)
+            r.gpu.reject = "u_indexed";
+        VideoParams vp;
+        vp.map_updates = vp.palette = vp.fovea = vp.scroll = vp.smooth = vp.upscale = true;
+        std::string err;
+        const auto id = r.comp->add_video(1, r.map, params(Klass::Content, R(0, 0, W, H)), vp, r.now, &err);
+        auto *v = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
+        ok("map admitted with or without indexed shaders and cache space", v && v->dictionary() == (mode == 0));
+        if (!v)
+            continue;
+        v->offer(squares(0).data(), r.now);
+        r.run(200);
+        auto *g = r.g("map");
+        g->fail_flush = true;
+        v->offer(squares(6).data(), r.now);
+        r.run(100);
+        g->fail_flush = false;
+        r.run(200);
+        const uint32_t edge = (W / 4) & ~7u;
+        ok("rolled map recovers after a refused flush", !motion_misses(g, squares(6), edge, W - edge));
+        v->offer(squares(12).data(), r.now);
+        r.run(200);
+        ok("unrounded roll with half-size sides matches a full redraw", !motion_misses(g, squares(12), edge, W - edge));
+    }
+    auto bytes_for = [](bool scroll, bool fovea, size_t *miss, uint64_t *first, int *anims, std::string *stats,
+                        bool updates = false) {
         VideoParams vp;
         vp.palette = true;
+        vp.map_updates = vp.upscale = updates;
         vp.scroll = scroll;
         vp.smooth = scroll;
         vp.fovea = fovea;
@@ -860,6 +983,16 @@ static void motion()
                 (unsigned long long)plain, (unsigned long long)scrolled, (unsigned long long)fovea, miss_plain,
                 miss_scroll, miss_fovea, (unsigned long long)first_plain, (unsigned long long)first_scroll,
                 (unsigned long long)first_fovea);
+    size_t misses = 0;
+    uint64_t initial = 0;
+    int animations = 0;
+    std::string status;
+    const uint64_t compressed = bytes_for(true, true, &misses, &initial, &animations, &status, true);
+    std::printf("    indexed motion: first %llu, three scrolls %llu, misses %zu\n",
+                (unsigned long long)initial, (unsigned long long)compressed, misses);
+    ok("indexed map: fewer bytes with scroll, motion, upscale and fovea, identical pixels",
+       initial < first_fovea && compressed < fovea && !misses && animations == 1 &&
+       status.find("map: indexed, sides indexed") != std::string::npos);
     ok("motion: without scroll the picture drawn as the frame", plain > 0 && miss_plain == 0);
     ok("motion: scrolled, a fifth of the bytes or less, drawn as the frame (rows rolled)",
        scrolled > 0 && scrolled * 5 <= plain && miss_scroll == 0 &&
@@ -4459,6 +4592,8 @@ int main()
     video_basics();
     packed_motion();
     map_uploads();
+    compact_updates();
+    panel_updates();
     map_stream();
     always_packed();
     sharpen();

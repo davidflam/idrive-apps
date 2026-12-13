@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Map performance is simpler: Smart scrolling, Smooth motion, Less detail
+at the sides, Compact blocks and their header are gone, as the map always
+goes as compact blocks (the palette cost the head unit more CPU).
+Adaptive resolution is no longer marked experimental; Profile and Fixed
+resolution (formerly Map resolution) each say under them when they work.
+
+The cruise control on the cluster shows its icon alone, green while it
+regulates and grey on standby: the number it showed was not the set speed
+(40 with the ACC set to 30). The log's notes have what the car sends for it
+at each change, to find the set speed.
+
 Map performance adds **Adaptive resolution** (experimental, off by
 default). Press Profile to cycle through Balanced, Performance and
 Quality. Untick the option to restore the manual resolution.

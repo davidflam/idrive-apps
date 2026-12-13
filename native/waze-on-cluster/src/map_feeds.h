@@ -124,6 +124,7 @@ public:
      * cluster feed. The HUD's pictures come from the same decode at
      * hud_fps, which picture_rate keeps as a floor. */
     unsigned fps_cap() const { return cluster_ ? cluster_->fps_cap() : 0; }
+    unsigned adaptive_fps() const { return cluster_ ? cluster_->adaptive_fps() : 0; }
     std::string fps_cap_app() const { return cluster_ ? cluster_->fps_cap_app() : std::string(); }
 
     /* The cluster's feed while there is one, else null. */

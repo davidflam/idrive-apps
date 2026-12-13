@@ -104,79 +104,180 @@ void trim_map(UploadPlan *plan, const uint8_t *shown, const uint8_t *frame, uint
     }
 }
 
-size_t MapUpload::encode(const Bytes &blocks, size_t limit)
+MapUpload::MapUpload(uint32_t w, uint32_t h, bool palette)
+    : cols_(w / 4), rows_(h / 4), stride_(cols_ * (palette ? 3 : 8)), bpp_(palette ? 1 : 4),
+      prefix_(palette ? 4 * ((rows_ + 5) / 6) : (rows_ + 3) / 4)
 {
-    dictionary_.resize(kBytes);
-    lookup_.assign(kTable, 0);
-    size_t end = kIndices;
-    for (size_t i = 0; i < kBytes; i += 8) {
-        uint64_t key;
-        std::memcpy(&key, &blocks[i], 8);
-        uint16_t pos = (uint16_t)(((key ^ (key >> 31)) * 11400714819323198485ull) >> 48);
-        unsigned probes = 0;
-        while (lookup_[pos] && std::memcmp(&dictionary_[kIndices + (lookup_[pos] - 1) * 8], &blocks[i], 8)) {
-            if (++probes == 32)
-                return 0;
-            ++pos;
-        }
-        if (!lookup_[pos]) {
-            if (end + 8 > limit)
-                return 0;
-            lookup_[pos] = (uint16_t)((end - kIndices) / 8 + 1);
-            std::memcpy(&dictionary_[end], &blocks[i], 8);
-            end += 8;
-        }
-        const unsigned id = lookup_[pos] - 1;
-        dictionary_[i / 4] = (uint8_t)id;
-        dictionary_[i / 4 + 1] = (uint8_t)(id >> 8);
-    }
-    const size_t padded = (end + kRow - 1) / kRow * kRow;
-    std::fill(dictionary_.begin() + end, dictionary_.begin() + padded, 0);
-    return padded;
 }
 
-// A partial write addresses 8-byte blocks in the destination bank. An
-// indexed image can use a shorter prefix than its predecessor.
-static UploadPlan changes(const MapUpload::Bytes &before, const MapUpload::Bytes &after, size_t bytes)
+// The prefix has one 16-bit id per 4x4 tile. In R8, six ids fit
+// in a 3x4 tile (three columns of two byte pairs); each dictionary
+// entry has the same physical layout as the original tile. Keep ids
+// stable across sparse updates to avoid renumbering a scrolling map.
+size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse)
 {
-    const uint32_t rows = (uint32_t)(bytes / MapUpload::kRow);
-    if (before.size() >= bytes) {
+    const bool palette = bpp_ == 1;
+    const size_t start = (size_t)prefix_ * stride_;
+    const size_t row = palette ? 4 * stride_ : stride_;
+    if (limit < start + row)
+        return 0;
+    dictionary_.resize(blocks.size());
+    if (!reuse) {
+        count_ = 0;
+        lookup_.assign(kTable, 0);
+        std::fill_n(dictionary_.begin(), start, 0);
+    }
+    const size_t capacity = (limit - start) / row * cols_;
+    for (uint32_t y = 0; y < rows_; ++y) {
+        const Span span = reuse ? dirty_[y] : Span{0, cols_};
+        for (uint32_t x = span.first; x < span.end; ++x) {
+            const size_t i = (size_t)y * cols_ + x;
+            const uint8_t *src = blocks.data() + (palette ? y * row + 3 * x : i * 8);
+            uint64_t key = 0;
+            if (palette) {
+                for (unsigned k = 0; k < 4; ++k) {
+                    const uint8_t *p = src + k * stride_;
+                    key = key * 16777619u ^ (p[0] | p[1] << 8 | p[2] << 16);
+                }
+            } else {
+                std::memcpy(&key, src, 8);
+            }
+            uint16_t pos = (uint16_t)(((key ^ (key >> 31)) * 11400714819323198485ull) >> 48);
+            unsigned id;
+            for (unsigned probes = 0;; ++probes, ++pos) {
+                if (probes == 32)
+                    return 0;
+                const bool add = !lookup_[pos];
+                if (add && (count_ >= capacity || count_ >= 65535))
+                    return 0;
+                id = add ? count_ : lookup_[pos] - 1;
+                uint8_t *dst = dictionary_.data() + start +
+                               (palette ? id / cols_ * row + id % cols_ * 3 : id * 8);
+                bool same = true;
+                for (unsigned k = 0; k < (palette ? 4u : 1u); ++k) {
+                    const size_t off = k * stride_;
+                    if (add)
+                        std::memcpy(dst + off, src + off, palette ? 3 : 8);
+                    else if (std::memcmp(dst + off, src + off, palette ? 3 : 8)) {
+                        same = false;
+                        break;
+                    }
+                }
+                if (add)
+                    lookup_[pos] = (uint16_t)++count_;
+                if (same)
+                    break;
+            }
+            const size_t at = palette ? (y / 6 * 4 + y % 6 / 3 * 2) * stride_ + x * 3 + y % 3 : i * 2;
+            dictionary_[at] = (uint8_t)id;
+            dictionary_[at + (palette ? stride_ : 1)] = (uint8_t)(id >> 8);
+        }
+    }
+    return start + (count_ + cols_ - 1) / cols_ * row;
+}
+
+static size_t cost(const UploadPlan &p) { return p.bytes + kRectCost * p.rects.size(); }
+
+static UploadPlan changes(const MapUpload::Bytes &before, const MapUpload::Bytes &after,
+                          size_t bytes, uint32_t stride, uint32_t bpp)
+{
+    const uint32_t rows = (uint32_t)(bytes / stride);
+    const uint32_t width = stride / bpp;
+    if (!before.empty()) {
+        // Newly appended dictionary rows need writing, but the previous
+        // rows can still be compared. Do not resend the whole index.
+        const uint32_t common = std::min(rows, (uint32_t)(before.size() / stride));
         for (unsigned tile : {4u, 8u, 16u, 32u}) {
-            crk::UploadPlanner planner(272, rows, 8, tile, tile);
-            UploadPlan delta = planner.plan(before.data(), after.data(), 0, nullptr, nullptr, false);
+            auto delta = crk::plan_upload(before.data(), after.data(), width, common, bpp,
+                                          tile * (bpp == 1 ? 4 : 2), tile);
+            if (common < rows) {
+                delta.rects.push_back({0, common, width, rows - common});
+                delta.bytes += (rows - common) * stride;
+                delta.whole = false;
+            }
             if (delta.rects.size() > kMaxWrites)
                 continue;
-            for (PixelRect &r : delta.rects) {
-                r.x *= 2;
-                r.w *= 2;
-            }
-            if (delta.bytes + delta.rects.size() * kRectCost < bytes)
+            if (cost(delta) < bytes)
                 return delta;
             break;
         }
     }
     UploadPlan p;
     p.bytes = bytes;
-    p.rects.push_back({0, 0, 544, rows});
+    p.rects.push_back({0, 0, width, rows});
     return p;
 }
 
-UploadPlan MapUpload::plan(Bytes &blocks, unsigned bank, bool index)
+UploadPlan MapUpload::choose(const Bytes &blocks, unsigned bank, bool index,
+                             UploadPlan direct, bool persistent)
 {
     Bank &dst = banks_[bank];
-    UploadPlan p = changes(dst.bytes, blocks, kBytes);
-    const size_t cost = p.bytes + kRectCost * p.rects.size();
-    const size_t limit = std::min(cost - cost / 16, kBytes - kRow);
-    const size_t n = index && limit > kIndices ? encode(blocks, limit) : 0;
-    dst.indexed = n && n <= limit;
-    if (dst.indexed) {
-        p = changes(dst.bytes, dictionary_, n);
-        dictionary_.resize(n);
-        dst.bytes.swap(dictionary_);
-    } else {
-        dst.bytes.swap(blocks);
+    const size_t total = blocks.size();
+    const size_t max = total - total / 16;
+    const size_t limit = dst.indexed ? max : std::min(max, cost(direct) - cost(direct) / 16);
+    const bool reuse = persistent && dst.indexed;
+    size_t n = index ? encode(blocks, limit, reuse) : 0;
+    if (!n && reuse)
+        n = encode(blocks, max, false);
+    if (n) {
+        // Direct foveated planes leave unused columns uninitialised
+        // on the GPU. Never rely on those bytes when switching layouts.
+        auto delta = persistent && !dst.indexed ? changes({}, dictionary_, n, stride_, bpp_)
+                                                : changes(dst.bytes, dictionary_, n, stride_, bpp_);
+        if (cost(delta) < cost(direct)) {
+            dst.indexed = true;
+            dst.bytes.assign(dictionary_.begin(), dictionary_.begin() + n);
+            return delta;
+        }
     }
-    return p;
+    dst.indexed = false;
+    dst.bytes = blocks;
+    return direct;
+}
+
+UploadPlan MapUpload::plan(const Bytes &blocks, unsigned bank, bool index)
+{
+    return choose(blocks, bank, index, changes(banks_[bank].bytes, blocks, blocks.size(), stride_, bpp_), false);
+}
+
+UploadPlan MapUpload::patch(const Bytes &src, const std::vector<PixelRect> &blocks, uint32_t roll, bool index)
+{
+    const uint32_t lines = bpp_ == 1 ? 4 : 1;
+    const uint32_t unit = bpp_ == 1 ? 3 : 8;
+    const uint32_t height = rows_ * lines;
+    raw_.resize((size_t)stride_ * height);
+    dirty_.assign(rows_, Span{cols_, 0});
+    UploadPlan direct;
+    for (const auto &b : blocks) {
+        const uint32_t y = (b.y * lines + roll) % height, n = b.h * lines;
+        const uint32_t first = std::min(n, height - y);
+        const uint32_t x = b.x * unit, w = b.w * unit;
+        // A rolled rectangle can touch the tail of one dictionary
+        // tile and the head of another, including across the wrap.
+        for (uint32_t j = 0; j < n; ++j) {
+            Span &s = dirty_[((y + j) % height) / lines];
+            s.first = std::min(s.first, b.x);
+            s.end = std::max(s.end, b.x + b.w);
+            std::memcpy(raw_.data() + ((y + j) % height) * stride_ + x,
+                        src.data() + (b.y * lines + j) * stride_ + x, w);
+        }
+        direct.bytes += (size_t)n * w;
+        direct.rects.push_back({x / bpp_, y, w / bpp_, first});
+        if (first < n)
+            direct.rects.push_back({x / bpp_, 0, w / bpp_, n - first});
+    }
+    Bank &dst = banks_[0];
+    if (dst.indexed || dst.bytes.empty() || direct.bytes > raw_.size() / 8) {
+        auto delta = changes(dst.bytes, raw_, raw_.size(), stride_, bpp_);
+        if (dst.indexed || (!dst.bytes.empty() && cost(delta) < cost(direct)))
+            direct = std::move(delta);
+    }
+    // A small direct update cannot repay a new index. Copy only its runs.
+    if (!dst.indexed && !dst.bytes.empty() && cost(direct) <= (size_t)prefix_ * stride_) {
+        crk::copy_rects(dst.bytes.data(), raw_.data(), width(), bpp_, direct.rects);
+        return direct;
+    }
+    return choose(raw_, 0, index, std::move(direct), true);
 }
 
 void MapUpload::commit(unsigned bank, bool ok)
@@ -189,6 +290,7 @@ void MapUpload::commit(unsigned bank, bool ok)
 
 void MapUpload::reset()
 {
+    raw_.clear();
     for (Bank &b : banks_) {
         b.bytes.clear();
         b.indexed = false;

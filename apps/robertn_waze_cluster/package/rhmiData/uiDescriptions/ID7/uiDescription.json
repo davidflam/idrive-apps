@@ -2194,6 +2194,28 @@
             }
           ]
         },
+        "138": {
+          "type": "label",
+          "name": "wocPerfProfileHint",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "",
+                "type": "Text"
+              }
+            }
+          ]
+        },
         "147": {
           "type": "button",
           "name": "wocPerfScale",
@@ -2219,220 +2241,6 @@
         "148": {
           "type": "label",
           "name": "wocPerfScaleHint",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "",
-                "type": "Text"
-              }
-            }
-          ]
-        },
-        "136": {
-          "type": "label",
-          "name": "wocPerfHead1",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Performance techniques (experimental)",
-                "type": "Text"
-              }
-            }
-          ]
-        },
-        "137": {
-          "type": "checkBox",
-          "name": "wocPerfScroll",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Smart scrolling",
-                "type": "Text"
-              },
-              "eParam_RowSelected": {
-                "value": false,
-                "type": "Bool"
-              }
-            }
-          ]
-        },
-        "138": {
-          "type": "label",
-          "name": "wocPerfScrollHint",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "",
-                "type": "Text"
-              }
-            }
-          ]
-        },
-        "139": {
-          "type": "checkBox",
-          "name": "wocPerfSmooth",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Smooth motion on the cluster",
-                "type": "Text"
-              },
-              "eParam_RowSelected": {
-                "value": false,
-                "type": "Bool"
-              }
-            }
-          ]
-        },
-        "140": {
-          "type": "label",
-          "name": "wocPerfSmoothHint",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "",
-                "type": "Text"
-              }
-            }
-          ]
-        },
-        "141": {
-          "type": "checkBox",
-          "name": "wocPerfFovea",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Less detail at the sides",
-                "type": "Text"
-              },
-              "eParam_RowSelected": {
-                "value": false,
-                "type": "Bool"
-              }
-            }
-          ]
-        },
-        "142": {
-          "type": "label",
-          "name": "wocPerfFoveaHint",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "",
-                "type": "Text"
-              }
-            }
-          ]
-        },
-        "149": {
-          "type": "checkBox",
-          "name": "wocPerfBlocks",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Compact blocks instead of the palette",
-                "type": "Text"
-              },
-              "eParam_RowSelected": {
-                "value": false,
-                "type": "Bool"
-              }
-            }
-          ]
-        },
-        "150": {
-          "type": "label",
-          "name": "wocPerfBlocksHint",
           "properties": {
             "Visible": {
               "value": 1,

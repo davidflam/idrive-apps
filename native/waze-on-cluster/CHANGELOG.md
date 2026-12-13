@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+With adaptive resolution on, the decoder makes at most as many pictures a
+second as the profile's frame rate (20, 25 or 30), as it does for the
+renderer's fps_cap: the frames between are decoded without a picture, so
+no VPP run, copy or packing for frames the map would not send. Logged as
+`render: adaptive resolution at N updates a second, pictures at most as
+many`.
+
+The whole panel's map goes as packed blocks by default (`perf` key
+`blocks` on until the state file says `blocks = 0`): the palette and its
+scroll, smooth and half-size sides cost the head unit more CPU. The app no
+longer shows those options.
+
+Adaptive resolution changes far less often (a car log showed 83 changes
+in 7 minutes, 100% and 110% in turn). A still map no longer brings the
+detail back; a step back waits for the recent peak load, not the last
+second's, and at least 30 s after the last change, a wait that doubles
+(up to 4 minutes) each time the map has to step up again within a minute,
+and goes back to 30 s after 5 calm minutes. The whole frame sent right
+after a change is not counted as load. The log's `render: adaptive map`
+line ends with the wait before the next step back.
+
 Adaptive resolution on the full-panel map follows the current upload
 budget. Quality, Balanced and Performance limit the reduction and frame
 rate. The manual scale is kept. Off by default.

@@ -16,6 +16,7 @@
 
 #include "block_pack.h"
 #include "palette.h"
+#include "../src/map_upload.h"
 #include "yuv_atlas.h"
 
 namespace {
@@ -126,7 +127,8 @@ struct Motion {
 };
 
 std::vector<uint8_t> draw(const char *fs_src, const std::vector<uint8_t> &packed, int w, int h,
-                          const uint8_t *palette = nullptr, const Motion *motion = nullptr, int qw = 0, int qh = 0)
+                          const uint8_t *palette = nullptr, const Motion *motion = nullptr, int qw = 0, int qh = 0,
+                          bool indexed = false, bool side_indexed = false)
 {
     if (!qw || !qh) {   /* drawn the picture's size unless a quad size is given */
         qw = w;
@@ -172,6 +174,8 @@ std::vector<uint8_t> draw(const char *fs_src, const std::vector<uint8_t> &packed
     } else {
         texture((int)crk::block_texels_w((uint32_t)w), (int)crk::block_texels_h((uint32_t)h), packed.data());
     }
+    gl<void (*)(int, float)>("glUniform1f")(loc("u_indexed"), indexed ? 1.f : 0.f);
+    gl<void (*)(int, float)>("glUniform1f")(loc("u_side_indexed"), side_indexed ? 1.f : 0.f);
     const float mvp[16] = {2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, -1, -1, 0, 1};
     gl<void (*)(int, int, unsigned char, const float *)>("glUniformMatrix4fv")(loc("u_mvp"), 1, 0, mvp);
     gl<void (*)(int, int)>("glUniform1i")(loc("u_image"), 0);
@@ -369,6 +373,62 @@ int main()
         char name[96];
         std::snprintf(name, sizeof name, "block GL: drawn 1:1, the upscale shader draws as the motion shader (worst %d)", d);
         ok(name, d == 0);
+    }
+    // Exercise the production encoder and compare the two shaders on
+    // identical physical textures, including odd half-plane widths.
+    for (auto dim : {std::pair<unsigned, unsigned>{1920, 720}, {1744, 648}, {1536, 576}, {1280, 480},
+                     {1096, 408}, {960, 360}, {1088, 480}, {800, 480}, {484, 244}}) {
+        const unsigned w = dim.first, h = dim.second;
+        const auto encode = [](unsigned width, unsigned height, bool palette, std::vector<uint8_t> &direct) {
+            crs::MapUpload upload(width, height, palette);
+            direct.resize(palette ? crk::palette_bytes(width, height) : crk::block_bytes(width, height));
+            for (size_t i = 0; i < direct.size(); ++i)
+                direct[i] = (uint8_t)((i * 131 + i / (width * 3)) % 251);
+            // Repeat a strip, retaining enough distinct tiles for two-byte ids.
+            const size_t strip = (size_t)width * (palette ? 24 : 16);
+            for (size_t i = strip; i < direct.size(); ++i)
+                direct[i] = direct[i % strip];
+            const auto plan = upload.patch(direct, {{0, 0, width / 4, height / 4}}, 0, true);
+            auto result = upload.pixels(0);
+            ok("indexed texture saves bytes", upload.indexed(0) && plan.bytes < direct.size());
+            result.resize(direct.size());
+            return result;
+        };
+        char name[130];
+        std::vector<uint8_t> raw, small;
+        const auto coded = encode(w, h, false, raw);
+        for (bool sharpen : {false, true}) {
+            const auto a = draw(sharpen ? crk::kBlockSharpFragmentShader : crk::kBlockFragmentShader, raw, w, h);
+            const auto b = draw(crk::map_block_shader(sharpen).c_str(), coded, w, h, nullptr, nullptr, 0, 0, true);
+            std::snprintf(name, sizeof name, "indexed blocks %ux%u, sharpen %d match direct", w, h, sharpen);
+            ok(name, !a.empty() && a == b);
+        }
+        if (w % 8 || h % 8)
+            continue;
+        const auto full = encode(w, h, true, raw);
+        const auto side = encode(w / 2, h / 2, true, small);
+        Motion m;
+        m.roll = 6;
+        m.glide = 3;
+        m.fx0 = (w / 4) & ~7u;
+        m.fx1 = w - m.fx0;
+        for (int mode = 0; mode < 3; ++mode) {
+            m.half = &small;
+            const int qw = mode == 2 ? 1920 : w, qh = mode == 2 ? 720 : h;
+            const char *plain_shader = mode == 2 ? crk::kPaletteUpscaleFragmentShader :
+                                       mode == 1 ? crk::kPaletteMotionFragmentShader : crk::kPaletteFragmentShader;
+            const auto a = draw(plain_shader, raw, w, h, pal.rgba(), mode ? &m : nullptr, qw, qh);
+            const auto shader = crk::map_palette_shader(mode != 0, mode == 2);
+            for (int flags : {3, 1, 2, 0}) {
+                if (flags != 3 && (w != 1096 || !mode))
+                    continue;
+                m.half = flags & 2 ? &side : &small;
+                const auto b = draw(shader.c_str(), flags & 1 ? full : raw, w, h, pal.rgba(), mode ? &m : nullptr,
+                                    qw, qh, flags & 1, flags & 2);
+                std::snprintf(name, sizeof name, "indexed palette %ux%u, mode %d, planes %d match direct", w, h, mode, flags);
+                ok(name, !a.empty() && a == b);
+            }
+        }
     }
     return failures ? 1 : 0;
 }

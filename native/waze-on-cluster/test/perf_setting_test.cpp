@@ -29,7 +29,9 @@ int main()
     {
         PerfSetting p(path);
         ok("adaptive off and balanced by default", !p.perf().adaptive && p.perf().profile == 1);
-        ok("default: all off", p.perf() == FeedConfig::Perf());
+        FeedConfig::Perf blocks;
+        blocks.blocks = true;
+        ok("default: all off but blocks", p.perf() == blocks);
         bool bad = true;
         ok("the app's scroll and stats: on, the others off",
            p.set({{"cmd", "perf"}, {"scroll", "1"}, {"stats", "1"}}, &bad) && !bad && p.perf().scroll &&
@@ -46,7 +48,9 @@ int main()
         ok("adaptive and performance, preserving the manual scale",
            p.set({{"adaptive", "1"}, {"profile", "2"}}, &bad) && !bad && p.perf().scale == 150);
         ok("invalid profile refused", !p.set({{"profile", "3"}}, &bad) && bad && p.perf().profile == 2);
-        ok("blocks: off by default, then on", !p.perf().blocks &&
+        ok("blocks: on by default, then off, then on", p.perf().blocks &&
+                                                  p.set({{"cmd", "perf"}, {"blocks", "0"}}, &bad) && !bad &&
+                                                  !p.perf().blocks &&
                                                   p.set({{"cmd", "perf"}, {"blocks", "1"}}, &bad) && !bad &&
                                                   p.perf().blocks);
     }
@@ -85,13 +89,61 @@ int main()
         for (int j = 0; j < 8; ++j)
             a.sample(3000, fps, 3, 100, 1000, 5);
         ok("holds under target stop at the profile limit", a.scale() == (i == 0 ? 125u : i == 1 ? 150u : 200u));
+        const unsigned limit = a.scale();
         ok("no oscillation on a busy map", !a.sample(3000, fps, fps, 2100 * 1024, 1000, 0));
-        for (int j = 0; j < 4; ++j)
-            ok("wait five seconds", !a.sample(3000, fps, 0, 0, 1000, 0));
-        ok("recover a step", a.sample(3000, fps, 0, 0, 1000, 0));
-        for (int j = 0; j < 30; ++j)
-            a.sample(3000, fps, 0, 0, 1000, 0);
-        ok("recover native size", a.scale() == 100);
+        bool changed = false;
+        for (int j = 0; j < 120; ++j)
+            changed = a.sample(3000, fps, 0, 0, 1000, 0) || changed;
+        ok("a still map never brings the detail back", !changed && a.scale() == limit);
+        /* moving and light (load 0.2): the wait since the last change is
+         * long over; the busy second above fades first, then 5 s light */
+        int s = 0;
+        while (!a.sample(3000, fps, fps, 600 * 1024, 1000, 0) && s < 60)
+            s++;
+        ok("moving and light: a step back once the peak fades", a.scale() < limit && s >= 5 && s < 15);
+        /* and the next step only after the wait */
+        s = 0;
+        while (!a.sample(3000, fps, fps, 600 * 1024, 1000, 0) && s < 400)
+            s++;
+        ok("the next step back: after the wait", s >= 29 && s < 40);
+    }
+    {
+        /* the car's pattern: at 100% the moving map goes over the budget,
+         * at 110% it is light; a step back up within a minute of a step
+         * down doubles the wait */
+        AdaptiveResolution a;
+        a.reset(1);
+        int changes = 0;
+        uint64_t t = 0, last_down = 0, first_wait = a.wait_ms();
+        for (; t < 600000; t += 1000) {
+            const bool full = a.scale() == 100;
+            if (a.sample(5500, 25, 25, (full ? 5400 : 2500) * 1024ULL, 1000, 0)) {
+                changes++;
+                if (a.scale() == 100)
+                    last_down = t;
+            }
+        }
+        ok("the car's pattern: at most a few changes in 10 minutes", changes <= 10);
+        ok("each bounce doubles the wait", a.wait_ms() > first_wait && last_down > 0);
+        /* quiet for five minutes at 110%: the wait back to 30 s */
+        AdaptiveResolution b;
+        b.reset(1);
+        b.sample(5500, 25, 25, 5400 * 1024ULL, 1000, 0);
+        b.sample(5500, 25, 25, 5400 * 1024ULL, 1000, 0);
+        ok("over budget: 110%", b.scale() == 110);
+        for (int j = 0; j < 310; ++j)
+            b.sample(5500, 25, 25, 4000 * 1024ULL, 1000, 0);
+        ok("five calm minutes: the wait back to its start", b.wait_ms() == AdaptiveResolution::kStepDownMs);
+    }
+    {
+        /* the whole frame right after a change is not load */
+        AdaptiveResolution a;
+        a.reset(1);
+        ok("over budget: a step", a.sample(5500, 25, 25, 5400 * 1024ULL, 1000, 0) && a.scale() == 110);
+        ok("a whole frame just after a change: no step", !a.sample(5500, 25, 25, 5400 * 1024ULL, 1000, 0) &&
+                                                             !a.sample(5500, 25, 25, 5400 * 1024ULL, 1000, 0));
+        ok("held behind the target just after a change: a step all the same",
+           !a.sample(5500, 25, 5, 100, 500, 3) && a.sample(5500, 25, 5, 100, 500, 3) && a.scale() == 125);
     }
     AdaptiveResolution a;
     a.reset(2);

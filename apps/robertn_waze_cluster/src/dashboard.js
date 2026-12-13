@@ -168,14 +168,18 @@ const ACC_ICON_FS = 'precision mediump float;varying vec2 v_uv;uniform float u_o
     'vec4 c=mix(vec4(1.0,1.0,1.0,0.55),vec4(' + ACC_ON.slice(0, 3).map((v) => v.toFixed(2)).join(',') + ',1.0),clamp(u_on,0.0,1.0));' +
     'gl_FragColor=vec4(c.rgb,c.a*clamp(0.5-d,0.0,1.0));}';
 
-/* The cruise control as shown: { speed: "110", on } from its reading
- * ({ state: 'on' | 'standby', speed: km/h, 5-250 }), or null. */
+/* The cruise control as shown: { speed: "110" or null, on } from its
+ * reading ({ state: 'on' | 'standby', speed: km/h 5-250, or null while the
+ * car's set speed is not known: the icon alone }), or null. */
 function accShown(r) {
     const v = r && r.value;
     if (!v || typeof v !== 'object' || (v.state !== 'on' && v.state !== 'standby')) {
         return null;
     }
     const k = v.speed;
+    if (k === null || k === undefined) {
+        return { speed: null, on: v.state === 'on' };
+    }
     return typeof k === 'number' && isFinite(k) && k >= 5 && k <= 250 ? { speed: String(Math.round(k)), on: v.state === 'on' } : null;
 }
 
@@ -870,21 +874,29 @@ class Dashboard {
             if (key !== a.key) {
                 a.key = key;
                 if (s) {
-                    a.speed.set(s.speed);
-                    a.speed.color(s.on ? ACC_ON : LABEL);
                     this._cr.uniform(a.icon, 'u_on', [s.on ? 1 : 0]);
-                    const sw = a.font.measure(s.speed, ACC_SPEED_H, 0).width;
-                    const uw = a.font.measure('km/h', ACC_UNIT_H, 0).width;
-                    const x = Math.round(LEFT.x + (LEFT.w - (ACC_ICON_W + ACC_ICON_GAP + sw + ACC_UNIT_GAP + uw)) / 2);
-                    this._cr.set(a.icon, { x: x });
-                    this._cr.set(a.speed.ref, { x: x + ACC_ICON_W + ACC_ICON_GAP });
-                    this._cr.set(a.unit.ref, { x: Math.round(x + ACC_ICON_W + ACC_ICON_GAP + sw + ACC_UNIT_GAP) });
+                    if (s.speed === null) {
+                        /* the icon alone, centred */
+                        this._cr.set(a.icon, { x: Math.round(LEFT.x + (LEFT.w - ACC_ICON_W) / 2) });
+                    } else {
+                        a.speed.set(s.speed);
+                        a.speed.color(s.on ? ACC_ON : LABEL);
+                        const sw = a.font.measure(s.speed, ACC_SPEED_H, 0).width;
+                        const uw = a.font.measure('km/h', ACC_UNIT_H, 0).width;
+                        const x = Math.round(LEFT.x + (LEFT.w - (ACC_ICON_W + ACC_ICON_GAP + sw + ACC_UNIT_GAP + uw)) / 2);
+                        this._cr.set(a.icon, { x: x });
+                        this._cr.set(a.speed.ref, { x: x + ACC_ICON_W + ACC_ICON_GAP });
+                        this._cr.set(a.unit.ref, { x: Math.round(x + ACC_ICON_W + ACC_ICON_GAP + sw + ACC_UNIT_GAP) });
+                    }
                 }
             }
             const on = !!this._shown && !!s;
-            if (on !== a.shown) {
+            const number = on && s.speed !== null;
+            if (on !== a.shown || number !== a.number) {
                 a.shown = on;
-                [a.icon, a.speed.ref, a.unit.ref].forEach((r) => this._cr.set(r, { visible: on }));
+                a.number = number;
+                this._cr.set(a.icon, { visible: on });
+                [a.speed.ref, a.unit.ref].forEach((r) => this._cr.set(r, { visible: number }));
             }
         } catch (e) {
             /* never worth the readouts */
@@ -1024,7 +1036,7 @@ class Dashboard {
             const unit = text(LEFT.x, ACC_Y + 16, ACC_UNIT_W, ACC_UNIT_H, LABEL);
             unit.set('km/h');
             this._acc = { icon: icon, font: font, speed: text(LEFT.x, ACC_Y - 2, ACC_SPEED_W, ACC_SPEED_H, LABEL), unit: unit,
-                key: null, shown: false };
+                key: null, shown: false, number: false };
         } catch (e) {
             this._acc = null;
             this._log.warn(`readouts: no cruise control: ${e && e.message}`);

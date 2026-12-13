@@ -132,11 +132,12 @@ void main() {
 }
 
 VideoLayer::VideoLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &pacer, int atlas_effect,
-                       int block_effect, const VideoParams &p, int64_t now_ms, bool dictionary)
+                       int block_effect, const VideoParams &p, int64_t now_ms, bool dictionary, bool cache)
     : Layer(id, target, seq, pacer), p_(p), atlas_effect_(atlas_effect), block_effect_(block_effect),
       atlas_bytes_((size_t)p.w * crk::atlas_height(p.h)), atlas_h_(crk::atlas_height(p.h)),
       planner_(p.w, crk::atlas_height(p.h), 1, crk::kTileSize, crk::kTileSize, p.dirty_threshold, p.dirty_settle_ms),
-      motion_(p.w, crk::atlas_height(p.h), 1, crk::kTileSize, crk::kTileSize, p.dirty_threshold, 0), dictionary_(dictionary)
+      motion_(p.w, crk::atlas_height(p.h), 1, crk::kTileSize, crk::kTileSize, p.dirty_threshold, 0),
+      dictionary_(dictionary), cache_(cache), map_(p.w, p.h, p.palette), sides_(p.w / 2, p.h / 2, true)
 {
     if (p_.h % 4)
         p_.pan_blocks = p_.palette = false;
@@ -503,6 +504,7 @@ bool VideoLayer::make_block_quads(Graph *g)
            (!motion() || (g->texture(block_quad_, "u_half", half_buf_ ? half_buf_ : block_buf_[0]) &&
                           g->uniform(block_quad_, "u_glide", &zero, 1) && set_motion_on(g))) &&
            (!dictionary_ || g->uniform(block_quad_, "u_indexed", &zero, 1)) &&
+           (!dictionary_ || !motion() || g->uniform(block_quad_, "u_side_indexed", &zero, 1)) &&
            g->uniform(block_quad_, "u_size", size, 2) && g->uniform(block_quad_, "u_opacity", &zero, 1) &&
            g->show(block_quad_, false) && g->order(block_quad_, order_ + 1);
 }
@@ -656,6 +658,7 @@ void VideoLayer::detach(bool drop)
         front_pending_ = true;
     packed_front_ = false;
     map_.reset();
+    sides_.reset();
     refined_rows_ = 0;
     spacing_due_ms_ = -1;
     g_ = nullptr;
@@ -876,6 +879,27 @@ bool VideoLayer::refit_due(int64_t now_ms) const
     return recent_err_ / recent_px_ > base_err_ * 1.5 + kRefitSlack;
 }
 
+bool VideoLayer::patch_map(MapUpload &plane, int buffer, const std::vector<PixelRect> &blocks,
+                           const std::vector<uint8_t> &source, uint32_t roll, size_t &bytes)
+{
+    if (blocks.empty())
+        return true;
+    const auto plan = plane.patch(source, blocks, roll, dictionary_);
+    bool ok;
+    const size_t accepted = crk::write_rects(
+        plane.pixels(0).data(), plane.width(), plane.bpp(), plan.rects, &rect_scratch_,
+        [this, buffer](const uint8_t *px, const PixelRect &r) { return g_->write(buffer, r.x, r.y, r.w, r.h, px); },
+        &ok);
+    bytes += accepted;
+    const bool side = &plane == &sides_;
+    if (side)
+        half_bytes_ += accepted;
+    if (!ok || !dictionary_)
+        return ok;
+    const float indexed = plane.indexed(0) ? 1.f : 0.f;
+    return g_->uniform(block_quad_, side ? "u_side_indexed" : "u_indexed", &indexed, 1);
+}
+
 size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole, bool fill, bool refit, int64_t now_ms,
                                  bool *written)
 {
@@ -1014,6 +1038,12 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
             }
             bytes += crk::kPaletteTextureBytes;
         }
+        if (cache_) {
+            *written = patch_map(map_, block_buf_[0], out, packed_, roll_, bytes) &&
+                       (!p_.fovea || patch_map(sides_, half_buf_, half_out_, half_packed_, roll_ / 2, bytes)) &&
+                       (!motion() || set_motion_on(g_));
+            return bytes;
+        }
         /* scroll: the rows rolled (u_roll, set with them); the half-size
          * picture's by half as many */
         auto put = [&](int buf, const std::vector<PixelRect> &rects, const std::vector<uint8_t> &from, size_t stride,
@@ -1043,6 +1073,10 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
         if (p_.fovea)
             for (const PixelRect &b : half_out_)
                 half_bytes_ += (size_t)b.w * 3 * 4 * b.h;
+        return bytes;
+    }
+    if (cache_) {
+        *written = patch_map(map_, block_buf_[0], out, packed_, 0, bytes);
         return bytes;
     }
     for (const PixelRect &b : out) {
@@ -1262,7 +1296,7 @@ Stage VideoLayer::stage_blocks(int64_t, bool fresh)
         const UploadPlan plan = map_.plan(packed_, staged_.next_bank, dictionary_);
         staged_.raw = plan.bytes;
         staged_.accepted = crk::write_rects(
-            map_.pixels(staged_.next_bank).data(), 544, 4, plan.rects, &rect_scratch_,
+            map_.pixels(staged_.next_bank).data(), map_.width(), 4, plan.rects, &rect_scratch_,
             [this, buf](const uint8_t *px, const PixelRect &r) { return g_->write(buf, r.x, r.y, r.w, r.h, px); },
             &written);
     } else {
@@ -1307,6 +1341,10 @@ void VideoLayer::committed(bool ok, int64_t now_ms)
     /* A failed update is retried with the newest frame: packed blocks at the
      * next deadline, an exact write as soon as the budget allows. */
     clock_.sent(now_ms);
+    if (!ok && cache_ && p_.always_packed) {
+        map_.reset();
+        sides_.reset();
+    }
     if (s.kind == Kind::Blocks && map_banks())
         map_.commit(s.next_bank, ok);
     if (!ok) {
@@ -1454,6 +1492,12 @@ std::string VideoLayer::stats() const
                   (unsigned long long)packed_writes_, (unsigned long long)refines_,
                   (unsigned long long)held_budget_);
     std::string s = b;
+    if (p_.map_updates) {
+        s += ", map: ";
+        s += !cache_ ? "direct" : map_.indexed(block_bank_) ? "indexed" : "sparse";
+        if (p_.fovea && cache_)
+            s += sides_.indexed(0) ? ", sides indexed" : ", sides sparse";
+    }
     if (p_.palette) {
         char q[200];
         std::snprintf(q, sizeof q,

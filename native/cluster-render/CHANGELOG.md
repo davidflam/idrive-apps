@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Map updates can now reuse repeated blocks on the full panel and HUD,
+including adaptive sizes, Compact Blocks and palette maps with scrolling,
+smooth motion, half-size sides and smooth enlargement.
+
 Video statistics now include the number of times the upload budget
 deferred a write during the interval. Older clients can ignore it.
 

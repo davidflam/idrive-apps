@@ -47,6 +47,9 @@ bool valid_scale(const std::string &v, unsigned *out)
 
 PerfSetting::PerfSetting(const std::string &state_path) : path_(state_path)
 {
+    /* the whole panel's map as packed blocks unless the state file says
+     * blocks = 0: the palette costs more CPU on the car (2026-12-13) */
+    perf_.blocks = true;
     if (access(path_.c_str(), F_OK) != 0)
         return;
     std::ifstream f(path_);

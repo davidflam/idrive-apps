@@ -357,6 +357,8 @@ public:
      * layer that scales scales no more often; 0: not held, and while the
      * renderer is not reachable. */
     unsigned fps_cap() const { return client_.fps_cap; }
+    /* The adaptive resolution's updates a second while it adapts, else 0. */
+    unsigned adaptive_fps() const { return adapting_ ? layer_fps_ : 0; }
     const std::string &fps_cap_app() const { return client_.fps_cap_app; }
 
 private:

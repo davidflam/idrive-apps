@@ -19,7 +19,7 @@
  *                    "target","page","reason","hide_bmw_guidance","guide_disabled","cluster","hud",
  *                    "hud_state","hud_width_pct","hud_x","hud_y","hud_keep_shown"}
  *                   (hud_keep_shown 0|1, absent from a tool before it)
- *                   {"cmd":"perf","scroll"|"smooth"|"fovea"|"stats":"0"|"1"}: the map's
+ *                   {"cmd":"perf","adaptive"|"stats":"0"|"1"}: the map's
  *                   performance techniques; the status's perf_* (0|1) and, with stats,
  *                   map_fps ("9.8") and map_kb (absent from a tool before them)
  *                   (unsupported: the head unit refuses the tool, which stays idle)
@@ -378,7 +378,7 @@ function renderShows(rs, s) {
 
 /* After a zoom or turn-card value that waits for the next head-unit start. */
 /* The map's performance techniques (the render's "perf"). */
-const PERF_KEYS = ['adaptive', 'scroll', 'smooth', 'fovea', 'blocks', 'stats'];
+const PERF_KEYS = ['adaptive', 'stats'];
 /* The map's resolutions (waze-on-cluster's perf scale): sent that many
  * hundredths smaller, in the order a press goes through them. */
 const PERF_SCALES = [100, 125, 150, 200];
@@ -839,7 +839,8 @@ class WazeClusterControl extends EventEmitter {
     }
 
     /* ---- the map's performance techniques (waze-on-cluster's perf) ---- */
-    /* key: 'adaptive', 'scroll', 'smooth', 'fovea', 'blocks' or 'stats'. True or false as the
+    /* key: 'adaptive' or 'stats' (the palette's techniques and the compact
+     * blocks are no longer the app's: the map always goes as blocks). True or false as the
      * render's status says; null while it has not (or a render before them). */
     perf(key) {
         if (this._loading() || PERF_KEYS.indexOf(key) < 0) {
@@ -848,12 +849,8 @@ class WazeClusterControl extends EventEmitter {
         const v = this.renderStatus && this.renderStatus[`perf_${key}`];
         return v === 0 || v === 1 ? v === 1 : null;
     }
-    /* Smooth motion only with smart scrolling on. */
     canSetPerf(key) {
-        /* smooth only with scroll; scroll, smooth and fovea are the
-         * palette's, none of them with the compact blocks */
-        return this.perf(key) !== null && (key !== 'smooth' || this.perf('scroll') === true) &&
-            (['scroll', 'smooth', 'fovea'].indexOf(key) < 0 || this.perf('blocks') !== true);
+        return this.perf(key) !== null;
     }
     /* The map's resolution, 100, 125, 150 or 200 (hundredths smaller), or
      * null while the render says none (an older one). */

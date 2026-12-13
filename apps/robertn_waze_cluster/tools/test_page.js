@@ -365,13 +365,10 @@ async function main() {
         Object.entries(perfPage.components).map(([id, d]) => `${id} ${d.type}`).sort(), 'application.xml and uiDescription agree on the Map performance page');
     assert.deepStrictEqual(xmlIds('5').map(([id, , w]) => `${perfPage.components[id].name} ${w || ''}`.trim()), ['wocPerfTitle',
         'wocPerfHead0 LT_Label_Header_1Row', 'wocPerfAdaptive LT_CheckBox_1Row', 'wocPerfAdaptiveHint LT_Label_1Row',
-        'wocPerfProfile LT_Button_1Row', 'wocPerfScale LT_Button_1Row', 'wocPerfScaleHint LT_Label_1Row',
-        'wocPerfHead1 LT_Label_Header_1Row', 'wocPerfScroll LT_CheckBox_1Row', 'wocPerfScrollHint LT_Label_1Row',
-        'wocPerfSmooth LT_CheckBox_1Row', 'wocPerfSmoothHint LT_Label_1Row', 'wocPerfFovea LT_CheckBox_1Row', 'wocPerfFoveaHint LT_Label_1Row',
-        'wocPerfBlocks LT_CheckBox_1Row', 'wocPerfBlocksHint LT_Label_1Row',
+        'wocPerfProfile LT_Button_1Row', 'wocPerfProfileHint LT_Label_1Row', 'wocPerfScale LT_Button_1Row', 'wocPerfScaleHint LT_Label_1Row',
         'wocPerfHead2 LT_Label_Header_1Row', 'wocPerfStats LT_CheckBox_1Row', 'wocPerfStatsHint LT_Label_1Row']);
     assert.deepStrictEqual(perfPage.components['135'].rows[0].Text, { value: 'SID_WOC_PERF', type: 'StringId' });
-    console.log('ok   the Map performance page: the resolution button with its header and hint, two headers, six checkboxes each with its hint line; a child of the main page');
+    console.log('ok   the Map performance page: the adaptive resolution box, the profile and fixed resolution buttons, each with its hint line, under a header; the statistics box and its line under another; a child of the main page');
     console.log('ok   the Diagnostics page (step 1\'s test, step 2\'s grid, the last result) and the Result page (versions, features), ' +
         'children of the main page and of Diagnostics');
 
@@ -395,7 +392,7 @@ async function main() {
         const bound = logs.filter((l) => l.startsWith('info: BIND OK: ')).map((l) => l.split(' ')[3]).sort();
         assert.deepStrictEqual(bound, ['wocAaCard', 'wocAaDisable', 'wocAaEnable', 'wocAaZoomIn', 'wocAaZoomOut', 'wocCapture', 'wocClusterFull', 'wocDiag', 'wocDisable', 'wocEnable',
             'wocGlprobe', 'wocGlprobeResult', 'wocGuide', 'wocHudCentre', 'wocHudDown', 'wocHudKeep', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocLogs', 'wocLogsSave', 'wocPacked', 'wocPerf',
-            'wocPerfAdaptive', 'wocPerfBlocks', 'wocPerfFovea', 'wocPerfProfile', 'wocPerfScale', 'wocPerfScroll', 'wocPerfSmooth', 'wocPerfStats', 'wocProfile', 'wocRestart', 'wocTurnCard', 'wocTurnCardShow'],
+            'wocPerfAdaptive', 'wocPerfProfile', 'wocPerfScale', 'wocPerfStats', 'wocProfile', 'wocRestart', 'wocTurnCard', 'wocTurnCardShow'],
             'bound buttons and checkbox');
         assert.strictEqual(byName.wocRestart.visible, false, 'restart button hidden while the map shows');
         assert.strictEqual(rhmi.handles.size, 0, 'no QR PNG generated before the Logs page opens');
@@ -852,7 +849,7 @@ async function main() {
          * profile's line, the turn card's line, CarPlay Wi-Fi, its line and
          * the restart's, and each
          * button was greyed and enabled in place. */
-        assert.deepStrictEqual([...shownOrHidden].filter((name) => name !== 'wocPerfScaleHint').sort(), ['wocProfileStatus', 'wocRestart', 'wocRestartStatus', 'wocTurnCardHint', 'wocWifi', 'wocWifiHint'],
+        assert.deepStrictEqual([...shownOrHidden].sort(), ['wocProfileStatus', 'wocRestart', 'wocRestartStatus', 'wocTurnCardHint', 'wocWifi', 'wocWifiHint'],
             'only the driver profile\'s line, the turn card\'s line, CarPlay Wi-Fi, its line and the restart\'s rows are shown and hidden');
         Object.values(components).filter((d) => !/^(wocRestart|wocWifi|wocProfileStatus|wocTurnCardHint)/.test(d.name) && d.type !== 'title')
             .forEach((d) => assert.strictEqual(byName[d.name].visible, true, `${d.name} stays on the page`));
@@ -980,47 +977,26 @@ async function main() {
             'a failure with its reason; greyed while running; the grid greyed');
 
         /* ---- the Map performance page ---- */
-        assert.strictEqual(byName.wocPerfScroll.enabled, false, 'greyed while the render says nothing of them');
+        assert.strictEqual(byName.wocPerfStats.enabled, false, 'greyed while the render says nothing of them');
         assert.strictEqual(byName.wocPerfScale.enabled, false, 'the resolution greyed while the render says nothing of it');
-        render.perf = { scroll: 0, smooth: 0, fovea: 0, blocks: 0, stats: 0, scale: 100 };
+        render.perf = { stats: 0, scale: 100 };
         render._broadcast(render._status());
         byName.wocPerf.emit('action');
         await until('Map performance opened', () => rhmi.opened.indexOf('ST_OnlineApps_WazeClusterPerf') >= 0);
-        await until('all off; smooth greyed without scroll', () => byName.wocPerfScroll.enabled === true &&
-            byName.wocPerfScroll.selected === false && byName.wocPerfSmooth.enabled === false && byName.wocPerfFovea.enabled === true &&
-            byName.wocPerfStats.enabled === true && byName.wocPerfScrollHint.text === 'On straight roads, reuses the last frame, shifted');
-        byName.wocPerfScroll.emit('action');
-        await until('scroll on, smooth offered', () => byName.wocPerfScroll.selected === true && byName.wocPerfSmooth.enabled === true);
-        await sleep(450);
-        byName.wocPerfSmooth.emit('action');
-        await sleep(450);
+        await until('stats off, offered', () => byName.wocPerfStats.enabled === true && byName.wocPerfStats.selected === false &&
+            byName.wocPerfStatsHint.text === 'fps and frame size in place of the ODO');
         byName.wocPerfStats.emit('action');
-        await until('smooth and stats on', () => byName.wocPerfSmooth.selected === true && byName.wocPerfStats.selected === true);
-        assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'perf'),
-            [{ cmd: 'perf', scroll: '1' }, { cmd: 'perf', smooth: '1' }, { cmd: 'perf', stats: '1' }], 'one perf command a press, the one box');
-        await sleep(450);
-        byName.wocPerfScroll.emit('action');
-        await until('scroll off: smooth greyed, kept', () => byName.wocPerfScroll.selected === false && byName.wocPerfSmooth.enabled === false &&
-            byName.wocPerfSmooth.selected === true);
-        await sleep(450);
-        byName.wocPerfBlocks.emit('action');
-        await until('blocks on: scroll and fovea greyed', () => byName.wocPerfBlocks.selected === true && byName.wocPerfScroll.enabled === false &&
-            byName.wocPerfSmooth.enabled === false && byName.wocPerfFovea.enabled === false && byName.wocPerfStats.enabled === true &&
-            byName.wocPerfBlocksHint.text === 'A third less data a frame, more fps; a little less sharp');
-        assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'perf' && m.blocks), [{ cmd: 'perf', blocks: '1' }]);
-        await sleep(450);
-        byName.wocPerfBlocks.emit('action');
-        await until('blocks off: scroll and fovea offered again', () => byName.wocPerfBlocks.selected === false &&
-            byName.wocPerfScroll.enabled === true && byName.wocPerfFovea.enabled === true);
-        console.log('ok   Map performance: each box one perf command, ticked as the render then says; Smooth motion only with Smart scrolling; ' +
-            'Compact blocks greys the palette\'s three');
-        assert.strictEqual(byName.wocPerfScale.text, 'Map resolution: 1x');
+        await until('stats on', () => byName.wocPerfStats.selected === true);
+        assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'perf'), [{ cmd: 'perf', stats: '1' }], 'one perf command a press, the one box');
+        assert.ok(!byName.wocPerfScroll && !byName.wocPerfBlocks && !byName.wocPerfHead1, 'no palette techniques on the page');
+        console.log('ok   Map performance: Statistics one perf command, ticked as the render then says; no palette techniques');
+        assert.strictEqual(byName.wocPerfScale.text, 'Fixed resolution: 1x');
         assert.strictEqual(byName.wocPerfScaleHint.text, '1x sharp · 1.25x · 1.5x · 2x lighter and smoother; press to change');
         const scales = [];
         for (const want of ['1.25x', '1.5x', '2x', '1x']) {
             await sleep(450);
             byName.wocPerfScale.emit('action');
-            await until(`resolution ${want}`, () => byName.wocPerfScale.text === `Map resolution: ${want}`);
+            await until(`resolution ${want}`, () => byName.wocPerfScale.text === `Fixed resolution: ${want}`);
             scales.push(render.perf.scale);
         }
         assert.deepStrictEqual(scales, [125, 150, 200, 100], 'each press the next resolution, after 2x back to 1x');
@@ -1033,8 +1009,12 @@ async function main() {
         await until('balanced by default', () => byName.wocPerfAdaptive.enabled &&
             byName.wocPerfProfile.text === 'Profile: Balanced · 25 fps · ≤ 1.5x');
         assert.strictEqual(byName.wocPerfProfile.enabled, false);
+        assert.strictEqual(byName.wocPerfProfileHint.text, 'Only with adaptive resolution on');
+        assert.strictEqual(byName.wocPerfAdaptive.text, 'Adaptive resolution');
         byName.wocPerfAdaptive.emit('action');
-        await until('adaptive', () => byName.wocPerfProfile.enabled && !byName.wocPerfScale.enabled && !byName.wocPerfScaleHint.visible);
+        await until('adaptive', () => byName.wocPerfProfile.enabled && !byName.wocPerfScale.enabled && byName.wocPerfScaleHint.visible &&
+            byName.wocPerfScaleHint.text === 'Only with adaptive resolution off' &&
+            byName.wocPerfProfileHint.text === 'Quality · Balanced · Performance; press to change');
         for (const want of ['Performance', 'Quality', 'Balanced']) {
             await sleep(450);
             byName.wocPerfProfile.emit('action');
@@ -1042,7 +1022,7 @@ async function main() {
         }
         byName.wocPerfAdaptive.emit('action');
         await until('restore manual scale', () => !byName.wocPerfProfile.enabled && byName.wocPerfScale.enabled && byName.wocPerfScaleHint.visible &&
-            byName.wocPerfScale.text === 'Map resolution: 1.25x');
+            byName.wocPerfScale.text === 'Fixed resolution: 1.25x' && byName.wocPerfScaleHint.text.startsWith('1x sharp'));
         console.log('ok   adaptive resolution: profile cycle and manual scale restored');
 
         /* the display language: every row in its words, English for a word it lacks */

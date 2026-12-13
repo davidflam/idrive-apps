@@ -2096,6 +2096,7 @@ static void perf_scale()
     fc.target = "panel";
     fc.full_panel = true;
     fc.always_packed = true;
+    fc.video.map_updates = true;
     fc.perf.fovea = fc.perf.stats = true;
     fc.perf.scale = 150;
     r.feed.reset(new MapFeed(fc));
@@ -2140,6 +2141,7 @@ static void perf_scale()
 
     p.scale = 150;
     p.adaptive = true;
+    p.scroll = p.smooth = true;
     p.stats = false;
     r.feed->set_perf(p);
     for (unsigned profile : {1u, 2u, 0u}) {
@@ -2152,6 +2154,8 @@ static void perf_scale()
                 continue;
             ++videos;
             const auto &video = static_cast<const crs::VideoLayer *>(l)->video();
+            ok("adaptive: map updates coexist with smooth scrolling and fovea",
+               video.map_updates && video.palette && video.scroll && video.smooth && video.fovea);
             ok("adaptive: internal stats and profile fps", video.stats && video.fps == 20 + profile * 5);
         }
         ok("adaptive: previous layer retired, stats stay off on the dashboard",

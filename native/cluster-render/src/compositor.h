@@ -956,8 +956,10 @@ private:
     uint64_t second_bytes_ = 0;
     int64_t second_ms_ = 0;
     int64_t (*clock_us_)() = nullptr;
-    int map_fx_ = 0;
-    bool map_tried_ = false;
+    enum MapShader { Blocks, Sharp, Palette, Motion, Upscale, MapShaderCount };
+    int map_fx_[MapShaderCount] = {};
+    bool map_tried_[MapShaderCount] = {};
+    bool map_edge_tried_ = false;
     int atlas_fx_ = 0, block_fx_ = 0, image_fx_ = 0;
     int text_fx_ = 0;   /* the text layers' (text_layer.h); 0: none */
     bool text_tried_ = false;

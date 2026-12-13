@@ -14,14 +14,15 @@ void trim_map(crk::UploadPlan *plan, const uint8_t *shown, const uint8_t *frame,
 class MapUpload {
 public:
     using Bytes = std::vector<uint8_t>;
-    /* An indexed bank has the same physical size and sampling as a direct
-     * bank. The first 30 rows address the following rows in 8-byte units. */
     static constexpr size_t kTable = 65536;
-    static constexpr size_t kRow = 544 * 4;
-    static constexpr size_t kIndices = 30 * kRow;
-    static constexpr size_t kBytes = 120 * kRow;
-
-    crk::UploadPlan plan(Bytes &blocks, unsigned bank, bool index);
+    MapUpload(uint32_t w, uint32_t h, bool palette = false);
+    // Two alternating banks of transient blocks, or a single persistent
+    // plane patched in physical (already rolled) row order.
+    crk::UploadPlan plan(const Bytes &blocks, unsigned bank, bool index);
+    crk::UploadPlan patch(const Bytes &src, const std::vector<crk::PixelRect> &blocks,
+                          uint32_t roll, bool index);
+    uint32_t width() const { return stride_ / bpp_; }
+    uint32_t bpp() const { return bpp_; }
     void commit(unsigned bank, bool ok);
     bool indexed(unsigned bank) const { return banks_[bank].indexed; }
     void reset();
@@ -33,9 +34,15 @@ private:
         bool indexed = false;
     };
     Bank banks_[2];
-    Bytes dictionary_;
+    uint32_t cols_, rows_, stride_, bpp_, prefix_;
+    size_t count_ = 0;
+    Bytes raw_, dictionary_;
+    struct Span { uint32_t first, end; };
+    std::vector<Span> dirty_;
     std::vector<uint16_t> lookup_;
-    size_t encode(const Bytes &blocks, size_t limit);
+    size_t encode(const Bytes &blocks, size_t limit, bool reuse);
+    crk::UploadPlan choose(const Bytes &blocks, unsigned bank, bool index,
+                           crk::UploadPlan direct, bool persistent);
 };
 
 }  // namespace crs

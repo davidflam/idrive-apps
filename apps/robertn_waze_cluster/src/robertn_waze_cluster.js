@@ -145,7 +145,6 @@ const GLPROBE_RESULT = 'wocGlprobeResult';
 const RESULT_STATE = 'ST_OnlineApps_WazeClusterResult';
 const PERF_NAME = 'wocPerf';
 const PERF_STATE = 'ST_OnlineApps_WazeClusterPerf';
-const PERF_HEAD1 = 'wocPerfHead1';
 const PERF_HEAD2 = 'wocPerfHead2';
 /* the map's resolution: a header, a button going through 1x, 1.25x, 1.5x
  * and 2x, and its hint */
@@ -153,6 +152,7 @@ const PERF_HEAD0 = 'wocPerfHead0';
 const PERF_PROFILE_NAME = 'wocPerfProfile';
 const PERF_SCALE_NAME = 'wocPerfScale';
 const PERF_SCALE_HINT = 'wocPerfScaleHint';
+const PERF_PROFILE_HINT = 'wocPerfProfileHint';
 /* A resolution (hundredths smaller) as the page names it, "1,25x" with the
  * language's decimal mark. */
 function scaleLabel(scale, mark) {
@@ -160,16 +160,8 @@ function scaleLabel(scale, mark) {
 }
 /* the page's checkboxes, by the render's perf key, with their hints */
 const PERF_BOXES = {
-    adaptive: { name: 'wocPerfAdaptive', hint: 'wocPerfAdaptiveHint', text: () => t('Adaptive resolution (experimental)'),
+    adaptive: { name: 'wocPerfAdaptive', hint: 'wocPerfAdaptiveHint', text: () => t('Adaptive resolution'),
         says: () => t('Adjusts map detail to keep motion smooth') },
-    scroll: { name: 'wocPerfScroll', hint: 'wocPerfScrollHint', text: () => t('Smart scrolling'),
-        says: () => t('On straight roads, reuses the last frame, shifted') },
-    smooth: { name: 'wocPerfSmooth', hint: 'wocPerfSmoothHint', text: () => t('Smooth motion on the cluster'),
-        says: () => t('Only with Smart scrolling') },
-    fovea: { name: 'wocPerfFovea', hint: 'wocPerfFoveaHint', text: () => t('Less detail at the sides'),
-        says: () => t('Centre and route sharp; the sides at lower resolution') },
-    blocks: { name: 'wocPerfBlocks', hint: 'wocPerfBlocksHint', text: () => t('Compact blocks instead of the palette'),
-        says: () => t('A third less data a frame, more fps; a little less sharp') },
     stats: { name: 'wocPerfStats', hint: 'wocPerfStatsHint', text: () => t('Stats for nerds in the bottom band'),
         says: () => t('fps and frame size in place of the ODO') }
 };
@@ -305,7 +297,7 @@ class WazeClusterApp extends OnlineApp {
             .concat(Object.values(HUD_MOVE_NAMES), [HUD_CENTRE_NAME, CAPTURE_NAME, CAPTURE_STATUS,
                 LOGS_NAME, LOGS_SAVE, LOGS_STATUS, LOGS_QR, LOGS_URL], LOGS_ROW_NAMES,
             [DIAG_NAME, DIAG_HEAD1, DIAG_HEAD2, GLPROBE_NAME, GRID_NAME, GLPROBE_RESULT, RESULT_HEAD, RESULT_VERSIONS, RESULT_FEATURES],
-            RESULT_V_NAMES, RESULT_F_NAMES, [PERF_NAME, PERF_HEAD0, PERF_PROFILE_NAME, PERF_SCALE_NAME, PERF_SCALE_HINT, PERF_HEAD1, PERF_HEAD2],
+            RESULT_V_NAMES, RESULT_F_NAMES, [PERF_NAME, PERF_HEAD0, PERF_PROFILE_NAME, PERF_SCALE_NAME, PERF_SCALE_HINT, PERF_PROFILE_HINT, PERF_HEAD2],
             [].concat(...Object.values(PERF_BOXES).map((b) => [b.name, b.hint])));
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
         const missing = names.filter((name) => !this._components[name]);
@@ -760,8 +752,8 @@ class WazeClusterApp extends OnlineApp {
     }
 
     /* The Map performance page, from the render's status: each box as it
-     * says, greyed while it says nothing (Smooth motion also while Smart
-     * scrolling is off). */
+     * says, greyed while it says nothing; the profile only with adaptive
+     * resolution, the fixed resolution only without. */
     _renderPerf() {
         const c = this._control;
         this._write(PERF_NAME, t('Map performance ›'));
@@ -774,12 +766,15 @@ class WazeClusterApp extends OnlineApp {
             `${profiles[profile]} · ${[20, 25, 30][profile]} fps · ≤ ${scaleLabel([125, 150, 200][profile], mark)}`;
         this._write(PERF_PROFILE_NAME, t('Profile: {0}', label));
         this._setEnabled(PERF_PROFILE_NAME, c.canSetPerfProfile());
-        this._setVisibleComp(PERF_SCALE_HINT, c.perf('adaptive') !== true);
-        this._write(PERF_SCALE_NAME, t('Map resolution: {0}', scale === null ? '\u2014' : scaleLabel(scale, mark)));
+        /* each button greyed with a hint saying when it works */
+        const adaptive = c.perf('adaptive') === true;
+        this._write(PERF_PROFILE_HINT, adaptive ? t('{0} · {1} · {2}; press to change', ...profiles) :
+            t('Only with adaptive resolution on'));
+        this._write(PERF_SCALE_NAME, t('Fixed resolution: {0}', scale === null ? '\u2014' : scaleLabel(scale, mark)));
         this._setEnabled(PERF_SCALE_NAME, c.canSetPerfScale());
-        this._write(PERF_SCALE_HINT, t('{0} sharp · {1} · {2} · {3} lighter and smoother; press to change',
-            ...[100, 125, 150, 200].map((s) => scaleLabel(s, mark))));
-        this._write(PERF_HEAD1, t('Performance techniques (experimental)'));
+        this._write(PERF_SCALE_HINT, adaptive ? t('Only with adaptive resolution off') :
+            t('{0} sharp · {1} · {2} · {3} lighter and smoother; press to change',
+                ...[100, 125, 150, 200].map((s) => scaleLabel(s, mark))));
         this._write(PERF_HEAD2, t('Statistics'));
         Object.keys(PERF_BOXES).forEach((key) => {
             const b = PERF_BOXES[key];

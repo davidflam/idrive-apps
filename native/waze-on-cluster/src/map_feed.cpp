@@ -105,8 +105,9 @@ MapFeed::MapFeed(const FeedConfig &cfg)
         const unsigned target = fps_cap() ? std::min(layer_fps_, fps_cap()) : layer_fps_;
         resize_due_ = resolution_.sample(cap_kb_, target, frames, bytes, ms, holds_);
         if (resize_due_)
-            log_info("render: adaptive map %u%% -> %u%%, %.1f fps, %.1f KiB/frame, %llu holds, cap %u KiB/s",
-                     effective_scale_, resolution_.scale(), map_fps_, map_kb_, (unsigned long long)holds_, cap_kb_);
+            log_info("render: adaptive map %u%% -> %u%%, %.1f fps, %.1f KiB/frame, %llu holds, cap %u KiB/s, next step back after %llu s",
+                     effective_scale_, resolution_.scale(), map_fps_, map_kb_, (unsigned long long)holds_, cap_kb_,
+                     (unsigned long long)(resolution_.wait_ms() / 1000));
     };
     client_.on_target = [this](const std::string &t, const std::string &state, const std::string &holder,
                                const std::string &) {

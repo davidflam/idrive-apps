@@ -577,8 +577,11 @@ const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const EFFICIENCY = 'de.bmw.infotainment.drivingexcitement.Efficiencytainment';
 const FASUS = 'de.bmw.infotainment.fasus.FASuS';
 const XAD_SPEED = 'de.bmw.dass.driverassistanceapplications.StatusDisplayXADAndSpeed';
+const TRAFFIC_SIGNS = 'de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl';
 /* what the driver assistance sends: noted on each change, at most this often */
 const ASSIST_NOTE_MS = 5000;
+/* the cruise control's candidates: each change, at most once a second */
+const ACC_NOTE_MS = 1000;
 /* the car's total distance (the odometer), both in the iX3's interfaces
  * (Save logs, 2026-12-11), read and noted to learn their shape */
 const MILEAGE_SUPREME = 'de.bmw.infrastructure.MileageSupreme';
@@ -641,11 +644,14 @@ function odometerSupremeOf(v) {
  * as names; null when none names one (a number: what it means not known
  * yet, the log's notes have it). */
 /* The cruise control from FASuS displayDriverAssistenceSystemLongitudinalGuidance,
- * as the car sends it (its notes, 2026-12-12): activeFunction...LDM
- * "XCC_AKTIV" while the cruise control is on; displayXCC the set speed in
- * km/h (0: none, 4095: no signal); displayRequestSpeed 10 or 11 while it
- * regulates, 6 on standby, 2 off. { state: 'on' | 'standby', speed } or
- * null (off, or unknown); the same object again while nothing changed. */
+ * as the car sends it (its notes, 2026-12-12 and 13): activeFunction...LDM
+ * "XCC_AKTIV" while the cruise control is on; displayRequestSpeed 10 or 11
+ * while it regulates, 6 on standby, 2 off. displayXCC is not the set speed:
+ * an iX3 set to 30, then 40, 50 and more, sent 40 while regulating, 32 on
+ * standby and once 44 (flags, it seems); the set speed is in another field,
+ * not known yet (noted: accShape, TRAFFIC_SIGNS). { state: 'on' | 'standby',
+ * speed: null } or null (off, or unknown); the same object again while
+ * nothing changed. */
 let lastAcc = null;
 function accOf(v) {
     const find = (x, depth) => {
@@ -668,16 +674,33 @@ function accOf(v) {
         lastAcc = null;
         return null;
     }
-    const speed = Number(g.displayXCC), req = Number(g.displayRequestSpeed);
+    const req = Number(g.displayRequestSpeed);
     const state = req === 10 || req === 11 ? 'on' : req === 6 ? 'standby' : null;
-    if (!state || !isFinite(speed) || speed < 5 || speed > 250) {
+    if (!state) {
         lastAcc = null;
         return null;
     }
-    if (!lastAcc || lastAcc.state !== state || lastAcc.speed !== speed) {
-        lastAcc = { state, speed };
+    if (!lastAcc || lastAcc.state !== state) {
+        lastAcc = { state, speed: null };
     }
     return lastAcc;
+}
+
+/* The longitudinal guidance in short for its note, one line: its fields
+ * but the counters and valueRequestSpeed (which changes all the time), so
+ * a note goes when one of them changes, to find the set speed. */
+function accShape(v) {
+    if (!v || typeof v !== 'object') {
+        return shapeOf(v);
+    }
+    const g = v.value && typeof v.value === 'object' ? v.value : v;
+    const out = {};
+    Object.keys(g).forEach((k) => {
+        if (!/^(cRC|aliv|cHL)/.test(k) && k !== 'valueRequestSpeed') {
+            out[k] = shapeOf(g[k], 1);
+        }
+    });
+    return out;
 }
 
 function driveModeOf(v) {
@@ -766,11 +789,15 @@ const SIGNALS = [
      * control's state and set speed (accOf); its mode and the speed XAD
      * shows noted only (subscribed to only, as the unit has them) */
     { iface: FASUS, instance: '1', field: 'displayDriverAssistenceSystemLongitudinalGuidance', reading: 'accGuidance',
-        decode: accOf, logFirst: true, noteMs: ASSIST_NOTE_MS, noteLen: 1000, shape: shapeOf },
+        decode: accOf, logFirst: true, noteMs: ACC_NOTE_MS, noteLen: 600, shape: accShape },
     { iface: FASUS, instance: '1', field: 'displayDrivingAssistentSystemsMode', reading: 'assistMode',
         decode: () => null, logFirst: true, noteMs: ASSIST_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: XAD_SPEED, instance: '1', field: 'statusDisplaySpeed', reading: 'assistSpeed',
-        decode: () => null, logFirst: true, noteMs: ASSIST_NOTE_MS, noteLen: 1000, shape: shapeOf },
+        decode: () => null, logFirst: true, noteMs: ACC_NOTE_MS, noteLen: 600, shape: shapeOf },
+    /* what the cluster shows of the longitudinal assistance (the set speed,
+     * maybe): noted only, to find the cruise control's set speed */
+    { iface: TRAFFIC_SIGNS, instance: '1', field: 'displayDriverAssistanceLongitudinal', reading: 'assistLongitudinal',
+        decode: () => null, logFirst: true, noteMs: ACC_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: MILEAGE_SUPREME, instance: '1', field: 'mileageSupreme', reading: 'odoSupreme',
         decode: odometerSupremeOf, read: true, logFirst: true, noteMs: ODO_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: SECURE_MILEAGE, instance: '1', field: 'mileage', reading: 'odoSecure',
@@ -1136,6 +1163,6 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, SPEED_READ_MS, SPEED_FRESH_MS, READ_STALE_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
-    driveModeOf, accOf, odometerOf, odometerSupremeOf, MILEAGE_SUPREME, SECURE_MILEAGE, FES, EFFICIENCY, FASUS, XAD_SPEED, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
+    driveModeOf, accOf, odometerOf, odometerSupremeOf, MILEAGE_SUPREME, SECURE_MILEAGE, FES, EFFICIENCY, FASUS, XAD_SPEED, TRAFFIC_SIGNS, accShape, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
     speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
 };

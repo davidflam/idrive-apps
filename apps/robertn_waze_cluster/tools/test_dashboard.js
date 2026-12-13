@@ -583,6 +583,7 @@ test('VehicleData: readings from the car, none for no value; a missing service t
         [vd.EFFICIENCY]: { fields: { statusDrivingBehavior: {}, statusECOState1: {} } },
         [vd.FASUS]: { fields: { displayDriverAssistenceSystemLongitudinalGuidance: {}, displayDrivingAssistentSystemsMode: {} } },
         [vd.XAD_SPEED]: { fields: { statusDisplaySpeed: {} } },
+        [vd.TRAFFIC_SIGNS]: { fields: { displayDriverAssistanceLongitudinal: {} } },
         [vd.MILEAGE_SUPREME]: { fields: { mileageSupreme: odo } },
         [vd.SECURE_MILEAGE]: { fields: { mileage: {} } },
         'de.bmw.infotainment.misc.MDrive': { fields: { dataDisplayGearbox: gearDisplay } }
@@ -1340,10 +1341,12 @@ test('the song\'s time: progressOf by names, in s or ms; m:ss; the row inside th
         assert.ok(!/(float \w+=|vec\d\(|mix\(|[-+*\/<>,]\s*)-?\d+(?![\d.])/.test(fs.replace(/vec[234]|mat\d/g, 'V')), fs));
 });
 
-test('accShown: on or standby with a set speed of 5-250 km/h; else nothing', () => {
+test('accShown: on or standby with a set speed of 5-250 km/h, or none known (the icon alone); else nothing', () => {
     assert.deepStrictEqual(accShown({ value: { state: 'on', speed: 110 } }), { speed: '110', on: true });
+    assert.deepStrictEqual(accShown({ value: { state: 'on', speed: null } }), { speed: null, on: true });
+    assert.deepStrictEqual(accShown({ value: { state: 'standby' } }), { speed: null, on: false });
     assert.deepStrictEqual(accShown({ value: { state: 'standby', speed: 89.6 } }), { speed: '90', on: false });
-    [null, { value: null }, { value: 110 }, { value: { state: 'off', speed: 110 } }, { value: { state: 'on' } },
+    [null, { value: null }, { value: 110 }, { value: { state: 'off', speed: 110 } }, { value: { state: 'off' } },
         { value: { state: 'on', speed: 0 } }, { value: { state: 'on', speed: 300 } }, { value: { state: 'on', speed: NaN } },
         { value: { state: 'on', speed: '110' } }].forEach((r) => assert.strictEqual(accShown(r), null, JSON.stringify(r)));
     assert.ok(!/[^.0-9]\d+[^.0-9\d]/.test(ACC_ICON_FS.replace(/vec[234]|\d+\.\d+/g, '')), 'GLSL ES 1.00: every number a float');
@@ -1376,6 +1379,14 @@ test('dashboard: the cruise control in the left box between km/h and the song, c
     vehicle.r.acc = { value: { state: 'standby', speed: 90 } };
     d.tick();
     assert.ok(speed.text === '90' && speed.color === LABEL && icon.uniforms.u_on[0] === 0 && icon.visible === true, 'grey standby');
+    vehicle.r.acc = { value: { state: 'on', speed: null } };
+    d.tick();
+    assert.ok(icon.visible === true && speed.visible === false && unit.visible === false && icon.uniforms.u_on[0] === 1,
+        'no set speed known: the icon alone, green');
+    assert.strictEqual(icon.x, Math.round(LEFT.x + (LEFT.w - ACC_ICON_W) / 2), 'the icon alone centred');
+    vehicle.r.acc = { value: { state: 'standby', speed: null } };
+    d.tick();
+    assert.ok(icon.visible === true && speed.visible === false && icon.uniforms.u_on[0] === 0, 'the icon alone, grey');
     vehicle.r.acc = { value: { state: 'off', speed: 90 } };
     d.tick();
     assert.ok([icon, speed, unit].every((l) => l.visible === false), 'none off again');
@@ -1388,23 +1399,29 @@ test('VehicleData: the cruise control from the driver assistance, none until it 
     assert.strictEqual(v.reading('acc'), null);
 });
 
-test('accOf: the longitudinal guidance as an iX3 sent it (2026-12-12): set speed and state, else nothing', () => {
+test('accOf: the longitudinal guidance as an iX3 sent it (2026-12-12/13): its state, no set speed (displayXCC is not it), else nothing', () => {
     const lg = (xcc, req, fn) => ({ cRCDisplayDriverAssistenceSystemLongitudinalGuidance: 246, displayXCC: xcc,
         activeFunctionDriverAssistenceSystemLDM: fn || 'XCC_AKTIV', displaySLD: 0, statusISA2: 'ISA_NICHT_AKTIV',
         displayGapChoice: 6, displayRequestSpeed: req, valueRequestSpeed: 1538 });
-    assert.deepStrictEqual(vd.accOf(lg(40, 11)), { state: 'on', speed: 40 }, 'regulating (11)');
-    assert.deepStrictEqual(vd.accOf(lg(44, 10)), { state: 'on', speed: 44 }, 'regulating (10)');
-    assert.deepStrictEqual(vd.accOf(lg(32, 6)), { state: 'standby', speed: 32 }, 'standby (6)');
+    assert.deepStrictEqual(vd.accOf(lg(40, 11)), { state: 'on', speed: null }, 'regulating (11)');
+    assert.deepStrictEqual(vd.accOf(lg(44, 10)), { state: 'on', speed: null }, 'regulating (10)');
+    assert.deepStrictEqual(vd.accOf(lg(32, 6)), { state: 'standby', speed: null }, 'standby (6)');
     assert.strictEqual(vd.accOf(lg(32, 6)), vd.accOf(lg(32, 6)), 'the same object while nothing changed');
     assert.strictEqual(vd.accOf(lg(0, 2, 'KEINE_LAENGSDYNAMIKFUNKTION_AKTIV')), null, 'off');
     assert.strictEqual(vd.accOf(lg(4095, 15, 'SIGNAL_UNBEFUELLT')), null, 'no signal');
-    assert.strictEqual(vd.accOf(lg(4095, 10)), null, 'a set speed out of range');
     assert.strictEqual(vd.accOf(null), null);
-    assert.deepStrictEqual(vd.accOf({ value: lg(50, 10) }), { state: 'on', speed: 50 }, 'wrapped one level');
+    assert.deepStrictEqual(vd.accOf({ value: lg(50, 10) }), { state: 'on', speed: null }, 'wrapped one level');
     const s = vd.SIGNALS.find((x) => x.field === 'displayDriverAssistenceSystemLongitudinalGuidance');
     assert.strictEqual(s.decode, vd.accOf);
-    assert.deepStrictEqual(accShown({ value: vd.accOf(lg(44, 10)) }), { speed: '44', on: true }, 'shown green');
-    assert.deepStrictEqual(accShown({ value: vd.accOf(lg(32, 6)) }), { speed: '32', on: false }, 'shown grey');
+    assert.deepStrictEqual(accShown({ value: vd.accOf(lg(44, 10)) }), { speed: null, on: true }, 'shown green, the icon alone');
+    assert.deepStrictEqual(accShown({ value: vd.accOf(lg(32, 6)) }), { speed: null, on: false }, 'shown grey, the icon alone');
+    /* its note: one line, without the counters and valueRequestSpeed */
+    const shown = s.shape(lg(40, 11));
+    assert.ok(!('valueRequestSpeed' in shown) && !('cRCDisplayDriverAssistenceSystemLongitudinalGuidance' in shown) && shown.displayXCC === 40);
+    assert.ok(JSON.stringify(shown).length <= 220, JSON.stringify(shown).length);
+    assert.ok(s.noteMs <= 1000);
+    const t = vd.SIGNALS.find((x) => x.field === 'displayDriverAssistanceLongitudinal');
+    assert.ok(t && t.iface === vd.TRAFFIC_SIGNS && t.noteMs <= 1000, 'the traffic signs\' longitudinal assistance noted');
 });
 
 test('odometerSupremeOf: MileageSupreme in metres, as an iX3 sent it (2026-12-12), whole km', () => {

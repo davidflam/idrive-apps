@@ -148,11 +148,12 @@ The app is in the head unit's display language.
   next to the outside temperature; in the band's middle, the odometer
   (`ODO 24.318 km`, from the car's MileageSupreme (in metres), else SecureMileage,
   when it gives a plausible number; the log's notes have what it sends).
-  In the left box, under the speed, the cruise control's set speed (its
-  icon, the speed and km/h, green while it regulates, grey on standby,
-  nothing while it is off: from the driver assistance's longitudinal
-  guidance, its set speed `displayXCC` and its state `displayRequestSpeed`
-  as an iX3 sent them), then, under a faint
+  In the left box, under the speed, the cruise control's icon, green while
+  it regulates, grey on standby, nothing while it is off (from the driver
+  assistance's longitudinal guidance, its state `displayRequestSpeed` as an
+  iX3 sent it). Its set speed is not shown yet: `displayXCC` turned out not
+  to be it (40 while regulating at a set 30); the log's notes have the
+  candidates, each change, to find it. Then, under a faint
   line, the song playing, as the
   head unit shows it whatever its source (CarPlay, the radio,
   Bluetooth...): the album's cover, a rounded square, then the artist,
@@ -253,32 +254,26 @@ the logs (`glprobe: …`).
 
 ## Map performance
 
-Experimental techniques for the map on the whole cluster with **Smoother
-map** (the map drawn from 64 colours), each off until ticked, each taking
-effect at once and kept by the map service across restarts (greyed while
-it does not say how they are):
+Settings for the map on the whole cluster with **Smoother map**, each
+taking effect at once and kept by the map service across restarts (greyed
+while it does not say how they are). The map always goes as packed 4x4
+blocks: the 64-colour palette and its techniques (smart scrolling, smooth
+motion, less detail at the sides) cost the head unit more CPU and are no
+longer offered.
 
-- **Map resolution: 1x** (at the top): each press goes to 1.25x, 1.5x, 2x
-  and back to 1x. The map is sent that many times smaller (1536x576,
-  1280x480 or 960x360 instead of 1920x720) and the cluster enlarges it
-  smoothly to the whole panel: fewer bytes an update, so more updates a
-  second, and a softer picture. 1x until changed.
-- **Smart scrolling:** a map that moved straight up or down, as on a
-  straight road, sends only the rows it gained; the cluster shifts the
-  rest.
-- **Smooth motion on the cluster:** only with Smart scrolling; the cluster
-  slides the map into place between updates, a little behind. The map's
-  black under the boxes then starts lower and none goes under the bottom
-  band.
-- **Less detail at the sides:** the centre and the route stay sharp; the
-  sides (a quarter of the width each) are sent at half the resolution.
-- **Compact blocks instead of the palette:** the map goes as packed 4x4
-  blocks (4 bits a pixel) instead of the 64-colour palette (6): a third
-  fewer bytes an update, so more updates a second, and a little softer.
-  Smart scrolling, Smooth motion and Less detail at the sides work only
-  with the palette, so they grey out while it is ticked; with a resolution
-  above 1x the map is enlarged without smoothing, so best at 1x. Off until
-  ticked.
+- **Adaptive resolution:** the map service sends the map smaller while
+  the upload is too busy for the profile's frame rate, and sharper again
+  once it has been light for a while (at least 30 s after the last
+  change, longer each time it had to step straight back). A still map
+  never changes it. Off until ticked.
+- **Profile** (only with Adaptive resolution): each press goes through
+  Quality (20 fps, at most 1.25x smaller), Balanced (25 fps, 1.5x) and
+  Performance (30 fps, 2x).
+- **Fixed resolution: 1x** (only without Adaptive resolution): each press
+  goes to 1.25x, 1.5x, 2x and back to 1x. The map is sent that many times
+  smaller (1536x576, 1280x480 or 960x360 instead of 1920x720) and the
+  cluster enlarges it to the whole panel: fewer bytes an update, so more
+  updates a second, and a softer picture. 1x until changed.
 - **Stats for nerds in the bottom band:** the map's updates a second and
   KB an update (`9,8 fps  214 KB/quadro`) in the odometer's place.
 

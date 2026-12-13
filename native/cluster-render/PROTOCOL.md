@@ -129,7 +129,7 @@ Kind fields:
 | | `level_bits` | 2 | low bits of each level rounded away (0-3) |
 | | `dirty_threshold` | 8 | tiles differing by at most this many levels are not written (0-64) |
 | | `settle_ms` | 1000 | such a tile is written after this long anyway (0: never) |
-| | `map_updates` | 0 | optional map hint for sparse updates, paced refinement and shared-frame coalescing. Older services ignore it. |
+| | `map_updates` | 0 | optional map hint for sparse updates, indexed block or palette textures, paced refinement and shared-frame coalescing. Older services ignore it. |
 | | `pan_blocks` | 1 | fast motion as packed 4x4 blocks |
 | | `always_packed` | 0 | optional; 1: every write as packed 4x4 blocks, never the exact atlas. Each update is planned as an exact one (`dirty_threshold`, `settle_ms`, the tiles), and only the blocks in its tiles that changed are written, in place; the whole packed buffer goes only with the layer's first write in a scene or after a failed one, and a still picture writes nothing. Needs `pan_blocks` 1 and `vh` a multiple of 4, else it is off. A target's shared video has it only when all of its videos do. Send it only to a service whose hello has `always_packed` 1 (a service without it ignores it and writes the layer exact); a layer without it is written exact |
 | | `sharpen` | 0 | optional; 1, with `always_packed` 1: the packed picture drawn sharpened (contrast-adaptive sharpening on each pixel and its four neighbours), for a picture sent at the size it is shown. Off where `always_packed` is off, in a target's shared video, and where the renderer refused the shader (logged once). Send it only to a service whose hello has `sharpen` 1 (a service without it ignores it) |

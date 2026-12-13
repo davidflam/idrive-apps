@@ -143,7 +143,8 @@ Compositor::~Compositor()
     }
     if (atlas_view_fx_) gpu_->drop_effect(atlas_view_fx_);
     if (block_view_fx_) gpu_->drop_effect(block_view_fx_);
-    if (map_fx_) gpu_->drop_effect(map_fx_);
+    for (int fx : map_fx_)
+        if (fx) gpu_->drop_effect(fx);
     if (atlas_fx_) gpu_->drop_effect(atlas_fx_);
     if (block_fx_) gpu_->drop_effect(block_fx_);
     if (block_sharp_fx_) gpu_->drop_effect(block_sharp_fx_);
@@ -620,6 +621,8 @@ uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp
     }
     if (vp.palette && !palette_effect())
         vp.palette = false;   /* drawn as blocks instead (said once) */
+    if (vp.palette && !(vp.h % 4) && !(vp.w % 4))
+        vp.pan_blocks = vp.always_packed = true;
     if (!vp.palette || vp.h % 4 || vp.w % 4)
         vp.scroll = vp.smooth = vp.fovea = vp.upscale = false;
     if (!vp.scroll)
@@ -644,25 +647,40 @@ uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp
     uint64_t now_composites = 0;
     for (const Target &t : targets_)
         now_composites += t.composite_bytes;
-    const bool map = vp.map_updates && vp.pan_blocks && !vp.always_packed && !vp.palette &&
-                     vp.w == 1088 && vp.h == 480;
-    const size_t bytes = video_bytes(vp) + (map ? 3 * MapUpload::kBytes + 2 * MapUpload::kTable : 0);
-    const uint32_t id = admit(owner, target, (int64_t)bytes + (int64_t)composites - (int64_t)now_composites, err);
+    const size_t base = video_bytes(vp);
+    const bool map = vp.map_updates && vp.pan_blocks && vp.h % 4 == 0;
+    // Two destination banks and scratch, or physical rows, the previous
+    // upload and scratch for each persistent plane. Leave room for the HUD.
+    const size_t plane = vp.palette ? base - crk::kPaletteTextureBytes : crk::block_bytes(vp.w, vp.h);
+    const size_t extra = map ? 3 * plane + (vp.fovea ? 2 : 1) * MapUpload::kTable * sizeof(uint16_t) : 0;
+    const int64_t delta = (int64_t)composites - (int64_t)now_composites;
+    const bool cache = map && (int64_t)(memory() + base + extra) + delta <= (int64_t)limits_.pixel_bytes;
+    const size_t bytes = base + (cache ? extra : 0);
+    const uint32_t id = admit(owner, target, (int64_t)bytes + delta, err);
     if (!id)
         return 0;
     Entry &e = layers_[id];
-    if (map && !map_tried_) {
-        map_tried_ = true;
+    const bool motion = vp.scroll || vp.fovea;
+    const MapShader kind = vp.palette ? (vp.upscale ? Upscale : motion ? Motion : Palette)
+                                      : vp.sharpen && vp.always_packed ? Sharp : Blocks;
+    if (cache && !map_tried_[kind]) {
+        map_tried_[kind] = true;
         std::string why;
-        map_fx_ = gpu_->effect(kQuadVertexShader, crk::map_block_shader().c_str(), &why);
-        if (map_fx_)
-            edge_fx_[2] = gpu_->effect(kQuadVertexShader, edge_block_shader(true).c_str(), &why);
-        if (!edge_fx_[2])
+        const auto src = vp.palette ? crk::map_palette_shader(motion, vp.upscale) : crk::map_block_shader(kind == Sharp);
+        map_fx_[kind] = gpu_->effect(kQuadVertexShader, src.c_str(), &why);
+        if (!map_fx_[kind])
             log_warn("map dictionary unavailable: %s", why.c_str());
     }
-    const bool indexed = map && map_fx_ && edge_fx_[2];
-    e.layer.reset(new VideoLayer(id, target, ++seq_, pacer_for(target), atlas_fx_, indexed ? map_fx_ : block_effect_for(vp),
-                                 vp, now_ms, indexed));
+    if (cache && !vp.palette && !map_edge_tried_) {
+        map_edge_tried_ = true;
+        std::string why;
+        edge_fx_[2] = gpu_->effect(kQuadVertexShader, edge_block_shader(true).c_str(), &why);
+        if (!edge_fx_[2])
+            log_warn("map dictionary edges unavailable: %s", why.c_str());
+    }
+    const bool indexed = cache && map_fx_[kind] && (vp.palette || edge_fx_[2]);
+    const int effect = indexed ? map_fx_[kind] : block_effect_for(vp);
+    e.layer.reset(new VideoLayer(id, target, ++seq_, pacer_for(target), atlas_fx_, effect, vp, now_ms, indexed, cache));
     e.layer->params = lp;
     e.owner = owner;
     e.pixel_bytes = bytes;
@@ -2498,7 +2516,7 @@ void Compositor::arrange(int64_t now_ms)
                 if (ed.on() && !edge_effects())
                     ed = VideoEdge();
                 auto *video = static_cast<VideoLayer *>(e.layer.get());
-                if (video->set_edge(ed, edge_fx_[0], edge_fx_[video->dictionary() ? 2 : 1])) {
+                if (video->set_edge(ed, edge_fx_[0], edge_fx_[video->dictionary() && !video->video().palette ? 2 : 1])) {
                     t.dirty = true;
                     mark(e, t.arr.order[pos], t);
                 }

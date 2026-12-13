@@ -41,7 +41,7 @@ extern const char *const kBlockFragmentShader;
  * map drawn at its own size (VideoConfig sharpen). Same uniforms. */
 extern const char *const kBlockSharpFragmentShader;
 extern const char *const kMapLookup;
-std::string map_block_shader();
+std::string map_block_shader(bool sharpen = false);
 
 /* The buffer's size for a w x h picture (both multiples of 4). */
 inline uint32_t block_texels_w(uint32_t w) { return w / 2; }
