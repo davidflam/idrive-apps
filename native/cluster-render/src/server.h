@@ -124,7 +124,8 @@ private:
         struct StatsSent {
             int64_t ms = -1;
             uint64_t frames = 0, bytes = 0;
-            uint64_t holds = 0;
+            uint64_t holds = 0, age_ms = 0;
+            VideoLayer::Timing timing;
         };
         std::map<uint32_t, StatsSent> stats_sent;
         bool closing = false;

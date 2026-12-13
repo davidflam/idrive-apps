@@ -297,6 +297,8 @@ void MapFeed::make_layer()
     vo.palette = vo.scroll = vo.smooth = vo.fovea = vo.upscale = false;
     layer_motion_ = client_.takes_motion();
     effective_scale_ = panel_scale_ ? scale : 100;
+    // Only the fixed native panel trades minor side changes for headroom.
+    vo.native_detail = panel && !cfg_.perf.adaptive && scale == 100 && vo.always_packed && vo.map_updates;
     vo.stats = layer_motion_ && (cfg_.perf.stats || adapting_);
     map_fps_ = map_kb_ = -1;
     vo.fresh_ms = client_.takes_fresh_ms() ? kFreshMs : 0;

@@ -1191,7 +1191,7 @@ void Server::op_layer(Client &c, const cr::Json &j, int64_t now_ms)
             {"scroll", 0, 1, vp.scroll ? 1.0 : 0.0},   {"smooth", 0, 1, vp.smooth ? 1.0 : 0.0},
             {"fovea", 0, 1, vp.fovea ? 1.0 : 0.0},     {"stats", 0, 1, vp.stats ? 1.0 : 0.0},
             {"upscale", 0, 1, vp.upscale ? 1.0 : 0.0},
-            {"map_updates", 0, 1, 0}};
+            {"map_updates", 0, 1, 0}, {"native_detail", 0, 1, 0}};
         for (auto &e : k)
             if (!num(j, e.key, e.lo, e.hi, &e.cur, &err)) {
                 error(c, "layer", ref, err);
@@ -1215,6 +1215,7 @@ void Server::op_layer(Client &c, const cr::Json &j, int64_t now_ms)
         vp.stats = k[15].cur != 0;
         vp.upscale = k[16].cur != 0;
         vp.map_updates = k[17].cur != 0;
+        vp.native_detail = k[18].cur != 0;
         id = comp_->add_video(c.id, target, lp, vp, now_ms, &err);
     } else if (kind == "image") {
         double iw = lp.rect.w, ih = lp.rect.h, fps = 30;
@@ -2524,10 +2525,39 @@ void Server::report(int64_t now_ms)
                 sent.frames = w.frames;
                 sent.bytes = w.bytes;
                 sent.holds = w.holds;
+                sent.age_ms = w.age_ms;
+                sent.timing = v->timing();
                 continue;
             }
             if (now_ms - sent.ms < kVideoStatsMs)
                 continue;
+            if (v->video().map_updates && v->video().always_packed) {
+                const uint64_t frames = w.frames - sent.frames;
+                log_info("map layer %u: %ux%u at %u fps, %llu frames, %llu bytes, %llu holds in %lld ms, "
+                         "%.1f ms mean offer to flush",
+                         (unsigned)kv.second, v->video().w, v->video().h, v->clock_fps(),
+                         (unsigned long long)frames, (unsigned long long)(w.bytes - sent.bytes),
+                         (unsigned long long)(w.holds - sent.holds), (long long)(now_ms - sent.ms),
+                         frames ? double(w.age_ms - sent.age_ms) / frames : 0.0);
+            }
+            if (v->video().native_detail) {
+                const auto &t = v->timing();
+                const auto &prev = sent.timing;
+                const auto writes = t.writes - prev.writes;
+                if (writes) {
+                    const double divisor = 1000.0 * writes;
+                    log_info("native layer %u: %llu writes, mean ms plan %.2f mark %.2f shift %.2f "
+                             "pack %.2f index %.2f upload %.2f flush %.2f, %llu searches, %llu over target",
+                             (unsigned)kv.second, (unsigned long long)writes, (t.plan - prev.plan) / divisor,
+                             (t.mark - prev.mark) / divisor, (t.shift - prev.shift) / divisor,
+                             (t.pack - prev.pack) / divisor, (t.index - prev.index) / divisor,
+                             (t.upload - prev.upload) / divisor, (t.flush - prev.flush) / divisor,
+                             (unsigned long long)(t.searches - prev.searches),
+                             (unsigned long long)(t.over - prev.over));
+                }
+                sent.timing = t;
+            }
+            sent.age_ms = w.age_ms;
             send(c, cr::json_object({{"ev", cr::json_quote("video_stats")},
                                      {"ref", std::to_string(kv.first)},
                                      {"frames", std::to_string(w.frames - sent.frames)},

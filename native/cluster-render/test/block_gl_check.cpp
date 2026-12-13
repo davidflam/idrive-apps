@@ -134,7 +134,9 @@ std::vector<uint8_t> draw(const char *fs_src, const std::vector<uint8_t> &packed
         qw = w;
         qh = h;
     }
-    const unsigned vs = shader(GL_VERTEX_SHADER, kQuadVs), fs = shader(GL_FRAGMENT_SHADER, fs_src);
+    const bool es3 = !std::strncmp(fs_src, "#version 300 es", 15);
+    const unsigned vs = shader(GL_VERTEX_SHADER, es3 ? crk::kMapVertex300 : kQuadVs);
+    const unsigned fs = shader(GL_FRAGMENT_SHADER, fs_src);
     if (!vs || !fs)
         return {};
     const unsigned prog = gl<unsigned (*)()>("glCreateProgram")();
@@ -374,6 +376,10 @@ int main()
         std::snprintf(name, sizeof name, "block GL: drawn 1:1, the upscale shader draws as the motion shader (worst %d)", d);
         ok(name, d == 0);
     }
+    const char *version = gl<const char *(*)(unsigned)>("glGetString")(0x1F02);
+    const bool es3 = version && std::strstr(version, "OpenGL ES 3.");
+    if (!es3)
+        std::printf("skip integer decoder: no ES 3 context\n");
     // Exercise the production encoder and compare the two shaders on
     // identical physical textures, including odd half-plane widths.
     for (auto dim : {std::pair<unsigned, unsigned>{1920, 720}, {1744, 648}, {1536, 576}, {1280, 480},
@@ -402,6 +408,14 @@ int main()
             const auto b = draw(crk::map_block_shader(sharpen).c_str(), coded, w, h, nullptr, nullptr, 0, 0, true);
             std::snprintf(name, sizeof name, "indexed blocks %ux%u, sharpen %d match direct", w, h, sharpen);
             ok(name, !a.empty() && a == b);
+            if (es3) {
+                const auto fs = crk::map_block_shader300(sharpen);
+                for (bool indexed : {false, true}) {
+                    const auto c = draw(fs.c_str(), indexed ? coded : raw, w, h, nullptr, nullptr, 0, 0, indexed);
+                    std::snprintf(name, sizeof name, "ES 3 %ux%u sharp %d indexed %d matches ES 2", w, h, sharpen, indexed);
+                    ok(name, !a.empty() && a == c);
+                }
+            }
         }
         if (w % 8 || h % 8)
             continue;

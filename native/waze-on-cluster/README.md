@@ -487,6 +487,9 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
   Valid scales are 100, 110, 125, 150, 175 and 200. The fixed rate is
   20, 25 or 30 (default 30). Status reports `perf_scale` and
   `perf_fixed_fps`. Both remain stored while adaptive mode is on.
+  Fixed 1x compact panel maps request `native_detail` when map updates
+  are enabled. The renderer can reuse matching blocks during vertical
+  motion and delay minor changes near the sides under upload pressure.
 - **Adaptive resolution** is experimental and off by default. The control
   command `{"cmd":"perf","adaptive":"1","profile":"1"}` enables Balanced.
   Quality (0), Balanced (1) and Performance (2) target 20, 25 and 30 fps,

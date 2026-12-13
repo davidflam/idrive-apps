@@ -115,6 +115,7 @@ struct VideoParams {
      * with or without scroll, smooth and fovea. */
     bool upscale = false;
     bool map_updates = false;
+    bool native_detail = false;   // budget-aware detail for the native compact panel
 };
 
 /* A host's edge (PROTOCOL.md "host"): the picture's rows kEdgeInset in
@@ -193,6 +194,13 @@ public:
     int64_t wake_in_ms(int64_t now_ms) const override;
     std::string stats() const override;
     WriteStats write_stats() const override;
+    // Cumulative wall time in microseconds. Writes include deferred
+    // refreshes, while offer-to-flush counts successful fresh frames.
+    struct Timing {
+        uint64_t writes = 0, plan = 0, mark = 0, shift = 0, pack = 0, index = 0, upload = 0, flush = 0;
+        uint64_t searches = 0, over = 0;
+    };
+    const Timing &timing() const { return timing_; }
     uint64_t budget_holds() const override { return held_budget_; }
     size_t buffer_bytes() const override;
     bool fades() const override { return true; }
@@ -376,7 +384,7 @@ private:
     MapUpload map_, sides_;
     bool map_banks() const { return cache_ && !p_.always_packed; }
     bool patch_map(MapUpload &plane, int buffer, const std::vector<crk::PixelRect> &blocks,
-                   const std::vector<uint8_t> &source, uint32_t roll, size_t &bytes);
+                   const std::vector<uint8_t> &source, uint32_t roll, size_t &bytes, const uint8_t *mask = nullptr);
     std::vector<uint8_t> block_src_, packed_;
     std::vector<uint8_t> block_mask_, block_scratch_;   /* always_packed's blocks to write, packed */
     std::vector<crk::PixelRect> packed_out_;
@@ -420,6 +428,11 @@ private:
     Staged staged_;
 
     uint64_t age_ms_ = 0;   /* the sent frames' ages at their flush, summed */
+    Timing timing_;
+    int64_t pressure_until_ = -1, offered_us_ = -1, stage_us_ = 0, staged_us_ = 0;
+    uint64_t elapsed_us_ = 0;
+    unsigned skip_shift_ = 0;
+    uint64_t deferred_ = 0, reused_ = 0, moved_ = 0, pack_us_ = 0;
     uint64_t sent_ = 0, same_ = 0, quiet_ = 0, superseded_ = 0, settled_ = 0, failed_ = 0, refused_ = 0,
              bytes_ = 0, whole_writes_ = 0, partial_writes_ = 0, rects_ = 0, packed_writes_ = 0, refines_ = 0,
              held_budget_ = 0;

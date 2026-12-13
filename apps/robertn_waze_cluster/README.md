@@ -275,6 +275,10 @@ longer offered.
   1.25x (1536×576), 1.5x (1280×480), 1.75x (1096×408) and 2x (960×360).
   At 1x no resize runs. The renderer still sends compact map updates
   when Smoother map is on. Older services keep their four size choices.
+  For native detail, try fixed 1x at 20 fps with Smoother map on.
+  On a 1920×720 panel the renderer can briefly defer subtle changes
+  at the sides when bandwidth is tight. The centre keeps its usual
+  sensitivity to changes.
 - **Reduce on the GPU (experimental):** the smaller map (Adaptive
   resolution, or a Fixed resolution above 1x) is made by the head unit's
   GPU instead of its processor, while the HUD map is off. Off until

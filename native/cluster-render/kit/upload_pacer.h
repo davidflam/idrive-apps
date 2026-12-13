@@ -72,6 +72,7 @@ public:
             share_->allowance_ = 0;
     }
 
+    int64_t bytes_per_second() const { return rate(); }
     bool limited() const { return rate() != 0; }
 
     /* A new average rate (0: no limit); the allowance or debt carries over,

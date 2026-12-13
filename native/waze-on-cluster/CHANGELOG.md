@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Request native detail handling for fixed 1x compact panel maps.
+Keep the selected frame cap, adaptive profiles and other sizes intact.
+
 New `perf` key `gpu` (status `perf_gpu`), off by default: the whole
 panel's smaller map (a scale above 100, fixed or adaptive) is made by the
 decoder's VPP on the GPU instead of the CPU's scaling worker, while the

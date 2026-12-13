@@ -51,6 +51,8 @@
  * - others_fps: a shown layer holding the other clients' videos and
  *   composites, and releasing them. */
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -479,6 +481,182 @@ static void map_uploads()
 
 // A large Compact Blocks plane can have more tiles than 16-bit ids.
 // Switch layouts twice and verify the actual bytes sent to the texture.
+static void native_detail()
+{
+    const uint32_t w = 1920, h = 720;
+    std::vector<uint8_t> base(w * h * 3 / 2, 100), next = base;
+    crk::UploadPlanner planner(w, h * 3 / 2, 1, 16, 16, 8, 1000);
+    // Small differences in Y, U and V at the sides, central labels
+    // in all three planes, and a high contrast change on the left.
+    for (unsigned x : {32u, 960u})
+        next[x] += 12;
+    for (unsigned x : {32u, 480u, 992u, 1440u})
+        next[w * h + x] += 12;
+    next[96] += 50;
+    auto p = planner.plan(base.data(), next.data(), 500, nullptr, nullptr, false, h);
+    ok("native: centre in all planes and high contrast sides sent now",
+       p.dirty_tiles == 4 && p.deferred == 3 && planner.settle_due_ms() == 650);
+    crk::copy_rects(base.data(), next.data(), w, 1, p.rects);
+    ok("native: centre unchanged by pressure", base[960] == 112 && base[96] == 150 &&
+       base[w*h+480] == 112 && base[w*h+1440] == 112 && base[32] == 100);
+    p = planner.plan(base.data(), next.data(), 649, nullptr, nullptr, false, h);
+    ok("native: low contrast sides wait under pressure", p.rects.empty() && p.deferred == 3);
+    p = planner.plan(base.data(), next.data(), 650, nullptr, nullptr, false, h);
+    ok("native: deferred changes settle even under sustained pressure", p.settled_tiles == 3);
+    p = planner.plan(base.data(), next.data(), 651, nullptr, nullptr, false);
+    ok("native: normal threshold without pressure", p.dirty_tiles == 3 && !p.deferred);
+
+    next = base;
+    next[16] += 24;
+    next[96] += 40;
+    next[960] += 24;
+    next[w * h + 992] += 20;
+    p = planner.plan(base.data(), next.data(), 700, nullptr, nullptr, false, h, 171);
+    ok("native: centre and strong edges take the budget before moderate Y and V sides",
+       p.dirty_tiles == 2 && p.deferred == 2 && planner.settle_due_ms() == 850);
+    crk::copy_rects(base.data(), next.data(), w, 1, p.rects);
+    ok("native: retained sides were not copied", base[16] == 100 && base[960] == next[960] &&
+       base[96] == next[96] && base[w * h + 992] != next[w * h + 992]);
+    p = planner.plan(base.data(), next.data(), 750, nullptr, nullptr, false, h, 86);
+    ok("native: spare budget admits one moderate tile", p.dirty_tiles == 1 && p.deferred == 1);
+    crk::copy_rects(base.data(), next.data(), w, 1, p.rects);
+    p = planner.plan(base.data(), next.data(), 850, nullptr, nullptr, false, h, 1);
+    crk::copy_rects(base.data(), next.data(), w, 1, p.rects);
+    ok("native: deadline overrides even an exhausted budget", base == next && !planner.quiet());
+
+    for (bool detail : {false, true}) {
+        Rig r(5500 * 1024, CompositorLimits(), false, true);
+        VideoParams vp;
+        vp.w = w;
+        vp.h = h;
+        vp.fps = 20;
+        vp.level_bits = 0;
+        vp.always_packed = vp.map_updates = true;
+        vp.native_detail = detail;
+        std::string err;
+        r.gpu.reject = "u_indexed";  // compare the direct GPU bytes to a full reference
+        auto id = r.comp->add_video(1, r.panel, params(Klass::Content, R(0, 0, w, h)), vp, r.now, &err);
+        auto *v = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
+        ok("native: layer admitted", v && v->video().native_detail == detail);
+        if (!v)
+            continue;
+        std::vector<uint8_t> src(w*h*3/2, 128), expected(w*h/2);
+        v->offer(src.data(), r.now);
+        r.run(200);
+        auto *g = r.g("panel");
+        const auto before = v->write_stats().bytes;
+        // A large upload triggers pressure, then faint side changes
+        // and one sharp central label arrive together.
+        std::fill_n(src.begin(), w*h, 80);
+        const auto age = v->write_stats().age_ms;
+        v->offer(src.data(), r.now);
+        // Freeze the simulated loop time across a real wait and flush.
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        r.step();
+        ok("native: map age includes elapsed time within one loop tick", v->write_stats().age_ms >= age + 5);
+        r.run(60);
+        const auto large = v->write_stats().bytes;
+        const auto searches = v->timing().searches;
+        for (unsigned y = 0; y < h; ++y)
+            for (unsigned x = 0; x < w; ++x)
+                if (x < w/4 || x >= w*3/4)
+                    src[y*w+x] += 12;
+        for (unsigned y = 320; y < 384; ++y)
+            std::fill_n(src.begin() + y * w + 896, 128, 215);
+        v->offer(src.data(), r.now);
+        r.run(60);
+        const auto delta = v->write_stats().bytes - large;
+        std::printf("    native %d: full %llu, immediate %llu bytes\n", detail,
+                    (unsigned long long)(large-before), (unsigned long long)delta);
+        ok("native: drop faint sides only when opted in", delta > 0 && (detail ? delta <= 8192 : delta > 300000));
+        r.run(300);
+        auto matches = [&]() {
+            crk::pack_blocks(src.data(), w, h, expected.data(), 1);
+            for (const auto &item : g->shown.buffers)
+                if (item.second.px == expected)
+                    return true;
+            return false;
+        };
+        ok("native: stopped map converges to the full compact reference", matches());
+        for (unsigned y = 12; y < h; y += 36)
+            for (unsigned x = 5; x < w; x += 48)
+                src[y*w+x] = 232;
+        v->offer(src.data(), r.now);
+        r.run(300);
+        ok("native: merged gaps retain the correct compact pixels", matches());
+        ok("native: sparse changes skip motion search", v->timing().searches == searches);
+        ok("native: timing covers packing only when opted in", (v->timing().pack > 0) == detail);
+        if (detail) {
+            // Exact vertical motion in both directions. Change one chroma
+            // neighbour so a luma-only match would yield stale colours.
+            for (int shift : {0, 16, 0, -12, 0}) {
+                for (unsigned y = 0; y < h; ++y)
+                    for (unsigned x = 0; x < w; ++x)
+                        src[y*w+x] = uint8_t((y + shift) * 37 + x * 13);
+                src[w*h + 160*w + 128] ^= 100;
+                v->offer(src.data(), r.now);
+                r.run(200);
+                ok("native: shifted blocks match full packing including chroma", matches());
+            }
+            ok("native: reuses shifted blocks", v->stats().find(" shifted blocks reused") != std::string::npos &&
+               v->stats().find(", 0 shifted blocks reused") == std::string::npos);
+            g->fail_flush = true;
+            src[10000] ^= 128;
+            v->offer(src.data(), r.now);
+            r.run(60);
+            g->fail_flush = false;
+            r.run(350);
+            ok("native: failed writes restore the compact cache", matches());
+        }
+    }
+}
+
+// Exercise the indexed path used on the panel, including the late
+// side refresh. Compare the GPU dictionary lookup with scalar packing.
+static void native_indexed()
+{
+    Rig r(5500 * 1024, CompositorLimits(), false, true);
+    const uint32_t w = 1920, h = 720;
+    VideoParams vp;
+    vp.w = w;
+    vp.h = h;
+    vp.fps = 20;
+    vp.level_bits = 0;
+    vp.native_detail = vp.map_updates = vp.always_packed = true;
+    std::string err;
+    const auto id = r.comp->add_video(1, r.panel, params(Klass::Content, R(0, 0, w, h)), vp, r.now, &err);
+    auto *v = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
+    ok("native: indexed layer admitted", v != nullptr);
+    if (!v)
+        return;
+    std::vector<uint8_t> frame(w * h * 3 / 2, 128), expected(w * h / 2);
+    for (int n = 0; n < 3; ++n) {
+        for (uint32_t y = 0; y < h; ++y)
+            for (uint32_t x = 0; x < w; ++x)
+                frame[y * w + x] = 32 + ((y / 4 + n * 4 + x / 16) % 8) * 24;
+        frame[w * h + 64] += 20;
+        v->offer(frame.data(), r.now);
+        r.run(250);
+        crk::pack_blocks_scalar(frame.data(), w, h, expected.data());
+        auto *g = r.g("panel");
+        bool match = false;
+        for (const auto &q : g->shown.quads) {
+            const auto it = q.second.uniforms.find("u_indexed");
+            if (it == q.second.uniforms.end() || it->second[0] != 1)
+                continue;
+            const auto &buf = g->shown.buffers.at(q.second.textures.at("u_image")).px;
+            const size_t prefix = ((h / 4 + 3) / 4) * (w / 4) * 8;
+            match = buf.size() == expected.size();
+            for (size_t i = 0; match && i < expected.size() / 8; ++i) {
+                const size_t off = prefix + 8 * (buf[2 * i] + 256 * buf[2 * i + 1]);
+                match = off + 8 <= buf.size() && !std::memcmp(buf.data() + off, expected.data() + 8 * i, 8);
+            }
+        }
+        ok("native: indexed panel matches scalar colours and selectors", match);
+    }
+    ok("native: index planning recorded separately", v->timing().index && v->timing().writes >= 3);
+}
+
 static void compact_updates()
 {
     const unsigned w = 1920, h = 720, cols = w / 4, rows = h / 4;
@@ -493,7 +671,9 @@ static void compact_updates()
     ok("full panel compact: repeated blocks indexed", send(all) < raw.size() / 2 && plane.indexed(0));
     for (uint64_t i = 0; i < raw.size() / 8; ++i)
         std::memcpy(raw.data() + 8 * i, &i, 8);
-    send(all);
+    std::vector<uint8_t> mask(cols * rows, 1);
+    const auto fallback = plane.patch(raw, {all}, 0, true, mask.data());
+    crk::copy_rects(gpu.data(), plane.pixels(0).data(), plane.width(), plane.bpp(), fallback.rects);
     ok("full panel compact: unique blocks fall back without wrapping indices", !plane.indexed(0) && raw == gpu);
     raw.back() ^= 1;
     ok("full panel compact: one block stays one write", send({cols - 1, rows - 1, 1, 1}) == 8 && raw == gpu);
@@ -505,6 +685,19 @@ static void compact_updates()
     const size_t offset = (rows + 3) / 4 * cols * 8 + 8 * (gpu[last] + gpu[last + 1] * 256);
     ok("full panel compact: sparse indexed update after fallback",
        plane.indexed(0) && bytes < 1024 && offset + 8 <= gpu.size() && gpu[offset + 7] == 17);
+    std::fill(mask.begin(), mask.end(), 0);
+    for (size_t i = 11; i < mask.size(); i += 37) {
+        mask[i] = 1 + (i & 1);
+        raw[8 * i] = uint8_t(i);
+    }
+    const auto sparse = plane.patch(raw, {all}, 0, true, mask.data());
+    crk::copy_rects(gpu.data(), plane.pixels(0).data(), plane.width(), plane.bpp(), sparse.rects);
+    bool same = plane.indexed(0) && sparse.rects.size() <= 64;
+    for (size_t i = 0; i < mask.size() && same; ++i) {
+        const size_t pos = (rows + 3) / 4 * cols * 8 + 8 * (gpu[2 * i] + 256 * gpu[2 * i + 1]);
+        same = pos + 8 <= gpu.size() && !std::memcmp(gpu.data() + pos, raw.data() + 8 * i, 8);
+    }
+    ok("native dictionary: retained, moved and changed IDs reproduce the complete plane", same);
 }
 
 static void map_stream()
@@ -644,6 +837,19 @@ static int packed_effect(Rig &r, const VideoParams &vp, uint64_t owner)
 
 static void sharpen()
 {
+    for (int mode : {0, 1, 2}) {
+        Rig r;
+        r.comp->set_instancing(mode != 0);
+        if (mode == 2)
+            r.gpu.reject = "#version 300 es";
+        VideoParams map;
+        map.map_updates = map.always_packed = true;
+        const int fx = packed_effect(r, map, 1);
+        const auto &source = r.gpu.effects[fx];
+        ok("map: ES 3 decoder when enabled, ES 2 dictionary on opt-out or refusal",
+           fx > 0 && source.find("u_indexed") != std::string::npos &&
+           (source.find("texelFetch") != std::string::npos) == (mode == 1));
+    }
     VideoParams plain, sharp, loose;
     plain.always_packed = true;
     sharp.always_packed = true;
@@ -4592,6 +4798,8 @@ int main()
     video_basics();
     packed_motion();
     map_uploads();
+    native_detail();
+    native_indexed();
     compact_updates();
     panel_updates();
     map_stream();

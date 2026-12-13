@@ -248,6 +248,17 @@ static void test_rect_and_differs()
         pool_same = pool_same && out == scalar;
     }
     ok("persistent worker pool matches scalar across varying thread counts", pool_same);
+    std::vector<uint8_t> mask(scalar.size() / 8);
+    bool exact = true;
+    for (unsigned t : {3u, 1u, 2u, 3u}) {
+        std::vector<uint8_t> out(scalar.size(), 77);
+        for (size_t i = 0; i < mask.size(); ++i)
+            mask[i] = (i * t % 29 < 17) ? 1 : i % 2 ? 0 : 2;
+        pack_marked(a.data(), W, H, mask.data(), out.data(), t);
+        for (size_t i = 0; i < out.size(); ++i)
+            exact = exact && out[i] == (mask[i / 8] == 1 ? scalar[i] : 77);
+    }
+    ok("parallel sparse rows match scalar and preserve retained and moved blocks", exact);
     std::vector<uint8_t> b = a;
     b[(size_t)41 * W + 101] ^= 1;   /* a luma pixel of block (25, 10) */
     ok("block_differs: the block of a changed luma pixel, not its neighbour",

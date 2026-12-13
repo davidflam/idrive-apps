@@ -301,6 +301,45 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   four texels round each screen pixel (bilinear) instead of taking the
   nearest; where the renderer refuses it the nearest texel is used and the
   log says so once.
+- **Compact map decoder.** With the existing ES 3 capability switch
+  enabled (`instancing=1` on iDrive 7), the renderer first tries a
+  GLSL ES 3.00 effect. It fetches the same normalized RGBA8 texels
+  by integer coordinates and unpacks RGB565, selectors and dictionary
+  IDs with shifts and masks. Sharpening shares a decoded block among
+  neighbours in that block. Look for `map ES 3 integer block decoder ready`
+  on first use. With the switch off or compilation refused it uses the
+  ES 2 effect. The existing direct fallback still applies if dictionary
+  support is unavailable. The switch also controls instanced meshes
+  and text derivatives.
+- **Native packing.** Sparse updates use one thread below 8192 blocks
+  needing a fit, two below 32768 and up to three above that. Workers
+  own separate rows. Indexed updates reuse exact block masks, including
+  vertically moved blocks. A dictionary rebuild always considers the
+  full image. The upload budget and wire format stay the same.
+- **Native panel detail.** Fixed 1920×720 compact maps with
+  `native_detail` use 16×16 atlas tiles. A hold, a fresh upload over
+  90% of the per-frame allowance or a smoothed staging time above 60%
+  of a frame interval triggers 250 ms of side prioritisation. At 20 fps
+  and 5500 KiB/s the soft targets are 30 ms and 247.5 KiB. The time is
+  elapsed wall time on the renderer, not a CPU utilisation limit.
+  The middle half of each plane keeps its usual threshold. With the
+  default threshold of 8, side differences of 9–16 can wait and 17–32
+  use the remaining estimated space after the centre, stronger changes
+  and due tiles. Overruns reduce this space by up to half. Extra delayed
+  tiles are due within 150 ms even without another picture. The pacer
+  charges actual uploads and can delay the write further.
+- **Map diagnostics.** With statistics enabled, `map layer` reports
+  fresh frames, bytes including refreshes, holds and mean time from
+  the renderer receiving a picture through its successful local flush.
+  This excludes upstream capture, network delivery and physical display.
+  The `native layer` line averages elapsed milliseconds per attempted
+  write, including deferred refreshes. `plan` covers slot intake and
+  tile selection, `mark` checks changed blocks, `shift` searches for
+  reusable rows, `pack` includes span merging and encoding, `index`
+  prepares the upload plan, and `upload` stages writes. `flush` covers
+  the remaining time through successful commit, including other layers
+  on the same target. The line also counts searches and fresh updates
+  over the staging target after the initial fill.
 - **Bandwidth for a layer.** A layer sent with `others_fps` (PROTOCOL.md
   "Bandwidth for a layer"; only to a service whose hello has `others_fps`
   1) holds every other client's videos to at most that many writes a

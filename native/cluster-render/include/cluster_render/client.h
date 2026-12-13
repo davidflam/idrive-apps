@@ -112,6 +112,7 @@ struct VideoOptions {
      * service whose hello takes it (Client::takes_upscale). */
     bool upscale = false;
     bool map_updates = false;   /* optional bandwidth hint, ignored by older services */
+    bool native_detail = false;   // budget-aware detail for the native compact panel
 };
 
 /* RGBA, straight alpha, w x h (0: the layer's w and h, which must then be

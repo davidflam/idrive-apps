@@ -3,6 +3,10 @@
 #include "map_upload.h"
 
 #include <algorithm>
+#include <array>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 #include <cstring>
 
 namespace crs {
@@ -114,7 +118,7 @@ MapUpload::MapUpload(uint32_t w, uint32_t h, bool palette)
 // in a 3x4 tile (three columns of two byte pairs); each dictionary
 // entry has the same physical layout as the original tile. Keep ids
 // stable across sparse updates to avoid renumbering a scrolling map.
-size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse)
+size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const uint8_t *mask)
 {
     const bool palette = bpp_ == 1;
     const size_t start = (size_t)prefix_ * stride_;
@@ -129,12 +133,14 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse)
     }
     const size_t capacity = (limit - start) / row * cols_;
     for (uint32_t y = 0; y < rows_; ++y) {
-        const Span span = reuse ? dirty_[y] : Span{0, cols_};
-        for (uint32_t x = span.first; x < span.end; ++x) {
+        const Span span = reuse && !mask ? dirty_[y] : Span{0, cols_};
+        // Specialise the masked loop below for compact 8-byte blocks.
+        // Keep the palette stride and four-row comparisons out of that loop.
+        auto encode_one = [&](uint32_t x, bool is_palette) __attribute__((always_inline)) -> bool {
             const size_t i = (size_t)y * cols_ + x;
-            const uint8_t *src = blocks.data() + (palette ? y * row + 3 * x : i * 8);
+            const uint8_t *src = blocks.data() + (is_palette ? y * row + 3 * x : i * 8);
             uint64_t key = 0;
-            if (palette) {
+            if (is_palette) {
                 for (unsigned k = 0; k < 4; ++k) {
                     const uint8_t *p = src + k * stride_;
                     key = key * 16777619u ^ (p[0] | p[1] << 8 | p[2] << 16);
@@ -146,19 +152,19 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse)
             unsigned id;
             for (unsigned probes = 0;; ++probes, ++pos) {
                 if (probes == 32)
-                    return 0;
+                    return false;
                 const bool add = !lookup_[pos];
                 if (add && (count_ >= capacity || count_ >= 65535))
-                    return 0;
+                    return false;
                 id = add ? count_ : lookup_[pos] - 1;
                 uint8_t *dst = dictionary_.data() + start +
-                               (palette ? id / cols_ * row + id % cols_ * 3 : id * 8);
+                               (is_palette ? id / cols_ * row + id % cols_ * 3 : id * 8);
                 bool same = true;
-                for (unsigned k = 0; k < (palette ? 4u : 1u); ++k) {
+                for (unsigned k = 0; k < (is_palette ? 4u : 1u); ++k) {
                     const size_t off = k * stride_;
                     if (add)
-                        std::memcpy(dst + off, src + off, palette ? 3 : 8);
-                    else if (std::memcmp(dst + off, src + off, palette ? 3 : 8)) {
+                        std::memcpy(dst + off, src + off, is_palette ? 3 : 8);
+                    else if (std::memcmp(dst + off, src + off, is_palette ? 3 : 8)) {
                         same = false;
                         break;
                     }
@@ -168,15 +174,101 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse)
                 if (same)
                     break;
             }
-            const size_t at = palette ? (y / 6 * 4 + y % 6 / 3 * 2) * stride_ + x * 3 + y % 3 : i * 2;
+            const size_t at = is_palette ? (y / 6 * 4 + y % 6 / 3 * 2) * stride_ + x * 3 + y % 3 : i * 2;
             dictionary_[at] = (uint8_t)id;
-            dictionary_[at + (palette ? stride_ : 1)] = (uint8_t)(id >> 8);
+            dictionary_[at + (is_palette ? stride_ : 1)] = (uint8_t)(id >> 8);
+            return true;
+        };
+        uint32_t x = span.first;
+#if defined(__SSE2__)
+        // Visit set bits without a branch per block. Dense runs take
+        // the sequential path without extracting individual bits.
+        if (mask) {
+            for (; x + 16 <= span.end; x += 16) {
+                const auto *ptr = mask + (size_t)y * cols_ + x;
+                const auto m = _mm_loadu_si128(reinterpret_cast<const __m128i *>(ptr));
+                unsigned bits = 0xffffu ^ _mm_movemask_epi8(_mm_cmpeq_epi8(m, _mm_setzero_si128()));
+                if (bits == 0xffffu) {
+                    for (unsigned j = 0; j < 16; ++j)
+                        if (!encode_one(x + j, false))
+                            return 0;
+                } else {
+                    while (bits) {
+                        if (!encode_one(x + __builtin_ctz(bits), false))
+                            return 0;
+                        bits &= bits - 1;
+                    }
+                }
+            }
+        }
+#endif
+        for (; x < span.end; ++x) {
+            if ((!mask || mask[(size_t)y * cols_ + x]) && !encode_one(x, palette))
+                return 0;
         }
     }
     return start + (count_ + cols_ - 1) / cols_ * row;
 }
 
 static size_t cost(const UploadPlan &p) { return p.bytes + kRectCost * p.rects.size(); }
+
+// Encoded bytes need equality only. Coalesce identical spans vertically.
+// A tile size that exceeds the write limit can be abandoned immediately.
+static bool encoded_changes(const uint8_t *a, const uint8_t *b, uint32_t stride, uint32_t rows,
+                            uint32_t bpp, uint32_t tile, UploadPlan &out)
+{
+    const uint32_t step = tile * (bpp == 1 ? 4 : 8);
+    std::array<size_t, kMaxWrites> open, next;
+    size_t count = 0;
+    for (uint32_t y = 0; y < rows; y += tile) {
+        const uint32_t h = std::min(tile, rows - y);
+        const size_t off = (size_t)y * stride;
+        if (!std::memcmp(a + off, b + off, (size_t)h * stride)) {
+            count = 0;
+            continue;
+        }
+        size_t used = 0, cur = 0;
+        uint32_t left = stride;
+        for (uint32_t x = 0;; x = std::min(x + step, stride)) {
+            bool differs = false;
+            if (x < stride) {
+                const uint32_t len = std::min(step, stride - x);
+                for (uint32_t j = 0; j < h; ++j) {
+                    const size_t pos = off + j * stride + x;
+                    if (std::memcmp(a + pos, b + pos, len)) {
+                        differs = true;
+                        break;
+                    }
+                }
+            }
+            if (differs) {
+                left = std::min(left, x);
+                continue;
+            }
+            if (left < x) {
+                const uint32_t px = left / bpp, width = (x - left) / bpp;
+                while (cur < count && out.rects[open[cur]].x < px)
+                    ++cur;
+                if (cur < count && out.rects[open[cur]].x == px && out.rects[open[cur]].w == width) {
+                    out.rects[open[cur]].h += h;
+                    next[used++] = open[cur++];
+                } else {
+                    if (out.rects.size() == kMaxWrites)
+                        return false;
+                    next[used++] = out.rects.size();
+                    out.rects.push_back({px, y, width, h});
+                }
+                out.bytes += (size_t)(x - left) * h;
+                left = stride;
+            }
+            if (x == stride)
+                break;
+        }
+        std::copy_n(next.begin(), used, open.begin());
+        count = used;
+    }
+    return true;
+}
 
 static UploadPlan changes(const MapUpload::Bytes &before, const MapUpload::Bytes &after,
                           size_t bytes, uint32_t stride, uint32_t bpp)
@@ -188,8 +280,9 @@ static UploadPlan changes(const MapUpload::Bytes &before, const MapUpload::Bytes
         // rows can still be compared. Do not resend the whole index.
         const uint32_t common = std::min(rows, (uint32_t)(before.size() / stride));
         for (unsigned tile : {4u, 8u, 16u, 32u}) {
-            auto delta = crk::plan_upload(before.data(), after.data(), width, common, bpp,
-                                          tile * (bpp == 1 ? 4 : 2), tile);
+            UploadPlan delta;
+            if (!encoded_changes(before.data(), after.data(), stride, common, bpp, tile, delta))
+                continue;
             if (common < rows) {
                 delta.rects.push_back({0, common, width, rows - common});
                 delta.bytes += (rows - common) * stride;
@@ -209,14 +302,14 @@ static UploadPlan changes(const MapUpload::Bytes &before, const MapUpload::Bytes
 }
 
 UploadPlan MapUpload::choose(const Bytes &blocks, unsigned bank, bool index,
-                             UploadPlan direct, bool persistent)
+                             UploadPlan direct, bool persistent, const uint8_t *mask)
 {
     Bank &dst = banks_[bank];
     const size_t total = blocks.size();
     const size_t max = total - total / 16;
     const size_t limit = dst.indexed ? max : std::min(max, cost(direct) - cost(direct) / 16);
     const bool reuse = persistent && dst.indexed;
-    size_t n = index ? encode(blocks, limit, reuse) : 0;
+    size_t n = index ? encode(blocks, limit, reuse, reuse ? mask : nullptr) : 0;
     if (!n && reuse)
         n = encode(blocks, max, false);
     if (n) {
@@ -240,8 +333,18 @@ UploadPlan MapUpload::plan(const Bytes &blocks, unsigned bank, bool index)
     return choose(blocks, bank, index, changes(banks_[bank].bytes, blocks, blocks.size(), stride_, bpp_), false);
 }
 
-UploadPlan MapUpload::patch(const Bytes &src, const std::vector<PixelRect> &blocks, uint32_t roll, bool index)
+UploadPlan MapUpload::patch(const Bytes &src, const std::vector<PixelRect> &blocks, uint32_t roll, bool index,
+                            const uint8_t *mask)
 {
+    if (mask && index && banks_[0].indexed && bpp_ == 4 && !roll) {
+        // The native unrolled plane is complete. If the table overflows,
+        // rebuild or replace the whole index texture with direct pixels.
+        raw_ = src;
+        UploadPlan full;
+        full.bytes = src.size();
+        full.rects.push_back({0, 0, width(), rows_});
+        return choose(src, 0, true, std::move(full), true, mask);
+    }
     const uint32_t lines = bpp_ == 1 ? 4 : 1;
     const uint32_t unit = bpp_ == 1 ? 3 : 8;
     const uint32_t height = rows_ * lines;

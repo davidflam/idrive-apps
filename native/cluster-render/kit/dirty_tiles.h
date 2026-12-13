@@ -74,6 +74,7 @@ struct UploadPlan {
     uint32_t dirty_tiles = 0, tiles = 0;   /* dirty: to be written, settled ones included */
     uint32_t quiet_tiles = 0;       /* different, but not past the threshold: left as shown */
     uint32_t settled_tiles = 0;     /* quiet for settle_ms, so written */
+    uint32_t deferred = 0;         // low-contrast side tiles held for the next pass
     uint32_t hidden_tiles = 0;      /* passed hidden: not written (quiet_tiles counts those within the threshold) */
     uint32_t delta_tiles[kDeltaBins] = {};   /* the differing tiles by largest difference */
     size_t bytes = 0;               /* pixel bytes the rects carry */
@@ -95,8 +96,14 @@ public:
      * held, when given, is then set for each hidden tile, 1 where it differs
      * from shown past the threshold and 0 where not, and left alone for the
      * others. Both are ignored when shown is null. */
+    // side_height: Y plane height for a pressured I420 map. The middle
+    // half keeps its normal threshold in each plane. Zero disables it.
+    // soft_bytes estimates compact payload (8 bytes per 4x4 I420
+    // picture block). Only moderate side changes compete for spare
+    // capacity. Detail due to settle always wins over the estimate.
     UploadPlan plan(const uint8_t *shown, const uint8_t *cur, int64_t now_ms, const uint8_t *hidden = nullptr,
-                    uint8_t *held = nullptr, bool want_delta = true);
+                    uint8_t *held = nullptr, bool want_delta = true, uint32_t side_height = 0,
+                    size_t soft_bytes = 0);
     size_t tiles() const { return (size_t)cols_ * rows_; }
     /* The texture was written whole: no tile is quiet. */
     void reset();
@@ -111,6 +118,7 @@ private:
     uint32_t w_, h_, bpp_, tile_w_, tile_h_, cols_, rows_, threshold_;
     int64_t settle_ms_;
     std::vector<int64_t> quiet_since_;   /* per tile; -1: equal to what is shown */
+    std::vector<uint8_t> priority_;
     std::vector<size_t> open_runs_, next_runs_;
     uint32_t quiet_ = 0;                 /* tiles the last plan left quiet, hidden ones within the threshold included */
     int64_t settle_due_ms_ = -1;

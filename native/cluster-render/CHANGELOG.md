@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+Decode compact map blocks with integer operations on GLSL ES 3.00
+when enabled. Keep the ES 2 dictionary decoder on shader refusal.
+Reuse the centre block for sharpening within its 4×4 footprint.
+
+Use SSE4.1 endpoint selection and vector selector packing on x86.
+Share larger sparse fits across the existing packing workers. Update
+native dictionary IDs directly from the changed block mask and stop
+planning a tile size once it exceeds the write limit.
+
+The fixed native panel prioritises the centre and strong changes when
+upload or staging is slow. Moderate changes at the sides use spare
+capacity. Revisit extra deferred detail within 150 ms subject to pacing.
+
+Skip vertical searches on sparse changes and delayed refreshes. Pack
+four neighbouring blocks together with SSE2 while keeping the scalar
+colours and selectors. Reuse unchanged gaps and verified vertical moves.
+
+Measure compact map latency from offer through flush on a monotonic
+clock. Log the separate costs of preparing native panel updates when
+video statistics are enabled.
+
 Compact map updates skip the unchanged gaps between separate write
 regions when converting colours and packing blocks.
 

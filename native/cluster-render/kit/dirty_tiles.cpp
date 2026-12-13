@@ -136,7 +136,7 @@ void UploadPlanner::reset()
 }
 
 UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t now_ms, const uint8_t *hidden,
-                               uint8_t *held, bool want_delta)
+                               uint8_t *held, bool want_delta, uint32_t side_height, size_t soft_bytes)
 {
     if (!shown)
         hidden = nullptr;
@@ -144,7 +144,12 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
     p.tiles = cols_ * rows_;
     const size_t stride = (size_t)w_ * bpp_;
     const uint32_t hidden_limit = std::min<uint32_t>(threshold_, 255);
-    const uint32_t visible_limit = want_delta ? 255u : hidden_limit;
+    int64_t revisit = -1;
+    const bool pressure = w_ >= 2 && side_height && threshold_ && threshold_ < 16 && settle_ms_ > 0;
+    const bool budget = pressure && soft_bytes && shown && bpp_ == 1;
+    if (budget)
+        priority_.assign(p.tiles, 0);
+    const int64_t delay = std::min<int64_t>(150, settle_ms_);
     open_runs_.clear();
     for (uint32_t ty = 0; ty < rows_; ty++) {
         const uint32_t y0 = ty * tile_h_, th = std::min(tile_h_, h_ - y0);
@@ -170,21 +175,42 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
             } else if (tx < cols_) {
                 int64_t &since = quiet_since_[(size_t)ty * cols_ + tx];
                 const uint32_t tw = std::min(tile_w_, w_ - x0);
+                uint32_t limit = threshold_;
+                if (pressure) {
+                    // U and V share a row. Leave seams and mixed tiles alone.
+                    const uint32_t plane = y0 >= side_height ? w_ / 2 : w_;
+                    const uint32_t x = x0 % plane;
+                    if (!(y0 < side_height && y0 + th > side_height) && x + tw <= plane &&
+                        (x + tw <= plane / 4 || x >= plane - plane / 4))
+                        limit = std::min(16u, threshold_ * 2);
+                }
+                const bool side = budget && limit > threshold_;
+                const uint32_t visible_limit = want_delta ? 255u : side ? 32u : std::min(255u, limit);
                 const uint8_t d = shown ? tile_delta(shown, cur, stride, (size_t)x0 * bpp_, y0, (size_t)tw * bpp_, th,
                                                      visible_limit)
                                         : 0;
                 if (want_delta && d > 0)
                     p.delta_tiles[delta_bin(d)]++;
-                if (!shown || d > threshold_) {
+                if (side && d > limit && d <= 32 && (since < 0 || now_ms - since < delay)) {
+                    // Decide after counting the centre, strong changes and
+                    // deadlines in all three planes, independent of row order.
+                    priority_[(size_t)ty * cols_ + tx] = 2;
+                } else if (!shown || d > limit) {
                     write = true;
                 } else if (d > 0) {
                     if (since < 0)
                         since = now_ms;
-                    if (settle_ms_ > 0 && now_ms - since >= settle_ms_) {
+                    const bool extra = d > threshold_;
+                    if (settle_ms_ > 0 && now_ms - since >= (extra ? delay : settle_ms_)) {
                         write = true;
                         p.settled_tiles++;
                     } else {
                         p.quiet_tiles++;
+                        if (extra) {
+                            ++p.deferred;
+                            if (revisit < 0 || since + delay < revisit)
+                                revisit = since + delay;
+                        }
                     }
                 } else {
                     since = -1;
@@ -193,6 +219,11 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
                     since = -1;
                     p.dirty_tiles++;
                 }
+            }
+            if (budget) {
+                if (write)
+                    priority_[(size_t)ty * cols_ + tx] = 1;
+                continue;
             }
             if (write && !in_run) {
                 run_x = x0;
@@ -204,7 +235,44 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
         }
         open_runs_.swap(next_runs_);
     }
-    if (p.dirty_tiles > 0 && !p.hidden_tiles && (uint64_t)p.dirty_tiles * 100 >= (uint64_t)p.tiles * kWholePercent) {
+    if (budget) {
+        // 24 input bytes per 8 packed bytes. Rounding partial tiles up
+        // is conservative. The upload pacer still charges actual bytes.
+        const size_t capacity = soft_bytes * 3 / ((size_t)tile_w_ * tile_h_);
+        for (uint32_t ty = 0; ty < rows_; ++ty) {
+            next_runs_.clear();
+            const uint32_t y = ty * tile_h_;
+            uint32_t start = w_;
+            for (uint32_t tx = 0; tx <= cols_; ++tx) {
+                const size_t i = (size_t)ty * cols_ + tx;
+                const uint32_t x = std::min(w_, tx * tile_w_);
+                bool write = tx < cols_ && priority_[i];
+                if (write && priority_[i] == 2) {
+                    int64_t &since = quiet_since_[i];
+                    if (p.dirty_tiles < capacity) {
+                        ++p.dirty_tiles;
+                        since = -1;
+                    } else {
+                        write = false;
+                        ++p.quiet_tiles;
+                        ++p.deferred;
+                        if (since < 0)
+                            since = now_ms;
+                        if (revisit < 0 || since + delay < revisit)
+                            revisit = since + delay;
+                    }
+                }
+                if (write && start == w_)
+                    start = x;
+                if (!write && start != w_) {
+                    add_run(&p, PixelRect{start, y, x - start, std::min(tile_h_, h_ - y)}, open_runs_, &next_runs_);
+                    start = w_;
+                }
+            }
+            open_runs_.swap(next_runs_);
+        }
+    }
+    if (p.dirty_tiles > 0 && !p.deferred && !p.hidden_tiles && (uint64_t)p.dirty_tiles * 100 >= (uint64_t)p.tiles * kWholePercent) {
         p.rects.assign(1, PixelRect{0, 0, w_, h_});
         p.whole = true;
         p.quiet_tiles = 0;
@@ -213,7 +281,7 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
     for (const PixelRect &r : p.rects)
         p.bytes += (size_t)r.w * r.h * bpp_;
     quiet_ = p.quiet_tiles;
-    settle_due_ms_ = -1;
+    settle_due_ms_ = revisit;
     if (settle_ms_ > 0)
         for (int64_t since : quiet_since_)
             if (since >= 0 && (settle_due_ms_ < 0 || since + settle_ms_ < settle_due_ms_))

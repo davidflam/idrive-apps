@@ -666,8 +666,19 @@ uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp
     if (cache && !map_tried_[kind]) {
         map_tried_[kind] = true;
         std::string why;
-        const auto src = vp.palette ? crk::map_palette_shader(motion, vp.upscale) : crk::map_block_shader(kind == Sharp);
-        map_fx_[kind] = gpu_->effect(kQuadVertexShader, src.c_str(), &why);
+        // Same ES 3 capability switch as the SDF text renderer.
+        if (instancing_ && !vp.palette) {
+            const auto src = crk::map_block_shader300(kind == Sharp);
+            map_fx_[kind] = gpu_->effect(crk::kMapVertex300, src.c_str(), &why);
+            if (!map_fx_[kind])
+                log_warn("map ES 3 refused, trying ES 2: %s", why.c_str());
+            else
+                log_info("map ES 3 integer block decoder ready (sharp %d)", kind == Sharp);
+        }
+        if (!map_fx_[kind]) {
+            const auto src = vp.palette ? crk::map_palette_shader(motion, vp.upscale) : crk::map_block_shader(kind == Sharp);
+            map_fx_[kind] = gpu_->effect(kQuadVertexShader, src.c_str(), &why);
+        }
         if (!map_fx_[kind])
             log_warn("map dictionary unavailable: %s", why.c_str());
     }

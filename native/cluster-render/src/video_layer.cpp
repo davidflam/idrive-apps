@@ -18,6 +18,8 @@ namespace crs {
 using crk::PixelRect;
 using crk::UploadPlan;
 
+static int64_t steady_us_now();
+
 /* An edge quad (VideoEdge): rgb_at(x) is the picture's colour at x on row
  * u_edge.x (a pixel centre), as its own shader draws it; d, the distance
  * past the rect, runs from u_edge.y at the quad's top to u_edge.z at its
@@ -131,14 +133,22 @@ void main() {
 })";
 }
 
+static bool native_panel(const VideoParams &p)
+{
+    return p.native_detail && p.map_updates && p.always_packed && p.pan_blocks &&
+           !p.palette && p.w == 1920 && p.h == 720;
+}
+
 VideoLayer::VideoLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &pacer, int atlas_effect,
                        int block_effect, const VideoParams &p, int64_t now_ms, bool dictionary, bool cache)
     : Layer(id, target, seq, pacer), p_(p), atlas_effect_(atlas_effect), block_effect_(block_effect),
       atlas_bytes_((size_t)p.w * crk::atlas_height(p.h)), atlas_h_(crk::atlas_height(p.h)),
-      planner_(p.w, crk::atlas_height(p.h), 1, crk::kTileSize, crk::kTileSize, p.dirty_threshold, p.dirty_settle_ms),
+      planner_(p.w, crk::atlas_height(p.h), 1, native_panel(p) ? 16 : crk::kTileSize,
+               native_panel(p) ? 16 : crk::kTileSize, p.dirty_threshold, p.dirty_settle_ms),
       motion_(p.w, crk::atlas_height(p.h), 1, crk::kTileSize, crk::kTileSize, p.dirty_threshold, 0),
       dictionary_(dictionary), cache_(cache), map_(p.w, p.h, p.palette), sides_(p.w / 2, p.h / 2, true)
 {
+    p_.native_detail = native_panel(p);
     if (p_.h % 4)
         p_.pan_blocks = p_.palette = false;
     if (p_.w % 4)
@@ -206,6 +216,8 @@ void VideoLayer::offer(const uint8_t *atlas, int64_t now_ms, std::shared_ptr<uin
 {
     if (front_pending_)
         superseded_++;
+    if (p_.map_updates && p_.always_packed)
+        offered_us_ = steady_us_now();
     if (slot_.get() != slot.get())
         release_slot();
     if (packed_front_) {
@@ -247,6 +259,8 @@ void VideoLayer::repeat(int64_t now_ms)
     else
         repeated_ = true;
     front_pending_ = true;
+    if (p_.map_updates && p_.always_packed)
+        offered_us_ = steady_us_now();
     front_ms_ = last_frame_ms_ = now_ms;
 }
 
@@ -413,6 +427,8 @@ bool VideoLayer::attach(Graph *g, int64_t now_ms, std::string *err)
     opaque_ = false;
     blocks_shown_ = parked_ = false;
     first_ = true;
+    elapsed_us_ = skip_shift_ = 0;
+    pressure_until_ = -1;
     refine_due_ms_ = -1;
     drawn_ = false;
 
@@ -782,12 +798,16 @@ Stage VideoLayer::stage(int64_t now_ms)
     const bool paced = pacer_.ready(now_ms);
     if (!paced && !(force_ && uncover)) {
         held_budget_++;
+        if (p_.native_detail)
+            pressure_until_ = now_ms + 250;
         return Stage::Idle;
     }
     /* A forced write (compositor.h) hides nothing. With packed blocks it is
      * the newest frame packed, the atlas hidden until a write the budget
      * allows brings it back exact; without, every changed tile, the held
      * ones with it. */
+    if (p_.native_detail)
+        stage_us_ = steady_us_now();
     take_slot();
     forced_write_ = !paced;
     if (forced_write_) {
@@ -829,7 +849,8 @@ static void block_runs(std::vector<uint8_t> &mask, uint32_t bw, uint32_t bh, std
     for (uint32_t s = 2;; s *= 2) {
         out.clear();
         open.clear();
-        for (uint32_t by = 0; by < bh; by++) {
+        // Extending later runs never reduces the rectangle count.
+        for (uint32_t by = 0; by < bh && out.size() <= VideoLayer::kPackedRects; by++) {
             next.clear();
             for (uint32_t bx = 0; bx < bw;) {
                 if (!mask[(size_t)by * bw + bx]) {
@@ -880,11 +901,14 @@ bool VideoLayer::refit_due(int64_t now_ms) const
 }
 
 bool VideoLayer::patch_map(MapUpload &plane, int buffer, const std::vector<PixelRect> &blocks,
-                           const std::vector<uint8_t> &source, uint32_t roll, size_t &bytes)
+                           const std::vector<uint8_t> &source, uint32_t roll, size_t &bytes, const uint8_t *mask)
 {
     if (blocks.empty())
         return true;
-    const auto plan = plane.patch(source, blocks, roll, dictionary_);
+    const int64_t start = p_.native_detail ? steady_us_now() : 0;
+    const auto plan = plane.patch(source, blocks, roll, dictionary_, mask);
+    if (p_.native_detail)
+        timing_.index += steady_us_now() - start;
     bool ok;
     const size_t accepted = crk::write_rects(
         plane.pixels(0).data(), plane.width(), plane.bpp(), plan.rects, &rect_scratch_,
@@ -900,10 +924,89 @@ bool VideoLayer::patch_map(MapUpload &plane, int buffer, const std::vector<Pixel
     return g_->uniform(block_quad_, side ? "u_side_indexed" : "u_indexed", &indexed, 1);
 }
 
+// Look for a vertical move on changed luma samples. The vote only
+// selects a candidate. Never copy a block on the strength of a vote.
+static int vertical_offset(const uint8_t *old, const uint8_t *cur, int w, int h)
+{
+    int score[25] = {}, best = 0, dy = 0, samples = 0;
+    for (int y = 48; y < h - 48; y += 37)
+        for (int x = w / 4; x < 3 * w / 4; x += 79) {
+            const int at = w * y + x;
+            if (!std::memcmp(old + at, cur + at, 8))
+                continue;
+            ++samples;
+            for (int i = -12; i <= 12; ++i)
+                if (!std::memcmp(old + at + i * 4 * w, cur + at, 8) && ++score[i + 12] > best) {
+                    best = score[i + 12];
+                    dy = 4 * i;
+                }
+        }
+    // A few accidental matches should not trigger a panel-wide scan.
+    return best >= 8 && best * 4 >= samples ? dy : 0;
+}
+
+// For a native panel each 16x16 tile is either taken from the new
+// atlas or retained from shown_. Check the actual mixture, including
+// every chroma neighbour read by rgb_row_span. Copy in source-safe
+// order. Mask 2 means upload this block but skip fitting its colours.
+static size_t reuse_shift(const uint8_t *old, const uint8_t *cur, int w, int h,
+                          const std::vector<PixelRect> &rects, uint8_t *mask, uint8_t *packed)
+{
+    const int dy = vertical_offset(old, cur, w, h);
+    if (!dy)
+        return 0;
+    const int cols = w / 16;
+    std::vector<uint8_t> changed(cols * ((h * 3 / 2 + 15) / 16));
+    for (const auto &r : rects)
+        for (uint32_t y = r.y; y < r.y + r.h; y += 16)
+            std::fill_n(changed.data() + y / 16 * cols + r.x / 16, r.w / 16, 1);
+    auto same = [&](int x, int y, int len, int shift) {
+        const int at = y * w + x;
+        const auto *src = changed[y / 16 * cols + x / 16] ? cur : old;
+        return !std::memcmp(src + at, old + at + shift * w, len);
+    };
+    size_t reused = 0;
+    const int bw = w / 4;
+    for (int row = 0; row < h / 4; ++row) {
+        const int by = dy > 0 ? row : h / 4 - 1 - row;
+        const int y = 4 * by;
+        if (y == 0 || y + 4 >= h || y + dy <= 0 || y + dy + 4 >= h)
+            continue;   // clamped chroma at the boundaries
+        for (int x = 0; x < w; x += 16) {
+            const int i = by * bw + x / 4;
+            if (!mask[i] && !mask[i+1] && !mask[i+2] && !mask[i+3])
+                continue;
+            bool match = true;
+            for (int j = 0; match && j < 4; ++j)
+                match = same(x, y+j, 16, dy);
+            for (int j = -1; match && j <= 2; ++j) {
+                const int cy = h + y / 2 + j;
+                for (int cx : {x / 2, x / 2 + w / 2}) {
+                    if (!same(cx, cy, 8, dy / 2) || (x + 16 < w && !same(cx + 8, cy, 1, dy / 2))) {
+                        match = false;
+                        break;
+                    }
+                }
+            }
+            if (!match)
+                continue;
+            std::memcpy(packed + i * 8, packed + (i + dy / 4 * bw) * 8, 32);
+            for (int j = 0; j < 4; ++j)
+                if (mask[i+j]) {
+                    mask[i+j] = 2;
+                    ++reused;
+                }
+        }
+    }
+    return reused;
+}
+
 size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole, bool fill, bool refit, int64_t now_ms,
                                  bool *written)
 {
     const uint32_t bw = p_.w / 4, bh = p_.h / 4, cw = p_.w / 2;
+    const int64_t mark_start = p_.native_detail ? steady_us_now() : 0;
+    size_t marked = 0;
     block_mask_.assign((size_t)bw * bh, fill ? 1 : 0);
     auto mark = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {   /* a picture rect */
         const uint32_t bx0 = x0 / 4 ? x0 / 4 - 1 : 0, by0 = y0 / 4 ? y0 / 4 - 1 : 0;
@@ -911,7 +1014,10 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
         for (uint32_t by = by0; by < by1; by++)
             for (uint32_t bx = bx0; bx < bx1; bx++) {
                 uint8_t &m = block_mask_[(size_t)by * bw + bx];
-                m = m || crk::block_differs(front_.data(), shown_.data(), p_.w, p_.h, bx, by);
+                if (!m && crk::block_differs(front_.data(), shown_.data(), p_.w, p_.h, bx, by)) {
+                    m = 1;
+                    ++marked;
+                }
             }
     };
     for (const PixelRect &r : rects) {
@@ -926,6 +1032,26 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
             if (r.x + r.w > cw)
                 mark(2 * (std::max(r.x, cw) - cw), y0, 2 * (r.x + r.w - cw), y1);
         }
+    }
+    size_t moved = 0;
+    int64_t pack_start = 0;
+    if (p_.native_detail) {
+        const int64_t shift_start = steady_us_now();
+        timing_.mark += shift_start - mark_start;
+        if (staged_.fresh && !fill && marked >= block_mask_.size() / 16) {
+            // After a miss skip three ordinary updates. A large pan can
+            // start at any time and is worth sampling immediately.
+            if (skip_shift_ && marked < block_mask_.size() / 2) {
+                --skip_shift_;
+            } else {
+                ++timing_.searches;
+                moved = reuse_shift(shown_.data(), front_.data(), p_.w, p_.h, rects,
+                                    block_mask_.data(), packed_.data());
+                skip_shift_ = moved * 16 < marked ? 3 : 0;
+            }
+        }
+        pack_start = steady_us_now();
+        timing_.shift += pack_start - shift_start;
     }
     if (!whole)
         crk::copy_rects(shown_.data(), front_.data(), p_.w, 1, rects);
@@ -958,7 +1084,31 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
             }
         }
     }
-    block_runs(block_mask_, bw, bh, &packed_out_, &packed_open_, &packed_next_);
+    // Keep the previous compact pixels in packed_. A gap merged into
+    // a larger upload rectangle does not need a second RGB conversion.
+    // Dense frames stay on the parallel full-frame path.
+    bool prepared = false;
+    size_t converted = 0;
+    const bool indexed = p_.native_detail && !fill && cache_ && dictionary_ && map_.indexed(0);
+    if (p_.native_detail && !fill) {
+        const size_t changed = marked - moved;
+        if (changed * 4 < block_mask_.size() * 3) {
+            // Split large sparse fits across disjoint rows with the existing pool.
+            const unsigned threads = changed < 8192 ? 1 : changed < 32768 ? 2 : kPackThreads;
+            crk::pack_marked(src, p_.w, p_.h, block_mask_.data(), packed_.data(), threads);
+            prepared = true;
+            converted = changed + moved;
+            moved_ += moved;
+        }
+        if (moved && !indexed)
+            std::replace(block_mask_.begin(), block_mask_.end(), uint8_t(2), uint8_t(1));
+    }
+    // Indexed uploads plan their own rectangles in dictionary space.
+    // Keep the exact mask and skip widening and re-hashing its gaps.
+    if (indexed)
+        packed_out_.assign(1, PixelRect{0, 0, bw, bh});
+    else
+        block_runs(block_mask_, bw, bh, &packed_out_, &packed_open_, &packed_next_);
     if (p_.fovea)
         block_runs(half_mask_, hbw, hbh, &half_out_, &packed_open_, &packed_next_);
     const std::vector<PixelRect> &out = packed_out_;
@@ -998,6 +1148,11 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
                 }
             }
         }
+    } else if (prepared) {
+        size_t covered = 0;
+        for (const PixelRect &b : out)
+            covered += (size_t)b.w * b.h;
+        reused_ += covered - converted;
     } else if (out.size() == 1 && out[0].w == bw && out[0].h == bh) {
         crk::pack_blocks(src, p_.w, p_.h, packed_.data(), kPackThreads);
     } else {
@@ -1008,6 +1163,8 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
                 crk::pack_block_rect(src, p_.w, p_.h, b.x, by, b.x + b.w, by + 1,
                                      packed_.data() + ((size_t)by * bw + b.x) * 8);
     }
+    if (p_.native_detail)
+        timing_.pack += steady_us_now() - pack_start;
     size_t bytes = 0;
     *written = true;
     if (p_.palette) {
@@ -1072,7 +1229,7 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
         return bytes;
     }
     if (cache_) {
-        *written = patch_map(map_, block_buf_[0], out, packed_, 0, bytes);
+        *written = patch_map(map_, block_buf_[0], out, packed_, 0, bytes, indexed ? block_mask_.data() : nullptr);
         return bytes;
     }
     for (const PixelRect &b : out) {
@@ -1164,8 +1321,21 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
     if (hidden)
         held_plan_.assign(planner_.tiles(), 0);
     UploadPlan p;
+    const bool pressure = p_.native_detail && fresh && !first_ && !buffer_stale_ && now_ms < pressure_until_;
+    size_t budget = 0;
+    if (pressure && clock_.fps()) {
+        // Keep ten percent for overlays. After a slow write scale down
+        // the optional work towards 60% of a frame interval (30 ms at
+        // 20 fps). Never defer a deadline, a strong edge or the centre.
+        budget = pacer_.limited() ? size_t(pacer_.bytes_per_second()) * 9 / (10 * clock_.fps()) : blk_bytes;
+        const uint64_t target = 600000 / clock_.fps();
+        if (elapsed_us_ > target)
+            budget = std::max(budget / 2, budget * target / elapsed_us_);
+    }
     if (!refined_rows_)
-        p = planner_.plan(shown_.data(), front_.data(), now_ms, hidden, hidden ? held_plan_.data() : nullptr, false);
+        p = planner_.plan(shown_.data(), front_.data(), now_ms, hidden, hidden ? held_plan_.data() : nullptr,
+                          false, pressure ? p_.h : 0, budget);
+    deferred_ += p.deferred;
     if (p_.map_updates && !p_.always_packed && !buffer_stale_ && !p.rects.empty())
         trim_map(&p, shown_.data(), front_.data(), p_.w, p_.h);
     hidden_tiles_ += p.hidden_tiles;
@@ -1227,7 +1397,17 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
         /* the blocks that changed, the buffer whole when stale */
         staged_.packed = true;
         const bool refit = refit_due(now_ms);
+        const int64_t start = p_.native_detail ? steady_us_now() : 0;
+        const uint64_t before = timing_.mark + timing_.shift + timing_.pack + timing_.index;
         staged_.raw = staged_.accepted = write_packed(staged_.rects, whole, buffer_stale_ || refit, refit, now_ms, &written);
+        if (p_.native_detail) {
+            staged_us_ = steady_us_now();
+            ++timing_.writes;
+            timing_.plan += start - stage_us_;
+            pack_us_ += staged_us_ - start;
+            timing_.upload += (staged_us_ - start) + before -
+                              (timing_.mark + timing_.shift + timing_.pack + timing_.index);
+        }
     } else {
         staged_.accepted = crk::write_rects(
             front_.data(), p_.w, 1, staged_.rects, &rect_scratch_,
@@ -1374,9 +1554,25 @@ void VideoLayer::committed(bool ok, int64_t now_ms)
     }
     if (p_.map_updates && clock_.fps())
         spacing_due_ms_ = now_ms + std::min<int64_t>(16, 500 / clock_.fps());
+    const int64_t done = p_.map_updates && p_.always_packed ? steady_us_now() : 0;
+    if (p_.native_detail) {
+        timing_.flush += done - staged_us_;
+        if (s.fresh && !first_ && clock_.fps()) {
+            const uint64_t work = staged_us_ - stage_us_;
+            elapsed_us_ = elapsed_us_ ? (3 * elapsed_us_ + work) / 4 : work;
+            if (work * clock_.fps() > 600000)
+                ++timing_.over;
+            if (elapsed_us_ * clock_.fps() > 600000 ||
+                (pacer_.limited() && s.raw * clock_.fps() > (uint64_t)pacer_.bytes_per_second() * 9 / 10))
+                pressure_until_ = now_ms + 250;
+        }
+    }
     if (s.fresh) {
         sent_++;
-        age_ms_ += (uint64_t)std::max<int64_t>(0, now_ms - s.offered_ms);
+        // now_ms is the loop timestamp from before staging and flush.
+        // Use the monotonic clock at both ends for compact map offers.
+        age_ms_ += done && offered_us_ >= 0 ? (done - offered_us_ + 500) / 1000
+                                           : std::max<int64_t>(0, now_ms - s.offered_ms);
     }
     bytes_ += s.raw;
     pacer_.spend(s.raw);
@@ -1488,6 +1684,12 @@ std::string VideoLayer::stats() const
                   (unsigned long long)packed_writes_, (unsigned long long)refines_,
                   (unsigned long long)held_budget_);
     std::string s = b;
+    if (p_.native_detail) {
+        s += ", native: " + std::to_string(deferred_) + " side tiles deferred, " +
+             std::to_string(reused_) + " merged blocks reused, " + std::to_string(moved_) +
+             " shifted blocks reused, " + std::to_string(pack_us_ / 1000) +
+             " ms packing and staging";
+    }
     if (p_.map_updates) {
         s += ", map: ";
         s += !cache_ ? "direct" : map_.indexed(block_bank_) ? "indexed" : "sparse";

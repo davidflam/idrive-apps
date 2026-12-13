@@ -2175,6 +2175,7 @@ static void perf_scale()
             const auto &video = static_cast<const crs::VideoLayer *>(l)->video();
             ok("fixed panel size and compact uploads", video.w == ((192000 / scale) & ~7u) &&
                video.h == ((72000 / scale) & ~7u) && video.map_updates && video.always_packed);
+            ok("budgeted detail only at fixed native size", video.native_detail == (scale == 100));
             ok("picture and renderer rates agree", video.fps == p.fixed_fps && r.feed->panel_fps() == p.fixed_fps);
         }
         ok("one fixed layer and no adaptive drift", videos == 1 && r.st().effective_scale == scale);
@@ -2194,7 +2195,7 @@ static void perf_scale()
             ++videos;
             const auto &video = static_cast<const crs::VideoLayer *>(l)->video();
             ok("adaptive: compact map updates",
-               video.map_updates && !video.palette && video.always_packed);
+               video.map_updates && !video.native_detail && !video.palette && video.always_packed);
             ok("adaptive: internal stats and profile fps", video.stats && video.fps == 20 + profile * 5);
         }
         ok("adaptive: previous layer retired, stats stay off on the dashboard",

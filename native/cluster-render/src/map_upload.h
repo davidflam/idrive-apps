@@ -20,7 +20,7 @@ public:
     // plane patched in physical (already rolled) row order.
     crk::UploadPlan plan(const Bytes &blocks, unsigned bank, bool index);
     crk::UploadPlan patch(const Bytes &src, const std::vector<crk::PixelRect> &blocks,
-                          uint32_t roll, bool index);
+                          uint32_t roll, bool index, const uint8_t *mask = nullptr);
     uint32_t width() const { return stride_ / bpp_; }
     uint32_t bpp() const { return bpp_; }
     void commit(unsigned bank, bool ok);
@@ -40,9 +40,9 @@ private:
     struct Span { uint32_t first, end; };
     std::vector<Span> dirty_;
     std::vector<uint16_t> lookup_;
-    size_t encode(const Bytes &blocks, size_t limit, bool reuse);
+    size_t encode(const Bytes &blocks, size_t limit, bool reuse, const uint8_t *mask = nullptr);
     crk::UploadPlan choose(const Bytes &blocks, unsigned bank, bool index,
-                           crk::UploadPlan direct, bool persistent);
+                           crk::UploadPlan direct, bool persistent, const uint8_t *mask = nullptr);
 };
 
 }  // namespace crs

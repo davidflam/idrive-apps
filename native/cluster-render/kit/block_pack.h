@@ -42,6 +42,8 @@ extern const char *const kBlockFragmentShader;
 extern const char *const kBlockSharpFragmentShader;
 extern const char *const kMapLookup;
 std::string map_block_shader(bool sharpen = false);
+extern const char *const kMapVertex300;
+std::string map_block_shader300(bool sharpen);
 
 /* The buffer's size for a w x h picture (both multiples of 4). */
 inline uint32_t block_texels_w(uint32_t w) { return w / 2; }
@@ -56,6 +58,9 @@ void pack_blocks(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, uns
 /* The same on one thread without SSE2, which pack_blocks equals byte for
  * byte. */
 void pack_blocks_scalar(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out);
+/* Fit mask entries equal to 1, keeping unchanged (0) and copied (2) blocks. */
+void pack_marked(const uint8_t *atlas, uint32_t w, uint32_t h, const uint8_t *mask,
+                 uint8_t *out, unsigned threads);
 /* Blocks bx0 .. bx1 - 1 x by0 .. by1 - 1 alone, row by row into out
  * ((bx1 - bx0) * (by1 - by0) * 8 bytes): the bytes pack_blocks gives them,
  * which is texel rect (2 bx0, by0, 2 (bx1 - bx0), by1 - by0) of the buffer. */
