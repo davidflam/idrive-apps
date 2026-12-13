@@ -266,14 +266,15 @@ longer offered.
   once it has been light for a while (at least 30 s after the last
   change, longer each time it had to step straight back). A still map
   never changes it. Off until ticked.
-- **Profile** (only with Adaptive resolution): each press goes through
-  Quality (20 fps, at most 1.25x smaller), Balanced (25 fps, 1.5x) and
-  Performance (30 fps, 2x).
-- **Fixed resolution: 1x** (only without Adaptive resolution): each press
-  goes to 1.25x, 1.5x, 2x and back to 1x. The map is sent that many times
-  smaller (1536x576, 1280x480 or 960x360 instead of 1920x720) and the
-  cluster enlarges it to the whole panel: fewer bytes an update, so more
-  updates a second, and a softer picture. 1x until changed.
+- **Profile** cycles through Quality (20 fps, up to 1.25x smaller),
+  Balanced (25 fps, 1.5x) and Performance (30 fps, 2x) in adaptive mode.
+  With adaptation off, the same button selects a separate 20, 25 or
+  30 fps limit (default 30). Switching modes preserves both choices.
+- **Fixed resolution** uses the same six sizes as the adaptive controller.
+  On a 1920×720 panel these are 1x (native), 1.1x (1744×648),
+  1.25x (1536×576), 1.5x (1280×480), 1.75x (1096×408) and 2x (960×360).
+  At 1x no resize runs. The renderer still sends compact map updates
+  when Smoother map is on. Older services keep their four size choices.
 - **Reduce on the GPU (experimental):** the smaller map (Adaptive
   resolution, or a Fixed resolution above 1x) is made by the head unit's
   GPU instead of its processor, while the HUD map is off. Off until

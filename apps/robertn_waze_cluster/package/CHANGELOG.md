@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Fixed resolution now displays the pixel size and adds 1.1x and 1.75x.
+With adaptation off, Profile sets a separate 20, 25 or 30 fps limit.
+The saved adaptive profile is restored when adaptation is enabled.
+
 Map performance has **Reduce on the GPU (experimental)**, off by default:
 the smaller map is made by the GPU instead of the processor. The map
 service turns it off by itself if it fails; the line under it then says

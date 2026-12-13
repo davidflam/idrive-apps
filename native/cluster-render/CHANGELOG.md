@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Compact map updates skip the unchanged gaps between separate write
+regions when converting colours and packing blocks.
+
 Map updates can now reuse repeated blocks on the full panel and HUD,
 including adaptive sizes, Compact Blocks and palette maps with scrolling,
 smooth motion, half-size sides and smooth enlargement.

@@ -29,39 +29,35 @@ int main()
     {
         PerfSetting p(path);
         ok("adaptive off and balanced by default", !p.perf().adaptive && p.perf().profile == 1);
-        FeedConfig::Perf blocks;
-        blocks.blocks = true;
-        ok("default: all off but blocks", p.perf() == blocks);
-        bool bad = true;
-        ok("the app's scroll and stats: on, the others off",
-           p.set({{"cmd", "perf"}, {"scroll", "1"}, {"stats", "1"}}, &bad) && !bad && p.perf().scroll &&
-               p.perf().stats && !p.perf().smooth && !p.perf().fovea);
-        ok("the same again: nothing changed", !p.set({{"cmd", "perf"}, {"scroll", "1"}}, &bad) && !bad);
-        ok("a value other than 0 or 1: left as it was, said; the others taken",
-           p.set({{"cmd", "perf"}, {"scroll", "yes"}, {"fovea", "1"}}, &bad) && bad && p.perf().scroll &&
-               p.perf().fovea);
+        ok("defaults", p.perf() == FeedConfig::Perf());
+        bool bad = false;
+        ok("stats enabled", p.set({{"stats", "1"}}, &bad) && !bad && p.perf().stats);
+        ok("no change", !p.set({{"stats", "1"}}, &bad) && !bad);
+        ok("reject invalid stats", !p.set({{"stats", "yes"}}, &bad) && bad && p.perf().stats);
         ok("scale: 100 by default, then 150", p.perf().scale == 100 &&
                                                   p.set({{"cmd", "perf"}, {"scale", "150"}}, &bad) && !bad &&
                                                   p.perf().scale == 150);
         ok("scale: another value refused, said, left as it was",
-           !p.set({{"cmd", "perf"}, {"scale", "175"}}, &bad) && bad && p.perf().scale == 150);
+           !p.set({{"cmd", "perf"}, {"scale", "176"}}, &bad) && bad && p.perf().scale == 150);
+        for (const char *scale : {"175", "200", "100", "110", "125", "150"})
+            ok("accept every adaptive level as a fixed size",
+               p.set({{"scale", scale}}, &bad) && !bad && std::to_string(p.perf().scale) == scale);
+        ok("existing settings keep the default rate", p.perf().fixed_fps == 30);
+        for (const char *fps : {"20", "25", "30", "20"})
+            ok("set independent fixed fps", p.set({{"fixed_fps", fps}}, &bad) && !bad &&
+               std::to_string(p.perf().fixed_fps) == fps);
+        ok("reject unsupported rate", !p.set({{"fixed_fps", "21"}}, &bad) && bad && p.perf().fixed_fps == 20);
         ok("adaptive and performance, preserving the manual scale",
            p.set({{"adaptive", "1"}, {"profile", "2"}}, &bad) && !bad && p.perf().scale == 150);
         ok("invalid profile refused", !p.set({{"profile", "3"}}, &bad) && bad && p.perf().profile == 2);
-        ok("blocks: on by default, then off, then on", p.perf().blocks &&
-                                                  p.set({{"cmd", "perf"}, {"blocks", "0"}}, &bad) && !bad &&
-                                                  !p.perf().blocks &&
-                                                  p.set({{"cmd", "perf"}, {"blocks", "1"}}, &bad) && !bad &&
-                                                  p.perf().blocks);
     }
     {
         PerfSetting p(path);
         ok("automatic profile kept across a restart", p.perf().adaptive && p.perf().profile == 2);
         bool bad = false;
         ok("back to manual", p.set({{"adaptive", "0"}}, &bad) && !bad && !p.perf().adaptive &&
-                                 p.perf().scale == 150 && p.perf().profile == 2);
-        ok("kept across a restart", p.perf().scroll && p.perf().stats && p.perf().fovea && !p.perf().smooth &&
-                                        p.perf().blocks && p.perf().scale == 150);
+                                 p.perf().scale == 150 && p.perf().profile == 2 && p.perf().fixed_fps == 20);
+        ok("kept across a restart", p.perf().stats && p.perf().scale == 150);
     }
     {
         /* gpu: off by default; turned off by the service, gpu_failed kept
@@ -77,7 +73,7 @@ int main()
         PerfSetting p(path);
         bool bad = false;
         ok("gpu failed: kept across a restart, the rest as it was", !p.perf().gpu && p.gpu_has_failed() &&
-                                                                        p.perf().scale == 150 && p.perf().blocks);
+                                                                        p.perf().scale == 150);
         ok("gpu asked for again: on, the failure forgotten",
            p.set({{"gpu", "1"}}, &bad) && p.perf().gpu && !p.gpu_has_failed());
     }
@@ -86,17 +82,18 @@ int main()
         ok("gpu on across a restart, no failure", p.perf().gpu && !p.gpu_has_failed());
     }
     {
-        std::ofstream(path) << "scroll = 2\nsmooth = 1\nother = 1\nscale = 3\n";
+        std::ofstream(path) << "blocks = 0\nscroll = 1\nfovea = 1\nsmooth = 1\nscale = 3\nstats = 1\n";
         PerfSetting p(path);
-        ok("a state file's other values: off, scale 100; its 1s on",
-           !p.perf().scroll && p.perf().smooth && !p.perf().stats && p.perf().scale == 100);
+        FeedConfig::Perf expected;
+        expected.stats = true;
+        ok("old palette settings ignored, stats preserved", p.perf() == expected);
     }
     unlink(path.c_str());
     {
         PerfSetting p("/nonexistent-dir/perf.conf");
         bool bad = false;
         ok("a state file that cannot be written: the choice in effect",
-           p.set({{"cmd", "perf"}, {"smooth", "1"}}, &bad) && p.perf().smooth);
+           p.set({{"cmd", "perf"}, {"stats", "1"}}, &bad) && p.perf().stats);
     }
     for (unsigned i = 0; i < 3; ++i) {
         woc::AdaptiveResolution a;
@@ -174,5 +171,16 @@ int main()
     a.reset(0);
     ok("switching to quality clamps the reduction immediately", a.scale() == 125);
     ok("a single hold at the target rate does not lower quality", !a.sample(5500, 20, 20, 100, 1000, 1));
+    {
+        AdaptiveResolution a;
+        a.reset(0);
+        a.sample(5500, 20, 11, 5100 * 1024, 1000, 0);
+        for (int i = 0; i < 60; ++i)
+            a.sample(5500, 20, 12, 1200 * 1024, 1000, 0);
+        ok("late frames with spare bandwidth stay reduced", a.scale() == 110);
+        for (int i = 0; i < 5; ++i)
+            a.sample(5500, 20, 19, 1200 * 1024, 1000, 0);
+        ok("five timely samples recover after the wait", a.scale() == 100);
+    }
     return failures ? 1 : 0;
 }

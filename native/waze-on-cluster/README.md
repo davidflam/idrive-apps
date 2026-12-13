@@ -466,43 +466,27 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
   (1.5x) a moving map was smoother and softer still.
   With `always_packed = 1` in `features.conf` (the app's Smoother map)
   patchd writes `tex_size = 1920x720` instead: the map goes at the panel's
-  own size, drawn 1:1, not scaled up. With a cluster-render whose hello
-  takes `palette` it goes as 6-bit indexes of an adaptive palette of 64
-  colours (1,036,800 B a whole picture, only the changed 4x4 blocks
-  after it), fitted from the map itself, so night and day both keep their
-  colours, sharp, with no blocks; with an older one as packed 4x4 blocks
-  (691,200 B a whole picture, about half the exact 1536x576's). Packing
+  own size as compact 4x4 blocks (691,200 B before indexing for a
+  whole picture). Old palette, scrolling and side-detail settings are
+  ignored, including a saved `blocks = 0`. Packing
   the 1920x720 map as blocks cost cluster-render about 40% of a head-unit
   core on the car, against 26% at 1536x576 (2026-12-12), with or without
   `sharpen`, so it is not sharpened. It takes effect at the next head-unit start, as
   the checkbox does. Unticking it goes back to 1536x576, exact.
-  The app's Map performance page (`{"cmd":"perf",...}`, kept in
-  `perf_state_file`, all off until ticked; each takes effect at once, the
-  map's layer made again) asks cluster-render for that palette map's
-  `scroll` (a map that moved up or down sends only the rows it gained),
-  `smooth` (with scroll, the cluster slides it into place between updates;
-  the black under the readouts then starts 48 rows lower and none is sent
-  under the bottom band, which a glide shows above it) and `fovea` (the
-  sides at half size), and `stats`: the status gets `map_fps` and `map_kb`
-  (updates a second, KB an update) for the app's bottom band; and
-  `blocks`: the map as packed 4x4 blocks instead of the palette (4 bits a
-  pixel against 6: a third fewer bytes an update, a little softer, by
-  `make codec-bench` 38.9 against 42.6 dB on a real map at 1280x480;
-  `scroll`, `smooth`, `fovea` and the smooth enlarging are the palette's,
-  so off with it; on until the state file says `blocks = 0`, as the palette
-  cost the car more CPU). `gpu` (off until set; status `perf_gpu`): the
+  The Map performance page saves settings in `perf_state_file`. With
+  `stats` on, `map_fps` and `map_kb` report updates per second and KiB per
+  update in the bottom band. `gpu` (off until set; status `perf_gpu`): the
   smaller whole-panel map made by the decoder's VPP instead of the CPU's
   scaling worker, while the HUD is off; turned off by the service itself
   (`perf_gpu_failed` 1, `gpu_failed = 1` saved) when VPP refuses the size
   or a run stops while VPP first makes one (`<perf_state_file>.gpu-trial`
-  left behind). The status has the five as `perf_*`; the map layer's log line names them. The
-  page's Map resolution (`scale`: 100, 125, 150 or 200, 100 until set,
-  status `perf_scale`) sends the whole panel's map that many hundredths
-  smaller (1536x576, 1280x480 or 960x360): the scaling worker makes each
-  frame (about 1 ms on a desktop core), the cover masks the decoded frame
-  before it, and cluster-render enlarges it to the panel, smoothly where
-  its hello has `upscale`. The bytes an update fall with the area (to
-  0.64, 0.44 or 0.25 of 1920x720's).
+  left behind). Status reports the choices as `perf_*`. The
+  page's fixed sizes use the same steps as adaptive resolution, rounded
+  down to multiples of eight. The command `{"cmd":"perf","scale":"100",
+  "adaptive":"0","fixed_fps":"20"}` selects native size at up to 20 fps.
+  Valid scales are 100, 110, 125, 150, 175 and 200. The fixed rate is
+  20, 25 or 30 (default 30). Status reports `perf_scale` and
+  `perf_fixed_fps`. Both remain stored while adaptive mode is on.
 - **Adaptive resolution** is experimental and off by default. The control
   command `{"cmd":"perf","adaptive":"1","profile":"1"}` enables Balanced.
   Quality (0), Balanced (1) and Performance (2) target 20, 25 and 30 fps,
@@ -513,8 +497,12 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
   Internal video stats do not turn on the dashboard counters.
   At 85% of the current upload cap or on budget holds below 90% of the
   target rate for one second, move down one step. A cap cut on a busy map
-  also triggers a step. Below 60% for five seconds with no holds, move up
-  if the larger frame is estimated to fit. The previous layer stays until
+  also triggers a step. To restore detail, the recent peak must
+  stay below 60% and its projection at the larger size below 75%, with
+  no holds and at least 95% of target fps for five consecutive seconds.
+  The minimum wait is 30 seconds, doubling on a quick reversal up to
+  four minutes. Manual profile changes retire the previous layer first.
+  For automatic changes the previous layer stays until
   the replacement is shown, for up to 1.5 seconds. A refusal or timeout
   triggers one retry without overlap.
 - **Not yet tried on a car.** IC_MID's geometry has only been measured as

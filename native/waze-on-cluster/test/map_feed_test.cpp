@@ -2003,11 +2003,7 @@ static void readouts_cover()
        r.feed->cover().empty() && r.drawing("panel", f, &with) && with);
 }
 
-/* The app's performance techniques on the palette's map, a 1920x720 map on
- * the whole panel: the layer made with scroll, smooth, fovea and stats;
- * gliding, the black under the readouts starts 48 rows lower and the
- * bottom band's goes (the bezel's stays); the status gets the map's
- * updates a second and KB an update; all off: made again without them. */
+/* Compact map stats and readout mask. */
 static void perf_techniques()
 {
     std::vector<uint8_t> f(1920 * 1080);
@@ -2023,7 +2019,7 @@ static void perf_techniques()
     fc.target = "panel";
     fc.full_panel = true;
     fc.always_packed = true;
-    fc.perf.scroll = fc.perf.smooth = fc.perf.fovea = fc.perf.stats = true;
+    fc.perf.stats = true;
     r.feed.reset(new MapFeed(fc));
     r.feed->set_stream(true, false, Picture::Shown);
     std::vector<crk::QuadRect> c;
@@ -2035,13 +2031,8 @@ static void perf_techniques()
     for (const crs::Layer *l : r.svc->compositor().layers())
         if (l->layer_kind() == crs::LayerKind::Video)
             vl = static_cast<const crs::VideoLayer *>(l);
-    ok("perf: the palette's map made with scroll, smooth, half-size sides and stats",
-       vl && vl->video().palette && vl->video().scroll && vl->video().smooth && vl->video().fovea &&
-           vl->video().stats);
-    const std::vector<crk::QuadRect> &v = r.feed->cover();
-    ok("perf: gliding, the readouts' black 48 rows lower, none at the foot, the bezel's kept",
-       v.size() == 3 && v[0].x == 200 && v[0].y == 180 && v[0].h == 332 && v[1].y == 180 && v[2].y == 0 &&
-           v[2].h == 120);
+    ok("compact map and stats", vl && !vl->video().palette && vl->video().always_packed && vl->video().stats);
+    ok("full readout cover", r.feed->cover().size() == 4 && r.feed->cover()[0].y == 132);
     const FeedStatus st = r.st();
     ok("perf: the status has the map's updates a second and KB an update", st.map_fps >= 0 && st.map_kb >= 0);
     r.feed->set_perf(FeedConfig::Perf());
@@ -2051,30 +2042,8 @@ static void perf_techniques()
         if (l->layer_kind() == crs::LayerKind::Video)
             vl = static_cast<const crs::VideoLayer *>(l);
     ok("perf: all off, the map made again without them, the cover whole again",
-       vl && vl->video().palette && !vl->video().scroll && !vl->video().fovea && !vl->video().stats &&
+       vl && !vl->video().palette && !vl->video().scroll && !vl->video().fovea && !vl->video().stats &&
            r.feed->cover().size() == 4 && r.feed->cover()[0].y == 132 && r.st().map_fps < 0);
-    /* Compact blocks: packed blocks instead of the palette, so without
-     * scroll, smooth and fovea even if they are on; off: the palette again */
-    FeedConfig::Perf b;
-    b.scroll = b.smooth = b.fovea = b.blocks = true;
-    r.feed->set_perf(b);
-    r.pump(500, &f);
-    vl = nullptr;
-    for (const crs::Layer *l : r.svc->compositor().layers())
-        if (l->layer_kind() == crs::LayerKind::Video)
-            vl = static_cast<const crs::VideoLayer *>(l);
-    ok("perf: blocks, the map made as packed blocks, without scroll, smooth or half-size sides",
-       vl && !vl->video().palette && vl->video().always_packed && !vl->video().scroll && !vl->video().smooth &&
-           !vl->video().fovea);
-    b.blocks = false;
-    r.feed->set_perf(b);
-    r.pump(500, &f);
-    vl = nullptr;
-    for (const crs::Layer *l : r.svc->compositor().layers())
-        if (l->layer_kind() == crs::LayerKind::Video)
-            vl = static_cast<const crs::VideoLayer *>(l);
-    ok("perf: blocks off, the palette's map again, with scroll and smooth",
-       vl && vl->video().palette && vl->video().scroll && vl->video().smooth);
 }
 
 /* perf gpu: the whole panel's smaller map asked of the decoder's VPP (the
@@ -2096,7 +2065,6 @@ static void perf_gpu()
     fc.target = "panel";
     fc.full_panel = true;
     fc.always_packed = true;
-    fc.perf.blocks = true;
     fc.perf.scale = 150;
     fc.perf.gpu = true;
     r.feed.reset(new MapFeed(fc));
@@ -2133,8 +2101,8 @@ static void perf_gpu()
 }
 
 /* The app's scale: the whole panel's map sent smaller (150: 1280x480),
- * scaled on the head unit, drawn on the whole panel enlarged smoothly, with
- * half-size sides; the cover in the scaled frame's pixels; 100 again sends
+ * scaled on the head unit, enlarged to the whole panel as blocks; the cover
+ * in the scaled frame's pixels; 100 again sends
  * it at the panel's size. */
 static void perf_scale()
 {
@@ -2152,7 +2120,7 @@ static void perf_scale()
     fc.full_panel = true;
     fc.always_packed = true;
     fc.video.map_updates = true;
-    fc.perf.fovea = fc.perf.stats = true;
+    fc.perf.stats = true;
     fc.perf.scale = 150;
     r.feed.reset(new MapFeed(fc));
     r.feed->set_stream(true, false, Picture::Shown);
@@ -2167,9 +2135,9 @@ static void perf_scale()
     for (const crs::Layer *l : r.svc->compositor().layers())
         if (l->layer_kind() == crs::LayerKind::Video)
             vl = static_cast<const crs::VideoLayer *>(l);
-    ok("scale 150: the map sent at 1280x480 as palette indexes, enlarged smoothly, with half-size sides",
-       vl && vl->video().w == 1280 && vl->video().h == 480 && vl->video().palette && vl->video().upscale &&
-           vl->video().fovea && vl->params.rect.w == 1920 && vl->params.rect.h == 720);
+    ok("scale 150: the map sent at 1280x480 as compact blocks",
+       vl && vl->video().w == 1280 && vl->video().h == 480 && !vl->video().palette && !vl->video().upscale &&
+           !vl->video().fovea && vl->params.rect.w == 1920 && vl->params.rect.h == 720);
     const std::vector<crk::QuadRect> &v = r.feed->cover();
     ok("scale 150: the cover inside the scaled readouts",
        v.size() == 4 && v[0].x == 136 && v[0].y == 88 && v[2].y == 440 && v[2].w == 1280);
@@ -2192,11 +2160,27 @@ static void perf_scale()
         if (l->layer_kind() == crs::LayerKind::Video)
             vl = static_cast<const crs::VideoLayer *>(l);
     ok("scale 100: the map at the panel's size again, not enlarged",
-       vl && vl->video().w == 1920 && vl->video().h == 720 && vl->video().palette && !vl->video().upscale);
+       vl && vl->video().w == 1920 && vl->video().h == 720 && !vl->video().palette && !vl->video().upscale);
 
+    for (unsigned scale : {100u, 110u, 125u, 150u, 175u, 200u}) {
+        p.scale = scale;
+        p.fixed_fps = scale == 110 ? 25 : scale == 175 ? 30 : 20;
+        r.feed->set_perf(p);
+        r.pump(800, &f);
+        unsigned videos = 0;
+        for (const auto *l : r.svc->compositor().layers()) {
+            if (l->layer_kind() != crs::LayerKind::Video)
+                continue;
+            ++videos;
+            const auto &video = static_cast<const crs::VideoLayer *>(l)->video();
+            ok("fixed panel size and compact uploads", video.w == ((192000 / scale) & ~7u) &&
+               video.h == ((72000 / scale) & ~7u) && video.map_updates && video.always_packed);
+            ok("picture and renderer rates agree", video.fps == p.fixed_fps && r.feed->panel_fps() == p.fixed_fps);
+        }
+        ok("one fixed layer and no adaptive drift", videos == 1 && r.st().effective_scale == scale);
+    }
     p.scale = 150;
     p.adaptive = true;
-    p.scroll = p.smooth = true;
     p.stats = false;
     r.feed->set_perf(p);
     for (unsigned profile : {1u, 2u, 0u}) {
@@ -2209,8 +2193,8 @@ static void perf_scale()
                 continue;
             ++videos;
             const auto &video = static_cast<const crs::VideoLayer *>(l)->video();
-            ok("adaptive: map updates coexist with smooth scrolling and fovea",
-               video.map_updates && video.palette && video.scroll && video.smooth && video.fovea);
+            ok("adaptive: compact map updates",
+               video.map_updates && !video.palette && video.always_packed);
             ok("adaptive: internal stats and profile fps", video.stats && video.fps == 20 + profile * 5);
         }
         ok("adaptive: previous layer retired, stats stay off on the dashboard",
@@ -2220,7 +2204,7 @@ static void perf_scale()
     r.feed->set_perf(p);
     r.pump(800, &f);
     ok("adaptive: restore the saved manual scale and keep the HUD original",
-       r.st().effective_scale == 150 && r.st().state == "showing" && r.feed->latest(&original) && original == f);
+       r.st().effective_scale == 150 && r.feed->panel_fps() == 20 && r.st().state == "showing" && r.feed->latest(&original) && original == f);
 }
 
 int main()

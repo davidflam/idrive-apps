@@ -105,10 +105,10 @@ std::string status_line(const FeedStatus &s, const char *turn_card, const char *
             * smoother map, which takes effect at the render's next start */
            ",\"always_packed\":" + (always_packed ? "1" : "0") +
            /* the app's map performance techniques (perf_setting.h) */
-           ",\"perf_scroll\":" + (perf.scroll ? "1" : "0") + ",\"perf_smooth\":" + (perf.smooth ? "1" : "0") +
            ",\"perf_adaptive\":" + (perf.adaptive ? "1" : "0") + ",\"perf_profile\":" + std::to_string(perf.profile) +
+           ",\"perf_fixed_fps\":" + std::to_string(perf.fixed_fps) +
            ",\"perf_effective_scale\":" + std::to_string(s.effective_scale) +
-           ",\"perf_fovea\":" + (perf.fovea ? "1" : "0") + ",\"perf_stats\":" + (perf.stats ? "1" : "0") + ",\"perf_blocks\":" + (perf.blocks ? "1" : "0") + ",\"perf_scale\":" + std::to_string(perf.scale) +
+           ",\"perf_stats\":" + (perf.stats ? "1" : "0") + ",\"perf_scale\":" + std::to_string(perf.scale) +
            ",\"perf_gpu\":" + (perf.gpu ? "1" : "0") + ",\"perf_gpu_failed\":" + (gpu_failed ? "1" : "0") + stats +
            /* only while a cluster setting keeps the card's manoeuvres away */
            (*turn_card_blocked ? ",\"turn_card_blocked\":" + json_escape(turn_card_blocked) : std::string()) +
@@ -151,7 +151,7 @@ public:
             if (perf_->set(msg, &bad))
                 feeds_->set_perf(perf_->perf());
             if (bad)
-                log_warn("perf: a value that is not 0 or 1 (profile: 0..2, scale: 100, 125, 150 or 200) left as it was");
+                log_warn("perf: ignored invalid flag, profile, fixed frame rate or map scale");
         } else if (cmd == "maneuver" && msg.count("kind")) {
             /* a manoeuvre for the turn card, the app's example: shown over
              * the navigation's until kind none comes, or for
@@ -455,7 +455,7 @@ int serve(Config cfg)
     const unsigned target_fps = (unsigned)cfg.num("target_fps");
     const unsigned picture_floor = std::max((unsigned)cfg.num("hud_fps"),
                                             cfg.num("freeze_ms") ? (unsigned)cfg.num("freeze_min_fps") : 0u);
-    unsigned fps_cap = 0, adaptive_fps = 0;
+    unsigned fps_cap = 0, panel_fps = 0;
     vc.freeze.ms = (unsigned)cfg.num("freeze_ms");
     vc.freeze.min_fps = (unsigned)cfg.num("freeze_min_fps");
     vc.freeze.blank_ms = (unsigned)cfg.num("blank_ms");
@@ -670,16 +670,16 @@ int serve(Config cfg)
             else
                 log_info("render: the map back at %u updates a second, pictures as configured", target_fps);
         }
-        /* the adaptive resolution's rate holds the pictures as a cap does */
-        if (feed.adaptive_fps() != adaptive_fps) {
-            adaptive_fps = feed.adaptive_fps();
-            log_info("render: adaptive resolution %s", adaptive_fps ? ("at " + std::to_string(adaptive_fps) +
+        /* the full-panel rate holds the pictures as a cap does */
+        if (feed.panel_fps() != panel_fps) {
+            panel_fps = feed.panel_fps();
+            log_info("render: panel rate %s", panel_fps ? ("at " + std::to_string(panel_fps) +
                                                                        " updates a second, pictures at most as many")
                                                                           .c_str()
                                                                     : "off, pictures as configured");
         }
         producer.set_picture_fps(feed.unseen() ? kUnseenFps
-                                               : picture_rate(vc.picture_fps, picture_cap(fps_cap, adaptive_fps),
+                                               : picture_rate(vc.picture_fps, picture_cap(fps_cap, panel_fps),
                                                               target_fps, picture_floor));
         {
             const MapFeed *cf = feed.cluster();

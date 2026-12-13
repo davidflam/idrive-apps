@@ -27,6 +27,13 @@ public:
     static const uint64_t kSettleMs = 3000, kStepDownMs = 30000, kMaxWaitMs = 240000, kBounceMs = 60000,
                           kCalmMs = 300000;
 
+    static bool valid_scale(unsigned s)
+    {
+        for (unsigned step : levels())
+            if (step == s)
+                return true;
+        return false;
+    }
     unsigned scale() const { return levels()[level_]; }
     static unsigned fps(unsigned profile) { return profile == 0 ? 20 : profile == 2 ? 30 : 25; }
     void reset(unsigned profile)
@@ -61,8 +68,8 @@ public:
             peak_ = std::max(load, peak_ * std::exp(-double(ms) / 10000.0));
         // Estimate the cost of the larger frame from the recent peak before stepping up.
         const double ratio = level_ ? double(scale()) / levels()[level_ - 1] : 1;
-        if (!moving || settling)
-            ;   /* no word on the cost: low_ as it was */
+        if (settling || frames * 1000.0 < target * ms * 0.95)
+            low_ = 0;   // idle or CPU-bound intervals cannot justify a larger layer
         else if (!holds && peak_ < 0.60 && peak_ * ratio * ratio < 0.75)
             low_ += ms;
         else
@@ -89,7 +96,7 @@ public:
     }
 
 private:
-    static const unsigned *levels()
+    static const unsigned (&levels())[6]
     {
         static const unsigned steps[] = {100, 110, 125, 150, 175, 200};
         return steps;

@@ -1031,6 +1031,22 @@ async function main() {
             byName.wocPerfProfile.text === 'Profile: Balanced · 25 fps · ≤ 1.5x');
         assert.strictEqual(byName.wocPerfProfile.enabled, false);
         assert.strictEqual(byName.wocPerfProfileHint.text, 'Only with adaptive resolution on');
+        Object.assign(render.perf, { fixed_fps: 30, scale: 100 });
+        render._broadcast(render._status());
+        await until('manual fps', () => byName.wocPerfProfile.enabled && byName.wocPerfProfile.text === 'Profile: 30 fps');
+        for (const rate of [20, 25, 30, 20]) {
+            await sleep(450);
+            byName.wocPerfProfile.emit('action');
+            await until('manual rate', () => byName.wocPerfProfile.text === `Profile: ${rate} fps`);
+            assert.strictEqual(render.perf.profile, 1);
+        }
+        for (const size of ['1.1x · 1744×648', '1.25x · 1536×576', '1.5x · 1280×480',
+            '1.75x · 1096×408', '2x · 960×360', '1x · 1920×720', '1.1x · 1744×648', '1.25x · 1536×576']) {
+            await sleep(450);
+            byName.wocPerfScale.emit('action');
+            await until(size, () => byName.wocPerfScale.text === `Fixed resolution: ${size}`);
+            assert.strictEqual(render.perf.fixed_fps, 20);
+        }
         assert.strictEqual(byName.wocPerfAdaptive.text, 'Adaptive resolution');
         byName.wocPerfAdaptive.emit('action');
         await until('adaptive', () => byName.wocPerfProfile.enabled && !byName.wocPerfScale.enabled && byName.wocPerfScaleHint.visible &&
@@ -1042,8 +1058,8 @@ async function main() {
             await until(want, () => byName.wocPerfProfile.text.includes(want));
         }
         byName.wocPerfAdaptive.emit('action');
-        await until('restore manual scale', () => !byName.wocPerfProfile.enabled && byName.wocPerfScale.enabled && byName.wocPerfScaleHint.visible &&
-            byName.wocPerfScale.text === 'Fixed resolution: 1.25x' && byName.wocPerfScaleHint.text.startsWith('1x sharp'));
+        await until('restore manual scale', () => byName.wocPerfProfile.text === 'Profile: 20 fps' && byName.wocPerfScale.enabled && byName.wocPerfScaleHint.visible &&
+            byName.wocPerfScale.text === 'Fixed resolution: 1.25x · 1536×576' && byName.wocPerfScaleHint.text.includes('1.75x'));
         console.log('ok   adaptive resolution: profile cycle and manual scale restored');
 
         /* the display language: every row in its words, English for a word it lacks */
@@ -1064,7 +1080,7 @@ async function main() {
             byName.wocHudLeft.text === 'Nach links');
         assert.strictEqual(byName.wocMap.text, before[2], 'a word German lacks: its English');
         assert.strictEqual(byName.wocAaZoomIn.text, 'Zoom in', 'a word German lacks: its English');
-        assert.strictEqual(byName.wocPerfScaleHint.text, '1x sharp · 1,25x · 1,5x · 2x lighter and smoother; press to change',
+        assert.strictEqual(byName.wocPerfScaleHint.text, '1x · 1,1x · 1,25x · 1,5x · 1,75x · 2x',
             'the resolutions with German\'s decimal comma');
         displayLanguage('ENGLISCH__US');
         await until('English again', () => byName.wocEnable.text === 'Patch' && byName.wocHeadGeneral.text === 'General' &&

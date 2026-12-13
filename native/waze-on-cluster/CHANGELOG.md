@@ -12,17 +12,18 @@ last run stopped while VPP was first making a size (a marker file beside
 the state file). Whole frames, before VPP takes the size or after it
 refused it, are scaled on the CPU as before. Logged as `perf: gpu: ...`.
 
-With adaptive resolution on, the decoder makes at most as many pictures a
-second as the profile's frame rate (20, 25 or 30), as it does for the
+Fixed mode accepts all six adaptive sizes. Its independent `fixed_fps`
+setting defaults to 30. The panel rate follows the fixed setting or
+the active adaptive profile and limits picture production (20, 25 or 30), as it does for the
 renderer's fps_cap: the frames between are decoded without a picture, so
 no VPP run, copy or packing for frames the map would not send. Logged as
-`render: adaptive resolution at N updates a second, pictures at most as
+`render: panel rate at N updates a second, pictures at most as
 many`.
 
-The whole panel's map goes as packed blocks by default (`perf` key
-`blocks` on until the state file says `blocks = 0`): the palette and its
-scroll, smooth and half-size sides cost the head unit more CPU. The app no
-longer shows those options.
+The packed map always uses compact blocks, even after an upgrade from
+a saved `blocks = 0`. The service ignores retired palette controls.
+Profile changes release the old layer before allocating the new one.
+Restoring detail requires five seconds at 95% of the target fps or more.
 
 Adaptive resolution changes far less often (a car log showed 83 changes
 in 7 minutes, 100% and 110% in turn). A still map no longer brings the

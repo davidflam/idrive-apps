@@ -117,7 +117,7 @@ inline unsigned picture_rate(unsigned picture_fps, unsigned cap, unsigned target
 }
 
 /* The cap picture_rate takes: the renderer's fps_cap (0: none) or, when
- * lower, the adaptive resolution's frame rate (goal, 0: not adapting):
+ * lower, the full-panel frame rate (goal, 0: no panel cap):
  * the feed sends no more updates than that, so a picture over it would be
  * made, packed and scaled for nothing. */
 inline unsigned picture_cap(unsigned fps_cap, unsigned goal)

@@ -20,7 +20,8 @@
  *                    "hud_state","hud_width_pct","hud_x","hud_y","hud_keep_shown"}
  *                   (hud_keep_shown 0|1, absent from a tool before it)
  *                   {"cmd":"perf","adaptive"|"stats"|"gpu":"0"|"1"}: the map's
- *                   performance techniques; the status's perf_* (0|1) and, with stats,
+ *                   flags. Fixed resolution uses scale and fixed_fps. Adaptive
+ *                   resolution uses profile. The status's perf_* (0|1) and, with stats,
  *                   map_fps ("9.8") and map_kb (absent from a tool before them)
  *                   (unsupported: the head unit refuses the tool, which stays idle)
  *                   (idle's reason: why a live stream shows no map; hide_bmw_guidance 0|1,
@@ -381,7 +382,9 @@ function renderShows(rs, s) {
 const PERF_KEYS = ['adaptive', 'stats', 'gpu'];
 /* The map's resolutions (waze-on-cluster's perf scale): sent that many
  * hundredths smaller, in the order a press goes through them. */
-const PERF_SCALES = [100, 125, 150, 200];
+const LEGACY_SCALES = [100, 125, 150, 200];
+const PERF_SCALES = [100, 110, 125, 150, 175, 200];
+const FIXED_RATES = [20, 25, 30];
 
 /* The cluster map's sizes patchd takes (clusterSize). */
 const CLUSTER_SIZES = ['center', 'full'];
@@ -857,14 +860,21 @@ class WazeClusterControl extends EventEmitter {
     perfGpuFailed() {
         return !this._loading() && !!this.renderStatus && this.renderStatus.perf_gpu_failed === 1;
     }
-    /* The map's resolution, 100, 125, 150 or 200 (hundredths smaller), or
+    /* The fixed resolution (hundredths smaller), or
      * null while the render says none (an older one). */
+    fixedFps() {
+        const rate = this.renderStatus && this.renderStatus.perf_fixed_fps;
+        return !this._loading() && FIXED_RATES.includes(rate) ? rate : null;
+    }
+    perfScales() {
+        return this.fixedFps() === null ? LEGACY_SCALES : PERF_SCALES;
+    }
     perfScale() {
         if (this._loading()) {
             return null;
         }
         const v = this.renderStatus && this.renderStatus.perf_scale;
-        return PERF_SCALES.indexOf(v) >= 0 ? v : null;
+        return this.perfScales().indexOf(v) >= 0 ? v : null;
     }
     canSetPerfScale() {
         return this.perfScale() !== null && this.perf('adaptive') !== true;
@@ -874,17 +884,23 @@ class WazeClusterControl extends EventEmitter {
         return !this._loading() && [0, 1, 2].includes(v) ? v : null;
     }
     canSetPerfProfile() {
-        return this.perf('adaptive') === true && this.perfProfile() !== null;
+        return this.perf('adaptive') === true ? this.perfProfile() !== null :
+            this.perf('adaptive') === false && this.fixedFps() !== null;
     }
     nextPerfProfile() {
-        if (this.canSetPerfProfile()) {
+        if (!this.canSetPerfProfile()) return;
+        if (!this.perf('adaptive')) {
+            const rate = FIXED_RATES[(FIXED_RATES.indexOf(this.fixedFps()) + 1) % FIXED_RATES.length];
+            this.render.send({ cmd: 'perf', fixed_fps: String(rate) });
+        } else {
             this.render.send({ cmd: 'perf', profile: String((this.perfProfile() + 1) % 3) });
         }
     }
     /* The next resolution, after 200 back to 100: the render keeps it and its next status shows it. */
     nextPerfScale() {
         if (this.canSetPerfScale()) {
-            const next = PERF_SCALES[(PERF_SCALES.indexOf(this.perfScale()) + 1) % PERF_SCALES.length];
+            const scales = this.perfScales();
+            const next = scales[(scales.indexOf(this.perfScale()) + 1) % scales.length];
             this.render.send({ cmd: 'perf', scale: String(next) });
         }
     }

@@ -42,9 +42,6 @@ const char *const kOddSize = "its size is not a multiple of 4";
  * (on a car's cluster, iX3, 2026-12-11), and its turn signals' arrows, just
  * beside the hood, down to about y 160 (2026-12-12). */
 const int kPanelCardTop = 16, kPanelCardMinY = 176;
-/* cluster-render's VideoLayer::kGlideMax: the most a smooth glide draws the
- * picture above its place. */
-const uint32_t kGlideRows = 48;
 const char *const kNotTaken = "the cluster renderer does not take it";
 
 }  // namespace
@@ -73,7 +70,7 @@ MapFeed::MapFeed(const FeedConfig &cfg)
         } else if (resized ||
                    (cfg_.always_packed && unpacked_why_ != kOddSize &&
                     (unpacked_why_ == nullptr) != client_.takes_always_packed()) ||
-                   layer_fresh_ != client_.takes_fresh_ms() || layer_palette_ != client_.takes_palette() ||
+                   layer_fresh_ != client_.takes_fresh_ms() ||
                    layer_motion_ != client_.takes_motion()) {
             /* a cluster-render that takes always_packed or fresh_ms now, or
              * no longer: the layer made again for it, its next write whole */
@@ -195,14 +192,16 @@ void MapFeed::make_layer()
     /* the whole panel's map sent smaller (the app's scale), the frame
      * scaled on the head unit by the worker and enlarged by the renderer
      * to the quad, which stays the panel */
-    adapting_ = cfg_.perf.adaptive && cfg_.full_panel && !hosted() && cfg_.target == "panel" &&
-                !cfg_.rect.set() && vo.w == tw && vo.h == th && client_.takes_motion();
+    const bool panel = cfg_.full_panel && !hosted() && cfg_.target == "panel" &&
+                       !cfg_.rect.set() && vo.w == tw && vo.h == th;
+    adapting_ = panel && cfg_.perf.adaptive && client_.takes_motion();
     resolution_.reset(cfg_.perf.profile);
     resize_due_ = false;
-    if (adapting_) {
-        const unsigned goal = AdaptiveResolution::fps(cfg_.perf.profile);
+    if (panel) {
+        const unsigned goal = adapting_ ? AdaptiveResolution::fps(cfg_.perf.profile) : cfg_.perf.fixed_fps;
         vo.fps = vo.fps ? std::min(vo.fps, goal) : goal;
     }
+    panel_fps_ = panel ? vo.fps : 0;
     layer_fps_ = vo.fps;
     const unsigned scale = adapting_ ? resolution_.scale() : cfg_.perf.scale;
     const uint32_t pw = scale > 100 ? (uint32_t)((uint64_t)cfg_.video.w * 100 / scale) & ~7u : 0,
@@ -294,25 +293,11 @@ void MapFeed::make_layer()
         vo.always_packed = !why;
         vo.pan_blocks = vo.pan_blocks || vo.always_packed;
     }
-    /* Smoother map on the whole panel, the map sent at the panel's size:
-     * drawn from an adaptive palette of 64 colours, sharp, at about the
-     * bytes of packed blocks; the centred map stays packed blocks. */
-    layer_palette_ = client_.takes_palette();
-    /* (the app's Compact blocks: as packed blocks instead) */
-    vo.palette = vo.always_packed && layer_palette_ && !cfg_.perf.blocks && cfg_.full_panel && !hosted() &&
-                 drawn_target() == "panel" && ((vo.w == tw && vo.h == th) || panel_scale_);
-    /* sent smaller and enlarged: smoothed where the renderer takes it */
-    vo.upscale = vo.palette && panel_scale_ && client_.takes_upscale();
-    /* the app's performance techniques, for the palette's map (the
-     * renderer's hello taking them) */
+    // Compact blocks are the sole packed format, even with old state files.
+    vo.palette = vo.scroll = vo.smooth = vo.fovea = vo.upscale = false;
     layer_motion_ = client_.takes_motion();
-    vo.scroll = layer_motion_ && vo.palette && cfg_.perf.scroll;
-    vo.smooth = vo.scroll && cfg_.perf.smooth;
-    vo.fovea = layer_motion_ && vo.palette && cfg_.perf.fovea && vo.w % 8 == 0 && vo.h % 8 == 0;
     effective_scale_ = panel_scale_ ? scale : 100;
     vo.stats = layer_motion_ && (cfg_.perf.stats || adapting_);
-    layer_scroll_ = vo.scroll;
-    layer_smooth_ = vo.smooth;
     map_fps_ = map_kb_ = -1;
     vo.fresh_ms = client_.takes_fresh_ms() ? kFreshMs : 0;
     layer_fresh_ = vo.fresh_ms != 0;
@@ -337,17 +322,15 @@ void MapFeed::make_layer()
         target_size(client_.targets, host_.into, &tw, &th);
     char sent_at[64] = "";
     if (panel_scale_)
-        std::snprintf(sent_at, sizeof sent_at, ", sent at %ux%u (scale %u%%)%s", vo.w, vo.h, scale,
-                      vo.upscale ? ", enlarged smoothly" : "");
-    log_info("render: map layer on %s (%ux%u), quad %ux%u at %u,%u%s%s%s%s%s%s%s", lo_.target.c_str(), tw, th, q.w,
+        std::snprintf(sent_at, sizeof sent_at, ", sent at %ux%u (scale %u%%)", vo.w, vo.h, scale);
+    log_info("render: map layer on %s (%ux%u), quad %ux%u at %u,%u%s%s%s", lo_.target.c_str(), tw, th, q.w,
              q.h, q.x, q.y,
              part_.set()    ? ", the part made to it by VPP on the GPU"
              : panel_scale_ ? sent_at
              : scaling_     ? ", the frame scaled to it on the head unit"
                             : "",
              vo.always_packed ? ", every update packed (always_packed)" : "",
-             vo.palette ? ", as palette indexes" : "", vo.scroll ? ", scrolled" : "",
-             vo.smooth ? ", gliding" : "", vo.fovea ? ", sides at half size" : "", vo.stats ? ", with stats" : "");
+             vo.stats ? ", with stats" : "");
     frame_w_ = vo.w;
     frame_h_ = vo.h;
     update_cover();
@@ -623,19 +606,13 @@ void MapFeed::set_perf(const FeedConfig::Perf &p)
 {
     if (p == cfg_.perf)
         return;
-    const bool switching = p.adaptive != cfg_.perf.adaptive || (p.adaptive && p.profile != cfg_.perf.profile);
     if (p.adaptive != cfg_.perf.adaptive)
         resolution_ = AdaptiveResolution();
     cfg_.perf = p;
-    log_info("render: map performance: scroll %d, smooth %d, half-size sides %d, stats %d, blocks %d, scale %u%%, "
-             "adaptive %d, profile %u",
-             p.scroll, p.smooth, p.fovea, p.stats, p.blocks, p.scale, p.adaptive, p.profile);
-    if (switching && !outgoing_ && sending() && layer_state_ == "shown" && lo_.visible && !hosted() &&
-        cfg_.full_panel && cfg_.target == "panel" && !cfg_.rect.set() && cfg_.video.w == made_w_ &&
-        cfg_.video.h == made_h_) {
-        resize_due_ = true;
-        return;
-    }
+    log_info("render: map performance: stats %d, scale %u%%, adaptive %d, profile %u, fixed fps %u, gpu %d",
+             p.stats, p.scale, p.adaptive, p.profile, p.fixed_fps, p.gpu);
+    // Explicit profile changes can otherwise allocate two native-size
+    // layers simultaneously. Retire first, as for fixed scale changes.
     if (layer_)
         remake_layer();   /* its next write whole */
 }
@@ -673,15 +650,6 @@ void MapFeed::update_cover()
             vy0 = (vy0 + 3) & ~3u;
             vx1 &= ~3u;
             vy1 &= ~3u;
-            /* gliding (smooth), the picture is drawn up to kGlideRows above
-             * its place: the black under a readout starts that much lower,
-             * and none at the frame's foot, which a glide shows above it;
-             * a rect at the frame's top (the bezel) stays */
-            if (layer_smooth_ && vy0 > 0) {
-                if (vy1 + 4 >= frame_h_)
-                    continue;
-                vy0 += kGlideRows;
-            }
             if (vx1 > vx0 && vy1 > vy0)
                 v.push_back(crk::QuadRect{vx0, vy0, vx1 - vx0, vy1 - vy0});
         }

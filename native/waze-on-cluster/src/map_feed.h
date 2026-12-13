@@ -157,27 +157,21 @@ struct FeedConfig {
      * and height are multiples of 4; else as pan_blocks decides, with one
      * log line */
     bool always_packed = false;
-    /* The app's map performance techniques (perf_setting.h), for the map
-     * drawn from the palette (cluster-render's scroll, smooth, fovea), and
-     * its frames and bytes a second in the status (stats). */
     struct Perf {
-        bool scroll = false, smooth = false, fovea = false, stats = false;
-        /* the whole panel's map as packed 4x4 blocks (4 bits a pixel)
-         * instead of the palette (6): a third fewer bytes an update, a
-         * little softer; scroll, smooth and fovea are the palette's */
-        bool blocks = false;
+        bool stats = false;
         bool adaptive = false;
         unsigned profile = 1;   /* 0 quality, 1 balanced, 2 performance */
         /* the map on the whole panel sent this many hundredths smaller
-         * (100, 125, 150 or 200) and enlarged by the renderer */
+         * (100, 110, 125, 150, 175 or 200) and enlarged by the renderer */
         unsigned scale = 100;
+        unsigned fixed_fps = 30;   // independent of the adaptive profile
         /* the smaller whole-panel map made by the decoder's VPP on the GPU
          * instead of the CPU's scaling worker (while the HUD is off) */
         bool gpu = false;
         bool operator==(const Perf &o) const
         {
-            return scroll == o.scroll && smooth == o.smooth && fovea == o.fovea && stats == o.stats &&
-                   blocks == o.blocks && scale == o.scale && adaptive == o.adaptive && profile == o.profile &&
+            return stats == o.stats && scale == o.scale && fixed_fps == o.fixed_fps &&
+                   adaptive == o.adaptive && profile == o.profile &&
                    gpu == o.gpu;
         }
         bool operator!=(const Perf &o) const { return !(*this == o); }
@@ -363,8 +357,8 @@ public:
      * layer that scales scales no more often; 0: not held, and while the
      * renderer is not reachable. */
     unsigned fps_cap() const { return client_.fps_cap; }
-    /* The adaptive resolution's updates a second while it adapts, else 0. */
-    unsigned adaptive_fps() const { return adapting_ ? layer_fps_ : 0; }
+    /* The active full-panel rate also limits picture production. */
+    unsigned panel_fps() const { return layer_ ? panel_fps_ : 0; }
     const std::string &fps_cap_app() const { return client_.fps_cap_app; }
 
 private:
@@ -419,6 +413,7 @@ private:
     void remake_layer();
     uint32_t layer_ = 0;
     AdaptiveResolution resolution_;
+    unsigned panel_fps_ = 0;
     bool adapting_ = false, resize_due_ = false;
     unsigned effective_scale_ = 100, layer_fps_ = 0;
     uint64_t holds_ = 0;
@@ -479,7 +474,6 @@ private:
     int64_t kept_ms_ = 0;                  /* unseen: when it went unseen or the last repeat went */
     bool picture_coming_ = false;
     bool layer_fresh_ = false;             /* the layer was made with fresh_ms (made again when that changes) */
-    bool layer_palette_ = false;           /* made with the renderer taking palette (likewise) */
     /* The target's size in the hello the layer was made with (made again
      * when a later hello has another: the HUD found to be the F Series one). */
     uint32_t made_w_ = 0, made_h_ = 0;
@@ -491,9 +485,7 @@ private:
     bool under_ok_ = false;
     uint32_t frame_w_ = 0, frame_h_ = 0;
     void update_cover();
-    /* the layer as made: scroll and smooth glide (cluster-render's), and
-     * with them the renderer's hello taking them */
-    bool layer_scroll_ = false, layer_smooth_ = false, layer_motion_ = false;
+    bool layer_motion_ = false;
     double map_fps_ = -1, map_kb_ = -1;
     void mask(std::vector<uint8_t> *atlas);
     void unmask(std::vector<uint8_t> *atlas) const;

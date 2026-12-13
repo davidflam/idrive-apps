@@ -146,8 +146,7 @@ const RESULT_STATE = 'ST_OnlineApps_WazeClusterResult';
 const PERF_NAME = 'wocPerf';
 const PERF_STATE = 'ST_OnlineApps_WazeClusterPerf';
 const PERF_HEAD2 = 'wocPerfHead2';
-/* the map's resolution: a header, a button going through 1x, 1.25x, 1.5x
- * and 2x, and its hint */
+/* Fixed mode uses the profile button for the independent frame rate. */
 const PERF_HEAD0 = 'wocPerfHead0';
 const PERF_PROFILE_NAME = 'wocPerfProfile';
 const PERF_SCALE_NAME = 'wocPerfScale';
@@ -755,8 +754,8 @@ class WazeClusterApp extends OnlineApp {
     }
 
     /* The Map performance page, from the render's status: each box as it
-     * says, greyed while it says nothing; the profile only with adaptive
-     * resolution, the fixed resolution only without. */
+     * says, greyed while it says nothing; the profile button sets the
+     * fixed rate when adaptation is off and the service supports it. */
     _renderPerf() {
         const c = this._control;
         this._write(PERF_NAME, t('Map performance ›'));
@@ -765,17 +764,22 @@ class WazeClusterApp extends OnlineApp {
         this._write(PERF_HEAD0, t('Map resolution'));
         const profile = c.perfProfile();
         const profiles = [t('Quality'), t('Balanced'), t('Performance')];
-        const label = profile === null ? '—' :
+        const adaptive = c.perf('adaptive') === true;
+        const manual = !adaptive && c.fixedFps() !== null;
+        const label = manual ? `${c.fixedFps()} fps` : profile === null ? '—' :
             `${profiles[profile]} · ${[20, 25, 30][profile]} fps · ≤ ${scaleLabel([125, 150, 200][profile], mark)}`;
         this._write(PERF_PROFILE_NAME, t('Profile: {0}', label));
         this._setEnabled(PERF_PROFILE_NAME, c.canSetPerfProfile());
-        /* each button greyed with a hint saying when it works */
-        const adaptive = c.perf('adaptive') === true;
-        this._write(PERF_PROFILE_HINT, adaptive ? t('{0} · {1} · {2}; press to change', ...profiles) :
+        this._write(PERF_PROFILE_HINT, adaptive || manual ?
+            t('{0} · {1} · {2}; press to change', ...(adaptive ? profiles : ['20 fps', '25 fps', '30 fps'])) :
             t('Only with adaptive resolution on'));
-        this._write(PERF_SCALE_NAME, t('Fixed resolution: {0}', scale === null ? '\u2014' : scaleLabel(scale, mark)));
+        // The service rounds the 1920 x 720 source down to multiples of eight.
+        const pixels = (n) => Math.floor(n * 100 / (scale * 8)) * 8;
+        const size = manual && scale ? ` · ${pixels(1920)}×${pixels(720)}` : '';
+        this._write(PERF_SCALE_NAME, t('Fixed resolution: {0}', scale === null ? '—' : scaleLabel(scale, mark) + size));
         this._setEnabled(PERF_SCALE_NAME, c.canSetPerfScale());
         this._write(PERF_SCALE_HINT, adaptive ? t('Only with adaptive resolution off') :
+            manual ? c.perfScales().map((s) => scaleLabel(s, mark)).join(' · ') :
             t('{0} sharp · {1} · {2} · {3} lighter and smoother; press to change',
                 ...[100, 125, 150, 200].map((s) => scaleLabel(s, mark))));
         this._write(PERF_HEAD2, t('Statistics'));

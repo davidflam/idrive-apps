@@ -17,12 +17,8 @@ struct Key {
     const char *name;
     bool FeedConfig::Perf::*field;
 };
-const Key kKeys[] = {{"scroll", &FeedConfig::Perf::scroll},
-                     {"smooth", &FeedConfig::Perf::smooth},
-                     {"fovea", &FeedConfig::Perf::fovea},
-                     {"stats", &FeedConfig::Perf::stats},
+const Key kKeys[] = {{"stats", &FeedConfig::Perf::stats},
                      {"adaptive", &FeedConfig::Perf::adaptive},
-                     {"blocks", &FeedConfig::Perf::blocks},
                      {"gpu", &FeedConfig::Perf::gpu}};
 
 bool valid_profile(const std::string &v, unsigned *out)
@@ -36,21 +32,27 @@ bool valid_profile(const std::string &v, unsigned *out)
 /* the map's sizes, in hundredths smaller */
 bool valid_scale(const std::string &v, unsigned *out)
 {
-    for (unsigned s : {100u, 125u, 150u, 200u})
-        if (v == std::to_string(s)) {
-            *out = s;
-            return true;
-        }
-    return false;
+    if (v.size() != 3 || v.find_first_not_of("0123456789") != std::string::npos)
+        return false;
+    const unsigned s = (v[0] - '0') * 100 + (v[1] - '0') * 10 + v[2] - '0';
+    if (!AdaptiveResolution::valid_scale(s))
+        return false;
+    *out = s;
+    return true;
+}
+
+bool valid_fps(const std::string &v, unsigned *out)
+{
+    if (v != "20" && v != "25" && v != "30")
+        return false;
+    *out = (v[0] - '0') * 10 + v[1] - '0';
+    return true;
 }
 
 }  // namespace
 
 PerfSetting::PerfSetting(const std::string &state_path) : path_(state_path)
 {
-    /* the whole panel's map as packed blocks unless the state file says
-     * blocks = 0: the palette costs more CPU on the car (2026-12-13) */
-    perf_.blocks = true;
     if (access(path_.c_str(), F_OK) != 0)
         return;
     std::ifstream f(path_);
@@ -62,10 +64,12 @@ PerfSetting::PerfSetting(const std::string &state_path) : path_(state_path)
     while (std::getline(f, line)) {
         if (line == "gpu_failed = 1")
             gpu_failed_ = true;
+        if (line.compare(0, 12, "fixed_fps = ") == 0 && !valid_fps(line.substr(12), &perf_.fixed_fps))
+            log_warn("%s: ignoring invalid fixed frame rate", path_.c_str());
         if (line.compare(0, 10, "profile = ") == 0 && !valid_profile(line.substr(10), &perf_.profile))
             log_warn("%s: ignoring invalid map profile", path_.c_str());
         if (line.compare(0, 8, "scale = ") == 0 && !valid_scale(line.substr(8), &perf_.scale))
-            log_warn("%s: scale must be 100, 125, 150 or 200, not \"%s\": 100", path_.c_str(),
+            log_warn("%s: scale must be 100, 110, 125, 150, 175 or 200, not \"%s\": 100", path_.c_str(),
                      line.substr(8).c_str());
         for (const Key &k : kKeys) {
             const std::string prefix = std::string(k.name) + " = ";
@@ -93,6 +97,9 @@ bool PerfSetting::set(const std::map<std::string, std::string> &msg, bool *bad)
         }
         p.*k.field = it->second == "1";
     }
+    const auto rate = msg.find("fixed_fps");
+    if (rate != msg.end() && !valid_fps(rate->second, &p.fixed_fps))
+        *bad = true;
     const auto profile = msg.find("profile");
     if (profile != msg.end() && !valid_profile(profile->second, &p.profile))
         *bad = true;
@@ -120,6 +127,7 @@ void PerfSetting::save()
     std::string text;
     for (const Key &k : kKeys)
         text += std::string(k.name) + " = " + (perf_.*k.field ? "1" : "0") + "\n";
+    text += "fixed_fps = " + std::to_string(perf_.fixed_fps) + "\n";
     text += "profile = " + std::to_string(perf_.profile) + "\n";
     text += "scale = " + std::to_string(perf_.scale) + "\n";
     if (gpu_failed_)

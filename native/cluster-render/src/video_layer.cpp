@@ -962,8 +962,8 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
     if (p_.fovea)
         block_runs(half_mask_, hbw, hbh, &half_out_, &packed_open_, &packed_next_);
     const std::vector<PixelRect> &out = packed_out_;
-    /* Into packed_: all of it on the packing threads, else each row's
-     * marked blocks from the first to the last, its rows converted once. */
+    /* Into packed_: all of it on the packing threads, else the marked
+     * spans (palette rows still use a single span). */
     const size_t pstride = crk::palette_texels_w(p_.w);   /* palette: an index row's bytes */
     uint64_t err = 0, err_px = 0;
     if (p_.palette) {
@@ -1001,16 +1001,12 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
     } else if (out.size() == 1 && out[0].w == bw && out[0].h == bh) {
         crk::pack_blocks(src, p_.w, p_.h, packed_.data(), kPackThreads);
     } else {
-        for (uint32_t by = 0; by < bh; by++) {
-            const uint8_t *row = block_mask_.data() + (size_t)by * bw;
-            uint32_t x0 = 0, x1 = bw;
-            while (x0 < bw && !row[x0])
-                x0++;
-            while (x1 > x0 && !row[x1 - 1])
-                x1--;
-            if (x0 < x1)
-                crk::pack_block_rect(src, p_.w, p_.h, x0, by, x1, by + 1, packed_.data() + ((size_t)by * bw + x0) * 8);
-        }
+        // Two distant changes on a row need not convert or fit the
+        // unchanged blocks between them. Use the final merged write runs.
+        for (const PixelRect &b : out)
+            for (uint32_t by = b.y; by < b.y + b.h; ++by)
+                crk::pack_block_rect(src, p_.w, p_.h, b.x, by, b.x + b.w, by + 1,
+                                     packed_.data() + ((size_t)by * bw + b.x) * 8);
     }
     size_t bytes = 0;
     *written = true;
