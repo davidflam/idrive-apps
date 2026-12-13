@@ -337,6 +337,22 @@ test('consumption: this drive\'s average from eDrive\'s power over the distance,
     assert.strictEqual(v.reading('consumption').value, 50, "this drive's from eDrive");
 });
 
+test('notes: throttle before shaping but keep decoding on every sample', () => {
+    let now = 0;
+    let shapes = 0;
+    const notes = [];
+    const v = new vd.VehicleData({ now: () => 100, elapsed: () => now, note: (line) => notes.push(line) });
+    const s = { field: 'test', reading: 'temperature', noteMs: 1000,
+        shape: (raw) => { shapes++; return raw; }, decode: (raw) => raw.value };
+    for (; now < 1000; now += 10) v._put(s, { value: now });
+    assert.strictEqual(v.reading('temperature').value, 990);
+    assert.strictEqual(shapes, 1);
+    assert.strictEqual(notes.length, 1);
+    v._put(s, { value: now });
+    assert.strictEqual(notes.length, 2);
+    assert.strictEqual(shapes, 2);
+});
+
 test('notes: a value noted again only when more than its counters changed', () => {
     assert.deepStrictEqual(vd.withoutCounters({ cRCStatusGearboxDrive: 3, alivStatusGearboxDrive: 1, statusActualStageDrive: 'D', list: [{ cRCx: 1, y: 2 }] }),
         { statusActualStageDrive: 'D', list: [{ y: 2 }] });

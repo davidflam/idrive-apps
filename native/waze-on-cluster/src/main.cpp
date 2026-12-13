@@ -550,6 +550,7 @@ int serve(Config cfg)
     StatusLog status_log;
     int64_t last_status_write = -1;
     int64_t last_status_report = -1;
+    int64_t last_render_request = -1;
     uint32_t errs_logged = 0;
     int64_t errs_logged_ms = -60000;
     const AltScreen alt((uint16_t)cfg.num("alt_screen_port"), (uint32_t)cfg.num("alt_screen_uid"));
@@ -783,8 +784,13 @@ int serve(Config cfg)
                     write_sibling_file(cfg.str("fifo_path"), "probe.txt", probe_txt);
                     last_probe_txt = probe_txt;
                 }
-                if (active || last_probe_txt.empty())
+                // Keep live picture/RTP counters at 1 Hz. The detailed
+                // renderer dump is only for the saved diagnostics.
+                if (active && (log_verbose || !last_active || last_render_request < 0 ||
+                               now - last_render_request >= 5000 || detail_changed)) {
                     feed.request_report();
+                    last_render_request = now;
+                }
             }
             last_active = active;
             last_status_write = now;

@@ -561,6 +561,9 @@ sources are left out.
   (and `.log.1`), in UTC.
 - Its status, once a second: `/run/waze-on-cluster/status.json` (what the
   app shows) and `probe.txt` (the sources, the decoder, losses, timing).
+  The detailed renderer dump in the probe normally refreshes every five
+  seconds while active. Set `verbose=1` for one-second requests. RTP and
+  picture counters keep their one-second sampling interval.
 - The journal service keeps in RAM, in `/run/waze-on-cluster-journal/`
   (10 files of 384 KiB), the tools' journal, the lines of carplay, aapd,
   recmgr and the crash handler, systemd's lines about any unit that starts,

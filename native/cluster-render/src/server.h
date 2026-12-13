@@ -29,6 +29,16 @@
 
 namespace crs {
 
+// Separate the diagnostic interval from the one-second video_stats
+// events used by the dashboard and the adaptive controller.
+struct MapLogWindow {
+    int64_t ms = -1;
+    WriteStats baseline;
+    VideoLayer::Timing timing;
+    void sample(uint32_t id, const VideoParams &p, unsigned fps, int64_t now,
+                const WriteStats &w, const VideoLayer::Timing &t);
+};
+
 class Server {
 public:
     static const size_t kMaxClients = 16;
@@ -124,8 +134,8 @@ private:
         struct StatsSent {
             int64_t ms = -1;
             uint64_t frames = 0, bytes = 0;
-            uint64_t holds = 0, age_ms = 0;
-            VideoLayer::Timing timing;
+            uint64_t holds = 0;
+            MapLogWindow log;
         };
         std::map<uint32_t, StatsSent> stats_sent;
         bool closing = false;

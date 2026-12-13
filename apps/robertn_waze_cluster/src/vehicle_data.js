@@ -821,7 +821,7 @@ class VehicleData extends EventEmitter {
         this._note = typeof o.note === 'function' ? o.note : null;
         this._edrive = o.edrive || null;   /* EdriveShare: the battery's charge and the range */
         this._trip = new TripEnergy();      /* this drive's average consumption */
-        this._noted = {};       /* reading -> { text, at } of the last note */
+        this._noted = {};       /* reading -> { same, at } of the last note */
         this._now = o.now || Date.now;
         /* Keep wall timestamps for display. Speed expiry and outstanding
          * reads must keep advancing across head-unit clock corrections. */
@@ -1035,14 +1035,15 @@ class VehicleData extends EventEmitter {
      * with the speed then. Never throws. */
     _noteRaw(s, raw) {
         try {
-            const shown = s.shape ? s.shape(raw) : raw;
-            const text = JSON.stringify(shown);
-            const same = JSON.stringify(withoutCounters(shown));
+            // Rate-limit the diagnostic work itself. Decoding and change
+            // events in _put still see every sample, including skipped notes.
             const last = this._noted[s.reading];
-            const now = this._now();
-            if (last && (last.same === same || now - last.at < s.noteMs)) {
-                return;
-            }
+            const now = this._elapsed();
+            if (last && now >= last.at && now - last.at < s.noteMs) return;
+            const shown = s.shape ? s.shape(raw) : raw;
+            const same = JSON.stringify(withoutCounters(shown));
+            if (last && last.same === same) return;
+            const text = JSON.stringify(shown);
             this._noted[s.reading] = { same, at: now };
             const sp = this._readings.speed;
             const speed = ` speed ${sp ? Math.round(sp.value) : '--'}`;

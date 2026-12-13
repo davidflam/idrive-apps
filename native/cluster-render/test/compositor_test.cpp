@@ -64,6 +64,8 @@
 #include "../kit/yuv_atlas.h"
 #include "../src/compositor.h"
 #include "../src/curves.h"
+#include "../src/server.h"
+#include "../src/log.h"
 #include "fake_graph.h"
 
 using namespace crs;
@@ -481,6 +483,51 @@ static void map_uploads()
 
 // A large Compact Blocks plane can have more tiles than 16-bit ids.
 // Switch layouts twice and verify the actual bytes sent to the texture.
+static void map_log_window()
+{
+    MapLogWindow window;
+    VideoParams p;
+    p.native_detail = true;
+    WriteStats w;
+    VideoLayer::Timing t;
+    uint64_t seq = 0;
+    std::vector<std::string> lines;
+    cld::log_lines_since(&seq, &lines);
+    lines.clear();
+    window.sample(77, p, 20, 0, w, t);
+    for (int i = 1; i <= 4; ++i) {
+        w.frames += i;
+        w.age_ms += i * 15;
+        w.bytes += 1000;
+        t.writes += 2;
+        t.pack += 5000;
+        window.sample(77, p, 20, i * 1000, w, t);
+    }
+    cld::log_lines_since(&seq, &lines);
+    ok("map log: no formatting during partial windows", lines.empty());
+    window.sample(77, p, 20, 5100, w, t);
+    cld::log_lines_since(&seq, &lines);
+    ok("map log: real interval and weighted means", lines.size() == 2 &&
+       lines[0].find("10 frames, 4000 bytes, 0 holds in 5100 ms, 15.0 ms") != std::string::npos &&
+       lines[1].find("8 writes") != std::string::npos && lines[1].find("pack 2.50") != std::string::npos);
+    lines.clear();
+    window.sample(77, p, 20, 10100, w, t);
+    cld::log_lines_since(&seq, &lines);
+    ok("map log: idle window silent", lines.empty());
+    ++w.holds;
+    window.sample(77, p, 20, 15100, w, t);
+    cld::log_lines_since(&seq, &lines);
+    ok("map log: holds alone are retained", lines.size() == 1 &&
+       lines[0].find("1 holds in 5000 ms") != std::string::npos);
+    lines.clear();
+    const int old = cld::log_verbose;
+    cld::log_verbose = 1;
+    window.sample(77, p, 20, 16100, w, t);
+    cld::log_verbose = old;
+    cld::log_lines_since(&seq, &lines);
+    ok("map log: verbose restores one-second idle detail", lines.size() == 1);
+}
+
 static void native_detail()
 {
     const uint32_t w = 1920, h = 720;
@@ -4798,6 +4845,7 @@ int main()
     video_basics();
     packed_motion();
     map_uploads();
+    map_log_window();
     native_detail();
     native_indexed();
     compact_updates();

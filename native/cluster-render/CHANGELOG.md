@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Group map diagnostics into five-second windows without slowing dashboard
+statistics. Skip idle windows unless verbose logging is on. Avoid locking
+the shared backlog on polls with no new lines.
+
 Decode compact map blocks with integer operations on GLSL ES 3.00
 when enabled. Keep the ES 2 dictionary decoder on shader refusal.
 Reuse the centre block for sharpening within its 4×4 footprint.

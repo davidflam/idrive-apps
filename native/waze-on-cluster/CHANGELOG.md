@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Request the full renderer report every five seconds during normal
+operation. Keep the live stream and picture counters at one second.
+
 Request native detail handling for fixed 1x compact panel maps.
 Keep the selected frame cap, adaptive profiles and other sizes intact.
 

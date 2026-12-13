@@ -490,6 +490,40 @@ bool layer_params(const cr::Json &j, LayerParams *p, std::string *err)
 
 }  // namespace
 
+void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64_t now,
+                          const WriteStats &w, const VideoLayer::Timing &t)
+{
+    const int64_t elapsed = now - ms;
+    if (ms >= 0 && elapsed < (cld::log_verbose ? Server::kVideoStatsMs : 5000))
+        return;
+    if (ms >= 0) {
+        const uint64_t frames = w.frames - baseline.frames;
+        const uint64_t bytes = w.bytes - baseline.bytes;
+        const uint64_t holds = w.holds - baseline.holds;
+        const uint64_t writes = t.writes - timing.writes;
+        if (frames || bytes || holds || writes || w.failed != baseline.failed || cld::log_verbose)
+            log_info("map layer %u: %ux%u at %u fps, %llu frames, %llu bytes, %llu holds in %lld ms, "
+                     "%.1f ms mean offer to flush",
+                     id, p.w, p.h, fps, (unsigned long long)frames, (unsigned long long)bytes,
+                     (unsigned long long)holds, (long long)elapsed,
+                     frames ? double(w.age_ms - baseline.age_ms) / frames : 0.0);
+        if (p.native_detail && writes) {
+            const double divisor = 1000.0 * writes;
+            log_info("native layer %u: %llu writes, mean ms plan %.2f mark %.2f shift %.2f "
+                     "pack %.2f index %.2f upload %.2f flush %.2f, %llu searches, %llu over target",
+                     id, (unsigned long long)writes, (t.plan - timing.plan) / divisor,
+                     (t.mark - timing.mark) / divisor, (t.shift - timing.shift) / divisor,
+                     (t.pack - timing.pack) / divisor, (t.index - timing.index) / divisor,
+                     (t.upload - timing.upload) / divisor, (t.flush - timing.flush) / divisor,
+                     (unsigned long long)(t.searches - timing.searches),
+                     (unsigned long long)(t.over - timing.over));
+        }
+    }
+    ms = now;
+    baseline = w;
+    timing = t;
+}
+
 Server::Server(Compositor *comp, SlotManager *slots, const std::string &backend)
     : comp_(comp), slots_(slots), backend_(backend)
 {
@@ -2519,45 +2553,18 @@ void Server::report(int64_t now_ms)
             if (!v || !v->video().stats)
                 continue;
             Client::StatsSent &sent = c.stats_sent[kv.first];
+            if (sent.ms >= 0 && now_ms - sent.ms < kVideoStatsMs)
+                continue;
             const WriteStats w = v->write_stats();
+            if (v->video().map_updates && v->video().always_packed)
+                sent.log.sample(kv.second, v->video(), v->clock_fps(), now_ms, w, v->timing());
             if (sent.ms < 0) {
                 sent.ms = now_ms;
                 sent.frames = w.frames;
                 sent.bytes = w.bytes;
                 sent.holds = w.holds;
-                sent.age_ms = w.age_ms;
-                sent.timing = v->timing();
                 continue;
             }
-            if (now_ms - sent.ms < kVideoStatsMs)
-                continue;
-            if (v->video().map_updates && v->video().always_packed) {
-                const uint64_t frames = w.frames - sent.frames;
-                log_info("map layer %u: %ux%u at %u fps, %llu frames, %llu bytes, %llu holds in %lld ms, "
-                         "%.1f ms mean offer to flush",
-                         (unsigned)kv.second, v->video().w, v->video().h, v->clock_fps(),
-                         (unsigned long long)frames, (unsigned long long)(w.bytes - sent.bytes),
-                         (unsigned long long)(w.holds - sent.holds), (long long)(now_ms - sent.ms),
-                         frames ? double(w.age_ms - sent.age_ms) / frames : 0.0);
-            }
-            if (v->video().native_detail) {
-                const auto &t = v->timing();
-                const auto &prev = sent.timing;
-                const auto writes = t.writes - prev.writes;
-                if (writes) {
-                    const double divisor = 1000.0 * writes;
-                    log_info("native layer %u: %llu writes, mean ms plan %.2f mark %.2f shift %.2f "
-                             "pack %.2f index %.2f upload %.2f flush %.2f, %llu searches, %llu over target",
-                             (unsigned)kv.second, (unsigned long long)writes, (t.plan - prev.plan) / divisor,
-                             (t.mark - prev.mark) / divisor, (t.shift - prev.shift) / divisor,
-                             (t.pack - prev.pack) / divisor, (t.index - prev.index) / divisor,
-                             (t.upload - prev.upload) / divisor, (t.flush - prev.flush) / divisor,
-                             (unsigned long long)(t.searches - prev.searches),
-                             (unsigned long long)(t.over - prev.over));
-                }
-                sent.timing = t;
-            }
-            sent.age_ms = w.age_ms;
             send(c, cr::json_object({{"ev", cr::json_quote("video_stats")},
                                      {"ref", std::to_string(kv.first)},
                                      {"frames", std::to_string(w.frames - sent.frames)},

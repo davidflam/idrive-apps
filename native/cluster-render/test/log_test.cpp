@@ -278,6 +278,13 @@ int main()
     cld::log_lines_since(&seq, &backlog);
     ok("and the backlog keeps it", !backlog.empty() && backlog.back() == "journal only");
 
+    backlog.clear();
+    cld::log_lines_since(&seq, &backlog);
+    ok("unchanged backlog returns no duplicates", backlog.empty());
+    log_warn("new warning");
+    cld::log_lines_since(&seq, &backlog);
+    ok("a warning after a quiet poll is delivered", backlog.size() == 1 && backlog[0] == "new warning");
+
     /* Async burst from another thread flushes cleanly with no open descriptor left. */
     const std::string burst_path = std::string(dir) + "/burst.log";
     ok("burst log opens", cld::log_to_file(burst_path, 65536, "log_test", "1.0"));

@@ -33,7 +33,7 @@ const size_t BACKLOG = 60;
 const size_t FILE_QUEUE_MAX = 256;
 std::mutex lines_mutex;
 std::deque<std::string> lines;   /* the newest BACKLOG lines */
-uint64_t lines_total;            /* sequence number of the newest line */
+std::atomic<uint64_t> lines_total{0};            /* sequence number of the newest line */
 
 /* A file system that is read-only, full or over quota. */
 bool dropped(int err) { return err == EROFS || err == ENOSPC || err == EDQUOT; }
@@ -321,7 +321,7 @@ void log(char level, const char *fmt, ...)
         lines.push_back(line);
         if (lines.size() > BACKLOG)
             lines.pop_front();
-        lines_total++;
+        lines_total.fetch_add(1, std::memory_order_release);
     }
     file_writer().enqueue(level, line);
 }
@@ -358,11 +358,15 @@ std::string utc_time(int64_t unix_ms)
 
 void log_lines_since(uint64_t *seq, std::vector<std::string> *out)
 {
+    // The Waze control loop polls even when there is nothing to send.
+    if (*seq == lines_total.load(std::memory_order_acquire))
+        return;
     std::lock_guard<std::mutex> lock(lines_mutex);
-    uint64_t first = lines_total - lines.size();   /* sequence number before the oldest kept line */
-    for (uint64_t n = std::max(*seq, first); n < lines_total; n++)
+    const uint64_t total = lines_total.load(std::memory_order_relaxed);
+    const uint64_t first = total - lines.size();
+    for (uint64_t n = std::max(*seq, first); n < total; n++)
         out->push_back(lines[n - first]);
-    *seq = lines_total;
+    *seq = total;
 }
 
 }  // namespace cld

@@ -328,7 +328,12 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   and due tiles. Overruns reduce this space by up to half. Extra delayed
   tiles are due within 150 ms even without another picture. The pacer
   charges actual uploads and can delay the write further.
-- **Map diagnostics.** With statistics enabled, `map layer` reports
+- **Map diagnostics.** With statistics enabled, the log groups samples
+  into five-second windows, skipping completely idle windows. A short
+  final window can be lost when a layer is removed. Set `verbose=1` for
+  one-second logs including idle windows. Dashboard and adaptive
+  `video_stats` events still run once per second in both modes.
+  Each `map layer` line reports
   fresh frames, bytes including refreshes, holds and mean time from
   the renderer receiving a picture through its successful local flush.
   This excludes upstream capture, network delivery and physical display.
