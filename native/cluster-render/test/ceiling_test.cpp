@@ -359,6 +359,18 @@ static void trace()
     t.add(unread);
     ok("a queue not read says so", t.minute_text().find("send queue not read") != std::string::npos &&
                                        t.recent_text().find(" -") != std::string::npos);
+    /* samples a little over a second each, as the car's loop takes them: 57
+     * of 1053 ms writing 5790 KB each are 5500 KB/s over 60 s, not 5790 */
+    for (int i = 0; i < 57; i++) {
+        LinkTrace::Second s;
+        s.kb = 5790;
+        s.ms = 1053;
+        t.add(s);
+    }
+    const std::string l = t.minute_text();
+    std::printf("info %s\n", l.c_str());
+    ok("the rate over the time the samples covered, not their count",
+       l.find("upload: in the last 60 s: 5498 KB/s on average, 5499 at most in a second, ") == 0);
 }
 
 static void governor_level()

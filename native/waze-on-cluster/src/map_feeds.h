@@ -74,6 +74,12 @@ public:
     /* The cluster's map on the whole panel now or not (FeedConfig::
      * full_live), kept for a cluster feed made later. */
     void set_full_live(bool on);
+    /* What the app's readouts hide whole (FeedConfig::cover), kept for a
+     * cluster feed made later. */
+    void set_cover(const std::vector<crk::QuadRect> &rects);
+    /* The app's map performance techniques (FeedConfig::perf), for the
+     * cluster's map, kept for a cluster feed made later. */
+    void set_perf(const FeedConfig::Perf &p);
     bool full_live() const { return base_.full_live; }
     int hud_offset_x() const { return base_.hud_offset_x; }
     int hud_offset_y() const { return base_.hud_offset_y; }

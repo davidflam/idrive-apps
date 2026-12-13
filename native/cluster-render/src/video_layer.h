@@ -63,8 +63,14 @@
 #include "layer.h"
 #include "map_upload.h"
 #include "occlusion.h"
+#include "palette.h"
 
 namespace crs {
+
+/* A rolled R8 rectangle may span two writes. Charge each accepted part
+ * even if the next one is refused and a full retry is needed. */
+bool write_rolled(Graph &g, int buf, uint32_t tx, uint32_t tw, uint32_t y0, uint32_t n, const uint8_t *px,
+                  uint32_t roll, uint32_t rows, size_t &accepted);
 
 struct VideoParams {
     uint32_t w = 1088, h = 480;      /* the frame's size; the atlas is w x h*3/2 */
@@ -80,6 +86,34 @@ struct VideoParams {
     /* Its target on screen again (on_screen_again): a frame that came before
      * waits up to this long for a newer one before it is written (0: none). */
     int fresh_ms = 0;
+    /* always_packed only: the packed picture drawn sharpened (contrast-
+     * adaptive, kit/block_pack.h kBlockSharpFragmentShader), for a picture
+     * sent at the size it is shown. A video composited with others is not. */
+    bool sharpen = false;
+    /* Every update as 6-bit indexes into an adaptive 64-colour palette
+     * (kit/palette.h), drawn 1:1, never the exact atlas: always_packed's
+     * writes (the changed 4x4 blocks only, a still picture nothing) with
+     * the indexes for the blocks. Needs h a multiple of 4 (else off); sets
+     * always_packed and pan_blocks. A video composited with others is not. */
+    bool palette = false;
+    /* palette only (else off), kit/palette.h kPaletteMotionFragmentShader:
+     * scroll: a picture that moved straight up or down (scroll_estimate) is
+     * written as the rows it gained and what else changed, the buffer's
+     * rows rolled by the u_roll uniform;
+     * smooth: needs scroll; after a scroll down the picture slides into
+     * place over the time between updates (u_glide, animated by the
+     * renderer), from where the last one showed it; the rows that slide
+     * in at the picture's foot are the frame's top ones;
+     * fovea: columns outside the middle half (w / 4 rounded down to 8 from
+     * either side) drawn from a second buffer of the picture at half size,
+     * written as their 8x8 pixels change; needs w and h multiples of 8;
+     * stats: the server sends its owner video_stats about once a second. */
+    bool scroll = false, smooth = false, fovea = false, stats = false;
+    /* palette only (else off): the picture is drawn larger than its w x h
+     * (its quad bigger), each screen pixel mixed from the four texels round
+     * it (kPaletteUpscaleFragmentShader, bilinear) instead of the nearest;
+     * with or without scroll, smooth and fovea. */
+    bool upscale = false;
     bool map_updates = false;
 };
 
@@ -112,6 +146,19 @@ public:
     /* always_packed: rects a write at most, fewer than an exact write can
      * take (1088x480: 204 tiles, up to 152 before it goes whole). */
     static const size_t kPackedRects = 64;
+    /* palette: fitted anew once the recent writes' error (their pixels'
+     * squared error, decaying with a kRefitHalfLifeMs half-life, over at
+     * least an eighth of the picture's pixels) passes 1.5 x the error just
+     * after the last fit + kRefitSlack, and no sooner than kRefitMinMs after
+     * it: a new palette rewrites the whole picture with it. */
+    static const int64_t kRefitMinMs = 2000;
+    static const int64_t kRefitHalfLifeMs = 2000;
+    static constexpr double kRefitSlack = 12.0;
+    /* scroll: rows a picture may move between updates and be scrolled;
+     * smooth: rows it may glide at most, over between kGlideMinMs and
+     * kGlideMaxMs (the recent time between updates). */
+    static const int kScrollMax = 48, kGlideMax = 48;
+    static const int64_t kGlideMinMs = 50, kGlideMaxMs = 250;
 
     VideoLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &pacer, int atlas_effect, int block_effect,
                const VideoParams &p, int64_t now_ms, bool dictionary = false);
@@ -257,6 +304,7 @@ private:
         bool fresh = false, whole = false, refine = false, was_shown = false, was_parked = false;
         bool packed = false;   /* an exact plan written as packed blocks (always_packed) */
         int next_bank = 0;
+        int scrolled = 0;   /* scroll: rows the picture moved, shown_ rolled by them */
         size_t raw = 0, accepted = 0;
         int64_t offered_ms = 0;   /* when its frame was offered */
         std::vector<crk::PixelRect> rects;
@@ -265,7 +313,20 @@ private:
     Stage stage_exact(int64_t now_ms, bool fresh);
     Stage stage_blocks(int64_t now_ms, bool fresh);
     bool ensure_block_resources();
-    size_t write_packed(const std::vector<crk::PixelRect> &rects, bool whole, bool fill, bool *written);
+    size_t write_packed(const std::vector<crk::PixelRect> &rects, bool whole, bool fill, bool refit, int64_t now_ms,
+                        bool *written);
+    /* palette: whether the next write fits the palette anew. */
+    bool refit_due(int64_t now_ms) const;
+    /* The bytes of the packed buffer: blocks or palette indexes. */
+    size_t packed_bytes() const;
+    /* palette drawn by the motion shader (scroll or fovea; smooth needs
+     * scroll) or the upscale one (upscale), their uniforms set */
+    bool motion() const { return p_.scroll || p_.fovea || p_.upscale; }
+    /* its uniforms u_roll and u_fovea set on the packed quad; false refused */
+    bool set_motion_on(Graph *g);
+    /* smooth: the picture glides from rows lower down to its place */
+    void glide(int dy, int64_t now_ms);
+    void stop_glide();
     void show_blocks(bool on);
     void drop_objects();
     /* Whether a held tile no longer hidden differs from the newest frame past
@@ -317,7 +378,29 @@ private:
     std::vector<uint8_t> block_src_, packed_;
     std::vector<uint8_t> block_mask_, block_scratch_;   /* always_packed's blocks to write, packed */
     std::vector<crk::PixelRect> packed_out_;
+    /* palette: the palette, its texture, when it was fitted, the error just
+     * after (per pixel, the channels' squared errors summed; -1: none yet)
+     * and the recent writes' error and pixels, decayed (palette_at_ms_ their
+     * time) */
+    crk::Palette palette_;
+    int palette_buf_ = 0;
+    bool refitting_ = false;
+    int64_t fit_ms_ = -1, palette_at_ms_ = -1;
+    double base_err_ = -1, recent_err_ = 0, recent_px_ = 0;
+    uint64_t fits_ = 0, fit_us_ = 0;
     std::vector<size_t> packed_open_, packed_next_;
+    /* scroll: the texel row frame row 0 is at (even); fovea: the half-size
+     * picture's buffer, picture, indexes and blocks to write; smooth: its
+     * animation, when it started, from how many rows over how long, and
+     * the time between updates (decaying mean; -1: none yet) */
+    uint32_t roll_ = 0, fx0_ = 0, fx1_ = 0;
+    int half_buf_ = 0, glide_anim_ = 0;
+    std::vector<uint8_t> half_src_, half_packed_, half_mask_, roll_scratch_;
+    std::vector<crk::PixelRect> half_out_;
+    int64_t glide_ms_ = -1, glide_len_ms_ = 0, last_write_ms_ = -1;
+    int glide_from_ = 0;
+    double interval_ms_ = -1;
+    uint64_t scrolls_ = 0, scroll_rows_ = 0, glides_ = 0, half_bytes_ = 0;
     /* hidden_: the tiles hidden this tick (hiding_: any is). held_: tiles a
      * plan left unwritten under cover that differ from the frame past the
      * threshold (held_n_ of them); held_plan_ the last plan's. */

@@ -2,5 +2,6 @@
   "SID_WOC_TITLE": "Карти на приладах",
   "SID_WOC_LOGS": "Журнали",
   "SID_WOC_DIAG": "Діагностика",
-  "SID_WOC_RESULT": "Результат"
+  "SID_WOC_RESULT": "Результат",
+  "SID_WOC_PERF": "Продуктивність карти"
 }

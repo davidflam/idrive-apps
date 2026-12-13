@@ -86,6 +86,7 @@
 #include <vector>
 
 #include "atlas_scale.h"
+#include "adaptive_resolution.h"
 #include "cluster_render/client.h"
 #include "freeze_watch.h"
 #include "map_rect.h"
@@ -104,6 +105,11 @@ const unsigned kHudMaxPct = 85;
 const uint32_t kFSeriesHudWidth = 480, kFSeriesHudHeight = 240;
 const unsigned kHudStandardPct = 57;
 
+/* The "dash" cover: "x,y,w,h;x,y,w,h;...", at most 16 rects inside the
+ * 1920x720 panel, each at least 1x1; empty is none. False, and *out
+ * empty, for anything else. */
+bool parse_cover(const std::string &text, std::vector<crk::QuadRect> *out);
+
 struct FeedConfig {
     std::string socket = "/dev/shm/cluster-render/render.sock";
     std::string target = "map";
@@ -115,6 +121,10 @@ struct FeedConfig {
      * (main.cpp); otherwise the map stays in the centred map area and the
      * gauges show around it. */
     bool full_live = false;
+    /* What of the panel the app's readouts hide whole while they show (the
+     * "dash" cover, in the panel's pixels): while the map fills the panel,
+     * its frames go black and unchanging there, so nothing is sent for it. */
+    std::vector<crk::QuadRect> cover;
     cr::VideoOptions video;   /* w and h are the decoded frame's */
     MapRect rect;             /* where in the target; unset: the map area */
     bool guide_hold = true;   /* the layer's guide_hold: BMW's turn box hidden while the map shows */
@@ -147,6 +157,28 @@ struct FeedConfig {
      * and height are multiples of 4; else as pan_blocks decides, with one
      * log line */
     bool always_packed = false;
+    /* The app's map performance techniques (perf_setting.h), for the map
+     * drawn from the palette (cluster-render's scroll, smooth, fovea), and
+     * its frames and bytes a second in the status (stats). */
+    struct Perf {
+        bool scroll = false, smooth = false, fovea = false, stats = false;
+        /* the whole panel's map as packed 4x4 blocks (4 bits a pixel)
+         * instead of the palette (6): a third fewer bytes an update, a
+         * little softer; scroll, smooth and fovea are the palette's */
+        bool blocks = false;
+        bool adaptive = false;
+        unsigned profile = 1;   /* 0 quality, 1 balanced, 2 performance */
+        /* the map on the whole panel sent this many hundredths smaller
+         * (100, 125, 150 or 200) and enlarged by the renderer */
+        unsigned scale = 100;
+        bool operator==(const Perf &o) const
+        {
+            return scroll == o.scroll && smooth == o.smooth && fovea == o.fovea && stats == o.stats &&
+                   blocks == o.blocks && scale == o.scale && adaptive == o.adaptive && profile == o.profile;
+        }
+        bool operator!=(const Perf &o) const { return !(*this == o); }
+    };
+    Perf perf;
 };
 
 /* The status the app shows (its render socket's "status" event), with
@@ -169,6 +201,10 @@ struct FeedStatus {
     unsigned hud_width_pct = 0;   /* the HUD map's size setting (0: the default) */
     int hud_offset_x = 0, hud_offset_y = 0;   /* and where it is moved to from the centre */
     bool hud_keep_shown = false;   /* the HUD map kept shown over the stock HMI's pop-ups */
+    /* stats: the map's updates a second and KB an update over the last
+     * second as cluster-render wrote them (-1: none yet) */
+    double map_fps = -1, map_kb = -1;
+    unsigned effective_scale = 100;
 };
 
 /* Whether a status is worth a log line: its state, reason or target differs
@@ -231,6 +267,14 @@ public:
     /* The whole panel (FeedConfig::full_live) on or off, at once: the layer
      * only changes place and size, no new texture. */
     void set_full_live(bool on);
+    /* The readouts' cover (FeedConfig::cover), at once. */
+    /* The performance techniques (FeedConfig::perf): the layer made again
+     * when they change what it asks for. */
+    void set_perf(const FeedConfig::Perf &p);
+    void set_cover(const std::vector<crk::QuadRect> &rects);
+    /* The cover in the frame's pixels now (for the tests); none unless
+     * the map fills the panel, drawn from whole frames. */
+    const std::vector<crk::QuadRect> &cover() const { return cover_v_; }
     /* The map on the whole panel (full_panel, full_live, the panel its
      * target): the turn card drawn large there (turn_card.h). */
     bool whole_panel() const;
@@ -366,6 +410,14 @@ private:
      * while connected, else at the next connection (on_ready). */
     void remake_layer();
     uint32_t layer_ = 0;
+    AdaptiveResolution resolution_;
+    bool adapting_ = false, resize_due_ = false;
+    unsigned effective_scale_ = 100, layer_fps_ = 0;
+    uint64_t holds_ = 0;
+    uint32_t outgoing_ = 0;
+    int64_t retire_ms_ = 0;
+    void retire_layer();
+    void adapt(int64_t now_ms);
     cr::LayerOptions lo_;   /* the layer's options as last sent */
     /* the turn card as set, its layer (0: none) and its options as last sent */
     std::vector<uint8_t> card_px_;
@@ -402,6 +454,8 @@ private:
     ScaleWorker worker_;
     ScaleShape shape_;
     bool scaling_ = false;
+    /* the whole panel's map sent smaller (FeedConfig::Perf::scale) */
+    bool panel_scale_ = false;
     std::vector<uint8_t> scaled_;
     int64_t next_send_ms_ = 0;
     OutputPart part_;
@@ -416,9 +470,25 @@ private:
     int64_t kept_ms_ = 0;                  /* unseen: when it went unseen or the last repeat went */
     bool picture_coming_ = false;
     bool layer_fresh_ = false;             /* the layer was made with fresh_ms (made again when that changes) */
+    bool layer_palette_ = false;           /* made with the renderer taking palette (likewise) */
     /* The target's size in the hello the layer was made with (made again
      * when a later hello has another: the HUD found to be the F Series one). */
     uint32_t made_w_ = 0, made_h_ = 0;
+    /* The cover in the frame's pixels (FeedConfig::cover, while the map
+     * fills the panel), the newest unscaled frame's
+     * pixels under it (under_ok_: they are), and the frame's size. */
+    std::vector<crk::QuadRect> cover_v_;
+    std::vector<uint8_t> under_;
+    bool under_ok_ = false;
+    uint32_t frame_w_ = 0, frame_h_ = 0;
+    void update_cover();
+    /* the layer as made: scroll and smooth glide (cluster-render's), and
+     * with them the renderer's hello taking them */
+    bool layer_scroll_ = false, layer_smooth_ = false, layer_motion_ = false;
+    double map_fps_ = -1, map_kb_ = -1;
+    void mask(std::vector<uint8_t> *atlas);
+    void unmask(std::vector<uint8_t> *atlas) const;
+    bool masked(const std::vector<uint8_t> &atlas) const;
     uint64_t await_id_ = 0;                /* awaiting: the picture at hand's id */
     int64_t await_until_ms_ = -1;
 };

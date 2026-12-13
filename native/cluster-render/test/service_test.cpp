@@ -2506,6 +2506,83 @@ static uint32_t video_clock(Rig &r)
  * video back at its own rate and its client told 0. The service
  * restarting: the held client told 0 as its connection goes, and held
  * again once the request is shown again. */
+/* A palette video with scroll, smooth, fovea and stats over the socket: the
+ * hello takes them, the layer has them, and video_stats come about once a
+ * second with what was written, a still map's too (0 frames). */
+static void video_stats()
+{
+    Rig r;
+    cr::Client w("waze", r.path);
+    Events ew;
+    ew.wire(w);
+    struct Got {
+        uint64_t frames, bytes, ms;
+    };
+    std::vector<Got> got;
+    w.on_video_stats = [&](uint32_t, uint64_t frames, uint64_t bytes, uint64_t ms) {
+        got.push_back(Got{frames, bytes, ms});
+    };
+    r.clients = {&w};
+    r.pump(50);
+    ok("video_stats: the hello takes scroll, smooth, fovea and stats", w.takes_motion() && w.takes_palette());
+    cr::LayerOptions lo;
+    lo.target = "map";
+    cr::VideoOptions vo;
+    vo.always_packed = vo.palette = vo.scroll = vo.smooth = vo.fovea = vo.stats = true;
+    const uint32_t map = w.video(lo, vo);
+    int seed = 1;
+    for (int64_t t = 0; t < 2500; t += 20) {
+        const std::vector<uint8_t> f = atlas(seed++);
+        w.frame(map, f.data(), f.size(), (uint64_t)seed);
+        r.pump(20);
+    }
+    const size_t moving = got.size();
+    bool sane = moving > 0;
+    for (const Got &g : got)
+        sane = sane && g.frames > 0 && g.bytes > 0 && g.ms >= 1000 && g.ms <= 1100;
+    const VideoLayer *vl = nullptr;
+    for (const Layer *l : r.svc->compositor().layers())
+        if (l->layer_kind() == LayerKind::Video)
+            vl = static_cast<const VideoLayer *>(l);
+    ok("video_stats: the layer has them all", vl && vl->video().scroll && vl->video().smooth && vl->video().fovea &&
+                                                  vl->video().stats && ew.layer[map] == "shown");
+    for (int i = 0; i < 250; i++)
+        r.pump(10);
+    ok("video_stats: about once a second with the frames and bytes written", sane && moving >= 1 && moving <= 3);
+    ok("video_stats: a still map's say 0 frames", got.size() >= moving + 2 && got.back().frames == 0 &&
+                                                     got.back().bytes == 0);
+}
+
+/* A palette video asking for upscale over the socket: the hello takes it
+ * and the layer has it, drawn and shown; without palette it is dropped. */
+static void video_upscale()
+{
+    Rig r;
+    cr::Client w("waze", r.path);
+    Events ew;
+    ew.wire(w);
+    r.clients = {&w};
+    r.pump(50);
+    ok("video_upscale: the hello takes upscale", w.takes_upscale());
+    cr::LayerOptions lo;
+    lo.target = "map";
+    cr::VideoOptions vo;
+    vo.always_packed = vo.palette = vo.upscale = vo.fovea = true;
+    const uint32_t map = w.video(lo, vo);
+    int seed = 1;
+    for (int64_t t = 0; t < 600; t += 20) {
+        const std::vector<uint8_t> f = atlas(seed++);
+        w.frame(map, f.data(), f.size(), (uint64_t)seed);
+        r.pump(20);
+    }
+    const VideoLayer *vl = nullptr;
+    for (const Layer *l : r.svc->compositor().layers())
+        if (l->layer_kind() == LayerKind::Video)
+            vl = static_cast<const VideoLayer *>(l);
+    ok("video_upscale: the layer has it, with fovea, and is shown",
+       vl && vl->video().upscale && vl->video().fovea && ew.layer[map] == "shown");
+}
+
 static void others_fps()
 {
     Rig r;
@@ -5399,6 +5476,8 @@ int main()
     holding_into();
     preload();
     others_fps();
+    video_stats();
+    video_upscale();
     render_state_and_samplers();
     canvases_over_socket();
     canvases_to_an_older_service();

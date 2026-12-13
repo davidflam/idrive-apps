@@ -99,7 +99,9 @@ class EdriveShare {
             try {
                 const before = JSON.parse(this._fs.readFileSync(this._wanted, 'utf8'));
                 /* another app's ask (Cluster functions' power), still fresh: kept */
-                if (before && typeof before === 'object' && isNum(before.t) && now - before.t < WANTED_FRESH_MS) {
+                /* (one from the future, a clock set back since, is not fresh) */
+                if (before && typeof before === 'object' && isNum(before.t) && now - before.t < WANTED_FRESH_MS &&
+                    before.t - now < WANTED_FRESH_MS) {
                     w = before;
                 }
             } catch (e) {

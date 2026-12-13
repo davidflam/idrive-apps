@@ -36,6 +36,10 @@ namespace crk {
  * atlas shader's. Bytes come back exactly from the RGBA8 texels as
  * floor(s * 255 + 0.5) in highp floats, a selector byte at a time. */
 extern const char *const kBlockFragmentShader;
+/* The same picture sharpened: each pixel decoded with its four neighbours
+ * and put through contrast-adaptive sharpening (CAS, sharpness 0.6), for a
+ * map drawn at its own size (VideoConfig sharpen). Same uniforms. */
+extern const char *const kBlockSharpFragmentShader;
 extern const char *const kMapLookup;
 std::string map_block_shader();
 
@@ -68,8 +72,15 @@ void atlas_to_rgb(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out);
 /* The same without SSE2, which atlas_to_rgb equals byte for byte. */
 void atlas_to_rgb_scalar(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out);
 
+/* Row y, columns x0 .. x1 - 1 (both even), as atlas_to_rgb gives them, into
+ * the planes r, g and b (x1 - x0 bytes each). */
+void atlas_rgb_span(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t y, uint32_t x0, uint32_t x1, uint8_t *r,
+                    uint8_t *g, uint8_t *b);
+
 /* CPU twin of kBlockFragmentShader: the RGB it draws at pixel (x, y). */
 void block_rgb(const uint8_t *packed, uint32_t w, uint32_t x, uint32_t y, uint8_t rgb[3]);
+/* CPU twin of kBlockSharpFragmentShader at pixel (x, y) of the w x h picture. */
+void block_rgb_sharp(const uint8_t *packed, uint32_t w, uint32_t h, uint32_t x, uint32_t y, uint8_t rgb[3]);
 
 }  // namespace crk
 

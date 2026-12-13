@@ -91,8 +91,23 @@ namespace {
  * its planes line up with the canvas's. */
 bool composable(const LayerParams &p, const VideoParams &vp)
 {
+    if (vp.palette)   /* its indexes mean nothing to a composite's shader */
+        return false;
     return p.rotate == 0 && p.sx == 1 && p.sy == 1 && p.rect.w == vp.w && p.rect.h == vp.h && !(p.rect.x & 1) &&
            !(p.rect.y & 1);
+}
+
+/* The pixel memory a video takes: its atlas or blocks, or, drawn from a
+ * palette, its indexes and the palette. */
+size_t video_bytes(const VideoParams &vp)
+{
+    const bool pan = vp.pan_blocks && vp.h % 4 == 0;
+    if (pan && vp.palette && vp.w % 4 == 0)
+        return crk::palette_bytes(vp.w, vp.h) + crk::kPaletteTextureBytes +
+               (vp.fovea && vp.w % 8 == 0 && vp.h % 8 == 0 ? crk::palette_bytes(vp.w / 2, vp.h / 2) : 0);
+    const bool packed_only = pan && vp.always_packed;
+    const size_t atlas = (size_t)vp.w * crk::atlas_height(vp.h);
+    return atlas * (packed_only ? 3 : 4) + (pan ? crk::block_bytes(vp.w, vp.h) : 0);
 }
 
 int64_t steady_us()
@@ -131,6 +146,10 @@ Compositor::~Compositor()
     if (map_fx_) gpu_->drop_effect(map_fx_);
     if (atlas_fx_) gpu_->drop_effect(atlas_fx_);
     if (block_fx_) gpu_->drop_effect(block_fx_);
+    if (block_sharp_fx_) gpu_->drop_effect(block_sharp_fx_);
+    if (palette_fx_) gpu_->drop_effect(palette_fx_);
+    if (motion_fx_) gpu_->drop_effect(motion_fx_);
+    if (upscale_fx_) gpu_->drop_effect(upscale_fx_);
     if (image_fx_) gpu_->drop_effect(image_fx_);
     if (text_fx_) gpu_->drop_effect(text_fx_);
     if (sdf_fx_) gpu_->drop_effect(sdf_fx_);
@@ -148,6 +167,67 @@ bool Compositor::init(std::string *err)
     if (block_fx_)
         image_fx_ = gpu_->effect(kQuadVertexShader, kImageFragmentShader, err);
     return image_fx_ != 0;
+}
+
+/* The sharpened block shader for a layer that asks for it and is always
+ * packed (its picture drawn at the size it is sent); the plain one where it
+ * does not ask, is not packed, or the shader did not compile (said once). */
+int Compositor::block_effect_for(const VideoParams &vp)
+{
+    if (vp.palette)   /* add_video took palette and motion off where there are none */
+        return vp.upscale ? upscale_fx_ : vp.scroll || vp.fovea ? motion_fx_ : palette_fx_;
+    if (!vp.sharpen || !vp.always_packed || !vp.pan_blocks || vp.h % 4)
+        return block_fx_;
+    if (!block_sharp_tried_) {
+        block_sharp_tried_ = true;
+        std::string why;
+        block_sharp_fx_ = gpu_->effect(kQuadVertexShader, crk::kBlockSharpFragmentShader, &why);
+        if (!block_sharp_fx_)
+            log_warn("compositor: the map is drawn unsharpened: %s", why.c_str());
+    }
+    return block_sharp_fx_ ? block_sharp_fx_ : block_fx_;
+}
+
+/* The palette shader (VideoParams palette), compiled at the first layer that
+ * asks; false where it will not compile, said once. */
+bool Compositor::palette_effect()
+{
+    if (!palette_tried_) {
+        palette_tried_ = true;
+        std::string why;
+        palette_fx_ = gpu_->effect(kQuadVertexShader, crk::kPaletteFragmentShader, &why);
+        if (!palette_fx_)
+            log_warn("compositor: the map is drawn without a palette, as blocks: %s", why.c_str());
+    }
+    return palette_fx_ != 0;
+}
+
+/* The palette's motion shader (VideoParams scroll, smooth, fovea), likewise:
+ * without it the map is drawn with the plain palette, unmoved. */
+bool Compositor::motion_effect()
+{
+    if (!motion_tried_) {
+        motion_tried_ = true;
+        std::string why;
+        motion_fx_ = gpu_->effect(kQuadVertexShader, crk::kPaletteMotionFragmentShader, &why);
+        if (!motion_fx_)
+            log_warn("compositor: the map is drawn without scrolling, gliding or half-size borders: %s", why.c_str());
+    }
+    return motion_fx_ != 0;
+}
+
+/* The palette's upscale shader (VideoParams upscale), likewise: without it
+ * the map is drawn larger by the nearest texel, as before. */
+bool Compositor::upscale_effect()
+{
+    if (!upscale_tried_) {
+        upscale_tried_ = true;
+        std::string why;
+        upscale_fx_ = gpu_->effect(kQuadVertexShader, crk::kPaletteUpscaleFragmentShader, &why);
+        if (!upscale_fx_)
+            log_warn("compositor: the map drawn larger is not smoothed: %s", why.c_str());
+    }
+    return upscale_fx_ != 0;
 }
 
 bool Compositor::texts()
@@ -519,9 +599,10 @@ void Compositor::attach(Entry &e, Target &t)
     t.dirty = true;
 }
 
-uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp, const VideoParams &vp,
+uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp, const VideoParams &asked,
                                int64_t now_ms, std::string *err)
 {
+    VideoParams vp = asked;
     if (const char *e = VideoLayer::size_error(vp.w, vp.h)) {
         *err = e;
         return 0;
@@ -537,6 +618,18 @@ uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp
         *err = "too many video layers";
         return 0;
     }
+    if (vp.palette && !palette_effect())
+        vp.palette = false;   /* drawn as blocks instead (said once) */
+    if (!vp.palette || vp.h % 4 || vp.w % 4)
+        vp.scroll = vp.smooth = vp.fovea = vp.upscale = false;
+    if (!vp.scroll)
+        vp.smooth = false;
+    if (vp.w % 8 || vp.h % 8)
+        vp.fovea = false;
+    if ((vp.scroll || vp.fovea) && !motion_effect())
+        vp.scroll = vp.smooth = vp.fovea = false;   /* the plain palette instead (said once) */
+    if (vp.upscale && !upscale_effect())
+        vp.upscale = false;   /* the nearest texel instead (said once) */
     std::vector<VideoSpec> specs = video_specs(), real = video_specs(true);
     VideoSpec mine;
     mine.target = target;
@@ -551,12 +644,9 @@ uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp
     uint64_t now_composites = 0;
     for (const Target &t : targets_)
         now_composites += t.composite_bytes;
-    const bool pan = vp.pan_blocks && vp.h % 4 == 0;
-    const bool packed_only = pan && vp.always_packed;
-    const size_t atlas = (size_t)vp.w * crk::atlas_height(vp.h);
-    const bool map = vp.map_updates && pan && !packed_only && vp.w == 1088 && vp.h == 480;
-    const size_t bytes = atlas * (packed_only ? 3 : 4) + (pan ? crk::block_bytes(vp.w, vp.h) : 0) +
-                         (map ? 3 * MapUpload::kBytes + 2 * MapUpload::kTable : 0);
+    const bool map = vp.map_updates && vp.pan_blocks && !vp.always_packed && !vp.palette &&
+                     vp.w == 1088 && vp.h == 480;
+    const size_t bytes = video_bytes(vp) + (map ? 3 * MapUpload::kBytes + 2 * MapUpload::kTable : 0);
     const uint32_t id = admit(owner, target, (int64_t)bytes + (int64_t)composites - (int64_t)now_composites, err);
     if (!id)
         return 0;
@@ -571,7 +661,7 @@ uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp
             log_warn("map dictionary unavailable: %s", why.c_str());
     }
     const bool indexed = map && map_fx_ && edge_fx_[2];
-    e.layer.reset(new VideoLayer(id, target, ++seq_, pacer_for(target), atlas_fx_, indexed ? map_fx_ : block_fx_,
+    e.layer.reset(new VideoLayer(id, target, ++seq_, pacer_for(target), atlas_fx_, indexed ? map_fx_ : block_effect_for(vp),
                                  vp, now_ms, indexed));
     e.layer->params = lp;
     e.owner = owner;
@@ -3570,6 +3660,14 @@ std::vector<const Layer *> Compositor::layers() const
         for (const auto &kv : ck.second.layers)
             out.push_back(kv.second.layer.get());
     return out;
+}
+
+const VideoLayer *Compositor::video_layer(uint32_t id) const
+{
+    auto it = layers_.find(id);
+    if (it == layers_.end() || it->second.layer->layer_kind() != LayerKind::Video)
+        return nullptr;
+    return static_cast<const VideoLayer *>(it->second.layer.get());
 }
 
 WriteStats Compositor::write_stats(int target) const

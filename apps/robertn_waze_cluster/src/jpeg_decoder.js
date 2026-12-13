@@ -7,7 +7,10 @@
  * Object.assign instead of an object spread, for Node 8; and an option,
  * eighth, for the picture at an eighth of its size from each block's mean
  * (its DC coefficient) alone, without the inverse DCT and with an
- * eighth of the colour conversion: some times faster, for a thumbnail.
+ * eighth of the colour conversion: some times faster, for a thumbnail; and
+ * decode.steps, the same decoding as a generator that stops every few MCUs,
+ * so that a slow head unit can decode a cover a slice at a time without
+ * holding up everything else.
  */
 /* -*- tab-width: 2; indent-tabs-mode: nil; c-basic-offset: 2 -*- /
 /* vim: set shiftwidth=2 tabstop=2 autoindent cindent expandtab: */
@@ -34,6 +37,18 @@
 // - The Adobe Application-Specific JPEG markers in the Supporting the DCT Filters
 //   in PostScript Level 2, Technical Note #5116
 //   (partners.adobe.com/public/developer/en/ps/sdk/5116.DCT_Filter.pdf)
+
+/* decodeScan yields after every SLICE_MCUS + 1 MCUs (a power of two), so
+ * that decode.steps can be run a few at a time between other work. */
+var SLICE_MCUS = 15;
+
+function runSteps(steps) {
+  var r;
+  do {
+    r = steps.next();
+  } while (!r.done);
+  return r.value;
+}
 
 var JpegImage = (function jpegImage() {
   "use strict";
@@ -101,7 +116,7 @@ var JpegImage = (function jpegImage() {
     return code[0].children;
   }
 
-  function decodeScan(data, offset,
+  function* decodeScan(data, offset,
                       frame, components, resetInterval,
                       spectralStart, spectralEnd,
                       successivePrev, successive, opts) {
@@ -316,6 +331,7 @@ var JpegImage = (function jpegImage() {
         for (n = 0; n < resetInterval; n++) {
           decodeBlock(component, decodeFn, mcu);
           mcu++;
+          if ((mcu & SLICE_MCUS) === 0) yield;
         }
       } else {
         for (n = 0; n < resetInterval; n++) {
@@ -330,6 +346,7 @@ var JpegImage = (function jpegImage() {
             }
           }
           mcu++;
+          if ((mcu & SLICE_MCUS) === 0) yield;
 
           // If we've reached our expected MCU's, stop decoding
           if (mcu === mcuExpected) break;
@@ -584,13 +601,13 @@ var JpegImage = (function jpegImage() {
       xhr.onload = (function() {
         // TODO catch parse error
         var data = new Uint8Array(xhr.response || xhr.mozResponseArrayBuffer);
-        this.parse(data);
+        runSteps(this.parse(data));
         if (this.onload)
           this.onload();
       }).bind(this);
       xhr.send(null);
     },
-    parse: function parse(data) {
+    parse: function* parse(data) {
       var maxResolutionInPixels = this.opts.maxResolutionInMP * 1000 * 1000;
       var offset = 0, length = data.length;
       function readUint16() {
@@ -838,7 +855,7 @@ var JpegImage = (function jpegImage() {
             var spectralStart = data[offset++];
             var spectralEnd = data[offset++];
             var successiveApproximation = data[offset++];
-            var processed = decodeScan(data, offset,
+            var processed = yield* decodeScan(data, offset,
               frame, components, resetInterval,
               spectralStart, spectralEnd,
               successiveApproximation >> 4, successiveApproximation & 15, this.opts);
@@ -900,6 +917,7 @@ var JpegImage = (function jpegImage() {
           scaleX: component.h / frame.maxH,
           scaleY: component.v / frame.maxV
         });
+        yield;
       }
     },
     getData: function getData(width, height) {
@@ -1120,12 +1138,20 @@ var JpegImage = (function jpegImage() {
 
 if (typeof module !== 'undefined') {
 	module.exports = decode;
+	module.exports.steps = decodeSteps;
 } else if (typeof window !== 'undefined') {
 	window['jpeg-js'] = window['jpeg-js'] || {};
 	window['jpeg-js'].decode = decode;
 }
 
 function decode(jpegData, userOpts = {}) {
+  return runSteps(decodeSteps(jpegData, userOpts));
+}
+
+/* decode as a generator: each next() decodes a little (at most SLICE_MCUS + 1
+ * MCUs, or one component's conversion) and the last returns the image. One
+ * at a time: the memory limit is counted for all decodings together. */
+function* decodeSteps(jpegData, userOpts = {}) {
   var defaultOpts = {
     // "undefined" means "Choose whether to transform colors based on the image’s color model."
     colorTransform: undefined,
@@ -1143,7 +1169,7 @@ function decode(jpegData, userOpts = {}) {
   // If this constructor ever supports async decoding this will need to be done differently.
   // Until then, treating as singleton limit is fine.
   JpegImage.resetMaxMemoryUsage(opts.maxMemoryUsageInMB * 1024 * 1024);
-  decoder.parse(arr);
+  yield* decoder.parse(arr);
 
   var channels = (opts.formatAsRGBA) ? 4 : 3;
   var bytesNeeded = decoder.width * decoder.height * channels;

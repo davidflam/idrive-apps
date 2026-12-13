@@ -2,5 +2,6 @@
   "SID_WOC_TITLE": "Mapy na zegarach",
   "SID_WOC_LOGS": "Logi",
   "SID_WOC_DIAG": "Diagnostyka",
-  "SID_WOC_RESULT": "Wynik"
+  "SID_WOC_RESULT": "Wynik",
+  "SID_WOC_PERF": "Wydajność mapy"
 }

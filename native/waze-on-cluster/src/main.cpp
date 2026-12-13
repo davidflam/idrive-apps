@@ -44,6 +44,7 @@
 #include "cluster_nav_view.h"
 #include "guidance_link.h"
 #include "turn_card_setting.h"
+#include "perf_setting.h"
 #include "head_unit.h"
 #include "keys.h"
 #include "log.h"
@@ -76,8 +77,17 @@ const char kUnreadLocalConf[] = "/var/opt/waze-on-cluster/waze-on-cluster.local.
 
 /* turn_card_blocked: why the turn card gets no manoeuvres
  * (cluster_nav_view.h), "" when nothing keeps them away. */
-std::string status_line(const FeedStatus &s, const char *turn_card, const char *turn_card_blocked, bool always_packed)
+std::string status_line(const FeedStatus &s, const char *turn_card, const char *turn_card_blocked, bool always_packed,
+                        const FeedConfig::Perf &perf = FeedConfig::Perf())
 {
+    /* stats: the map's updates a second and KB an update, once cluster-render
+     * reported them */
+    std::string stats;
+    if (s.map_fps >= 0) {
+        char b[64];
+        std::snprintf(b, sizeof b, ",\"map_fps\":\"%.1f\",\"map_kb\":%u", s.map_fps, (unsigned)(s.map_kb + 0.5));
+        stats = b;
+    }
     return "{\"ev\":\"status\",\"state\":" + json_escape(s.state) + ",\"target\":" + json_escape(s.target) +
            ",\"page\":" + json_escape(s.page) + ",\"reason\":" + json_escape(s.reason) +
            ",\"upload_cap_kb_per_s\":" + std::to_string(s.upload_cap_kb) +
@@ -93,6 +103,11 @@ std::string status_line(const FeedStatus &s, const char *turn_card, const char *
            /* always_packed as this run read it (features_file): the app's
             * smoother map, which takes effect at the render's next start */
            ",\"always_packed\":" + (always_packed ? "1" : "0") +
+           /* the app's map performance techniques (perf_setting.h) */
+           ",\"perf_scroll\":" + (perf.scroll ? "1" : "0") + ",\"perf_smooth\":" + (perf.smooth ? "1" : "0") +
+           ",\"perf_adaptive\":" + (perf.adaptive ? "1" : "0") + ",\"perf_profile\":" + std::to_string(perf.profile) +
+           ",\"perf_effective_scale\":" + std::to_string(s.effective_scale) +
+           ",\"perf_fovea\":" + (perf.fovea ? "1" : "0") + ",\"perf_stats\":" + (perf.stats ? "1" : "0") + ",\"perf_blocks\":" + (perf.blocks ? "1" : "0") + ",\"perf_scale\":" + std::to_string(perf.scale) + stats +
            /* only while a cluster setting keeps the card's manoeuvres away */
            (*turn_card_blocked ? ",\"turn_card_blocked\":" + json_escape(turn_card_blocked) : std::string()) +
            /* only while hosted: otherwise the line is as it always was */
@@ -105,7 +120,10 @@ const int64_t kDashLiveMs = 1500;
 
 class Server : public Control::Handler {
 public:
-    Server(MapFeeds *feeds, GuideSetting *guide, TurnCardSetting *card) : feeds_(feeds), guide_(guide), card_(card) {}
+    Server(MapFeeds *feeds, GuideSetting *guide, TurnCardSetting *card, PerfSetting *perf)
+        : feeds_(feeds), guide_(guide), card_(card), perf_(perf)
+    {
+    }
     void set_control(Control *c) { control_ = c; }
 
     /* cluster and hud turn the map on each off or on ("on"), hud also sizes
@@ -125,6 +143,13 @@ public:
             /* the turn card over the map off, or where it goes (turn_card_setting.h) */
             log_info("turn card: %s", card_->name());
             feeds_->set_turn_card(card_->mode() != TurnCardSetting::Off, card_->mode() == TurnCardSetting::Top);
+        } else if (cmd == "perf") {
+            /* the app's map performance techniques (perf_setting.h) */
+            bool bad = false;
+            if (perf_->set(msg, &bad))
+                feeds_->set_perf(perf_->perf());
+            if (bad)
+                log_warn("perf: a value that is not 0 or 1 (profile: 0..2, scale: 100, 125, 150 or 200) left as it was");
         } else if (cmd == "maneuver" && msg.count("kind")) {
             /* a manoeuvre for the turn card, the app's example: shown over
              * the navigation's until kind none comes, or for
@@ -152,7 +177,19 @@ public:
                 dash_at_ = now_ms();
             if (live != feeds_->full_live())
                 log_info("dash: the app's readouts %s", live ? "shown" : "gone");
-            feeds_->set_full_live(live);
+            /* what they hide whole, while shown: the map not sent there
+             * (none from an older app, or with live 0) */
+            auto cv = msg.find("cover");
+            std::vector<crk::QuadRect> cover;
+            if (live && cv != msg.end() && !parse_cover(cv->second, &cover)) {
+                log_warn("dash: cover \"%s\" not understood; the map sent whole", cv->second.c_str());
+                cover.clear();
+            }
+            if (!live)
+                feeds_->set_full_live(false);   /* the map whole again first, then the cover off */
+            feeds_->set_cover(cover);
+            if (live)
+                feeds_->set_full_live(true);
         } else if (cmd == "note" && msg.count("text")) {
             /* the app's line for this log (app_note.h) */
             if (notes_.take(now_ms())) {
@@ -326,6 +363,7 @@ private:
     MapFeeds *feeds_;
     GuideSetting *guide_;
     TurnCardSetting *card_;
+    PerfSetting *perf_;
     CardChoice choice_;
     Control *control_ = nullptr;
     int64_t dash_at_ = 0;   /* the app's last "dash" live 1 */
@@ -472,7 +510,9 @@ int serve(Config cfg)
     MapFeeds feed(fc, cfg.num("cluster") == 1, cfg.num("hud") == 1, (unsigned)cfg.num("hud_fps"));
     TurnCardSetting card(cfg.str("turn_card"), cfg.str("turn_card_state_file"));
     feed.set_turn_card(card.mode() != TurnCardSetting::Off, card.mode() == TurnCardSetting::Top);
-    Server server(&feed, &guide, &card);
+    PerfSetting perf(cfg.str("perf_state_file"));
+    feed.set_perf(perf.perf());
+    Server server(&feed, &guide, &card, &perf);
     Control control(&server);
     server.set_control(&control);
     {
@@ -641,7 +681,7 @@ int serve(Config cfg)
                                  turn_card_blocked(guided && !guidance.on_hook() && card.mode() != TurnCardSetting::Off &&
                                                        feed.card_has_map(),
                                                    guidance.guiding(), guidance.nav_view()),
-                                 fc.always_packed);
+                                 fc.always_packed, perf.perf());
             /* The frame rate changes the status every second; the log keeps
              * to its state, reason and target, so the app's last lines are not
              * all status. */

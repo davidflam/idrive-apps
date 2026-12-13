@@ -2,5 +2,6 @@
   "SID_WOC_TITLE": "Maps on cluster",
   "SID_WOC_LOGS": "Logs",
   "SID_WOC_DIAG": "Diagnostics",
-  "SID_WOC_RESULT": "Result"
+  "SID_WOC_RESULT": "Result",
+  "SID_WOC_PERF": "Map performance"
 }

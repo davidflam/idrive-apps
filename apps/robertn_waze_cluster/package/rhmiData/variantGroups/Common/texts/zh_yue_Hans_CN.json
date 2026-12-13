@@ -2,5 +2,6 @@
   "SID_WOC_TITLE": "地图仪表盘显示",
   "SID_WOC_LOGS": "日志",
   "SID_WOC_DIAG": "诊断",
-  "SID_WOC_RESULT": "结果"
+  "SID_WOC_RESULT": "结果",
+  "SID_WOC_PERF": "地图性能"
 }

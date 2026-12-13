@@ -2,5 +2,6 @@
   "SID_WOC_TITLE": "Kartat mittaristossa",
   "SID_WOC_LOGS": "Lokit",
   "SID_WOC_DIAG": "Diagnostiikka",
-  "SID_WOC_RESULT": "Tulos"
+  "SID_WOC_RESULT": "Tulos",
+  "SID_WOC_PERF": "Kartan suorituskyky"
 }

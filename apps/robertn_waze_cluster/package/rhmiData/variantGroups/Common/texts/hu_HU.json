@@ -2,5 +2,6 @@
   "SID_WOC_TITLE": "Térkép a műszerfalon",
   "SID_WOC_LOGS": "Naplók",
   "SID_WOC_DIAG": "Diagnosztika",
-  "SID_WOC_RESULT": "Eredmény"
+  "SID_WOC_RESULT": "Eredmény",
+  "SID_WOC_PERF": "Térképteljesítmény"
 }

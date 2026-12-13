@@ -178,6 +178,14 @@ class FakeRender extends LineServer {
         if (this.turnCard !== null && this.turnCard !== undefined) s.turn_card = this.turnCard;
         if (this.alwaysPacked === 0 || this.alwaysPacked === 1) s.always_packed = this.alwaysPacked;
         if (this.turnCardBlocked) s.turn_card_blocked = this.turnCardBlocked;
+        /* perf null or unset: a tool before the map's performance techniques */
+        if (this.perf) {
+            Object.keys(this.perf).forEach((k) => { s[`perf_${k}`] = this.perf[k]; });
+            if (this.perf.stats && this.mapFps !== undefined) {
+                s.map_fps = this.mapFps;
+                s.map_kb = this.mapKb;
+            }
+        }
         if (this.hide !== null) {
             s.hide_bmw_guidance = this.hide;
             s.guide_disabled = this.guideDisabled;
@@ -235,6 +243,18 @@ class FakeRender extends LineServer {
                     why: /310|320/.test(id) ? 'version not supported' : '' }));
                 this._broadcast({ ev: 'glprobe', state: 'done', ramses: '19.0.14' });
             }
+        }
+        if (msg.cmd === 'perf' && this.perf) {
+            Object.keys(this.perf).forEach((k) => {
+                if (k === 'profile') {
+                    if (['0', '1', '2'].includes(msg.profile)) this.perf.profile = Number(msg.profile);
+                } else if (k === 'scale') {
+                    if (['100', '125', '150', '200'].indexOf(msg.scale) >= 0) this.perf.scale = Number(msg.scale);
+                } else if (msg[k] === '0' || msg[k] === '1') {
+                    this.perf[k] = Number(msg[k]);
+                }
+            });
+            this._broadcast(this._status());
         }
         if (msg.cmd === 'maneuver') {
             this.maneuvers = (this.maneuvers || []).concat([msg]);

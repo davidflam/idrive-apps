@@ -2,5 +2,6 @@
   "SID_WOC_TITLE": "Kaarten in instrumentpaneel",
   "SID_WOC_LOGS": "Logs",
   "SID_WOC_DIAG": "Diagnose",
-  "SID_WOC_RESULT": "Resultaat"
+  "SID_WOC_RESULT": "Resultaat",
+  "SID_WOC_PERF": "Kaartprestaties"
 }

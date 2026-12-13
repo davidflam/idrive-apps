@@ -59,7 +59,7 @@ RAMSES27_SONAME = libramses-shared-lib-wayland-ivi-egl-es-3-0.so.27.0
 T = $(BUILD)/target
 H = $(BUILD)/host
 
-KIT_SRC  = kit/dirty_tiles.cpp kit/yuv_atlas.cpp kit/block_pack.cpp
+KIT_SRC  = kit/dirty_tiles.cpp kit/yuv_atlas.cpp kit/block_pack.cpp kit/palette.cpp
 CORE_SRC = src/slots.cpp src/governor.cpp src/stack.cpp src/recv_buffer.cpp src/layer.cpp src/map_upload.cpp src/video_layer.cpp \
            src/video_composite.cpp src/mesh_layer.cpp src/occlusion.cpp src/asset.cpp src/canvas.cpp src/curves.cpp src/compositor.cpp src/scene_file.cpp \
            src/scene_edit.cpp src/text_layer.cpp \
@@ -71,15 +71,15 @@ UNIT8_SRC = src/main.cpp src/settings.cpp src/head_unit.cpp src/refused.cpp src/
 LAUNCH_SRC = src/main.cpp src/settings.cpp src/head_unit.cpp src/refused.cpp src/holds.cpp src/launch.cpp src/generation.cpp src/config.cpp client/protocol.cpp src/log.cpp src/ceiling_memory.cpp
 CLIENT_SRC = client/client.cpp client/protocol.cpp client/text.cpp
 
-.PHONY: all test test-cpp test-js test-kit test-kit-bin test-x86 test-x86-in-docker test-kit-x86 test-kit-x86-in-docker image target target-in-docker \
+.PHONY: all codec-bench test test-cpp test-js test-kit test-kit-bin test-x86 test-x86-in-docker test-kit-x86 test-kit-x86-in-docker image target target-in-docker \
 	test-ramses test-ramses27 test-dlt clean
 
-KIT_TESTS = $(H)/map_upload_test $(H)/yuv_atlas_test $(H)/frame_clock_test $(H)/block_pack_test
+KIT_TESTS = $(H)/map_upload_test $(H)/yuv_atlas_test $(H)/frame_clock_test $(H)/block_pack_test $(H)/palette_test
 CPP_TESTS = $(H)/log_test $(H)/slots_test $(H)/governor_test $(H)/ceiling_test $(H)/compositor_test $(H)/video_composite_test \
 	$(H)/occlusion_test \
 	$(H)/service_test $(H)/idle_memory_test \
 	$(H)/dcsm2_port_test $(H)/ramses_console_test $(H)/ramses_dlt_test $(H)/dcsm27_port_test $(H)/generation_test $(H)/holds_test \
-	$(H)/head_unit_test $(H)/refused_test $(H)/recv_buffer_test $(H)/scene_test $(H)/settings_test $(H)/text_gl_check \
+	$(H)/head_unit_test $(H)/refused_test $(H)/recv_buffer_test $(H)/scene_test $(H)/settings_test $(H)/text_gl_check $(H)/block_gl_check \
 	$(H)/loss_guard_test
 
 all: test
@@ -90,8 +90,9 @@ all: test
 OCC_PART_IDS = 0 1 2 3 4 5 6 7
 IDLE_PARTS = alone clients session
 KIT_RUNS = $(patsubst $(H)/%_test,run-%,$(KIT_TESTS))
-CPP_RUNS = $(patsubst $(H)/%_test,run-%,$(filter-out $(H)/occlusion_test $(H)/idle_memory_test $(H)/text_gl_check,$(CPP_TESTS))) \
-	$(addprefix run-occlusion.,$(OCC_PART_IDS)) $(addprefix run-idle_memory.,$(IDLE_PARTS)) run-text_gl_check
+CPP_RUNS = $(patsubst $(H)/%_test,run-%,$(filter-out $(H)/occlusion_test $(H)/idle_memory_test $(H)/text_gl_check $(H)/block_gl_check,$(CPP_TESTS))) \
+	$(addprefix run-occlusion.,$(OCC_PART_IDS)) $(addprefix run-idle_memory.,$(IDLE_PARTS)) run-text_gl_check \
+	run-block_gl_check
 RUN_JOBS ?= $(JOBS)
 
 test:
@@ -118,6 +119,9 @@ run-refused: $(H)/refused_test
 
 run-text_gl_check: $(H)/text_gl_check
 	$(H)/text_gl_check
+
+run-block_gl_check: $(H)/block_gl_check
+	$(H)/block_gl_check
 
 test-js: $(H)/host_service
 	$(NODE) js/test/client_test.js $(H)/host_service
@@ -250,6 +254,18 @@ $(H)/map_upload_test: $(KO)/test/map_upload_test.o $(KO)/kit/map_geometry.o $(KO
 
 $(H)/yuv_atlas_test: $(KO)/test/yuv_atlas_test.o $(KO)/kit/yuv_atlas.o
 	$(CXX) $(CXXFLAGS) -o $@ $^
+
+$(H)/block_gl_check: $(KO)/test/block_gl_check.o $(KO)/kit/palette.o $(KO)/kit/block_pack.o $(KO)/kit/yuv_atlas.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ -ldl -lpthread
+
+$(H)/palette_test: $(KO)/test/palette_test.o $(KO)/kit/palette.o $(KO)/kit/block_pack.o $(KO)/kit/yuv_atlas.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
+
+# A measure run by hand, not a test: test/codec_bench.cpp says how.
+$(H)/codec_bench: $(KO)/test/codec_bench.o $(KO)/kit/palette.o $(KO)/kit/block_pack.o $(KO)/kit/yuv_atlas.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
+
+codec-bench: $(H)/codec_bench
 
 $(H)/block_pack_test: $(KO)/test/block_pack_test.o $(KO)/kit/block_pack.o $(KO)/kit/yuv_atlas.o
 	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread

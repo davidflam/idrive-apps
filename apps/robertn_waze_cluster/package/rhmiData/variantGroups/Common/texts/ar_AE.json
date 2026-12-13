@@ -2,5 +2,6 @@
   "SID_WOC_TITLE": "الخرائط على لوحة العدادات",
   "SID_WOC_LOGS": "السجلات",
   "SID_WOC_DIAG": "التشخيص",
-  "SID_WOC_RESULT": "النتيجة"
+  "SID_WOC_RESULT": "النتيجة",
+  "SID_WOC_PERF": "أداء الخريطة"
 }

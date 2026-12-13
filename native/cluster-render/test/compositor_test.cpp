@@ -590,6 +590,311 @@ static uint64_t write_of(const VideoParams &vp, const std::vector<uint8_t> &a, c
     return g->flushed_bytes - b0;
 }
 
+/* sharpen: an always-packed layer that asks for it draws its packed quad
+ * with the sharpened block shader, compiled once at the first; one without
+ * always_packed, or without sharpen, with the plain one; a renderer that
+ * refuses the sharpened shader draws it plain. */
+static int packed_effect(Rig &r, const VideoParams &vp, uint64_t owner)
+{
+    std::string err;
+    const uint32_t id = r.comp->add_video(owner, r.map, params(Klass::Content, R(0, 0, W, H)), vp, r.now, &err);
+    if (!id)
+        return -1;
+    VideoLayer *vl = static_cast<VideoLayer *>(r.comp->layer(owner, id));
+    const std::vector<uint8_t> a = frame(2);
+    vl->offer(a.data(), r.now);
+    r.step(10);
+    FakeGraph *g = r.g("map");
+    const VideoView v = g ? video_view(g) : VideoView();
+    const int fx = g && v.block_quad ? g->shown.quads[v.block_quad].effect : -1;
+    r.comp->remove(owner, id);
+    r.step(10);
+    return fx;
+}
+
+static void sharpen()
+{
+    VideoParams plain, sharp, loose;
+    plain.always_packed = true;
+    sharp.always_packed = true;
+    sharp.sharpen = true;
+    loose.sharpen = true;   /* not always_packed */
+    {
+        Rig r;
+        const int p = packed_effect(r, plain, 1), s = packed_effect(r, sharp, 2), s2 = packed_effect(r, sharp, 3);
+        ok("sharpen: the packed quad drawn with another shader than the plain one", p > 0 && s > 0 && s != p);
+        ok("sharpen: compiled once, the same shader for the next layer", s2 == s);
+        Rig r2;
+        const int l = packed_effect(r2, loose, 1), p2 = packed_effect(r2, plain, 2);
+        ok("sharpen: without always_packed, not sharpened", l < 0 || l == p2);
+    }
+    Rig r;
+    r.gpu.reject = "-1.0 / 6.2";
+    const int p = packed_effect(r, plain, 1), s = packed_effect(r, sharp, 2);
+    ok("sharpen: refused by the renderer, the map drawn plain", p > 0 && s == p);
+}
+
+/* palette: an always-packed layer drawn from an adaptive palette: its
+ * indexes in an R8 buffer of W / 4 * 3 x H texels and its 64 colours in a
+ * 64x1 RGBA8 one, both read by the palette shader; the first frame written
+ * whole with the palette fitted from it, a change as only its blocks, with
+ * the same palette. A renderer that refuses the shader draws it as blocks. */
+struct PaletteView {
+    const FakeBuffer *indexes = nullptr, *colours = nullptr;
+    int quad = 0, effect = -1;
+};
+
+static PaletteView palette_view(FakeGraph *g)
+{
+    PaletteView v;
+    for (const auto &kv : g->shown.quads) {
+        auto t = kv.second.textures.find("u_palette");
+        auto i = kv.second.textures.find("u_image");
+        if (t == kv.second.textures.end() || i == kv.second.textures.end())
+            continue;
+        v.indexes = &g->shown.buffers.at(i->second);
+        v.colours = &g->shown.buffers.at(t->second);
+        v.quad = kv.first;
+        v.effect = kv.second.effect;
+    }
+    return v;
+}
+
+static void palette()
+{
+    {
+        // Palette implies always_packed even when the caller omits the flag.
+        Rig r;
+        VideoParams map;
+        map.map_updates = map.palette = map.pan_blocks = true;
+        map.always_packed = false;
+        std::string err;
+        const auto id = r.comp->add_video(1, r.map, params(Klass::Content, R(0, 0, W, H)), map, r.now, &err);
+        auto *v = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
+        ok("map updates keep the palette shader instead of the block dictionary",
+           v && v->video().palette && v->video().always_packed && !v->dictionary());
+    }
+    VideoParams vp;
+    vp.always_packed = true;   /* as waze-on-cluster sends it */
+    vp.palette = true;
+    {
+        Rig r;
+        std::string err;
+        const uint32_t id = r.comp->add_video(1, r.map, params(Klass::Content, R(0, 0, W, H)), vp, r.now, &err);
+        VideoLayer *vl = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
+        ok("palette: the layer made", vl != nullptr);
+        if (!vl)
+            return;
+        const std::vector<uint8_t> a = rounded(frame(2));
+        vl->offer(a.data(), r.now);
+        r.step(10);
+        FakeGraph *g = r.g("map");
+        PaletteView v = g ? palette_view(g) : PaletteView();
+        ok("palette: indexes in an R8 buffer of W / 4 * 3 x H, colours in a 64x1 RGBA8 one",
+           v.indexes && v.colours && v.indexes->f == TexFormat::R8 && v.indexes->w == W / 4 * 3 &&
+               v.indexes->h == H && v.colours->f == TexFormat::RGBA8 && v.colours->w == 64 && v.colours->h == 1);
+        ok("palette: shown, with neither an atlas nor blocks", v.quad && g->shown.quads[v.quad].visible &&
+                                                                video_view(g).atlas == v.indexes &&
+                                                                !video_view(g).block_quad);
+        crk::Palette p;
+        p.fit(a.data(), W, H);
+        std::vector<uint8_t> expect(crk::palette_bytes(W, H));
+        p.pack_rect(a.data(), W, H, 0, 0, W / 4, H / 4, expect.data(), W / 4 * 3);
+        ok("palette: the first frame's palette fitted from it, its indexes whole",
+           v.colours && std::equal(p.rgba(), p.rgba() + 256, v.colours->px.begin()) && v.indexes->px == expect);
+        /* A 16x8 change at (64, 64): two blocks' rows, 4 x 2 blocks. */
+        std::vector<uint8_t> b = a;
+        for (uint32_t y = 64; y < 72; y++)
+            for (uint32_t x = 64; x < 80; x++)
+                b[(size_t)y * W + x] ^= 0x80;
+        b = rounded(b);
+        const uint64_t b0 = g->flushed_bytes;
+        vl->offer(b.data(), r.now);
+        r.run(200);
+        v = palette_view(g);
+        p.pack_rect(b.data(), W, H, 0, 0, W / 4, H / 4, expect.data(), W / 4 * 3);
+        const uint64_t bytes = g->flushed_bytes - b0;
+        ok("palette: a change written as its blocks only, with the same palette",
+           bytes > 0 && bytes < 4096 && v.indexes->px == expect &&
+               std::equal(p.rgba(), p.rgba() + 256, v.colours->px.begin()));
+        const std::string s = vl->stats();
+        ok("palette: counted in the stats", s.find("palette: ") != std::string::npos &&
+                                               s.find("1 fits") != std::string::npos);
+        /* A whole other picture, which the palette draws badly: fitted anew
+         * once 2 s have passed since the last fit, and written whole. */
+        std::vector<uint8_t> c = frame(30);
+        for (size_t i = 0; i < (size_t)W * H; i++)
+            c[i] = (uint8_t)(255 - c[i]);
+        c = rounded(c);
+        vl->offer(c.data(), r.now);
+        r.run(200);
+        const bool kept = vl->stats().find("1 fits") != std::string::npos;
+        r.run(2000);
+        std::vector<uint8_t> d = c;
+        d[0] ^= 0x40;
+        d = rounded(d);
+        vl->offer(d.data(), r.now);
+        r.run(200);
+        v = palette_view(g);
+        crk::Palette q;
+        q.fit(d.data(), W, H);
+        q.pack_rect(d.data(), W, H, 0, 0, W / 4, H / 4, expect.data(), W / 4 * 3);
+        ok("palette: a picture it draws badly keeps it at first, then fits it anew and writes it whole",
+           kept && vl->stats().find("2 fits") != std::string::npos && v.indexes->px == expect &&
+               std::equal(q.rgba(), q.rgba() + 256, v.colours->px.begin()));
+        const int fx = v.effect;
+        VideoParams plain;
+        plain.always_packed = true;
+        Rig r2;
+        ok("palette: drawn with another shader than the blocks'", fx > 0 && fx != packed_effect(r2, plain, 1));
+    }
+    Rig r;
+    r.gpu.reject = "u_palette";
+    std::string err;
+    const uint32_t id = r.comp->add_video(1, r.map, params(Klass::Content, R(0, 0, W, H)), vp, r.now, &err);
+    VideoLayer *vl = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
+    if (vl) {
+        const std::vector<uint8_t> a = frame(2);
+        vl->offer(a.data(), r.now);
+        r.step(10);
+    }
+    FakeGraph *g = r.g("map");
+    ok("palette: refused by the renderer, drawn as blocks",
+       vl && g && !palette_view(g).quad && video_view(g).block_quad &&
+           g->shown.quads[video_view(g).block_quad].visible);
+}
+
+/* A picture of 16x16 squares of many levels, chroma grey, which moved down
+ * by dy rows (its top rows new). */
+static std::vector<uint8_t> squares(int dy)
+{
+    std::vector<uint8_t> f((size_t)W * AH, 128);
+    for (uint32_t y = 0; y < H; y++)
+        for (uint32_t x = 0; x < W; x++) {
+            const uint32_t sy = (uint32_t)((int)y - dy + 4096) / 16, sx = x / 16;
+            f[(size_t)y * W + x] = (uint8_t)(((sx * 73856093u) ^ (sy * 19349663u)) * 2654435761u >> 24);
+        }
+    return rounded(f);
+}
+
+/* What the motion shader draws from the map's buffers, against the same
+ * frame packed whole with the same palette and no roll: the pixels whose
+ * colour differs, out of W x H. */
+static size_t motion_misses(FakeGraph *g, const std::vector<uint8_t> &f, uint32_t fx0, uint32_t fx1)
+{
+    const PaletteView v = palette_view(g);
+    const auto &q = g->shown.quads.at(v.quad);
+    auto ht = q.textures.find("u_half");   /* the plain palette: no motion */
+    const FakeBuffer &half = ht == q.textures.end() ? *v.indexes : g->shown.buffers.at(ht->second);
+    auto ru = q.uniforms.find("u_roll");
+    const uint32_t roll = ru == q.uniforms.end() ? 0 : (uint32_t)ru->second.at(0);
+    std::vector<uint8_t> full(crk::palette_bytes(W, H)), hidx(crk::palette_bytes(W / 2, H / 2));
+    std::vector<uint8_t> hsrc((size_t)(W / 2) * crk::atlas_height(H / 2));
+    crk::half_atlas(f.data(), W, H, hsrc.data());
+    /* packed with the palette the buffer holds */
+    uint8_t rgb[64 * 3];
+    for (int i = 0; i < 64; i++)
+        for (int c = 0; c < 3; c++)
+            rgb[i * 3 + c] = v.colours->px[(size_t)i * 4 + c];
+    crk::Palette held;
+    held.set(rgb, 64);
+    held.pack_rect(f.data(), W, H, 0, 0, W / 4, H / 4, full.data(), W / 4 * 3);
+    held.pack_rect(hsrc.data(), W / 2, H / 2, 0, 0, W / 8, H / 8, hidx.data(), W / 8 * 3);
+    size_t miss = 0;
+    for (uint32_t y = 0; y < H; y++)
+        for (uint32_t x = 0; x < W; x++) {
+            uint8_t a[3], b[3];
+            crk::palette_motion_rgb(v.indexes->px.data(), half.px.data(), v.colours->px.data(), W, H, roll, 0, fx0,
+                                    fx1, x, y, a);
+            crk::palette_motion_rgb(full.data(), hidx.data(), v.colours->px.data(), W, H, 0, 0, fx0, fx1, x, y, b);
+            miss += a[0] != b[0] || a[1] != b[1] || a[2] != b[2];
+        }
+    return miss;
+}
+
+/* scroll, smooth, fovea: a picture moved down written as the rows it gained
+ * (far fewer bytes than the same change without scroll), the buffer's rows
+ * rolled by u_roll, drawn as the frame; smooth glides it with an animation
+ * of u_glide; fovea's sides drawn from a half-size buffer; off without the
+ * palette; the motion shader refused: the plain palette. */
+static void motion()
+{
+    auto bytes_for = [](bool scroll, bool fovea, size_t *miss, uint64_t *first, int *anims, std::string *stats) {
+        VideoParams vp;
+        vp.palette = true;
+        vp.scroll = scroll;
+        vp.smooth = scroll;
+        vp.fovea = fovea;
+        Rig r;
+        std::string err;
+        const uint32_t id = r.comp->add_video(1, r.map, params(Klass::Content, R(0, 0, W, H)), vp, r.now, &err);
+        VideoLayer *vl = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
+        if (!vl)
+            return (uint64_t)0;
+        const std::vector<uint8_t> a = squares(0);
+        vl->offer(a.data(), r.now);
+        r.run(200);
+        FakeGraph *g = r.g("map");
+        *first = g->flushed_bytes;
+        uint64_t b0 = g->flushed_bytes;
+        for (int k = 1; k <= 3; k++) {
+            const std::vector<uint8_t> b = squares(16 * k);
+            vl->offer(b.data(), r.now);
+            r.run(200);
+        }
+        const uint32_t fx0 = fovea ? (W / 4) & ~7u : 0, fx1 = fovea ? W - fx0 : W;
+        *miss = motion_misses(g, squares(48), fx0, fx1);
+        *anims = (int)g->shown.animations.size();
+        *stats = vl->stats();
+        return g->flushed_bytes - b0;
+    };
+    size_t miss_plain = 0, miss_scroll = 0, miss_fovea = 0;
+    uint64_t first_plain = 0, first_scroll = 0, first_fovea = 0;
+    int anims_plain = 0, anims_scroll = 0, anims_fovea = 0;
+    std::string st_plain, st_scroll, st_fovea;
+    const uint64_t plain = bytes_for(false, false, &miss_plain, &first_plain, &anims_plain, &st_plain);
+    const uint64_t scrolled = bytes_for(true, false, &miss_scroll, &first_scroll, &anims_scroll, &st_scroll);
+    const uint64_t fovea = bytes_for(true, true, &miss_fovea, &first_fovea, &anims_fovea, &st_fovea);
+    std::printf("    (motion: three 16-row scrolls %llu bytes plain, %llu scrolled, %llu with fovea; "
+                "misses %zu %zu %zu; first %llu %llu %llu)\n",
+                (unsigned long long)plain, (unsigned long long)scrolled, (unsigned long long)fovea, miss_plain,
+                miss_scroll, miss_fovea, (unsigned long long)first_plain, (unsigned long long)first_scroll,
+                (unsigned long long)first_fovea);
+    ok("motion: without scroll the picture drawn as the frame", plain > 0 && miss_plain == 0);
+    ok("motion: scrolled, a fifth of the bytes or less, drawn as the frame (rows rolled)",
+       scrolled > 0 && scrolled * 5 <= plain && miss_scroll == 0 &&
+           st_scroll.find("3 scrolled (48 rows)") != std::string::npos);
+    ok("motion: smooth glides with an animation of u_glide", anims_scroll == 1 && anims_plain == 0 &&
+                                                                 st_scroll.find("3 glides") != std::string::npos);
+    ok("motion: fovea's first write smaller, its sides drawn at half size as the frame's",
+       first_fovea < first_scroll && fovea <= scrolled && miss_fovea == 0);
+    {
+        VideoParams vp;
+        vp.scroll = vp.fovea = true;   /* no palette */
+        Rig r;
+        std::string err;
+        const uint32_t id = r.comp->add_video(1, r.map, params(Klass::Content, R(0, 0, W, H)), vp, r.now, &err);
+        VideoLayer *vl = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
+        ok("motion: off without the palette", vl && !vl->video().scroll && !vl->video().fovea);
+    }
+    Rig r;
+    r.gpu.reject = "u_roll";
+    VideoParams vp;
+    vp.palette = vp.scroll = vp.smooth = vp.fovea = true;
+    std::string err;
+    const uint32_t id = r.comp->add_video(1, r.map, params(Klass::Content, R(0, 0, W, H)), vp, r.now, &err);
+    VideoLayer *vl = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
+    if (vl) {
+        const std::vector<uint8_t> a = squares(0);
+        vl->offer(a.data(), r.now);
+        r.step(10);
+    }
+    FakeGraph *g = r.g("map");
+    ok("motion: its shader refused, drawn with the plain palette",
+       vl && !vl->video().scroll && vl->video().palette && g && palette_view(g).quad &&
+           g->shown.quads[palette_view(g).quad].visible);
+}
+
 /* always_packed: the first frame packed whole; a change written as the
  * blocks it touches alone, about a third of the exact write of the same
  * change or less, the buffer then the new frame's packing; a still picture
@@ -4136,6 +4441,18 @@ static void value_keys()
 
 int main()
 {
+    {
+        FakeGraph g;
+        const int buf = g.buffer(TexFormat::R8, 8, 8, Sampling::Nearest);
+        const uint8_t px[32] = {};
+        size_t accepted = 7;
+        g.write_budget = 8;
+        ok("rolled: charge the last row even when the wrap is refused",
+           !write_rolled(g, buf, 0, 8, 0, 4, px, 7, 8, accepted) && accepted == 15 && g.written == 8);
+        g.write_budget = -1;
+        ok("rolled: charge both parts on retry",
+           write_rolled(g, buf, 0, 8, 0, 4, px, 7, 8, accepted) && accepted == 47 && g.written == 40);
+    }
     image_first_upload();
     repeats();
     share_hud();
@@ -4144,6 +4461,9 @@ int main()
     map_uploads();
     map_stream();
     always_packed();
+    sharpen();
+    palette();
+    motion();
     always_packed_again();
     always_packed_scattered();
     always_packed_settles();

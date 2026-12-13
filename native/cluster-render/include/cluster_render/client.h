@@ -91,6 +91,26 @@ struct VideoOptions {
      * for a newer one (PROTOCOL.md "fresh_ms"); sent only when set, to a
      * service whose hello takes it (Client::takes_fresh_ms). */
     unsigned fresh_ms = 0;
+    /* With always_packed: the picture drawn sharpened (PROTOCOL.md
+     * "sharpen"), for one sent at the size it is shown; sent only when set,
+     * to a service whose hello takes it (Client::takes_sharpen). */
+    bool sharpen = false;
+    /* With always_packed, a picture sent at the size it is shown, w and h
+     * multiples of 4: drawn from an adaptive palette of 64 colours, written
+     * as 6-bit indexes (PROTOCOL.md "palette"); sent only when set, to a
+     * service whose hello takes it (Client::takes_palette). */
+    bool palette = false;
+    /* With palette (PROTOCOL.md "scroll", "smooth", "fovea", "stats"):
+     * scroll: a picture that moved up or down is written as the rows it
+     * gained; smooth: with scroll, it glides into place between updates;
+     * fovea: its sides (a quarter of w each) at half size; stats: the
+     * service sends video_stats (Client::on_video_stats). Each sent only
+     * when set, to a service whose hello takes it (Client::takes_motion). */
+    bool scroll = false, smooth = false, fovea = false, stats = false;
+    /* With palette (PROTOCOL.md "upscale"): the picture drawn on a quad
+     * larger than it is smoothed (bilinear); sent only when set, to a
+     * service whose hello takes it (Client::takes_upscale). */
+    bool upscale = false;
     bool map_updates = false;   /* optional bandwidth hint, ignored by older services */
 };
 
@@ -492,6 +512,12 @@ public:
     unsigned fps_cap = 0;
     std::string fps_cap_app;
     std::function<void(unsigned fps, const std::string &app)> on_fps_cap;
+    /* A video layer with stats (VideoOptions): its updates and bytes
+     * written over the last ms milliseconds, about once a second. */
+    /* Optional budget holds for the interval, delivered just before on_video_stats.
+     * Older servers omit the count (zero). */
+    std::function<void(uint32_t ref, uint64_t holds)> on_video_holds;
+    std::function<void(uint32_t ref, uint64_t frames, uint64_t bytes, uint64_t ms)> on_video_stats;
     /* The service keeps this app off the display until the next ignition
      * cycle (PROTOCOL.md "quarantine"): why; empty: it does not, or not
      * connected. on_quarantine: it changed, also to empty when the
@@ -503,6 +529,15 @@ public:
     std::string backend, targets;
     /* The service's hello takes a video layer's always_packed (VideoOptions). */
     bool takes_always_packed() const { return always_packed_; }
+    /* The service's hello takes a video layer's sharpen (VideoOptions). */
+    bool takes_sharpen() const { return sharpen_; }
+    /* The service's hello takes a video layer's palette (VideoOptions). */
+    bool takes_palette() const { return palette_; }
+    /* The service's hello takes a video layer's scroll, smooth, fovea and
+     * stats (VideoOptions). */
+    bool takes_motion() const { return motion_; }
+    /* The service's hello takes a video layer's upscale (VideoOptions). */
+    bool takes_upscale() const { return upscale_; }
     /* The service's hello knows a layer's preload (LayerOptions). */
     bool takes_preload() const { return preload_; }
     /* The service's hello knows a layer's others_fps (LayerOptions). */
@@ -662,6 +697,10 @@ private:
     uint32_t last_frame_ref_ = 0;   /* the layer whose frame went last; cur_px_'s while it is sent */
     bool repeats_ = false;          /* the service takes repeats (its hello) */
     bool always_packed_ = false;    /* and always_packed */
+    bool sharpen_ = false;          /* and sharpen */
+    bool palette_ = false;          /* and palette */
+    bool motion_ = false;           /* and scroll, smooth, fovea, video_stats */
+    bool upscale_ = false;
     bool preload_ = false;          /* and knows preload */
     bool others_fps_ = false;       /* and others_fps */
     bool render_state_ = false;     /* and render state */

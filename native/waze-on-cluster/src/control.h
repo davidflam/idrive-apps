@@ -6,13 +6,20 @@
  *   owner -> tool  {"cmd":"cluster","on":"0"|"1"}  the map on the cluster off or on
  *                  {"cmd":"dash","live":"0"|"1"}  the app's readouts drawn over the panel: with
  *                  cluster_target = panel the map fills the panel only while live 1 comes
- *                  every 1.5 s at least (main.cpp kDashLiveMs); otherwise it is in the centre
+ *                  every 1.5 s at least (main.cpp kDashLiveMs); otherwise it is in the centre.
+ *                  With live 1, "cover":"x,y,w,h;..." (at most 16, in the panel's pixels): what
+ *                  the readouts hide whole; the map's frames go black there while it fills
+ *                  the panel (map_feed.h parse_cover, FeedConfig::cover)
  *                  {"cmd":"hud","on":"0"|"1"}  the map on the HUD off or on
  *                  {"cmd":"hud","hud_width_pct":"0"|"20".."100"}  the HUD map's size
  *                  {"cmd":"hud","hud_x":"-800".."800","hud_y":...}  where it is, from the centre
  *                  {"cmd":"hud","hud_keep_shown":"0"|"1"}  kept shown over BMW's pop-ups, or not
  *                  {"cmd":"guide","hide":0|1}  BMW's turn box hidden or not (guide_setting.h)
  *                  {"cmd":"turn_card","mode":"off"|"bottom"|"top"}  the turn card over the map (turn_card_setting.h)
+ *                  {"cmd":"perf","scroll":"0"|"1","smooth":...,"fovea":...,"stats":...,"blocks":...,
+ *                  "adaptive":"0"|"1","profile":"0"|"1"|"2",
+ *                  "scale":"100"|"125"|"150"|"200"}  the map's performance techniques, any of
+ *                  them (perf_setting.h)
  *                  {"cmd":"maneuver","kind":...,"distance":...,"road":...,"exit":...}  what the card shows
  *                  (turn_card.h's kinds; "exit": a roundabout's, in degrees); kind "none": nothing
  *                  {"cmd":"note","text":...}  a line for this tool's log, "app: <text>", which
@@ -22,7 +29,11 @@
  *   tool -> owner  {"ev":"status",...,"hide_bmw_guidance":0|1,"guide_disabled":0|1,
  *                   "cluster":0|1,"hud":0|1,"hud_state":"off"|"disabled"|"idle"|"starting"|"showing"|...,
  *                   "hud_width_pct":...,"hud_x":...,"hud_y":...,"hud_keep_shown":0|1,
- *                   "turn_card":"off"|"bottom"|"top","always_packed":0|1}
+ *                   "turn_card":"off"|"bottom"|"top","always_packed":0|1,
+ *                   "perf_scroll":0|1,"perf_smooth":0|1,"perf_fovea":0|1,"perf_stats":0|1,"perf_blocks":0|1,
+ *                   "perf_adaptive":0|1,"perf_profile":0|1|2,"perf_effective_scale":...,
+ *                   "perf_scale":100|125|150|200
+ *                   [,"map_fps":"9.8","map_kb":214]}  (map_fps, map_kb: with stats, once known)
  *                  {"ev":"log","line":...}
  *                  {"ev":"glprobe","state":"running"|"done"|"failed"[,"ramses":...][,"why":...]} and,
  *                  before "done", {"ev":"glprobe","id":...,"ok":0|1,"why":...} per case

@@ -2,5 +2,6 @@
   "SID_WOC_TITLE": "지도 계기판 표시",
   "SID_WOC_LOGS": "로그",
   "SID_WOC_DIAG": "진단",
-  "SID_WOC_RESULT": "결과"
+  "SID_WOC_RESULT": "결과",
+  "SID_WOC_PERF": "지도 성능"
 }

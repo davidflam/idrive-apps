@@ -2,6 +2,57 @@
 
 ## Unreleased
 
+Map performance adds **Adaptive resolution** (experimental, off by
+default). Press Profile to cycle through Balanced, Performance and
+Quality. Untick the option to restore the manual resolution.
+
+The speed now shows -- after three seconds without a reading, even if
+the head unit adjusts its clock.
+
+The Map performance page has a new box, **Compact blocks instead of the
+palette**: the map as packed blocks, a third fewer bytes an update and a
+little softer. While it is ticked, Smart scrolling, Smooth motion and Less
+detail at the sides grey out (they work only with the palette). Off until
+ticked; needs a waze-on-cluster that has it.
+
+The car's readings: a stop now undoes the subscriptions (a start after it
+no longer adds a second set), what an earlier start left coming is
+dropped, each reading is read one at a time (one never answered is let go
+after 10 s), and a read answering after a newer value no longer puts the
+older one back. An eDrive ask from the future (the clock set back) is no
+longer kept.
+
+A new song's album cover no longer holds up the readouts on the cluster:
+it was decoded at once, 0.3 to 2.4 s on an iX3 with the speed and the gear
+standing still meanwhile; now a slice at a time, the readouts updated in
+between. The cover file is read once, at most 4 MB however it grows, and
+the remembered notes are capped.
+
+The cruise control (ACC) now shows in the left box, under the speed: its
+set speed, green while it regulates, grey on standby, nothing while it is
+off, read from what the car's driver assistance sends (learnt from the
+log's notes). Not yet confirmed on a car.
+
+A Map performance page (the main page's **Map performance ›**), for the map
+on the whole cluster with Smoother map, each off until ticked: **Smart
+scrolling** (a map moving up or down sends only the rows it gained),
+**Smooth motion on the cluster** (the cluster slides the map into place
+between updates), **Less detail at the sides** (the sides at half the
+resolution) and **Stats for nerds in the bottom band** (the map's fps and
+KB an update in the odometer's place). At its top, **Map resolution**
+(1x until changed; each press 1.25x, 1.5x, 2x and back) sends the map that
+many times smaller, enlarged smoothly by the cluster: smoother motion, a
+softer picture. Experimental: not yet tried on a car.
+
+With the map on the whole cluster, **Smoother map** now also sends the map
+at the cluster's own 1920x720, instead of a smaller picture scaled up:
+sharper streets and names. It takes effect at the
+next head-unit start; unticking it goes back to how it was. The map is
+drawn from 64 colours chosen from the map itself, day or night, instead of
+4x4 blocks: sharper. The map under the boxes, the bottom band and the
+cluster's frame at the top (its corners and the driver camera), which never
+shows, is no longer sent: about a third less to send while the map moves.
+
 B shows as B, in blue, in the right box: the gearbox says D for it, and
 the cluster's gear display (`dataDisplayGearbox`, MDrive, subscribed to
 only) names B (`B_PROGRAMM`; an iX3, 2026-12-12). `DataPowerTrain2` is

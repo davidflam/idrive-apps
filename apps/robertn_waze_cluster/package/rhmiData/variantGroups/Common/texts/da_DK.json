@@ -2,5 +2,6 @@
   "SID_WOC_TITLE": "Kort i instrumentpanelet",
   "SID_WOC_LOGS": "Logfiler",
   "SID_WOC_DIAG": "Diagnose",
-  "SID_WOC_RESULT": "Resultat"
+  "SID_WOC_RESULT": "Resultat",
+  "SID_WOC_PERF": "Kortets ydeevne"
 }

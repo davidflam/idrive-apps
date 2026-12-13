@@ -260,12 +260,42 @@ static void test_rect_and_differs()
            !block_differs(a.data(), b.data(), W, H, 26, 10) && !block_differs(a.data(), b.data(), W, H, 25, 12));
 }
 
+/* block_rgb_sharp: a flat area comes back as block_rgb draws it; a darker
+ * line a pixel wide on a lighter ground comes back darker, its ground beside
+ * it lighter, and the picture's edge reads itself for the neighbour past it. */
+static void test_sharp()
+{
+    std::vector<uint8_t> p(block_bytes(W, H), 0);
+    for (size_t i = 0; i < p.size(); i += 8) {
+        p[i] = 0x10; p[i + 1] = 0x84;   /* c0 = 0x8410, mid grey */
+        p[i + 2] = 0x18; p[i + 3] = 0xC6;   /* c1 = 0xC618, light grey */
+    }
+    uint8_t a[3], b[3];
+    block_rgb(p.data(), W, 9, 9, a);
+    block_rgb_sharp(p.data(), W, H, 9, 9, b);
+    ok("sharp: a flat area is left as it is", a[0] == b[0] && a[1] == b[1] && a[2] == b[2]);
+    block_rgb_sharp(p.data(), W, H, 0, 0, b);
+    ok("sharp: the corner pixel is drawn, flat", b[0] == a[0]);
+    /* block 2's rows: selectors 1 (light) but column 1, 0 (mid grey): a line */
+    uint8_t *blk = p.data() + 2 * 8;
+    for (int r = 0; r < 4; r++)
+        blk[4 + r] = (uint8_t)(1 | 0 << 2 | 1 << 4 | 1 << 6);
+    uint8_t line[3], line_s[3], side[3], side_s[3];
+    block_rgb(p.data(), W, 9, 1, line);
+    block_rgb_sharp(p.data(), W, H, 9, 1, line_s);
+    block_rgb(p.data(), W, 10, 1, side);
+    block_rgb_sharp(p.data(), W, H, 10, 1, side_s);
+    ok("sharp: the line is darker", line_s[0] < line[0]);
+    ok("sharp: the ground beside it no darker", side_s[0] >= side[0]);
+}
+
 int main()
 {
     test_rect_and_differs();
     test_rgb_matches_atlas_shader();
     test_simd_equals_scalar();
     test_layout();
+    test_sharp();
     test_flat_and_two_level();
     test_busy_frame();
     bench();

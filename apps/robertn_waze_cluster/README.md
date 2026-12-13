@@ -91,6 +91,7 @@ The app is in the head unit's display language.
   Route preview`.
 - **Logs:** opens the Logs page (see below).
 - **Diagnostics:** opens the Diagnostics page (see below).
+- **Map performance ›:** opens the Map performance page (see below).
 
 **HUD**
 
@@ -148,8 +149,10 @@ The app is in the head unit's display language.
   (`ODO 24.318 km`, from the car's MileageSupreme (in metres), else SecureMileage,
   when it gives a plausible number; the log's notes have what it sends).
   In the left box, under the speed, the cruise control's set speed (its
-  icon, the speed and km/h, green while it regulates, grey on standby;
-  drawn once what the car sends for it is known), then, under a faint
+  icon, the speed and km/h, green while it regulates, grey on standby,
+  nothing while it is off: from the driver assistance's longitudinal
+  guidance, its set speed `displayXCC` and its state `displayRequestSpeed`
+  as an iX3 sent them), then, under a faint
   line, the song playing, as the
   head unit shows it whatever its source (CarPlay, the radio,
   Bluetooth...): the album's cover, a rounded square, then the artist,
@@ -166,7 +169,7 @@ The app is in the head unit's display language.
   the driving mode (`ECO PRO`, `SPORT`, `COMFORT`) when the driving experience
   switch's position names one (the FES settings of each mode are only noted).
   The log's notes have what the car sends for the driving mode and for the
-  driver assistance (ACC), whose set speed is not shown until that is known. The log's notes have what the head
+  driver assistance (ACC). The log's notes have what the head
   unit and the phone's player send for the song and each cover shown, with
   the time its decoding took, or why not.
   The map covers the gauges only while those are on screen: if the app is not
@@ -248,6 +251,37 @@ the logs (`glprobe: …`).
 
 **Show the test grid on the cluster** is not there yet: it stays greyed.
 
+## Map performance
+
+Experimental techniques for the map on the whole cluster with **Smoother
+map** (the map drawn from 64 colours), each off until ticked, each taking
+effect at once and kept by the map service across restarts (greyed while
+it does not say how they are):
+
+- **Map resolution: 1x** (at the top): each press goes to 1.25x, 1.5x, 2x
+  and back to 1x. The map is sent that many times smaller (1536x576,
+  1280x480 or 960x360 instead of 1920x720) and the cluster enlarges it
+  smoothly to the whole panel: fewer bytes an update, so more updates a
+  second, and a softer picture. 1x until changed.
+- **Smart scrolling:** a map that moved straight up or down, as on a
+  straight road, sends only the rows it gained; the cluster shifts the
+  rest.
+- **Smooth motion on the cluster:** only with Smart scrolling; the cluster
+  slides the map into place between updates, a little behind. The map's
+  black under the boxes then starts lower and none goes under the bottom
+  band.
+- **Less detail at the sides:** the centre and the route stay sharp; the
+  sides (a quarter of the width each) are sent at half the resolution.
+- **Compact blocks instead of the palette:** the map goes as packed 4x4
+  blocks (4 bits a pixel) instead of the 64-colour palette (6): a third
+  fewer bytes an update, so more updates a second, and a little softer.
+  Smart scrolling, Smooth motion and Less detail at the sides work only
+  with the palette, so they grey out while it is ticked; with a resolution
+  above 1x the map is enlarged without smoothing, so best at 1x. Off until
+  ticked.
+- **Stats for nerds in the bottom band:** the map's updates a second and
+  KB an update (`9,8 fps  214 KB/quadro`) in the odometer's place.
+
 ## Remove
 
 In the Store, remove the **Maps on cluster** app, then the **Maps on
@@ -281,8 +315,8 @@ names those languages) and its words, each keyed by the English (`{0}`,
 ```
 
 `node tools/build.js` writes them into the app (`src/locales.js`) and into
-the RHMI text files, which hold the tile's name and the Logs, Diagnostics
-and Result pages' titles.
+the RHMI text files, which hold the tile's name and the Logs, Diagnostics,
+Result and Map performance pages' titles.
 `node tools/test_i18n.js` checks that every language has every word with
 the same `{n}`, and every HMI language its text file.
 

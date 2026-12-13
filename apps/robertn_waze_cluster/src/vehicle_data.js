@@ -83,6 +83,9 @@
 const EventEmitter = require('events');
 
 const SPEED_READ_MS = 2000;
+const SPEED_FRESH_MS = 3000;
+/* a read not answered in this long no longer holds the next back */
+const READ_STALE_MS = 10000;
 /* A signal with noteMs: what the car sent goes to note() (the render's log,
  * which Save logs collects) when it changes, at most once in this long. */
 const NOTE_MS = 2000;
@@ -637,6 +640,46 @@ function odometerSupremeOf(v) {
  * "COMFORT+", "ECO PRO", "PERSONAL"), its strings (at most 6 deep) read
  * as names; null when none names one (a number: what it means not known
  * yet, the log's notes have it). */
+/* The cruise control from FASuS displayDriverAssistenceSystemLongitudinalGuidance,
+ * as the car sends it (its notes, 2026-12-12): activeFunction...LDM
+ * "XCC_AKTIV" while the cruise control is on; displayXCC the set speed in
+ * km/h (0: none, 4095: no signal); displayRequestSpeed 10 or 11 while it
+ * regulates, 6 on standby, 2 off. { state: 'on' | 'standby', speed } or
+ * null (off, or unknown); the same object again while nothing changed. */
+let lastAcc = null;
+function accOf(v) {
+    const find = (x, depth) => {
+        if (!x || typeof x !== 'object' || depth > 3) {
+            return null;
+        }
+        if ('displayXCC' in x) {
+            return x;
+        }
+        for (const k of Object.keys(x)) {
+            const f = find(x[k], depth + 1);
+            if (f) {
+                return f;
+            }
+        }
+        return null;
+    };
+    const g = find(v, 0);
+    if (!g || g.activeFunctionDriverAssistenceSystemLDM !== 'XCC_AKTIV') {
+        lastAcc = null;
+        return null;
+    }
+    const speed = Number(g.displayXCC), req = Number(g.displayRequestSpeed);
+    const state = req === 10 || req === 11 ? 'on' : req === 6 ? 'standby' : null;
+    if (!state || !isFinite(speed) || speed < 5 || speed > 250) {
+        lastAcc = null;
+        return null;
+    }
+    if (!lastAcc || lastAcc.state !== state || lastAcc.speed !== speed) {
+        lastAcc = { state, speed };
+    }
+    return lastAcc;
+}
+
 function driveModeOf(v) {
     const names = [];
     const walk = (x, depth) => {
@@ -719,11 +762,11 @@ const SIGNALS = [
         decode: () => null, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: EFFICIENCY, instance: '1', field: 'statusECOState1', reading: 'modeEco',
         decode: () => null, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
-    /* the driver assistance (ACC: its longitudinal guidance): noted only,
-     * not shown until what they send is known (subscribed to only, as the
-     * unit has them) */
+    /* the driver assistance (ACC: its longitudinal guidance): the cruise
+     * control's state and set speed (accOf); its mode and the speed XAD
+     * shows noted only (subscribed to only, as the unit has them) */
     { iface: FASUS, instance: '1', field: 'displayDriverAssistenceSystemLongitudinalGuidance', reading: 'accGuidance',
-        decode: () => null, logFirst: true, noteMs: ASSIST_NOTE_MS, noteLen: 1000, shape: shapeOf },
+        decode: accOf, logFirst: true, noteMs: ASSIST_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: FASUS, instance: '1', field: 'displayDrivingAssistentSystemsMode', reading: 'assistMode',
         decode: () => null, logFirst: true, noteMs: ASSIST_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: XAD_SPEED, instance: '1', field: 'statusDisplaySpeed', reading: 'assistSpeed',
@@ -753,6 +796,10 @@ class VehicleData extends EventEmitter {
         this._trip = new TripEnergy();      /* this drive's average consumption */
         this._noted = {};       /* reading -> { text, at } of the last note */
         this._now = o.now || Date.now;
+        /* Keep wall timestamps for display. Speed expiry and outstanding
+         * reads must keep advancing across head-unit clock corrections. */
+        this._elapsed = o.elapsed || o.now || (() => process.uptime() * 1000);
+        this._speedAt = null;
         this._timers = {
             setTimeout: o.setTimeout || setTimeout, clearTimeout: o.clearTimeout || clearTimeout,
             setInterval: o.setInterval || setInterval, clearInterval: o.clearInterval || clearInterval
@@ -767,6 +814,14 @@ class VehicleData extends EventEmitter {
         this._pollers = [];
         this._retries = [];
         this._running = false;
+        /* Each start and stop begins a new generation: what an earlier one
+         * started (a proxy, a subscription, a read, a retry) and finishes
+         * later is dropped, its subscription undone. */
+        this._gen = 0;
+        this._subs = [];        /* { f, id }: this generation's subscriptions */
+        this._sent = new Map(); /* signal -> values taken so far (notified or read): a read
+                                 * answering after a value newer than it is dropped */
+        this._reading = new Map();   /* signal -> when its read went (one at a time) */
     }
 
     start() {
@@ -774,15 +829,31 @@ class VehicleData extends EventEmitter {
             return;
         }
         this._running = true;
-        SIGNALS.forEach((s) => this._watch(s));
+        this._gen++;
+        SIGNALS.forEach((s) => this._watch(s, this._gen));
     }
 
     stop() {
         this._running = false;
+        this._gen++;
         this._pollers.forEach((t) => this._timers.clearInterval(t));
         this._retries.forEach((t) => this._timers.clearTimeout(t));
         this._pollers = [];
         this._retries = [];
+        this._subs.forEach((sub) => this._unsubscribe(sub));
+        this._subs = [];
+        this._reading.clear();
+    }
+
+    /* Undoes a subscription where the SDK can (unsubscribe(id)); never throws. */
+    _unsubscribe(sub) {
+        try {
+            if (sub.f && typeof sub.f.unsubscribe === 'function' && sub.id !== undefined && sub.id !== null) {
+                Promise.resolve(sub.f.unsubscribe(sub.id)).catch(() => {});
+            }
+        } catch (e) {
+            /* gone with its service */
+        }
     }
 
     /* The reading (speed, temperature, range: numbers; gear: text) and when
@@ -811,11 +882,9 @@ class VehicleData extends EventEmitter {
             return r.modeSwitch || null;
         }
         /* the cruise control: { state: 'on' | 'standby', speed: km/h }
-         * from what the driver assistance sends (its decoders give null
-         * until what it sends is known: nothing is shown) */
+         * from the driver assistance's longitudinal guidance (accOf) */
         if (name === 'acc') {
-            const r = this._readings;
-            return r.accGuidance || r.assistMode || r.assistSpeed || null;
+            return this._readings.accGuidance || null;
         }
         if (name === 'odometer') {
             return this._readings.odoSupreme || this._readings.odoSecure || null;
@@ -882,7 +951,7 @@ class VehicleData extends EventEmitter {
         }
         const kw = this.reading('powerKw'), sp = this._readings.speed;
         const now = this._now();
-        this._trip.add(kw ? kw.value : null, sp && now - sp.at <= 3000 ? sp.value : null, now);
+        this._trip.add(kw ? kw.value : null, this.fresh('speed', SPEED_FRESH_MS) ? sp.value : null, now);
     }
 
     /* The time now (ms), as the readings are timed. */
@@ -893,7 +962,11 @@ class VehicleData extends EventEmitter {
     /* The speed came within ms. */
     fresh(name, ms) {
         const r = this.reading(name);
-        return !!r && this._now() - r.at <= ms;
+        if (!r || (name === 'speed' && this._speedAt === null)) {
+            return false;
+        }
+        const age = name === 'speed' ? this._elapsed() - this._speedAt : this._now() - r.at;
+        return age >= 0 && age <= ms;
     }
 
     _put(s, raw) {
@@ -918,6 +991,9 @@ class VehicleData extends EventEmitter {
         }
         if (value === undefined) {
             return;     /* nothing new: the reading stays */
+        }
+        if (s.reading === 'speed') {
+            this._speedAt = value === null ? null : this._elapsed();
         }
         const before = this._readings[s.reading];
         /* since: when it changed (0 for the first value) */
@@ -973,29 +1049,65 @@ class VehicleData extends EventEmitter {
         return this._proxies[key];
     }
 
-    _watch(s) {
+    _watch(s, gen) {
         const name = s.iface.split('.').pop() + '.' + s.field;
+        const live = () => this._running && gen === this._gen;
         this._proxy(s)
             .then((proxy) => {
+                if (!live()) {
+                    return null;
+                }
                 const f = proxy && proxy[s.field];
                 if (!f || typeof f.subscribe !== 'function') {
                     const e = new Error('no field ' + s.field + ' on this car');
                     e.permanent = true;
                     throw e;
                 }
-                return Promise.resolve(f.subscribe((v) => { if (this._running) this._put(s, v); }))
-                    .then(() => f);
+                return Promise.resolve(f.subscribe((v) => {
+                    if (live()) {
+                        this._sent.set(s, (this._sent.get(s) || 0) + 1);
+                        this._put(s, v);
+                    }
+                })).then((id) => {
+                    const sub = { f, id };
+                    if (!live()) {
+                        this._unsubscribe(sub);   /* stopped meanwhile */
+                        return null;
+                    }
+                    this._subs.push(sub);
+                    return f;
+                });
             })
             .then((f) => {
-                if (!this._running) {
+                if (!f || !live()) {
                     return;
                 }
                 this._log.info(`vehicle: ${name} subscribed`);
                 if (s.read && typeof f.getValue === 'function') {
-                    const read = () => Promise.resolve()
-                        .then(() => f.getValue())
-                        .then((v) => { if (this._running) this._put(s, v); })
-                        .catch(() => { /* the next notification or read */ });
+                    /* one read at a time (one that never answers is let go
+                     * after READ_STALE_MS); its answer dropped if a
+                     * notification came after it went, or the generation ended */
+                    const read = () => {
+                        const at = this._reading.get(s);
+                        if (!live() || (at !== undefined && this._elapsed() - at < READ_STALE_MS)) {
+                            return;
+                        }
+                        const went = this._elapsed(), sent = this._sent.get(s) || 0;
+                        this._reading.set(s, went);
+                        Promise.resolve()
+                            .then(() => f.getValue())
+                            .then((v) => {
+                                const expired = s.reading === 'speed' && this._elapsed() - went > SPEED_FRESH_MS;
+                                if (live() && !expired && this._reading.get(s) === went && (this._sent.get(s) || 0) === sent) {
+                                    this._sent.set(s, sent + 1);
+                                    this._put(s, v);
+                                }
+                            })
+                            .catch(() => { /* the next notification or read */ })
+                            .then(() => {
+                                if (this._reading.get(s) === went) this._reading.delete(s);
+                            });
+                    };
                     read();
                     if (s.pollMs) {
                         this._pollers.push(this._timers.setInterval(read, s.pollMs));
@@ -1003,7 +1115,7 @@ class VehicleData extends EventEmitter {
                 }
             })
             .catch((err) => {
-                if (!this._running) {
+                if (!live()) {
                     return;
                 }
                 if (err && err.permanent) {
@@ -1013,8 +1125,8 @@ class VehicleData extends EventEmitter {
                 this._log.warn(`vehicle: ${name} unavailable: ${err && err.message}; tried again in ${RETRY_MS / 1000} s`);
                 const t = this._timers.setTimeout(() => {
                     this._retries = this._retries.filter((x) => x !== t);
-                    if (this._running) {
-                        this._watch(s);
+                    if (live()) {
+                        this._watch(s, gen);
                     }
                 }, RETRY_MS);
                 this._retries.push(t);
@@ -1023,7 +1135,7 @@ class VehicleData extends EventEmitter {
 }
 
 module.exports = {
-    VehicleData, SIGNALS, SPEED_READ_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
-    driveModeOf, odometerOf, odometerSupremeOf, MILEAGE_SUPREME, SECURE_MILEAGE, FES, EFFICIENCY, FASUS, XAD_SPEED, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
+    VehicleData, SIGNALS, SPEED_READ_MS, SPEED_FRESH_MS, READ_STALE_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
+    driveModeOf, accOf, odometerOf, odometerSupremeOf, MILEAGE_SUPREME, SECURE_MILEAGE, FES, EFFICIENCY, FASUS, XAD_SPEED, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
     speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
 };

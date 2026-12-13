@@ -30,6 +30,9 @@ public:
 
     struct Second {
         uint64_t kb = 0;          /* written */
+        int64_t ms = 1000;        /* the time it covers: a sample is taken at the
+                                   * first tick 1000 ms or more after the last,
+                                   * so a little over a second */
         uint64_t holds = 0;       /* budget holds */
         int64_t flush_ms = -1;    /* offer to flush on average; -1: no frame */
         int64_t queue_kb = -1;    /* the deepest send queue; -1: not read */

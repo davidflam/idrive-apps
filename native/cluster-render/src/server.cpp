@@ -971,9 +971,18 @@ void Server::tick(int64_t now_ms)
             c.closing = true;   /* it reconnects and is answered */
 }
 
-int64_t Server::wake_in_ms(int64_t) const
+int64_t Server::wake_in_ms(int64_t now_ms) const
 {
-    return staggering_ ? 250 : -1;
+    int64_t best = staggering_ ? 250 : -1;
+    /* video_stats are due though no frame comes (a still map's 0 fps) */
+    for (const Client &c : clients_)
+        for (const auto &kv : c.stats_sent)
+            if (kv.second.ms >= 0) {
+                const int64_t w = std::max<int64_t>(1, kv.second.ms + kVideoStatsMs - now_ms);
+                if (best < 0 || w < best)
+                    best = w;
+            }
+    return best;
 }
 
 void Server::read_client(Client &c, int64_t now_ms)
@@ -1178,6 +1187,10 @@ void Server::op_layer(Client &c, const cr::Json &j, int64_t now_ms)
             {"settle_ms", 0, 3600000, (double)vp.dirty_settle_ms},
             {"pan_blocks", 0, 1, vp.pan_blocks ? 1.0 : 0.0}, {"stall_ms", 1000, 600000, (double)vp.stall_ms},
             {"always_packed", 0, 1, vp.always_packed ? 1.0 : 0.0}, {"fresh_ms", 0, 1000, (double)vp.fresh_ms},
+            {"sharpen", 0, 1, vp.sharpen ? 1.0 : 0.0}, {"palette", 0, 1, vp.palette ? 1.0 : 0.0},
+            {"scroll", 0, 1, vp.scroll ? 1.0 : 0.0},   {"smooth", 0, 1, vp.smooth ? 1.0 : 0.0},
+            {"fovea", 0, 1, vp.fovea ? 1.0 : 0.0},     {"stats", 0, 1, vp.stats ? 1.0 : 0.0},
+            {"upscale", 0, 1, vp.upscale ? 1.0 : 0.0},
             {"map_updates", 0, 1, 0}};
         for (auto &e : k)
             if (!num(j, e.key, e.lo, e.hi, &e.cur, &err)) {
@@ -1194,7 +1207,14 @@ void Server::op_layer(Client &c, const cr::Json &j, int64_t now_ms)
         vp.stall_ms = (int)k[7].cur;
         vp.always_packed = k[8].cur != 0;
         vp.fresh_ms = (int)k[9].cur;
-        vp.map_updates = k[10].cur != 0;
+        vp.sharpen = k[10].cur != 0;
+        vp.palette = k[11].cur != 0;
+        vp.scroll = k[12].cur != 0;
+        vp.smooth = k[13].cur != 0;
+        vp.fovea = k[14].cur != 0;
+        vp.stats = k[15].cur != 0;
+        vp.upscale = k[16].cur != 0;
+        vp.map_updates = k[17].cur != 0;
         id = comp_->add_video(c.id, target, lp, vp, now_ms, &err);
     } else if (kind == "image") {
         double iw = lp.rect.w, ih = lp.rect.h, fps = 30;
@@ -1318,6 +1338,13 @@ void Server::on_json(Client &c, const std::string &body, int64_t now_ms)
                                  {"targets", cr::json_quote(targets)},
                                  {"repeat", "1"},
                                  {"always_packed", "1"},
+                                 {"sharpen", "1"},
+                                 {"palette", "1"},
+                                 {"scroll", "1"},
+                                 {"smooth", "1"},
+                                 {"fovea", "1"},
+                                 {"video_stats", "1"},
+                                 {"upscale", "1"},
                                  {"host_edge", "1"},
                                  {"preload", "1"},
                                  {"others_fps", "1"},
@@ -2479,6 +2506,38 @@ void Server::report(int64_t now_ms)
                                      {"ref", std::to_string(kv.first)},
                                      {"state", cr::json_quote(layer_state_name(s))},
                                      {"reason", cr::json_quote(reason)}}));
+        }
+        /* Video layers with stats: what they wrote, about once a second. */
+        for (auto it = c.stats_sent.begin(); it != c.stats_sent.end();)
+            if (c.refs.count(it->first))
+                ++it;
+            else
+                it = c.stats_sent.erase(it);
+        for (const auto &kv : c.refs) {
+            const VideoLayer *v = comp_->video_layer(kv.second);
+            if (!v || !v->video().stats)
+                continue;
+            Client::StatsSent &sent = c.stats_sent[kv.first];
+            const WriteStats w = v->write_stats();
+            if (sent.ms < 0) {
+                sent.ms = now_ms;
+                sent.frames = w.frames;
+                sent.bytes = w.bytes;
+                sent.holds = w.holds;
+                continue;
+            }
+            if (now_ms - sent.ms < kVideoStatsMs)
+                continue;
+            send(c, cr::json_object({{"ev", cr::json_quote("video_stats")},
+                                     {"ref", std::to_string(kv.first)},
+                                     {"frames", std::to_string(w.frames - sent.frames)},
+                                     {"holds", std::to_string(w.holds - sent.holds)},
+                                     {"bytes", std::to_string(w.bytes - sent.bytes)},
+                                     {"ms", std::to_string(now_ms - sent.ms)}}));
+            sent.ms = now_ms;
+            sent.frames = w.frames;
+            sent.bytes = w.bytes;
+            sent.holds = w.holds;
         }
     }
     for (size_t i = clients_.size(); i-- > 0;)

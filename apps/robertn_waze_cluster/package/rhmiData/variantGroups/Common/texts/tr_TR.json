@@ -2,5 +2,6 @@
   "SID_WOC_TITLE": "Haritalar göstergede",
   "SID_WOC_LOGS": "Günlükler",
   "SID_WOC_DIAG": "Tanılama",
-  "SID_WOC_RESULT": "Sonuç"
+  "SID_WOC_RESULT": "Sonuç",
+  "SID_WOC_PERF": "Harita performansı"
 }

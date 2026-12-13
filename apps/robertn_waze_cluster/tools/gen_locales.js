@@ -17,7 +17,7 @@
  * demand), and the RHMI text files
  * (rhmiData/variantGroups/Common/texts of the staged tree): the string ids
  * the HMI shows itself (RHMI_TEXTS: the tile's name, the Logs,
- * Diagnostics and Result pages' titles), en_GB.json and en_US.json in English and those each language
+ * Diagnostics, Result and Map performance pages' titles), en_GB.json and en_US.json in English and those each language
  * names in its words, English where it has none.
  *
  *   node tools/gen_locales.js
@@ -37,7 +37,8 @@ const RHMI_TEXTS = {
     SID_WOC_TITLE: 'Maps on cluster',
     SID_WOC_LOGS: 'Logs',
     SID_WOC_DIAG: 'Diagnostics',
-    SID_WOC_RESULT: 'Result'
+    SID_WOC_RESULT: 'Result',
+    SID_WOC_PERF: 'Map performance'
 };
 
 /* The HMI's English text files (the oap-sdk's names for ENGLISCH__UK and ENGLISCH__US). */

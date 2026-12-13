@@ -2,6 +2,7 @@
  * Copyright (C) 2026 Robert Nisipeanu */
 #include "link_trace.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -121,10 +122,17 @@ void LinkTrace::add(const Second &s)
     minute_.push_back(s);
 }
 
+/* KB a second: what a sample wrote over the time it covers. */
+int64_t per_second(const LinkTrace::Second &x)
+{
+    const int64_t ms = x.ms > 0 ? x.ms : 1000;
+    return (int64_t)((x.kb * 1000 + (uint64_t)ms / 2) / (uint64_t)ms);
+}
+
 std::string LinkTrace::recent_text() const
 {
     std::string s = "upload: the " + std::to_string(recent_.size()) + " s before, oldest first:";
-    series(&s, " KB", recent_, [](const Second &x) { return (int64_t)x.kb; });
+    series(&s, " KB", recent_, [](const Second &x) { return per_second(x); });
     series(&s, "; budget holds", recent_, [](const Second &x) { return (int64_t)x.holds; });
     series(&s, "; offer to flush ms", recent_, [](const Second &x) { return x.flush_ms; });
     series(&s, "; send queue KB", recent_, [](const Second &x) { return x.queue_kb; });
@@ -140,11 +148,12 @@ std::string LinkTrace::recent_text() const
 std::string LinkTrace::minute_text()
 {
     uint64_t kb = 0, top = 0, holds = 0;
-    int64_t queue = -1, queue_sum = 0, queue_n = 0;
+    int64_t queue = -1, queue_sum = 0, queue_n = 0, ms = 0;
     std::string peer;
     for (const Second &x : minute_) {
         kb += x.kb;
-        top = x.kb > top ? x.kb : top;
+        ms += x.ms > 0 ? x.ms : 1000;
+        top = std::max(top, (uint64_t)per_second(x));
         holds += x.holds;
         if (x.queue_kb >= 0) {
             queue_sum += x.queue_kb;
@@ -155,14 +164,16 @@ std::string LinkTrace::minute_text()
             }
         }
     }
-    const size_t n = minute_.size();
     minute_.clear();
     if (!kb)
         return "";
+    /* over the time the samples covered, not their count: each covers a
+     * little over a second, which would otherwise count a few % high */
     char b[256];
-    std::snprintf(b, sizeof b, "upload: in the last %zu s: %llu KB/s on average, %llu at most in a second, %llu budget "
+    std::snprintf(b, sizeof b, "upload: in the last %lld s: %llu KB/s on average, %llu at most in a second, %llu budget "
                                "holds; send queue ",
-                  n, (unsigned long long)(kb / n), (unsigned long long)top, (unsigned long long)holds);
+                  (long long)((ms + 500) / 1000), (unsigned long long)(kb * 1000 / (uint64_t)ms),
+                  (unsigned long long)top, (unsigned long long)holds);
     std::string s = b;
     if (queue < 0)
         return s + "not read";

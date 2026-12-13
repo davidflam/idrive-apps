@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { accShown, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, LABEL, MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_TIME_H, SONG_TIME_Y, SONG_TIME_W, SONG_BAR, SONG_RIGHT, SONG_LINE, songTime, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, BOXES, LEFT, RIGHT, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, POWER_BAR_H, POWER_BAR_X0, POWER_BAR_X1, POWER_BAR_MID, POWER_BAR_ZERO, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { nerdText, NERD_W, accShown, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, LABEL, MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_TIME_H, SONG_TIME_Y, SONG_TIME_W, SONG_BAR, SONG_RIGHT, SONG_LINE, songTime, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, BOXES, LEFT, RIGHT, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, POWER_BAR_H, POWER_BAR_X0, POWER_BAR_X1, POWER_BAR_MID, POWER_BAR_ZERO, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -102,6 +102,24 @@ test('power bar: level in the right box above the cluster\'s black area, the pow
     assert.strictEqual(powerLevel(210), 1, 'clamped');
     assert.strictEqual(powerLevel(25), 0.5);
     assert.strictEqual(powerLevel(null), -1);
+});
+
+test('speed: expire on elapsed time even if the wall clock goes back, then recover', () => {
+    let wall = 100000, elapsed = 100;
+    const v = new vd.VehicleData({ now: () => wall, elapsed: () => elapsed });
+    const signal = vd.SIGNALS.find((s) => s.reading === 'speed');
+    const label = () => ITEMS.find((i) => i.key === 'speed').text(v);
+    v._put(signal, { speedVehicleCentreOfGravity: 5120 });
+    wall -= 60000;
+    elapsed += 3000;
+    assert.strictEqual(label(), '80');
+    elapsed++;
+    assert.strictEqual(v.fresh('speed', 3000), false);
+    assert.strictEqual(label(), '--');
+    v._put(signal, { speedVehicleCentreOfGravity: 3200 });
+    assert.strictEqual(label(), '50');
+    elapsed--;
+    assert.strictEqual(label(), '--');
 });
 
 test('speed: raw x 0.015625; 65535, negative and non-numbers none', () => {
@@ -313,7 +331,7 @@ test('consumption: this drive\'s average from eDrive\'s power over the distance,
     v._readings.consumption = { value: 12.3, at: 0 };
     assert.strictEqual(v.reading('consumption').value, 12.3, "the BC's until this drive has 0.5 km");
     for (let i = 0; i <= 120; i++, clock += 500) {
-        v._readings.speed = { value: 36, at: clock };
+        v._put(vd.SIGNALS.find((s) => s.reading === 'speed'), { speedVehicleCentreOfGravity: 36 * 64 });
         v.poll(true);
     }
     assert.strictEqual(v.reading('consumption').value, 50, "this drive's from eDrive");
@@ -773,10 +791,23 @@ test('CoverArt: the head unit\'s covers only, read and made a rounded square; re
     let now = 0, reads = 0, mtime = 1;
     const notes = [];
     const files = { [COVER_DIR + 'a.jpg']: Buffer.from('jpeg-a') };
+    /* the open files: fd -> path; read gives the file as it is then */
+    const fds = {};
+    let nextFd = 10;
     const fsFake = {
-        stat: (p, cb) => setImmediate(() => (files[p] ? cb(null, { mtimeMs: mtime, size: files[p].length, isFile: () => true })
-            : cb(Object.assign(new Error('no'), { code: 'ENOENT' })))),
-        readFile: (p, cb) => setImmediate(() => { reads++; cb(null, files[p]); })
+        open: (p, flags, cb) => setImmediate(() => {
+            assert.strictEqual(flags, 'r');
+            if (!files[p]) return cb(Object.assign(new Error('no'), { code: 'ENOENT' }));
+            fds[nextFd] = p;
+            cb(null, nextFd++);
+        }),
+        fstat: (fd, cb) => setImmediate(() => cb(null, { mtimeMs: mtime, size: files[fds[fd]].length, isFile: () => true })),
+        read: (fd, buf, off, len, pos, cb) => setImmediate(() => {
+            if (pos === 0) reads++;
+            const got = files[fds[fd]].copy(buf, off, pos, Math.min(files[fds[fd]].length, pos + Math.min(len, 4)));
+            cb(null, got);
+        }),
+        close: (fd, cb) => { assert.ok(fds[fd], 'opened'); delete fds[fd]; setImmediate(cb); }
     };
     const decodes = [];
     const decode = (b, o) => { decodes.push(o); if (String(b) === 'bad') throw new Error('not a JPEG'); return { width: 2, height: 2, data: Buffer.alloc(16, 200) }; };
@@ -786,7 +817,7 @@ test('CoverArt: the head unit\'s covers only, read and made a rounded square; re
     assert.strictEqual(c.current().rgba.length, 68 * 68 * 4);
     assert.strictEqual(reads, 1);
     assert.ok(decodes.length === 2 && decodes[0].eighth === true && !decodes[1].eighth, 'an eighth, then whole as that was too small');
-    assert.ok(notes.some((l) => /^cover: a\.jpg shown \(2x2, 6 bytes, \d+ ms\)$/.test(l)), notes.join('\n'));
+    assert.ok(notes.some((l) => /^cover: a\.jpg shown \(2x2, 6 bytes, \d+ ms, 1 slices\)$/.test(l)), notes.join('\n'));
     c.want(COVER_DIR + 'a.jpg', 'song 1');
     now += CHECK_MS;
     c.want(COVER_DIR + 'a.jpg', 'song 1');
@@ -823,6 +854,56 @@ test('CoverArt: the head unit\'s covers only, read and made a rounded square; re
     assert.strictEqual(c.current(), null);
     c.want('/etc/passwd', 'song 5');
     assert.strictEqual(c.current(), null, 'not a cover\'s path: none, nothing read');
+    await until('every file closed', () => Object.keys(fds).length === 0);
+    /* a file that grows past MAX_BYTES after it was looked at: at most one byte more read */
+    const { NOTED_MAX, SLICE_MS } = require('../src/cover_art.js');
+    let grown = 0;
+    const growFs = Object.assign({}, fsFake, {
+        fstat: (fd, cb) => setImmediate(() => cb(null, { mtimeMs: 1, size: 10, isFile: () => true })),
+        read: (fd, buf, off, len, pos, cb) => setImmediate(() => { grown = Math.max(grown, buf.length); buf.fill(1, off, off + len); cb(null, len); })
+    });
+    files[COVER_DIR + 'grow.jpg'] = Buffer.alloc(10);
+    const notes2 = [];
+    const cg = new CoverArt({ fs: growFs, decode, note: (l) => notes2.push(l), now: () => 0 });
+    cg.want(COVER_DIR + 'grow.jpg', 's');
+    await until('grown noted', () => notes2.length === 1);
+    assert.ok(grown === 11 && cg.current() && cg.current().rgba.length === 68 * 68 * 4, 'read as far as it said, plus the byte that tells a grown file: ' + grown);
+    /* the notes remembered: at most NOTED_MAX */
+    for (let i = 0; i < NOTED_MAX + 50; i++) cg._say(COVER_DIR + 'n' + i + '.jpg', 'x');
+    assert.strictEqual(cg._noted.size, NOTED_MAX);
+    cg._say(COVER_DIR + 'n0.jpg', 'x');
+    assert.strictEqual(notes2.filter((l) => / n0\.jpg x$/.test(l)).length, 2, 'the oldest forgotten, so noted again');
+    /* the real decoder, a slice at a time: each slice gives the others their turn; a new song stops it */
+    /* 600 x 600, one colour (ffmpeg, 2389 bytes) */
+    const flat = Buffer.from('/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYwLjMxLjEwMgD/2wBDAAg+Pkk+SVVVVVVVVWRdZGhoaGRkZGRoaGhwcHCDg4NwcHBoaHBwfHyDg4+Tj4eHg4eTk5ubm7q6srLZ2eD/////xABMAAEBAAAAAAAAAAAAAAAAAAAABQEBAQAAAAAAAAAAAAAAAAAAAAYQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAJYAlgDASIAAhEAAxEA/9oADAMBAAIRAxEAPwCCAu06AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//2Q==', 'base64');
+    files[COVER_DIR + 'flat.jpg'] = flat;
+    let clock = 0, others = 0, auto = true;
+    const immediates = [];
+    const runOne = () => { others++; immediates.shift()(); };
+    const cs = new CoverArt({ fs: fsFake, note: (l) => notes2.push(l), now: () => 0,
+        clock: () => (clock += SLICE_MS / 2), setImmediate: (f) => { immediates.push(f); if (auto) setImmediate(runOne); } });
+    cs.want(COVER_DIR + 'flat.jpg', 'f');
+    await until('flat decoded', () => cs.current());
+    const shown = notes2.find((l) => /flat\.jpg shown/.test(l));
+    const m = /^cover: flat\.jpg shown \(75x75, 2389 bytes, \d+ ms, (\d+) slices\)$/.exec(shown);
+    assert.ok(m && Number(m[1]) > 10 && others === Number(m[1]) - 1, shown + ' ' + others);
+    const px = cs.current().rgba;
+    const mid = (34 * 68 + 34) * 4;
+    assert.ok(Math.abs(px[mid] - 0x33) < 8 && Math.abs(px[mid + 1] - 0x66) < 8 && Math.abs(px[mid + 2] - 0xcc) < 8, Array.from(px.subarray(mid, mid + 4)).join());
+    /* a new song while it decodes: it stops, and nothing is shown for it (the slices run by hand) */
+    files[COVER_DIR + 'flat2.jpg'] = flat;
+    auto = false;
+    others = 0;
+    cs.want(COVER_DIR + 'flat2.jpg', 'g');
+    await until('decoding', () => immediates.length === 1);
+    runOne();
+    runOne();
+    assert.strictEqual(immediates.length, 1, 'still decoding after three slices');
+    cs.want(null, 'h');
+    runOne();
+    assert.ok(immediates.length === 0 && cs.current() === null && !cs._busy, 'stopped at the next slice');
+    assert.ok(!notes2.some((l) => /flat2/.test(l)), 'nothing noted for it: ' + notes2.filter((l) => /flat/.test(l)).join(' / '));
+    await until('every file closed again', () => Object.keys(fds).length === 0);
     /* the real decoder on a real JPEG */
     const jpeg = require('../src/jpeg_decoder.js');
     const tiny = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDwKiiivzI/uM//2Q==', 'base64');
@@ -852,6 +933,100 @@ test('songOf: title and artist by their names or in pairs; album and others left
     assert.strictEqual(vd.songOf({ title: '   ' }), null);
     assert.strictEqual(vd.songOf(null), null);
     assert.strictEqual(vd.songOf({ title: 'a\n  b' + 'c'.repeat(300) }).length, 203, 'one line, at most 200 characters');
+});
+
+test('VehicleData: each start its own: stopped, its subscriptions undone and late answers dropped; one read at a time, older than a notification dropped', async () => {
+    let now = 1000;
+    const SPEED = 'de.bmw.infotainment.vehicle.Vehicle2';
+    /* a speed field whose subscribe answers an id, unsubscribe takes it back,
+     * and getValue answers when the test says */
+    const field = { subs: {}, next: 1, unsubscribed: [], reads: [] };
+    let proxyGate = null;
+    const someip = {
+        buildTypedProxy(iface) {
+            if (iface !== SPEED) return Promise.reject(Object.assign(new Error('none here'), {}));
+            const proxy = {
+                init: () => Promise.resolve(),
+                waitUntilAvailable: () => proxyGate ? proxyGate.p : Promise.resolve(),
+                statusCarSpeed2: {
+                    subscribe(cb) { const id = field.next++; field.subs[id] = cb; return Promise.resolve(id); },
+                    unsubscribe(id) { field.unsubscribed.push(id); delete field.subs[id]; return Promise.resolve(); },
+                    getValue() { return new Promise((res) => field.reads.push(res)); }
+                }
+            };
+            return Promise.resolve(proxy);
+        }
+    };
+    const kmh = (k) => ({ speedVehicleCentreOfGravity: Math.round(k * 64) });
+    const send = (k) => Object.values(field.subs).forEach((cb) => cb(kmh(k)));
+    const t = fakeTimers();
+    const v = new vd.VehicleData({ someip, now: () => now, setTimeout: t.setTimeout, clearTimeout: t.clearTimeout,
+        setInterval: t.setInterval, clearInterval: t.clearInterval });
+    v.start();
+    await until('subscribed', () => Object.keys(field.subs).length === 1 && field.reads.length === 1);
+    /* a read goes, a notification comes, then the read answers older: the notification's kept */
+    send(50);
+    field.reads.shift()(kmh(40));
+    await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(Math.round(v.reading('speed').value), 50, 'the read older than the notification dropped');
+    /* the poll: one read at a time, a hung one let go after READ_STALE_MS */
+    const poll = t.intervals.find((h) => h.ms === vd.SPEED_READ_MS);
+    poll.fn();
+    poll.fn();
+    poll.fn();
+    await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(field.reads.length, 1, 'one read at a time');
+    now += vd.READ_STALE_MS;
+    poll.fn();
+    await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(field.reads.length, 2, 'a read unanswered that long no longer holds the next');
+    /* the newer read answers first, then the hung one: the hung one's is older, dropped */
+    field.reads.pop()(kmh(61));
+    await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(Math.round(v.reading('speed').value), 61);
+    field.reads.shift()(kmh(60));
+    await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(Math.round(v.reading('speed').value), 61, 'the hung read\'s late answer, older than the newer read\'s, dropped');
+    poll.fn();
+    await until('speed read', () => field.reads.length === 1);
+    now += 3001;
+    field.reads.shift()(kmh(90));
+    await new Promise((r) => setTimeout(r, 5));
+    assert.ok(!v.fresh('speed', 3000), 'a slow reply cannot refresh an expired speed');
+    /* stopped: undone, nothing after it counts */
+    v.stop();
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepStrictEqual(field.unsubscribed, [1], 'its subscription undone');
+    assert.ok(t.intervals.length === 0 && t.timeouts.length === 0, 'no timer left');
+    /* started again: one subscription, a late answer of the old one dropped */
+    poll.fn();
+    await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(field.reads.length, 0, 'the old poll reads nothing');
+    v.start();
+    await until('subscribed again', () => Object.keys(field.subs).length === 1 && field.reads.length === 1);
+    field.reads.shift()(kmh(70));
+    await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(Math.round(v.reading('speed').value), 70);
+    for (let i = 0; i < 5; i++) {
+        v.stop();
+        v.start();
+    }
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(Object.keys(field.subs).length, 1, 'started and stopped five times: one subscription');
+    assert.strictEqual(t.intervals.filter((h) => h.ms === vd.SPEED_READ_MS).length, 1, 'one poll');
+    /* stopped while the service is still coming: nothing subscribed when it comes */
+    v.stop();
+    await new Promise((r) => setTimeout(r, 5));
+    let open;
+    proxyGate = { p: new Promise((r) => { open = r; }) };
+    v._proxies = {};
+    v.start();
+    await new Promise((r) => setTimeout(r, 5));
+    v.stop();
+    open();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(Object.keys(field.subs).length, 0, 'the late service: no subscription left');
+    assert.ok(t.intervals.length === 0, 'and no poll');
 });
 
 test('VehicleData: a decoder that throws or a subscribe that fails never throws out', async () => {
@@ -952,6 +1127,10 @@ test('eDrive: asked while on the panel (its other askers kept), its charge and r
     now += 1000;
     e.poll(true);
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(wanted, 'utf8')), { t: now, soc: true, power: true }, 'a stale ask not kept');
+    fs.writeFileSync(wanted, JSON.stringify({ t: now + 60000, other: true }));
+    now += 1000;
+    e.poll(true);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(wanted, 'utf8')), { t: now, soc: true, power: true }, 'an ask from the future (the clock set back) not kept');
     /* eDrive started with the car: the charge, no range */
     fs.writeFileSync(shared, JSON.stringify({ t: now, kw: null, soc: 87.4, rangeKm: null }));
     now += 1000;
@@ -1204,9 +1383,28 @@ test('dashboard: the cruise control in the left box between km/h and the song, c
     d.stop();
 });
 
-test('VehicleData: the cruise control from the driver assistance, none until what it sends is known', () => {
+test('VehicleData: the cruise control from the driver assistance, none until it says so', () => {
     const v = new vd.VehicleData({});
     assert.strictEqual(v.reading('acc'), null);
+});
+
+test('accOf: the longitudinal guidance as an iX3 sent it (2026-12-12): set speed and state, else nothing', () => {
+    const lg = (xcc, req, fn) => ({ cRCDisplayDriverAssistenceSystemLongitudinalGuidance: 246, displayXCC: xcc,
+        activeFunctionDriverAssistenceSystemLDM: fn || 'XCC_AKTIV', displaySLD: 0, statusISA2: 'ISA_NICHT_AKTIV',
+        displayGapChoice: 6, displayRequestSpeed: req, valueRequestSpeed: 1538 });
+    assert.deepStrictEqual(vd.accOf(lg(40, 11)), { state: 'on', speed: 40 }, 'regulating (11)');
+    assert.deepStrictEqual(vd.accOf(lg(44, 10)), { state: 'on', speed: 44 }, 'regulating (10)');
+    assert.deepStrictEqual(vd.accOf(lg(32, 6)), { state: 'standby', speed: 32 }, 'standby (6)');
+    assert.strictEqual(vd.accOf(lg(32, 6)), vd.accOf(lg(32, 6)), 'the same object while nothing changed');
+    assert.strictEqual(vd.accOf(lg(0, 2, 'KEINE_LAENGSDYNAMIKFUNKTION_AKTIV')), null, 'off');
+    assert.strictEqual(vd.accOf(lg(4095, 15, 'SIGNAL_UNBEFUELLT')), null, 'no signal');
+    assert.strictEqual(vd.accOf(lg(4095, 10)), null, 'a set speed out of range');
+    assert.strictEqual(vd.accOf(null), null);
+    assert.deepStrictEqual(vd.accOf({ value: lg(50, 10) }), { state: 'on', speed: 50 }, 'wrapped one level');
+    const s = vd.SIGNALS.find((x) => x.field === 'displayDriverAssistenceSystemLongitudinalGuidance');
+    assert.strictEqual(s.decode, vd.accOf);
+    assert.deepStrictEqual(accShown({ value: vd.accOf(lg(44, 10)) }), { speed: '44', on: true }, 'shown green');
+    assert.deepStrictEqual(accShown({ value: vd.accOf(lg(32, 6)) }), { speed: '32', on: false }, 'shown grey');
 });
 
 test('odometerSupremeOf: MileageSupreme in metres, as an iX3 sent it (2026-12-12), whole km', () => {
@@ -1216,6 +1414,30 @@ test('odometerSupremeOf: MileageSupreme in metres, as an iX3 sent it (2026-12-12
     assert.strictEqual(vd.odometerSupremeOf({ qualifierMileageSupreme: 'EVENT_DATA_AVAILABLE' }), null);
     assert.strictEqual(vd.odometerSupremeOf(null), null);
     assert.strictEqual(vd.SIGNALS.find((x) => x.field === 'mileageSupreme').decode, vd.odometerSupremeOf);
+});
+
+test('nerdText: the map\'s fps and KB an update from the render\'s status, with stats on; in every language clear of its neighbours', () => {
+    const rs = { perf_stats: 1, map_fps: '9.8', map_kb: 214 };
+    assert.strictEqual(nerdText(rs, '.'), '9.8 fps  214 KB/frame');
+    assert.strictEqual(nerdText(Object.assign({}, rs, { map_fps: '0.0', map_kb: 0 }), ','), '0,0 fps  0 KB/frame', 'a still map');
+    assert.strictEqual(nerdText(Object.assign({}, rs, { perf_stats: 0 }), '.'), '', 'stats off');
+    assert.strictEqual(nerdText({ perf_stats: 1 }, '.'), '', 'none yet');
+    assert.strictEqual(nerdText(null, '.'), '');
+    const i18n = require('../src/i18n.js');
+    const text = {};
+    interGlyphs('TEXT').glyphs.forEach((g) => { text[g.char] = g; });
+    const modeLeft = 1330 - Array.from('COMFORT+').reduce((n, c) => n + text[c].advance, 0) * 37 / 40;
+    try {
+        require('../src/locales.js').concat([{ code: 'en', hmiLanguages: ['ENGLISCH__UK'] }]).forEach((l) => {
+            i18n.setHmiLanguage(l.hmiLanguages[0]);
+            const s = nerdText({ perf_stats: 1, map_fps: '30.0', map_kb: 1013 }, decimalMark(l.code));
+            assert.ok(Array.from(s).every((c) => text[c]), `${l.code}: every glyph in the font: ${s}`);
+            const w = Array.from(s).reduce((n, c) => n + text[c].advance, 0) * 30 / 40;
+            assert.ok(w <= NERD_W && ODO_MID - w / 2 >= 600 && ODO_MID + w / 2 <= modeLeft - 20, `${l.code}: ${s} fits (${Math.round(w)} px)`);
+        });
+    } finally {
+        i18n.setHmiLanguage('ENGLISCH__UK');
+    }
 });
 
 test('odometerOf and odometerText: km by name or alone, plausible only; grouped by the mark the decimal one is not', () => {
@@ -1332,8 +1554,8 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, BOXES.length + 4 + ITEMS.length + 9 + 3,
-            'the boxes, the band, the line, the two bars, every readout, the song\'s six, the mode, the odometer\'s two and the cruise control\'s three');
+        assert.strictEqual(refs.length, BOXES.length + 4 + ITEMS.length + 10 + 3,
+            'the boxes, the band, the line, the two bars, every readout, the song\'s six, the mode, the odometer\'s two, the stats\' one and the cruise control\'s three');
         const songRefs = refs.slice(BOXES.length + 4 + ITEMS.length);
         const readoutRefs = refs.slice(0, BOXES.length + 4 + ITEMS.length);
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));
@@ -1394,12 +1616,27 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         assert.strictEqual(d.live, true);
         d.tick();
         await until('again', () => dash().length === 2);
+        /* live 1 says what the readouts hide whole: the boxes' insides and
+         * the band's black rows, on 4-pixel edges; live 0 says nothing */
+        const covers = () => render.received.filter((m) => m.cmd === 'dash').map((m) => m.cover);
+        const all = '200,132,324,380;1396,132,324,380;0,660,1920,60;' +
+            '0,0,96,120;96,0,128,60;224,0,140,28;776,0,44,72;820,0,304,100;1604,0,156,36;1760,0,92,80;1852,0,68,132';
+        assert.deepStrictEqual(covers(), [all, all]);
+        /* every rect inside the panel, on 4-pixel edges, none overlapping */
+        const { COVER } = require('../src/dashboard.js');
+        assert.ok(COVER.length <= 16);
+        COVER.forEach((r, i) => {
+            assert.ok([r.x, r.y, r.w, r.h].every((v) => v % 4 === 0) && r.w > 0 && r.h > 0 && r.x + r.w <= 1920 && r.y + r.h <= 720);
+            COVER.slice(i + 1).forEach((o) => assert.ok(o.x >= r.x + r.w || r.x >= o.x + o.w || o.y >= r.y + r.h || r.y >= o.y + o.h));
+        });
         /* the speed stale: live 0, once */
         vehicle.freshSpeed = false;
         d.tick();
         d.tick();
         await sleep(50);
         assert.deepStrictEqual(dash(), ['1', '1', '0']);
+        assert.strictEqual(byKey('speed').text, '--');
+        assert.strictEqual(covers()[2], undefined, 'no cover with live 0');
         vehicle.freshSpeed = true;
         d.tick();
         await until('back', () => dash().length === 4);

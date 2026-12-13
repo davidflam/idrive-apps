@@ -39,9 +39,10 @@
 'use strict';
 
 const { interGlyphs } = require('./dash_font.js');
+const i18n = require('./i18n.js');
 
 const TICK_MS = 500;
-const SPEED_FRESH_MS = 3000;
+const { SPEED_FRESH_MS } = require('./vehicle_data.js');
 const APP = 'robertn_waze_cluster';
 
 /* The two fonts, Inter Display: the speed's and the gear's, large, of the
@@ -401,6 +402,31 @@ function rangeLevel(r) {
 const BAND_FS = 'precision mediump float;varying vec2 v_uv;' +
     'void main(){gl_FragColor=vec4(0.0,0.0,0.0,clamp(0.15+2.6*v_uv.y,0.0,1.0));}';
 
+/* What of the panel the readouts hide whole while they show: the boxes'
+ * insides clear of their round corners (BOX_R's arc is at most 8 px in
+ * from a side at a 45 degree corner) and the band's rows from 4 px under
+ * where its alpha (0.15 + 2.6 v) is 1, each edge in to a multiple of 4
+ * (the map's blocks): at least 4 px of the readouts' black round each,
+ * so the map's 4x4 blocks blending with their neighbours never show it. Sent with "dash" live 1, so waze-on-cluster sends the map
+ * black and unchanging there, and nothing for it. */
+const COVER_IN = 8;
+const in4 = (v) => Math.ceil(v / 4) * 4, out4 = (v) => Math.floor(v / 4) * 4;
+const coverOf = (x0, y0, x1, y1) => ({ x: in4(x0), y: in4(y0), w: out4(x1) - in4(x0), h: out4(y1) - in4(y0) });
+/* And what the iX3 cluster's bezel hides at the top: its two upper corners
+ * and the driver camera's housing in the middle, in steps, measured on a
+ * photo of the car with the map shown (2026-12-12; the boxes' corners as
+ * the reference, within 2 px), each 16 px clear of where the map shows,
+ * the housing's 24 px (it stands in front of the panel: seen a little from
+ * under it). */
+const BEZEL = [
+    { x: 0, y: 0, w: 96, h: 120 }, { x: 96, y: 0, w: 128, h: 60 }, { x: 224, y: 0, w: 140, h: 28 },
+    { x: 776, y: 0, w: 44, h: 72 }, { x: 820, y: 0, w: 304, h: 100 },
+    { x: 1604, y: 0, w: 156, h: 36 }, { x: 1760, y: 0, w: 92, h: 80 }, { x: 1852, y: 0, w: 68, h: 132 }
+];
+const COVER = BOXES.map((b) => coverOf(b.x + COVER_IN, b.y + COVER_IN, b.x + b.w - COVER_IN, b.y + b.h - COVER_IN))
+    .concat([coverOf(BAND.x, BAND.y + BAND.h * (1 - 0.15) / 2.6 + 4, BAND.x + BAND.w, BAND.y + BAND.h)], BEZEL);
+const COVER_TEXT = COVER.map((r) => [r.x, r.y, r.w, r.h].join(',')).join(';');
+
 /* What each readout shows. */
 function speedText(r) {
     return r ? String(Math.round(r.value)) : '--';
@@ -495,6 +521,21 @@ function odometerText(r, mark) {
     return String(Math.floor(r.value)).replace(/\B(?=(\d{3})+(?!\d))/g, mark === ',' ? '.' : ',') + ' km';
 }
 
+/* Stats for nerds in the odometer's place (the app's Map performance
+ * page): the map's updates a second and KB an update as the render's
+ * status has them ("9,8 fps  214 KB/quadro"); '' while it has none. */
+const NERD_W = 440, NERD_H = 30, NERD_Y = 670;
+function nerdText(rs, mark) {
+    if (!rs || rs.perf_stats !== 1 || typeof rs.map_kb !== 'number' || !isFinite(rs.map_kb)) {
+        return '';
+    }
+    const fps = Number(rs.map_fps);
+    if (rs.map_fps === undefined || !isFinite(fps) || fps < 0) {
+        return '';
+    }
+    return i18n.t('{0} fps  {1} KB/frame', fps.toFixed(1).replace('.', mark === ',' ? ',' : '.'), String(Math.round(rs.map_kb)));
+}
+
 /* The selector's position the gear readout names (D for D5), or null. */
 function stageOf(r) {
     const c = r && String(r.value).charAt(0);
@@ -507,7 +548,7 @@ function centred(box, y, h) {
     return { x: box.x, y: y, w: box.w, h: h };
 }
 const ITEMS = [
-    { key: 'speed', font: 'big', rect: centred(LEFT, SPEED_Y, BIG), text: (v) => speedText(v.reading('speed')) },
+    { key: 'speed', font: 'big', rect: centred(LEFT, SPEED_Y, BIG), text: (v) => speedText(v.fresh('speed', SPEED_FRESH_MS) ? v.reading('speed') : null) },
     { key: 'speedUnit', font: 'small', rect: centred(LEFT, UNIT_Y, 36), text: () => 'km/h', color: () => LABEL },
     { key: 'power', font: 'small', rect: POWER_TEXT, text: (v, shown) => powerText(v.reading('power'), v.reading('powerKw'), shown && shown.decimal),
         color: (v) => (powerRegen(v.reading('power'), v.reading('powerKw')) ? REGEN : WHITE) },
@@ -576,6 +617,7 @@ class Dashboard {
         this._song = null;      /* the song's layers: { note, title, artist, cover, bar, time }, its layout as last set, shown */
         this._acc = null;       /* the cruise control's layers: { icon, speed, unit, key, shown } */
         this._odo = null;       /* the odometer's layers: { label, number, value, x, shown } */
+        this._nerd = null;      /* stats for nerds in its place: { text, value, shown } */
         this._colors = {};      /* item key -> its colour as last set */
         this._states = {};      /* layer ref -> its state, as cluster-render says */
         this._shown = null;     /* the layers asked visible */
@@ -640,7 +682,7 @@ class Dashboard {
     _say(live, why) {
         if (live || this.live) {
             try {
-                this._control.sendDash(live);
+                this._control.sendDash(live, live ? COVER_TEXT : '');
             } catch (e) {
                 /* the render's own timeout puts the gauges back */
             }
@@ -773,7 +815,22 @@ class Dashboard {
             return;
         }
         try {
-            const t = odometerText(this._vehicle.reading('odometer'), decimalMark(this._language()));
+            const mark = decimalMark(this._language());
+            const rs = this._control && this._control.connectedRender() ? this._control.renderStatus : null;
+            const nerd = this._nerd ? nerdText(rs, mark) : '';
+            if (this._nerd) {
+                if (nerd && nerd !== this._nerd.value) {
+                    this._nerd.value = nerd;
+                    this._nerd.text.set(nerd);
+                }
+                const on = !!this._shown && !!nerd;
+                if (on !== this._nerd.shown) {
+                    this._nerd.shown = on;
+                    this._cr.set(this._nerd.text.ref, { visible: on });
+                }
+            }
+            /* the odometer, or none while the stats take its place */
+            const t = nerd ? '' : odometerText(this._vehicle.reading('odometer'), mark);
             if (t !== o.value) {
                 o.value = t;
                 if (t) {
@@ -882,6 +939,7 @@ class Dashboard {
         this._song = null;
         this._mode = null;
         this._odo = null;
+        this._nerd = null;
         this._acc = null;
         this._shapes = BOXES.map((b) => cr.effect({ target: 'panel', klass: 'overlay', x: b.x, y: b.y, w: b.w, h: b.h,
             fs: boxFs(b.w, b.h), visible: false })).concat([cr.effect({ target: 'panel', klass: 'overlay', x: BAND.x, y: BAND.y,
@@ -940,12 +998,16 @@ class Dashboard {
                 number: this._makeText(cr, this._fonts.small, smallRef, { target: 'panel', klass: 'overlay', z: 1, align: 'left',
                     maxGlyphs: 16, color: ODO_COLOR, visible: false, x: ODO_MID - ODO_W / 2 + 60, y: BAND_TEXT_Y, w: ODO_W, h: BAND_TEXT_H }),
                 value: null, x: null, shown: false };
+            this._nerd = { text: this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: 'center',
+                maxGlyphs: 32, color: ODO_COLOR, visible: false, x: ODO_MID - NERD_W / 2, y: NERD_Y, w: NERD_W, h: NERD_H }),
+                value: null, shown: false };
             cr.uniform(this._song.bar, 'u_level', [0]);
             cr.uniform(this._song.bar, 'u_pos', [0]);
         } catch (e) {
             this._song = null;
             this._mode = null;
             this._odo = null;
+            this._nerd = null;
             this._log.warn(`readouts: no song: ${e && e.message}`);
         }
     }
@@ -987,6 +1049,7 @@ class Dashboard {
         this._song = null;
         this._mode = null;
         this._odo = null;
+        this._nerd = null;
         this._acc = null;
         this._colors = {};
         this._states = {};
@@ -1002,10 +1065,10 @@ class Dashboard {
     }
 }
 
-module.exports = { songVisual, accShown, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, MODE, MODE_COLORS, modeText, odometerText, ODO_MID, ODO_GAP, ODO_LABEL, ODO_LABEL_H, ODO_LABEL_Y,
+module.exports = { nerdText, NERD_W, NERD_Y, NERD_H, songVisual, accShown, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, MODE, MODE_COLORS, modeText, odometerText, ODO_MID, ODO_GAP, ODO_LABEL, ODO_LABEL_H, ODO_LABEL_Y,
     SONG_TIME_H, SONG_TIME_Y, SONG_TIME_W, SONG_BAR, SONG_RIGHT, songBarFs, songTime, songProgressLayout, SONG,
     SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, SONG_LINE, songLayout, songWidth,
-    Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BOXES, LEFT, RIGHT, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs,
+    Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, COVER, COVER_TEXT, BOXES, LEFT, RIGHT, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs,
     POWER_BAR, POWER_BAR_H, POWER_BAR_X0, POWER_BAR_X1, POWER_BAR_MID, POWER_BAR_ZERO, POWER_TEXT, powerLevel, powerBarFs, BIG_CHARS,
     speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark,
     POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN, LABEL, STAGE_W };

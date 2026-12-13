@@ -443,7 +443,19 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
   at least every 1.5 s (`control.h`). Without that word for 1.5 s, the
   app's connection gone, or the app not running, the map goes back to the
   centre and the gauges show again. With `cluster_target = map` the word
-  changes nothing.
+  changes nothing. With the heartbeat the app sends
+  `cover`, what of the panel is hidden whole while it shows (at most 16
+  rects): the boxes' insides and the band's black rows
+  (`200,132,324,380;1396,132,324,380;0,660,1920,60`, each with at least
+  4 px of the readouts' black round it), and what the iX3 cluster's bezel
+  hides at the top, its upper corners and the driver camera's housing, in
+  8 steps measured on a photo of the car, 16 px clear of the map's edge
+  (24 px under the housing): while the map fills the panel its frames go
+  black and unchanging there, so neither the head unit nor the upload
+  spends anything on them (32% of a 1920x720 frame). The log says `render: the map under the readouts not sent`.
+  When the readouts go, the newest frame is sent whole again before the
+  map goes back to the centre; the HUD always gets the whole frame. An
+  older app sends no cover: nothing is cut.
 - **What to expect.** While the map fills the panel the gauges are hidden
   and the app's readouts show in their place; the cluster's warnings still
   take it off screen. The map is sent at 1536x576 for its frame rate: a
@@ -452,8 +464,53 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
   (cluster-render README, "Upload budget") write a moving map only two or
   three times a second. The cost is a slightly softer picture; at 1280x480
   (1.5x) a moving map was smoother and softer still.
-  `always_packed = 1` in `features.conf` sends about a third of the bytes
-  again, softer still.
+  With `always_packed = 1` in `features.conf` (the app's Smoother map)
+  patchd writes `tex_size = 1920x720` instead: the map goes at the panel's
+  own size, drawn 1:1, not scaled up. With a cluster-render whose hello
+  takes `palette` it goes as 6-bit indexes of an adaptive palette of 64
+  colours (1,036,800 B a whole picture, only the changed 4x4 blocks
+  after it), fitted from the map itself, so night and day both keep their
+  colours, sharp, with no blocks; with an older one as packed 4x4 blocks
+  (691,200 B a whole picture, about half the exact 1536x576's). Packing
+  the 1920x720 map as blocks cost cluster-render about 40% of a head-unit
+  core on the car, against 26% at 1536x576 (2026-12-12), with or without
+  `sharpen`, so it is not sharpened. It takes effect at the next head-unit start, as
+  the checkbox does. Unticking it goes back to 1536x576, exact.
+  The app's Map performance page (`{"cmd":"perf",...}`, kept in
+  `perf_state_file`, all off until ticked; each takes effect at once, the
+  map's layer made again) asks cluster-render for that palette map's
+  `scroll` (a map that moved up or down sends only the rows it gained),
+  `smooth` (with scroll, the cluster slides it into place between updates;
+  the black under the readouts then starts 48 rows lower and none is sent
+  under the bottom band, which a glide shows above it) and `fovea` (the
+  sides at half size), and `stats`: the status gets `map_fps` and `map_kb`
+  (updates a second, KB an update) for the app's bottom band; and
+  `blocks`: the map as packed 4x4 blocks instead of the palette (4 bits a
+  pixel against 6: a third fewer bytes an update, a little softer, by
+  `make codec-bench` 38.9 against 42.6 dB on a real map at 1280x480;
+  `scroll`, `smooth`, `fovea` and the smooth enlarging are the palette's,
+  so off with it). The status has the five as `perf_*`; the map layer's log line names them. The
+  page's Map resolution (`scale`: 100, 125, 150 or 200, 100 until set,
+  status `perf_scale`) sends the whole panel's map that many hundredths
+  smaller (1536x576, 1280x480 or 960x360): the scaling worker makes each
+  frame (about 1 ms on a desktop core), the cover masks the decoded frame
+  before it, and cluster-render enlarges it to the panel, smoothly where
+  its hello has `upscale`. The bytes an update fall with the area (to
+  0.64, 0.44 or 0.25 of 1920x720's).
+- **Adaptive resolution** is experimental and off by default. The control
+  command `{"cmd":"perf","adaptive":"1","profile":"1"}` enables Balanced.
+  Quality (0), Balanced (1) and Performance (2) target 20, 25 and 30 fps,
+  bounded by the configured rate and the renderer. They allow at most
+  1.25x, 1.5x and 2x downscaling. Only the unhosted full-panel map changes.
+  The manual scale stays in the settings file. Status reports
+  `perf_adaptive`, `perf_profile` and `perf_effective_scale` in hundredths.
+  Internal video stats do not turn on the dashboard counters.
+  At 85% of the current upload cap or on budget holds below 90% of the
+  target rate for one second, move down one step. A cap cut on a busy map
+  also triggers a step. Below 60% for five seconds with no holds, move up
+  if the larger frame is estimated to fit. The previous layer stays until
+  the replacement is shown, for up to 1.5 seconds. A refusal or timeout
+  triggers one retry without overlap.
 - **Not yet tried on a car.** IC_MID's geometry has only been measured as
   BMW ships it, not on this tool's `KI_KOMBI_VARIANT` 7 clusters.
 - **Removing it.** Untick the checkbox and restart the head unit; removing

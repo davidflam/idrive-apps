@@ -36,6 +36,7 @@ void MapFeeds::follow()
          * the HUD goes exact */
         fc.vpp_scale = false;   /* the HUD scales whole frames */
         fc.always_packed = false;   /* cluster map only */
+        fc.perf = FeedConfig::Perf();   /* likewise */
         hud_.reset(new MapFeed(fc));
         hud_->set_stream(live_, frozen_, picture_);
         hud_->changed(id_);
@@ -122,6 +123,20 @@ void MapFeeds::set_full_live(bool on)
         cluster_->set_full_live(on);
     if (changed)
         send_card();   /* large on the whole panel, else at its size */
+}
+
+void MapFeeds::set_cover(const std::vector<crk::QuadRect> &rects)
+{
+    base_.cover = rects;
+    if (cluster_)
+        cluster_->set_cover(rects);
+}
+
+void MapFeeds::set_perf(const FeedConfig::Perf &p)
+{
+    base_.perf = p;
+    if (cluster_)
+        cluster_->set_perf(p);
 }
 
 void MapFeeds::set_hud_keep_shown(bool keep)

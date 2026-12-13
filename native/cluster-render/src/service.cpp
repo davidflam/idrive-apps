@@ -226,6 +226,7 @@ void Service::sample(int64_t now_ms)
     }
     LinkTrace::Second s;
     s.kb = since(w.bytes, written_.bytes) / 1024;
+    s.ms = now_ms - second_ms_;
     s.holds = since(w.holds, written_.holds);
     const uint64_t frames = since(w.frames, written_.frames);
     if (frames)

@@ -1922,10 +1922,255 @@ static void turn_card_full_panel()
            c->params.rect.h == (int)kTurnCardCompactH && !r.feed->whole_panel());
 }
 
+/* The readouts' cover ("dash" cover): parsed strictly; while the map fills
+ * the panel, the frames go black under it (Y 0, U and V 128), in the
+ * frame's pixels and on 4-pixel edges, the HUD's copy whole; the readouts
+ * gone, the map back in the centre with the newest frame sent whole, no new
+ * frame needed. */
+static std::vector<uint8_t> masked_copy(const std::vector<uint8_t> &f, unsigned w, unsigned h,
+                                        const std::vector<crk::QuadRect> &rs)
+{
+    std::vector<uint8_t> m = f;
+    for (const crk::QuadRect &r : rs) {
+        for (unsigned y = r.y; y < r.y + r.h; y++)
+            std::memset(&m[(size_t)y * w + r.x], 0, r.w);
+        for (unsigned p = 0; p < 2; p++)
+            for (unsigned y = r.y / 2; y < (r.y + r.h) / 2; y++)
+                std::memset(&m[(size_t)(h + y) * w + p * (w / 2) + r.x / 2], 128, r.w / 2);
+    }
+    return m;
+}
+
+static void readouts_cover()
+{
+    std::vector<crk::QuadRect> c;
+    ok("cover: the app's three rects parsed",
+       parse_cover("200,132,324,380;1396,132,324,380;0,660,1920,60", &c) && c.size() == 3 && c[1].x == 1396 &&
+           c[2].y == 660 && c[2].w == 1920 && c[2].h == 60);
+    ok("cover: empty is none", parse_cover("", &c) && c.empty());
+    ok("cover: the app's eleven, with the bezel's",
+       parse_cover("200,132,324,380;1396,132,324,380;0,660,1920,60;0,0,96,120;96,0,128,60;224,0,140,28;"
+                   "776,0,44,72;820,0,304,100;1604,0,156,36;1760,0,92,80;1852,0,68,132",
+                   &c) &&
+           c.size() == 11 && c[10].x == 1852 && c[10].h == 132);
+    bool bad = true;
+    for (const char *t : {"1,2,3", "1,2,3,4;", "a,2,3,4", "1,2,3,4,5", "0,0,1921,1", "0,700,10,21", "0,0,0,5",
+                          "-1,0,5,5", "1,1,1,1;1,1,1,1;1,1,1,1;1,1,1,1;1,1,1,1;1,1,1,1;1,1,1,1;1,1,1,1;1,1,1,1;1,1,1,1;1,1,1,1;"
+                          "1,1,1,1;1,1,1,1;1,1,1,1;1,1,1,1;1,1,1,1;1,1,1,1"})
+        bad = bad && !parse_cover(t, &c) && c.empty();
+    ok("cover: anything else refused, none kept", bad);
+
+    const std::vector<uint8_t> f = atlas(5);
+    Rig r;
+    FeedConfig fc;
+    fc.socket = r.path;
+    fc.video.level_bits = 0;
+    fc.video.stall_ms = 6000;
+    fc.target = "panel";
+    fc.full_panel = true;
+    r.feed.reset(new MapFeed(fc));
+    r.feed->set_stream(true, false, Picture::Shown);
+    parse_cover("200,132,324,380;1396,132,324,380;0,660,1920,60", &c);
+    r.feed->set_cover(c);
+    r.pump(1500, &f);
+    bool with = false;
+    ok("cover: the map in the centre, none applied, the frame whole",
+       r.feed->cover().empty() && r.drawing("panel", f, &with) && with);
+    r.feed->set_full_live(true);
+    r.pump(500, &f);
+    const std::vector<crk::QuadRect> &v = r.feed->cover();
+    /* the 1088x480 frame drawn 1632x720 at 144,0: scaled by 2/3 */
+    ok("cover: on the whole panel, in the frame's pixels, on 4-pixel edges, cut to the quad",
+       v.size() == 3 && v[0].x == 40 && v[0].y == 88 && v[0].w == 212 && v[0].h == 252 && v[1].x == 836 &&
+           v[1].w == 212 && v[2].x == 0 && v[2].y == 440 && v[2].w == 1088 && v[2].h == 40);
+    const std::vector<uint8_t> m = masked_copy(f, 1088, 480, v);
+    ok("cover: the frame drawn black under it", r.drawing("panel", m, &with) && with);
+    std::vector<uint8_t> whole;
+    ok("cover: the newest picture for the HUD whole", r.feed->latest(&whole) && whole == f);
+    const std::vector<uint8_t> g = atlas(6);
+    r.pump(300, &g);
+    ok("cover: the next frame black under it too",
+       r.drawing("panel", masked_copy(g, 1088, 480, v), &with) && with);
+    r.feed->set_full_live(false);
+    r.pump(500);
+    ok("cover: the readouts gone, back in the centre, the newest frame whole with no new one",
+       r.feed->cover().empty() && r.drawing("panel", g, &with) && with);
+    r.feed->set_full_live(true);
+    r.pump(300, &f);
+    r.feed->set_cover(std::vector<crk::QuadRect>());
+    r.pump(300);
+    ok("cover: none from the app (an older one), the frame whole",
+       r.feed->cover().empty() && r.drawing("panel", f, &with) && with);
+}
+
+/* The app's performance techniques on the palette's map, a 1920x720 map on
+ * the whole panel: the layer made with scroll, smooth, fovea and stats;
+ * gliding, the black under the readouts starts 48 rows lower and the
+ * bottom band's goes (the bezel's stays); the status gets the map's
+ * updates a second and KB an update; all off: made again without them. */
+static void perf_techniques()
+{
+    std::vector<uint8_t> f(1920 * 1080);
+    for (size_t i = 0; i < f.size(); i++)
+        f[i] = (uint8_t)(i < 1920 * 720 ? ((i % 1920) / 16 * 37 + (i / 1920) / 16 * 11) & 0xff : 128);
+    Rig r;
+    FeedConfig fc;
+    fc.socket = r.path;
+    fc.video.level_bits = 0;
+    fc.video.stall_ms = 6000;
+    fc.video.w = 1920;
+    fc.video.h = 720;
+    fc.target = "panel";
+    fc.full_panel = true;
+    fc.always_packed = true;
+    fc.perf.scroll = fc.perf.smooth = fc.perf.fovea = fc.perf.stats = true;
+    r.feed.reset(new MapFeed(fc));
+    r.feed->set_stream(true, false, Picture::Shown);
+    std::vector<crk::QuadRect> c;
+    parse_cover("200,132,324,380;1396,132,324,380;0,660,1920,60;0,0,96,120", &c);
+    r.feed->set_cover(c);
+    r.feed->set_full_live(true);
+    r.pump(2500, &f);
+    const crs::VideoLayer *vl = nullptr;
+    for (const crs::Layer *l : r.svc->compositor().layers())
+        if (l->layer_kind() == crs::LayerKind::Video)
+            vl = static_cast<const crs::VideoLayer *>(l);
+    ok("perf: the palette's map made with scroll, smooth, half-size sides and stats",
+       vl && vl->video().palette && vl->video().scroll && vl->video().smooth && vl->video().fovea &&
+           vl->video().stats);
+    const std::vector<crk::QuadRect> &v = r.feed->cover();
+    ok("perf: gliding, the readouts' black 48 rows lower, none at the foot, the bezel's kept",
+       v.size() == 3 && v[0].x == 200 && v[0].y == 180 && v[0].h == 332 && v[1].y == 180 && v[2].y == 0 &&
+           v[2].h == 120);
+    const FeedStatus st = r.st();
+    ok("perf: the status has the map's updates a second and KB an update", st.map_fps >= 0 && st.map_kb >= 0);
+    r.feed->set_perf(FeedConfig::Perf());
+    r.pump(500, &f);
+    vl = nullptr;
+    for (const crs::Layer *l : r.svc->compositor().layers())
+        if (l->layer_kind() == crs::LayerKind::Video)
+            vl = static_cast<const crs::VideoLayer *>(l);
+    ok("perf: all off, the map made again without them, the cover whole again",
+       vl && vl->video().palette && !vl->video().scroll && !vl->video().fovea && !vl->video().stats &&
+           r.feed->cover().size() == 4 && r.feed->cover()[0].y == 132 && r.st().map_fps < 0);
+    /* Compact blocks: packed blocks instead of the palette, so without
+     * scroll, smooth and fovea even if they are on; off: the palette again */
+    FeedConfig::Perf b;
+    b.scroll = b.smooth = b.fovea = b.blocks = true;
+    r.feed->set_perf(b);
+    r.pump(500, &f);
+    vl = nullptr;
+    for (const crs::Layer *l : r.svc->compositor().layers())
+        if (l->layer_kind() == crs::LayerKind::Video)
+            vl = static_cast<const crs::VideoLayer *>(l);
+    ok("perf: blocks, the map made as packed blocks, without scroll, smooth or half-size sides",
+       vl && !vl->video().palette && vl->video().always_packed && !vl->video().scroll && !vl->video().smooth &&
+           !vl->video().fovea);
+    b.blocks = false;
+    r.feed->set_perf(b);
+    r.pump(500, &f);
+    vl = nullptr;
+    for (const crs::Layer *l : r.svc->compositor().layers())
+        if (l->layer_kind() == crs::LayerKind::Video)
+            vl = static_cast<const crs::VideoLayer *>(l);
+    ok("perf: blocks off, the palette's map again, with scroll and smooth",
+       vl && vl->video().palette && vl->video().scroll && vl->video().smooth);
+}
+
+/* The app's scale: the whole panel's map sent smaller (150: 1280x480),
+ * scaled on the head unit, drawn on the whole panel enlarged smoothly, with
+ * half-size sides; the cover in the scaled frame's pixels; 100 again sends
+ * it at the panel's size. */
+static void perf_scale()
+{
+    std::vector<uint8_t> f(1920 * 1080);
+    for (size_t i = 0; i < f.size(); i++)
+        f[i] = (uint8_t)(i < 1920 * 720 ? ((i % 1920) / 16 * 37 + (i / 1920) / 16 * 11) & 0xff : 128);
+    Rig r;
+    FeedConfig fc;
+    fc.socket = r.path;
+    fc.video.level_bits = 0;
+    fc.video.stall_ms = 6000;
+    fc.video.w = 1920;
+    fc.video.h = 720;
+    fc.target = "panel";
+    fc.full_panel = true;
+    fc.always_packed = true;
+    fc.perf.fovea = fc.perf.stats = true;
+    fc.perf.scale = 150;
+    r.feed.reset(new MapFeed(fc));
+    r.feed->set_stream(true, false, Picture::Shown);
+    std::vector<crk::QuadRect> c;
+    parse_cover("200,132,324,380;1396,132,324,380;0,660,1920,60;0,0,96,120", &c);
+    r.feed->set_cover(c);
+    r.pump(800, &f);
+    ok("scale 150: layer already showing before the dashboard is live", r.st().state == "showing");
+    r.feed->set_full_live(true);
+    r.pump(2500, &f);
+    const crs::VideoLayer *vl = nullptr;
+    for (const crs::Layer *l : r.svc->compositor().layers())
+        if (l->layer_kind() == crs::LayerKind::Video)
+            vl = static_cast<const crs::VideoLayer *>(l);
+    ok("scale 150: the map sent at 1280x480 as palette indexes, enlarged smoothly, with half-size sides",
+       vl && vl->video().w == 1280 && vl->video().h == 480 && vl->video().palette && vl->video().upscale &&
+           vl->video().fovea && vl->params.rect.w == 1920 && vl->params.rect.h == 720);
+    const std::vector<crk::QuadRect> &v = r.feed->cover();
+    ok("scale 150: the cover inside the scaled readouts",
+       v.size() == 4 && v[0].x == 136 && v[0].y == 88 && v[2].y == 440 && v[2].w == 1280);
+    ok("scale 150: frames written and shown", r.st().state == "showing" && r.st().map_fps >= 0);
+    r.pump(200);
+    std::vector<uint8_t> original;
+    ok("scale 150: the HUD gets the original under the cover", r.feed->latest(&original) && original == f);
+    const uint64_t before = r.feed->scaled_frames();
+    r.feed->set_full_live(false);
+    r.pump(500);
+    ok("scale 150: restore a still map without a new frame",
+       r.feed->cover().empty() && r.feed->scaled_frames() > before && r.feed->latest(&original) && original == f);
+    r.feed->set_full_live(true);
+    FeedConfig::Perf p = fc.perf;
+    p.scale = 100;
+    r.feed->set_perf(p);
+    r.pump(800, &f);
+    vl = nullptr;
+    for (const crs::Layer *l : r.svc->compositor().layers())
+        if (l->layer_kind() == crs::LayerKind::Video)
+            vl = static_cast<const crs::VideoLayer *>(l);
+    ok("scale 100: the map at the panel's size again, not enlarged",
+       vl && vl->video().w == 1920 && vl->video().h == 720 && vl->video().palette && !vl->video().upscale);
+
+    p.scale = 150;
+    p.adaptive = true;
+    p.stats = false;
+    r.feed->set_perf(p);
+    for (unsigned profile : {1u, 2u, 0u}) {
+        p.profile = profile;
+        r.feed->set_perf(p);
+        r.pump(800, &f);
+        unsigned videos = 0;
+        for (const auto *l : r.svc->compositor().layers()) {
+            if (l->layer_kind() != crs::LayerKind::Video)
+                continue;
+            ++videos;
+            const auto &video = static_cast<const crs::VideoLayer *>(l)->video();
+            ok("adaptive: internal stats and profile fps", video.stats && video.fps == 20 + profile * 5);
+        }
+        ok("adaptive: previous layer retired, stats stay off on the dashboard",
+           videos == 1 && r.st().state == "showing" && r.st().map_fps < 0);
+    }
+    p.adaptive = false;
+    r.feed->set_perf(p);
+    r.pump(800, &f);
+    ok("adaptive: restore the saved manual scale and keep the HUD original",
+       r.st().effective_scale == 150 && r.st().state == "showing" && r.feed->latest(&original) && original == f);
+}
+
 int main()
 {
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, nullptr, _IONBF, 0);
+    readouts_cover();
+    perf_techniques();
+    perf_scale();
     hosting();
     layers_hosting();
     hosted_wake();

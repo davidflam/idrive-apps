@@ -2,5 +2,6 @@
   "SID_WOC_TITLE": "Kart i instrumentpanelet",
   "SID_WOC_LOGS": "Logger",
   "SID_WOC_DIAG": "Diagnostikk",
-  "SID_WOC_RESULT": "Resultat"
+  "SID_WOC_RESULT": "Resultat",
+  "SID_WOC_PERF": "Kartytelse"
 }

@@ -80,7 +80,7 @@ const { LogsControl, ROWS: LOGS_ROWS } = require('./logs_control.js');
 const { ProfileSync, sessionReader } = require('./profile_sync.js');
 const { VehicleData } = require('./vehicle_data.js');
 const { EdriveShare } = require('./edrive_share.js');
-const { Dashboard } = require('./dashboard.js');
+const { Dashboard, decimalMark } = require('./dashboard.js');
 const { VERSIONS, FEATURES } = require('./glprobe.js');
 
 let qrPngFn = null;
@@ -143,6 +143,36 @@ const GLPROBE_NAME = 'wocGlprobe';
 const GRID_NAME = 'wocGrid';
 const GLPROBE_RESULT = 'wocGlprobeResult';
 const RESULT_STATE = 'ST_OnlineApps_WazeClusterResult';
+const PERF_NAME = 'wocPerf';
+const PERF_STATE = 'ST_OnlineApps_WazeClusterPerf';
+const PERF_HEAD1 = 'wocPerfHead1';
+const PERF_HEAD2 = 'wocPerfHead2';
+/* the map's resolution: a header, a button going through 1x, 1.25x, 1.5x
+ * and 2x, and its hint */
+const PERF_HEAD0 = 'wocPerfHead0';
+const PERF_PROFILE_NAME = 'wocPerfProfile';
+const PERF_SCALE_NAME = 'wocPerfScale';
+const PERF_SCALE_HINT = 'wocPerfScaleHint';
+/* A resolution (hundredths smaller) as the page names it, "1,25x" with the
+ * language's decimal mark. */
+function scaleLabel(scale, mark) {
+    return String(scale / 100).replace('.', mark) + 'x';
+}
+/* the page's checkboxes, by the render's perf key, with their hints */
+const PERF_BOXES = {
+    adaptive: { name: 'wocPerfAdaptive', hint: 'wocPerfAdaptiveHint', text: () => t('Adaptive resolution (experimental)'),
+        says: () => t('Adjusts map detail to keep motion smooth') },
+    scroll: { name: 'wocPerfScroll', hint: 'wocPerfScrollHint', text: () => t('Smart scrolling'),
+        says: () => t('On straight roads, reuses the last frame, shifted') },
+    smooth: { name: 'wocPerfSmooth', hint: 'wocPerfSmoothHint', text: () => t('Smooth motion on the cluster'),
+        says: () => t('Only with Smart scrolling') },
+    fovea: { name: 'wocPerfFovea', hint: 'wocPerfFoveaHint', text: () => t('Less detail at the sides'),
+        says: () => t('Centre and route sharp; the sides at lower resolution') },
+    blocks: { name: 'wocPerfBlocks', hint: 'wocPerfBlocksHint', text: () => t('Compact blocks instead of the palette'),
+        says: () => t('A third less data a frame, more fps; a little less sharp') },
+    stats: { name: 'wocPerfStats', hint: 'wocPerfStatsHint', text: () => t('Stats for nerds in the bottom band'),
+        says: () => t('fps and frame size in place of the ODO') }
+};
 const RESULT_HEAD = 'wocResultHead';
 const RESULT_VERSIONS = 'wocResultVersions';
 const RESULT_FEATURES = 'wocResultFeatures';
@@ -178,7 +208,7 @@ class WazeClusterApp extends OnlineApp {
         this._lastPress = {};
         this._written = {};
         this._visible = false;
-        this._pages = { main: false, logs: false, diag: false, result: false };
+        this._pages = { main: false, logs: false, diag: false, result: false, perf: false };
         this._shownPage = 'main';   /* the page last shown, which shows again when the app does */
         this._hideTimer = null;
         this._qr = { url: undefined, file: null, chain: Promise.resolve() };
@@ -265,8 +295,9 @@ class WazeClusterApp extends OnlineApp {
         this._logsState = rhmi.getByName(LOGS_STATE);
         this._diagState = rhmi.getByName(DIAG_STATE);
         this._resultState = rhmi.getByName(RESULT_STATE);
-        if (!this._state || !this._logsState || !this._diagState || !this._resultState) {
-            return Promise.reject(new Error(`uiDescription has no ${STATE_NAME}, ${LOGS_STATE}, ${DIAG_STATE} or ${RESULT_STATE}`));
+        this._perfState = rhmi.getByName(PERF_STATE);
+        if (!this._state || !this._logsState || !this._diagState || !this._resultState || !this._perfState) {
+            return Promise.reject(new Error(`uiDescription has no ${STATE_NAME}, ${LOGS_STATE}, ${DIAG_STATE}, ${RESULT_STATE} or ${PERF_STATE}`));
         }
         const names = [STATUS_NAME, MAP_NAME, RESTART_STATUS_NAME, ENABLE_NAME, DISABLE_NAME, WIFI_NAME, WIFI_HINT_NAME, AA_STATUS_NAME,
             AA_ENABLE_NAME, AA_DISABLE_NAME, AA_ZOOM_NAME, AA_ZOOM_OUT_NAME, AA_ZOOM_IN_NAME, AA_CARD_NAME, CLUSTER_FULL_NAME, PACKED_NAME, RESTART_NAME, GUIDE_NAME, TURN_CARD_NAME, TURN_CARD_SHOW_NAME, TURN_CARD_HINT_NAME,
@@ -274,7 +305,8 @@ class WazeClusterApp extends OnlineApp {
             .concat(Object.values(HUD_MOVE_NAMES), [HUD_CENTRE_NAME, CAPTURE_NAME, CAPTURE_STATUS,
                 LOGS_NAME, LOGS_SAVE, LOGS_STATUS, LOGS_QR, LOGS_URL], LOGS_ROW_NAMES,
             [DIAG_NAME, DIAG_HEAD1, DIAG_HEAD2, GLPROBE_NAME, GRID_NAME, GLPROBE_RESULT, RESULT_HEAD, RESULT_VERSIONS, RESULT_FEATURES],
-            RESULT_V_NAMES, RESULT_F_NAMES);
+            RESULT_V_NAMES, RESULT_F_NAMES, [PERF_NAME, PERF_HEAD0, PERF_PROFILE_NAME, PERF_SCALE_NAME, PERF_SCALE_HINT, PERF_HEAD1, PERF_HEAD2],
+            [].concat(...Object.values(PERF_BOXES).map((b) => [b.name, b.hint])));
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
         const missing = names.filter((name) => !this._components[name]);
         if (missing.length) {
@@ -352,6 +384,23 @@ class WazeClusterApp extends OnlineApp {
         this._bind(DIAG_NAME, () => Promise.resolve(rhmi.openState(DIAG_STATE))
             .catch((err) => logger.warn(`openState ${DIAG_STATE} failed: ${err && err.message}`)));
         this._bind(GLPROBE_NAME, () => this._control.startGlprobe());
+        /* the Map performance page: the render keeps each choice; its next
+         * status decides the tick */
+        this._bind(PERF_NAME, () => Promise.resolve(rhmi.openState(PERF_STATE))
+            .catch((err) => logger.warn(`openState ${PERF_STATE} failed: ${err && err.message}`)));
+        this._bind(PERF_PROFILE_NAME, () => {
+            this._control.nextPerfProfile();
+            this._render();
+        });
+        this._bind(PERF_SCALE_NAME, () => {
+            this._control.nextPerfScale();
+            this._render();
+        });
+        Object.keys(PERF_BOXES).forEach((key) => this._bind(PERF_BOXES[key].name, () => {
+            delete this._written[`selected:${PERF_BOXES[key].name}`];
+            this._control.togglePerf(key);
+            this._render();
+        }));
         this._bind(GLPROBE_RESULT, () => {
             if (this._control.glprobe.hasResult()) {
                 Promise.resolve(rhmi.openState(RESULT_STATE))
@@ -391,6 +440,7 @@ class WazeClusterApp extends OnlineApp {
         this._logsState.on('visible', (event) => this._pageVisible('logs', isTrue(event && event.visible)));
         this._diagState.on('visible', (event) => this._pageVisible('diag', isTrue(event && event.visible)));
         this._resultState.on('visible', (event) => this._pageVisible('result', isTrue(event && event.visible)));
+        this._perfState.on('visible', (event) => this._pageVisible('perf', isTrue(event && event.visible)));
         this._removeStaleQr();
         const waitLang = langReady ? Promise.race([langReady, new Promise((resolve) => {
             const tm = setTimeout(resolve, LANG_INIT_WAIT_MS);
@@ -399,7 +449,7 @@ class WazeClusterApp extends OnlineApp {
             }
         })]) : Promise.resolve();
         return Promise.all([this._state.updateResources(), this._logsState.updateResources(), this._diagState.updateResources(),
-            this._resultState.updateResources(), waitLang]).then(() => {
+            this._resultState.updateResources(), this._perfState.updateResources(), waitLang]).then(() => {
             logger.info(`page ready: ${names.length} components found`);
             this._rhmiReady = true;
             this._render();
@@ -536,7 +586,7 @@ class WazeClusterApp extends OnlineApp {
 
     _setVisible(visible) {
         if (!visible) {
-            this._pages = { main: false, logs: false, diag: false, result: false };
+            this._pages = { main: false, logs: false, diag: false, result: false, perf: false };
             this._logs.close();
         }
         if (this._shutdownPromise || this._visible === visible) {
@@ -706,6 +756,38 @@ class WazeClusterApp extends OnlineApp {
         Object.values(HUD_MOVE_NAMES).forEach((n) => this._setEnabled(n, adjust));
         this._setEnabled(HUD_CENTRE_NAME, c.canCentreHud());
         this._renderDiag();
+        this._renderPerf();
+    }
+
+    /* The Map performance page, from the render's status: each box as it
+     * says, greyed while it says nothing (Smooth motion also while Smart
+     * scrolling is off). */
+    _renderPerf() {
+        const c = this._control;
+        this._write(PERF_NAME, t('Map performance ›'));
+        const mark = decimalMark(i18n.language());
+        const scale = c.perfScale();
+        this._write(PERF_HEAD0, t('Map resolution'));
+        const profile = c.perfProfile();
+        const profiles = [t('Quality'), t('Balanced'), t('Performance')];
+        const label = profile === null ? '—' :
+            `${profiles[profile]} · ${[20, 25, 30][profile]} fps · ≤ ${scaleLabel([125, 150, 200][profile], mark)}`;
+        this._write(PERF_PROFILE_NAME, t('Profile: {0}', label));
+        this._setEnabled(PERF_PROFILE_NAME, c.canSetPerfProfile());
+        this._setVisibleComp(PERF_SCALE_HINT, c.perf('adaptive') !== true);
+        this._write(PERF_SCALE_NAME, t('Map resolution: {0}', scale === null ? '\u2014' : scaleLabel(scale, mark)));
+        this._setEnabled(PERF_SCALE_NAME, c.canSetPerfScale());
+        this._write(PERF_SCALE_HINT, t('{0} sharp · {1} · {2} · {3} lighter and smoother; press to change',
+            ...[100, 125, 150, 200].map((s) => scaleLabel(s, mark))));
+        this._write(PERF_HEAD1, t('Performance techniques (experimental)'));
+        this._write(PERF_HEAD2, t('Statistics'));
+        Object.keys(PERF_BOXES).forEach((key) => {
+            const b = PERF_BOXES[key];
+            this._write(b.name, b.text());
+            this._write(b.hint, b.says());
+            this._setSelected(b.name, c.perf(key) === true);
+            this._setEnabled(b.name, c.canSetPerf(key));
+        });
     }
 
     /* The Diagnostics and Result pages, from the control's shader test. */

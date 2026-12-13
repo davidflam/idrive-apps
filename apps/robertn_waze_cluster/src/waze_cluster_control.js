@@ -13,12 +13,15 @@
  *   Render control socket (RENDER_PATH)
  *     app  -> tool  {"cmd":"guide","hide":0|1}  BMW's turn box hidden while the map shows, or not
  *                   {"cmd":"cluster"|"hud","on":"0"|"1"}, {"cmd":"hud","hud_width_pct"|"hud_x","hud_y"|"hud_keep_shown"}
- *                   {"cmd":"dash","live":"0"|"1"}  the readouts over the map on screen (dashboard.js)
+ *                   {"cmd":"dash","live":"0"|"1"[,"cover":"x,y,w,h;..."]}  the readouts over the map on screen (dashboard.js), what they hide whole
  *                    the map's settings (patchd saves them)
  *     tool -> app   {"ev":"status","state":"idle"|"starting"|"showing"|"frozen"|"error"|"unsupported",
  *                    "target","page","reason","hide_bmw_guidance","guide_disabled","cluster","hud",
  *                    "hud_state","hud_width_pct","hud_x","hud_y","hud_keep_shown"}
  *                   (hud_keep_shown 0|1, absent from a tool before it)
+ *                   {"cmd":"perf","scroll"|"smooth"|"fovea"|"stats":"0"|"1"}: the map's
+ *                   performance techniques; the status's perf_* (0|1) and, with stats,
+ *                   map_fps ("9.8") and map_kb (absent from a tool before them)
  *                   (unsupported: the head unit refuses the tool, which stays idle)
  *                   (idle's reason: why a live stream shows no map; hide_bmw_guidance 0|1,
  *                    absent from a tool before the switch; guide_disabled 1: the cluster
@@ -374,6 +377,12 @@ function renderShows(rs, s) {
 }
 
 /* After a zoom or turn-card value that waits for the next head-unit start. */
+/* The map's performance techniques (the render's "perf"). */
+const PERF_KEYS = ['adaptive', 'scroll', 'smooth', 'fovea', 'blocks', 'stats'];
+/* The map's resolutions (waze-on-cluster's perf scale): sent that many
+ * hundredths smaller, in the order a press goes through them. */
+const PERF_SCALES = [100, 125, 150, 200];
+
 /* The cluster map's sizes patchd takes (clusterSize). */
 const CLUSTER_SIZES = ['center', 'full'];
 
@@ -575,9 +584,14 @@ class WazeClusterControl extends EventEmitter {
         }
     }
 
-    /* The readouts over the map on screen or gone (the render's "dash"). */
-    sendDash(live) {
-        this.render.send({ cmd: 'dash', live: live ? '1' : '0' });
+    /* The readouts over the map on screen or gone (the render's "dash"),
+     * with what of the panel they hide whole ("x,y,w,h;...", dashboard.js
+     * COVER) while on screen. */
+    sendDash(live, cover) {
+        const m = { cmd: 'dash', live: live ? '1' : '0' };
+        if (live && cover)
+            m.cover = cover;
+        this.render.send(m);
     }
 
     /* A line for the render's own log, which Save logs collects ("note",
@@ -821,6 +835,61 @@ class WazeClusterControl extends EventEmitter {
         if (this.canKeepHud()) {
             const keep = !this.hudKeepShown();
             this._write([[{ cmd: 'hud', hud_keep_shown: keep ? '1' : '0' }, { cmd: 'hud-keep-shown', on: keep ? 1 : 0 }]]);
+        }
+    }
+
+    /* ---- the map's performance techniques (waze-on-cluster's perf) ---- */
+    /* key: 'adaptive', 'scroll', 'smooth', 'fovea', 'blocks' or 'stats'. True or false as the
+     * render's status says; null while it has not (or a render before them). */
+    perf(key) {
+        if (this._loading() || PERF_KEYS.indexOf(key) < 0) {
+            return null;
+        }
+        const v = this.renderStatus && this.renderStatus[`perf_${key}`];
+        return v === 0 || v === 1 ? v === 1 : null;
+    }
+    /* Smooth motion only with smart scrolling on. */
+    canSetPerf(key) {
+        /* smooth only with scroll; scroll, smooth and fovea are the
+         * palette's, none of them with the compact blocks */
+        return this.perf(key) !== null && (key !== 'smooth' || this.perf('scroll') === true) &&
+            (['scroll', 'smooth', 'fovea'].indexOf(key) < 0 || this.perf('blocks') !== true);
+    }
+    /* The map's resolution, 100, 125, 150 or 200 (hundredths smaller), or
+     * null while the render says none (an older one). */
+    perfScale() {
+        if (this._loading()) {
+            return null;
+        }
+        const v = this.renderStatus && this.renderStatus.perf_scale;
+        return PERF_SCALES.indexOf(v) >= 0 ? v : null;
+    }
+    canSetPerfScale() {
+        return this.perfScale() !== null && this.perf('adaptive') !== true;
+    }
+    perfProfile() {
+        const v = this.renderStatus && this.renderStatus.perf_profile;
+        return !this._loading() && [0, 1, 2].includes(v) ? v : null;
+    }
+    canSetPerfProfile() {
+        return this.perf('adaptive') === true && this.perfProfile() !== null;
+    }
+    nextPerfProfile() {
+        if (this.canSetPerfProfile()) {
+            this.render.send({ cmd: 'perf', profile: String((this.perfProfile() + 1) % 3) });
+        }
+    }
+    /* The next resolution, after 200 back to 100: the render keeps it and its next status shows it. */
+    nextPerfScale() {
+        if (this.canSetPerfScale()) {
+            const next = PERF_SCALES[(PERF_SCALES.indexOf(this.perfScale()) + 1) % PERF_SCALES.length];
+            this.render.send({ cmd: 'perf', scale: String(next) });
+        }
+    }
+    /* Flips one: the render keeps it (perf_state_file) and its next status shows it. */
+    togglePerf(key) {
+        if (this.canSetPerf(key)) {
+            this.render.send({ cmd: 'perf', [key]: this.perf(key) ? '0' : '1' });
         }
     }
 

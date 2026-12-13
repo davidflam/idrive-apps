@@ -261,6 +261,11 @@ var CLUSTER_SIZES = ['center', 'full'];
  * moves. (1280x480, 1.5x, was faster and softer.) The phone
  * still renders 1920x720; the decoder's VPP scales it down on the GPU. */
 var CLUSTER_FULL_ARGS = 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1536x576\n';
+/* With the smoother map on (packed(): every update as 4x4 blocks, 691,200 B
+ * a whole 1920x720 picture, about half the exact 1536x576's), the map on the
+ * whole cluster goes at the panel's own 1920x720, drawn 1:1 and sharpened
+ * by the render instead of scaled up 1.25x. */
+var CLUSTER_FULL_PACKED_ARGS = 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1920x720\n';
 /* The targets the HIGH F reset is done with (highfReset): { carplay, aa },
  * each "applied", "left" or "user". */
 var HIGHF_MARKER = path.join(STATE_DIR, 'highf-repatched');
@@ -411,8 +416,9 @@ function packed() {
 }
 
 /* {"cmd":"packed","value":"on"|"off"}: the owner's choice in FEATURES,
- * always_packed = 1 or the key removed (its other lines kept); the render
- * reads it at its next start (the next head-unit start). Not an operation
+ * always_packed = 1 or the key removed (its other lines kept), and with the
+ * map on the whole cluster its size (CLUSTER_ENV); the render reads both at
+ * its next start (the next head-unit start). Not an operation
  * on CarPlay: no lock, no patch planned. Kept, as every opt-in setting, by
  * a removal, Undo update and a reinstall (rollback_conf_test.js); with the
  * tool gone nothing reads it. */
@@ -424,6 +430,7 @@ function packedCmd(msg, refuse) {
         else rewriteConf(FEATURES, {}, ['always_packed']);
     } catch (e) { log('smoother map: saving failed: ' + e.message); refuse('saving failed: ' + e.message); return; }
     log('smoother map (always_packed): ' + v + ', from the next head-unit start');
+    refreshClusterEnv();   /* the map on the whole cluster: its size follows */
     status();
     quitWhenIdle();
 }
@@ -2137,9 +2144,10 @@ function clusterPanel() {
 }
 
 /* CLUSTER_ENV as the chosen size wants it: the render's arguments for the
- * whole cluster, or no file. Returns whether it changed. */
+ * whole cluster (1920x720 with the smoother map on, else 1536x576), or no
+ * file. Returns whether it changed. */
 function writeClusterEnv() {
-    var want = clusterSize() === 'full' ? CLUSTER_FULL_ARGS : null;
+    var want = clusterSize() !== 'full' ? null : packed() === 'on' ? CLUSTER_FULL_PACKED_ARGS : CLUSTER_FULL_ARGS;
     if (readText(CLUSTER_ENV) === want) return false;
     if (want === null) unlinkQuiet(CLUSTER_ENV); else saveFile(CLUSTER_ENV, want);
     return true;

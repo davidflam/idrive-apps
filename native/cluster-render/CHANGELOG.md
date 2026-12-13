@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+Video statistics now include the number of times the upload budget
+deferred a write during the interval. Older clients can ignore it.
+
+The upload budget now counts the rows already accepted when a scrolled
+map update is refused partway through.
+
+The log's upload line (and the trace before a removal) counted KB/s per
+sample, each sample a little over a second (the first tick 1000 ms or more
+after the last): about 5 % high on the car (5830 logged for about 5540 sent).
+It now counts over the time the samples covered. The cap is unchanged.
+
+The map kit can fill the whole 1920x720 cluster panel with a map up to
+1920x720 (`map_quad` and `texture_size_error` with `full_panel`), for
+waze-on-cluster's experimental map on the whole cluster. Nothing changes
+for producers that do not ask for it.
+
+A map sent as packed blocks can ask to be drawn sharpened (`sharpen`,
+optional, off unless asked). If the cluster refuses that shader, the map is
+drawn as before.
+
+A map sent at the size it is shown can ask to be drawn from an adaptive
+palette of 64 colours (`palette`, optional, off unless asked): it goes as
+indexes of 6 bits a pixel, about the bytes of packed blocks, but sharp and
+with no 4x4 blocks, and its colours follow the map, day or night. If the
+cluster refuses that shader, the map goes as packed blocks.
+
+A palette map can also ask, each optional and off unless asked, to be
+scrolled (a map that moved up or down sends only the rows it gained), to
+glide smoothly into place between updates, and to send its sides at half
+size; and to have its frames and bytes a second sent back. If the cluster
+refuses that shader, the map is drawn with the plain palette.
+
+A palette map sent smaller than it is shown can ask to be enlarged smoothly
+(`upscale`, optional, off unless asked) instead of by the nearest pixel. If
+the cluster refuses that shader, the map is enlarged by the nearest pixel.
 ## 0.9.7
 
 Maps on cluster can send just the changed parts of a moving map, share
@@ -22,10 +57,6 @@ means no limit.
 `/run/cluster-render/counters.txt` holds what the layers have uploaded since
 the start, so Maps on cluster's Save logs can show the upload of each
 second.
-The map kit can fill the whole 1920x720 cluster panel with a map up to
-1920x720 (`map_quad` and `texture_size_error` with `full_panel`), for
-waze-on-cluster's experimental map on the whole cluster. Nothing changes
-for producers that do not ask for it.
 
 ## 0.9.4
 

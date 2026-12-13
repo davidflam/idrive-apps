@@ -270,7 +270,32 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   with the layer's first write in a scene and after a failed write; a still
   picture writes nothing. waze-on-cluster's `always_packed` key uses it
   (its README, "Experimental: hosted_vpp_scale and always_packed"). Layers
-  without it write as above.
+  without it write as above. With `sharpen` 1 as well (only to a service
+  whose hello has `sharpen` 1) the packed picture is drawn sharpened, each
+  pixel against its four neighbours (contrast-adaptive sharpening), for a
+  map sent at the size it is shown; where the renderer refuses that shader
+  the map is drawn as before and the log says so once. With `palette` 1
+  instead (only to a service whose hello has `palette` 1; `vw` and `vh`
+  multiples of 4) the picture is drawn from an adaptive palette of 64
+  colours: an R8 buffer of 6-bit indexes, 4 pixels in 3 bytes, and a 64x1
+  RGBA8 palette, both read by one shader. The palette is fitted from the
+  picture (a histogram of every other pixel, then k-means) and fitted anew,
+  with the whole picture written, once the error of recent writes passes
+  1.5 times the error just after the last fit, at most every 2 s. The
+  stats line counts the fits, their time and the error. With the palette
+  a video can also ask for `scroll` (a picture that moved up or down is
+  written as the rows it gained, the display's rows rolled by a uniform),
+  `smooth` (with scroll, the display slides the picture into place between
+  updates with an animation of a uniform) and `fovea` (the sides, a
+  quarter of the width each, from a half-size buffer), all drawn by one
+  more shader; where the renderer refuses it the plain palette draws the
+  map and the log says so once. The stats line counts the scrolls, the
+  glides and the bytes of the half-size sides. `stats` 1 sends the client
+  `video_stats` about once a second. `upscale` 1, for a palette picture
+  sent smaller than its quad, draws it with a third shader that mixes the
+  four texels round each screen pixel (bilinear) instead of taking the
+  nearest; where the renderer refuses it the nearest texel is used and the
+  log says so once.
 - **Bandwidth for a layer.** A layer sent with `others_fps` (PROTOCOL.md
   "Bandwidth for a layer"; only to a service whose hello has `others_fps`
   1) holds every other client's videos to at most that many writes a

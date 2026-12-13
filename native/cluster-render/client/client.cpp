@@ -173,7 +173,7 @@ void Client::disconnect(int64_t now_ms)
     }
     for (auto &kv : layers_)
         kv.second.sent = false;
-    repeats_ = always_packed_ = preload_ = others_fps_ = render_state_ = samplers_ = host_layers_ = host_hide_ = fresh_ms_ = canvas_ = curves_ = nodes_ = draw_ = instances_ = cube_ = values_ = shm_frames_ = bin_slot_ = scene_anim_ = over_order_ = text_ = false;
+    repeats_ = always_packed_ = sharpen_ = palette_ = motion_ = upscale_ = preload_ = others_fps_ = render_state_ = samplers_ = host_layers_ = host_hide_ = fresh_ms_ = canvas_ = curves_ = nodes_ = draw_ = instances_ = cube_ = values_ = shm_frames_ = bin_slot_ = scene_anim_ = over_order_ = text_ = false;
     shm_.clear();
     shm_due_.clear();
     if (cur_fd_ >= 0)
@@ -263,6 +263,10 @@ void Client::read_events()
             targets = j["targets"];
             repeats_ = j["repeat"] == "1";
             always_packed_ = j["always_packed"] == "1";
+            sharpen_ = j["sharpen"] == "1";
+            palette_ = j["palette"] == "1";
+            motion_ = j["scroll"] == "1" && j["smooth"] == "1" && j["fovea"] == "1" && j["video_stats"] == "1";
+            upscale_ = j["upscale"] == "1";
             preload_ = j["preload"] == "1";
             others_fps_ = j["others_fps"] == "1";
             render_state_ = j["render_state"] == "1";
@@ -337,6 +341,15 @@ void Client::read_events()
             quarantine = j["reason"].empty() ? std::string("quarantined") : j["reason"];
             if (on_quarantine)
                 on_quarantine(quarantine);
+        } else if (ev == "video_stats") {
+            if (on_video_holds)
+                on_video_holds((uint32_t)std::strtoul(j["ref"].c_str(), nullptr, 10),
+                               std::strtoull(j["holds"].c_str(), nullptr, 10));
+            if (on_video_stats)
+                on_video_stats((uint32_t)std::strtoul(j["ref"].c_str(), nullptr, 10),
+                               std::strtoull(j["frames"].c_str(), nullptr, 10),
+                               std::strtoull(j["bytes"].c_str(), nullptr, 10),
+                               std::strtoull(j["ms"].c_str(), nullptr, 10));
         } else if (ev == "fps_cap") {
             fps_cap = (unsigned)std::strtoul(j["fps"].c_str(), nullptr, 10);
             fps_cap_app = fps_cap ? j["app"] : std::string();
@@ -663,6 +676,20 @@ std::string Client::layer_json(uint32_t ref, const Layer &l) const
         kv.push_back({"stall_ms", num(l.vo.stall_ms)});
         if (l.vo.always_packed)   /* only when set: a layer without it is written exact */
             kv.push_back({"always_packed", "1"});
+        if (l.vo.sharpen)   /* likewise */
+            kv.push_back({"sharpen", "1"});
+        if (l.vo.palette)   /* likewise */
+            kv.push_back({"palette", "1"});
+        if (l.vo.scroll)
+            kv.push_back({"scroll", "1"});
+        if (l.vo.smooth)
+            kv.push_back({"smooth", "1"});
+        if (l.vo.fovea)
+            kv.push_back({"fovea", "1"});
+        if (l.vo.stats)
+            kv.push_back({"stats", "1"});
+        if (l.vo.upscale)
+            kv.push_back({"upscale", "1"});
         if (l.vo.fresh_ms)
             kv.push_back({"fresh_ms", num(l.vo.fresh_ms)});
     } else if (l.kind == "image") {

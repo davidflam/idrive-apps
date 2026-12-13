@@ -3,8 +3,11 @@
 #include "video_layer.h"
 
 #include <algorithm>
+#include <cmath>
+#include <ctime>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "block_pack.h"
@@ -136,11 +139,28 @@ VideoLayer::VideoLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &
       motion_(p.w, crk::atlas_height(p.h), 1, crk::kTileSize, crk::kTileSize, p.dirty_threshold, 0), dictionary_(dictionary)
 {
     if (p_.h % 4)
-        p_.pan_blocks = false;
+        p_.pan_blocks = p_.palette = false;
+    if (p_.w % 4)
+        p_.palette = false;
+    if (p_.palette)
+        p_.pan_blocks = p_.always_packed = true;
+    if (!p_.palette)
+        p_.scroll = p_.smooth = p_.fovea = p_.upscale = false;
+    if (!p_.scroll)
+        p_.smooth = false;
+    if (p_.w % 8 || p_.h % 8)
+        p_.fovea = false;
+    if (p_.fovea) {
+        fx0_ = (p_.w / 4) & ~7u;
+        fx1_ = p_.w - fx0_;
+        half_packed_.resize(crk::palette_bytes(p_.w / 2, p_.h / 2));
+    } else {
+        fx1_ = p_.w;
+    }
     if (!p_.pan_blocks)
         p_.always_packed = false;
     if (p_.always_packed)
-        packed_.resize(crk::block_bytes(p_.w, p_.h));
+        packed_.resize(packed_bytes());
     clock_.configure(p_.fps);
     clock_.reset(now_ms);
 }
@@ -399,6 +419,16 @@ bool VideoLayer::attach(Graph *g, int64_t now_ms, std::string *err)
     if (!p_.always_packed) {
         atlas_buf_ = g->buffer(TexFormat::R8, p_.w, atlas_h_, Sampling::Bilinear);
         good = atlas_buf_ && make_atlas_quads(g);
+    } else if (p_.palette) {
+        good = (block_buf_[0] = g->buffer(TexFormat::R8, crk::palette_texels_w(p_.w), p_.h, Sampling::Nearest)) != 0;
+        good = good && (palette_buf_ = g->buffer(TexFormat::RGBA8, crk::kPaletteColours, 1, Sampling::Nearest)) != 0;
+        if (p_.fovea)
+            good = good && (half_buf_ = g->buffer(TexFormat::R8, crk::palette_texels_w(p_.w / 2), p_.h / 2,
+                                                  Sampling::Nearest)) != 0;
+        roll_ = 0;   /* the first write is whole */
+        glide_anim_ = 0;
+        good = good && make_block_quads(g);
+        block_bank_ = 0;
     } else {
         const uint32_t bw = crk::block_texels_w(p_.w), bh = crk::block_texels_h(p_.h);
         good = (block_buf_[0] = g->buffer(TexFormat::RGBA8, bw, bh, Sampling::Nearest)) != 0;
@@ -415,9 +445,17 @@ bool VideoLayer::attach(Graph *g, int64_t now_ms, std::string *err)
     return true;
 }
 
+size_t VideoLayer::packed_bytes() const
+{
+    return p_.palette ? crk::palette_bytes(p_.w, p_.h) : crk::block_bytes(p_.w, p_.h);
+}
+
 bool VideoLayer::ensure_block_resources()
 {
-    packed_.resize(crk::block_bytes(p_.w, p_.h));
+    if (p_.palette)   /* made by attach; never the two banks */
+        return block_buf_[0] != 0 && palette_buf_ != 0;
+    if (packed_.empty())
+        packed_.resize(crk::block_bytes(p_.w, p_.h));
     if (block_buf_[0])
         return true;
     const uint32_t bw = crk::block_texels_w(p_.w), bh = crk::block_texels_h(p_.h);
@@ -461,9 +499,71 @@ bool VideoLayer::make_block_quads(Graph *g)
     const float size[2] = {(float)p_.w, (float)p_.h}, zero = 0.0f;
     block_quad_ = g->quad(block_effect_, drawn_params().rect);
     return block_quad_ && g->turn(block_quad_, drawn_params().turn()) && g->texture(block_quad_, "u_image", block_buf_[0]) &&
+           (!p_.palette || g->texture(block_quad_, "u_palette", palette_buf_)) &&
+           (!motion() || (g->texture(block_quad_, "u_half", half_buf_ ? half_buf_ : block_buf_[0]) &&
+                          g->uniform(block_quad_, "u_glide", &zero, 1) && set_motion_on(g))) &&
            (!dictionary_ || g->uniform(block_quad_, "u_indexed", &zero, 1)) &&
            g->uniform(block_quad_, "u_size", size, 2) && g->uniform(block_quad_, "u_opacity", &zero, 1) &&
            g->show(block_quad_, false) && g->order(block_quad_, order_ + 1);
+}
+
+bool VideoLayer::set_motion_on(Graph *g)
+{
+    const float roll = (float)roll_, fovea[2] = {(float)fx0_, (float)fx1_};
+    return g->uniform(block_quad_, "u_roll", &roll, 1) && g->uniform(block_quad_, "u_fovea", fovea, 2);
+}
+
+bool write_rolled(Graph &g, int buf, uint32_t tx, uint32_t tw, uint32_t y0, uint32_t n, const uint8_t *px,
+                  uint32_t roll, uint32_t rows, size_t &accepted)
+{
+    const uint32_t t0 = (y0 + roll) % rows, first = std::min(n, rows - t0);
+    if (!g.write(buf, tx, t0, tw, first, px))
+        return false;
+    accepted += (size_t)first * tw;
+    if (first == n)
+        return true;
+    if (!g.write(buf, tx, 0, tw, n - first, px + (size_t)first * tw))
+        return false;
+    accepted += (size_t)(n - first) * tw;
+    return true;
+}
+
+void VideoLayer::glide(int dy, int64_t now_ms)
+{
+    /* from where the picture shows now: what is left of a glide playing,
+     * and the rows it moved */
+    int from = dy;
+    if (glide_anim_ && glide_ms_ >= 0 && now_ms - glide_ms_ < glide_len_ms_)
+        from += (int)((double)glide_from_ * (1.0 - (double)(now_ms - glide_ms_) / glide_len_ms_) + 0.5);
+    from = std::min(from, kGlideMax);
+    const int64_t len = interval_ms_ < 0 ? kGlideMaxMs
+                                         : std::max(kGlideMinMs, std::min(kGlideMaxMs, (int64_t)interval_ms_));
+    Animation a;
+    a.property = Animated::Uniform;
+    a.uniform = "u_glide";
+    a.width = 1;
+    a.t = {0, (uint32_t)len};
+    a.v = {(float)from, 0.0f};
+    glide_anim_ = glide_anim_ ? g_->replace(glide_anim_, block_quad_, a) : g_->animate(block_quad_, a);
+    if (!glide_anim_) {
+        const float zero = 0.0f;
+        g_->uniform(block_quad_, "u_glide", &zero, 1);
+        return;
+    }
+    glide_ms_ = now_ms;
+    glide_len_ms_ = len;
+    glide_from_ = from;
+    glides_++;
+}
+
+void VideoLayer::stop_glide()
+{
+    if (!g_ || !glide_anim_)
+        return;
+    g_->stop(glide_anim_);
+    glide_anim_ = 0;
+    const float zero = 0.0f;
+    g_->uniform(block_quad_, "u_glide", &zero, 1);
 }
 
 void VideoLayer::drop_quads()
@@ -492,7 +592,7 @@ bool VideoLayer::set_edge(const VideoEdge &e, int atlas_effect, int block_effect
  * not drawn. */
 void VideoLayer::make_edge_quads()
 {
-    if (!g_ || !edge_.on())
+    if (!g_ || !edge_.on() || p_.palette)   /* the edge shaders read the atlas or the blocks, not indexes */
         return;
     const Rect r = edge_at_ = drawn_params().rect;
     const float size[2] = {(float)p_.w, (float)p_.h}, zero = 0.0f;
@@ -541,6 +641,8 @@ void VideoLayer::drop_objects()
     if (atlas_buf_) g_->drop_buffer(atlas_buf_);
     for (int k = 0; k < 2; k++)
         if (block_buf_[k]) g_->drop_buffer(block_buf_[k]);
+    if (palette_buf_) g_->drop_buffer(palette_buf_);
+    if (half_buf_) g_->drop_buffer(half_buf_);
 }
 
 void VideoLayer::detach(bool drop)
@@ -560,7 +662,7 @@ void VideoLayer::detach(bool drop)
     hiding_ = shown_drawn_ = forced_write_ = false;
     atlas_buf_ = atlas_quad_ = block_quad_ = 0;
     edge_quad_[0][0] = edge_quad_[0][1] = edge_quad_[1][0] = edge_quad_[1][1] = 0;
-    block_buf_[0] = block_buf_[1] = 0;
+    block_buf_[0] = block_buf_[1] = palette_buf_ = half_buf_ = glide_anim_ = 0;
     blocks_shown_ = parked_ = false;
     drawn_ = false;
     refine_due_ms_ = -1;
@@ -706,7 +808,76 @@ Stage VideoLayer::stage(int64_t now_ms)
  * block. They are packed from shown_ with the rects copied in (whole: from
  * front_), so the packed buffer stays shown_'s packing. The bytes written;
  * *written false on a refusal. */
-size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole, bool fill, bool *written)
+static int64_t steady_us_now()
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
+/* The marked blocks' rects: each row's runs, a run under one of the same
+ * columns in the row above extending its rect; past kPackedRects every cell
+ * of 2, then 4, 8 ... blocks a side with a mark is marked whole. */
+static void block_runs(std::vector<uint8_t> &mask, uint32_t bw, uint32_t bh, std::vector<PixelRect> *outp,
+                       std::vector<size_t> *openp, std::vector<size_t> *nextp)
+{
+    std::vector<PixelRect> &out = *outp;
+    std::vector<size_t> &open = *openp, &next = *nextp;
+    for (uint32_t s = 2;; s *= 2) {
+        out.clear();
+        open.clear();
+        for (uint32_t by = 0; by < bh; by++) {
+            next.clear();
+            for (uint32_t bx = 0; bx < bw;) {
+                if (!mask[(size_t)by * bw + bx]) {
+                    bx++;
+                    continue;
+                }
+                const uint32_t x0 = bx;
+                while (bx < bw && mask[(size_t)by * bw + bx])
+                    bx++;
+                size_t i = 0;
+                while (i < open.size() && !(out[open[i]].x == x0 && out[open[i]].w == bx - x0))
+                    i++;
+                if (i < open.size()) {
+                    out[open[i]].h++;
+                    next.push_back(open[i]);
+                } else {
+                    out.push_back(PixelRect{x0, by, bx - x0, 1});
+                    next.push_back(out.size() - 1);
+                }
+            }
+            open.swap(next);
+        }
+        if (out.size() <= VideoLayer::kPackedRects)
+            break;
+        for (uint32_t cy = 0; cy < bh; cy += s)
+            for (uint32_t cx = 0; cx < bw; cx += s) {
+                const uint32_t x1 = std::min(bw, cx + s), y1 = std::min(bh, cy + s);
+                bool any = false;
+                for (uint32_t by = cy; by < y1 && !any; by++) {
+                    const uint8_t *row = mask.data() + (size_t)by * bw;
+                    any = std::find(row + cx, row + x1, 1) != row + x1;
+                }
+                for (uint32_t by = cy; by < y1 && any; by++)
+                    std::fill(mask.data() + (size_t)by * bw + cx, mask.data() + (size_t)by * bw + x1, 1);
+            }
+    }
+}
+
+bool VideoLayer::refit_due(int64_t now_ms) const
+{
+    if (!p_.palette)
+        return false;
+    if (palette_.empty() || fit_ms_ < 0 || base_err_ < 0)
+        return true;
+    if (now_ms - fit_ms_ < kRefitMinMs || recent_px_ < (double)p_.w * p_.h / 8)
+        return false;
+    return recent_err_ / recent_px_ > base_err_ * 1.5 + kRefitSlack;
+}
+
+size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole, bool fill, bool refit, int64_t now_ms,
+                                 bool *written)
 {
     const uint32_t bw = p_.w / 4, bh = p_.h / 4, cw = p_.w / 2;
     block_mask_.assign((size_t)bw * bh, fill ? 1 : 0);
@@ -735,54 +906,75 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
     if (!whole)
         crk::copy_rects(shown_.data(), front_.data(), p_.w, 1, rects);
     const uint8_t *src = whole ? front_.data() : shown_.data();
-    /* Each row's runs of marked blocks, a run under one of the same columns
-     * in the row above extending its rect; past kPackedRects every cell of
-     * 2, then 4, 8 ... blocks a side with a mark is marked whole. */
-    std::vector<PixelRect> &out = packed_out_;
-    std::vector<size_t> &open = packed_open_, &next = packed_next_;
-    for (uint32_t s = 2;; s *= 2) {
-        out.clear();
-        open.clear();
+    /* palette: fitted anew from the picture the buffer is to hold, which
+     * then is written whole with it (fill) */
+    if (p_.palette && refit) {
+        const int64_t t0 = steady_us_now();
+        palette_.fit(src, p_.w, p_.h);
+        fit_us_ += (uint64_t)(steady_us_now() - t0);
+        fits_++;
+        refitting_ = true;
+    }
+    /* fovea: the blocks outside the middle columns go to the half-size
+     * picture, an 8x8 pixel block there marked where any of its four is */
+    const uint32_t hbw = bw / 2, hbh = bh / 2;
+    if (p_.fovea) {
+        half_mask_.assign((size_t)hbw * hbh, fill ? 1 : 0);
+        const uint32_t c0 = fx0_ / 4, c1 = fx1_ / 4;
         for (uint32_t by = 0; by < bh; by++) {
-            next.clear();
-            for (uint32_t bx = 0; bx < bw;) {
-                if (!block_mask_[(size_t)by * bw + bx]) {
-                    bx++;
+            uint8_t *row = block_mask_.data() + (size_t)by * bw;
+            for (uint32_t bx = 0; bx < bw; bx++) {
+                if (bx == c0) {
+                    bx = c1 - 1;
                     continue;
                 }
-                const uint32_t x0 = bx;
-                while (bx < bw && block_mask_[(size_t)by * bw + bx])
-                    bx++;
-                size_t i = 0;
-                while (i < open.size() && !(out[open[i]].x == x0 && out[open[i]].w == bx - x0))
-                    i++;
-                if (i < open.size()) {
-                    out[open[i]].h++;
-                    next.push_back(open[i]);
-                } else {
-                    out.push_back(PixelRect{x0, by, bx - x0, 1});
-                    next.push_back(out.size() - 1);
-                }
+                if (row[bx])
+                    half_mask_[(size_t)(by / 2) * hbw + bx / 2] = 1;
+                row[bx] = 0;
             }
-            open.swap(next);
         }
-        if (out.size() <= kPackedRects)
-            break;
-        for (uint32_t cy = 0; cy < bh; cy += s)
-            for (uint32_t cx = 0; cx < bw; cx += s) {
-                const uint32_t x1 = std::min(bw, cx + s), y1 = std::min(bh, cy + s);
-                bool any = false;
-                for (uint32_t by = cy; by < y1 && !any; by++) {
-                    const uint8_t *row = block_mask_.data() + (size_t)by * bw;
-                    any = std::find(row + cx, row + x1, 1) != row + x1;
-                }
-                for (uint32_t by = cy; by < y1 && any; by++)
-                    std::fill(block_mask_.data() + (size_t)by * bw + cx, block_mask_.data() + (size_t)by * bw + x1, 1);
-            }
     }
+    block_runs(block_mask_, bw, bh, &packed_out_, &packed_open_, &packed_next_);
+    if (p_.fovea)
+        block_runs(half_mask_, hbw, hbh, &half_out_, &packed_open_, &packed_next_);
+    const std::vector<PixelRect> &out = packed_out_;
     /* Into packed_: all of it on the packing threads, else each row's
      * marked blocks from the first to the last, its rows converted once. */
-    if (out.size() == 1 && out[0].w == bw && out[0].h == bh) {
+    const size_t pstride = crk::palette_texels_w(p_.w);   /* palette: an index row's bytes */
+    uint64_t err = 0, err_px = 0;
+    if (p_.palette) {
+        for (uint32_t by = 0; by < bh; by++) {
+            const uint8_t *row = block_mask_.data() + (size_t)by * bw;
+            uint32_t x0 = 0, x1 = bw;
+            while (x0 < bw && !row[x0])
+                x0++;
+            while (x1 > x0 && !row[x1 - 1])
+                x1--;
+            if (x0 < x1) {
+                err += palette_.pack_rect(src, p_.w, p_.h, x0, by, x1, by + 1,
+                                          packed_.data() + (size_t)by * 4 * pstride + (size_t)x0 * 3, pstride);
+                err_px += (uint64_t)(x1 - x0) * 16;
+            }
+        }
+        if (p_.fovea && std::find(half_mask_.begin(), half_mask_.end(), 1) != half_mask_.end()) {
+            half_src_.resize((size_t)(p_.w / 2) * crk::atlas_height(p_.h / 2));
+            crk::half_atlas(src, p_.w, p_.h, half_src_.data());
+            const size_t hstride = crk::palette_texels_w(p_.w / 2);
+            for (uint32_t hy = 0; hy < hbh; hy++) {
+                const uint8_t *row = half_mask_.data() + (size_t)hy * hbw;
+                uint32_t x0 = 0, x1 = hbw;
+                while (x0 < hbw && !row[x0])
+                    x0++;
+                while (x1 > x0 && !row[x1 - 1])
+                    x1--;
+                if (x0 < x1) {
+                    err += palette_.pack_rect(half_src_.data(), p_.w / 2, p_.h / 2, x0, hy, x1, hy + 1,
+                                              half_packed_.data() + (size_t)hy * 4 * hstride + (size_t)x0 * 3, hstride);
+                    err_px += (uint64_t)(x1 - x0) * 16;
+                }
+            }
+        }
+    } else if (out.size() == 1 && out[0].w == bw && out[0].h == bh) {
         crk::pack_blocks(src, p_.w, p_.h, packed_.data(), kPackThreads);
     } else {
         for (uint32_t by = 0; by < bh; by++) {
@@ -798,6 +990,61 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
     }
     size_t bytes = 0;
     *written = true;
+    if (p_.palette) {
+        /* the recent writes' error, decaying; a fit's first write sets the
+         * error the next fit is measured against */
+        const int64_t now = now_ms;
+        if (refitting_) {
+            base_err_ = err_px ? (double)err / err_px : 0;
+            recent_err_ = recent_px_ = 0;
+            fit_ms_ = palette_at_ms_ = now;
+            refitting_ = false;
+        } else {
+            const double keep = palette_at_ms_ < 0 ? 0 : std::exp2(-(double)(now - palette_at_ms_) / kRefitHalfLifeMs);
+            recent_err_ = recent_err_ * keep + (double)err;
+            recent_px_ = recent_px_ * keep + (double)err_px;
+            palette_at_ms_ = now;
+        }
+        /* the palette with every write of the whole picture, so a failed
+         * one's next write brings it back too */
+        if (fill) {
+            if (!g_->write(palette_buf_, 0, 0, crk::kPaletteColours, 1, palette_.rgba())) {
+                *written = false;
+                return bytes;
+            }
+            bytes += crk::kPaletteTextureBytes;
+        }
+        /* scroll: the rows rolled (u_roll, set with them); the half-size
+         * picture's by half as many */
+        auto put = [&](int buf, const std::vector<PixelRect> &rects, const std::vector<uint8_t> &from, size_t stride,
+                       uint32_t blocks_w, uint32_t roll, uint32_t rows) {
+            for (const PixelRect &b : rects) {
+                const size_t rw = (size_t)b.w * 3, n = rw * 4 * b.h;
+                const uint8_t *px = from.data() + (size_t)b.y * 4 * stride;   /* whole rows: in place */
+                if (b.w < blocks_w) {
+                    block_scratch_.resize(n);
+                    for (uint32_t y = 0; y < 4 * b.h; y++)
+                        std::memcpy(block_scratch_.data() + (size_t)y * rw,
+                                    from.data() + (size_t)(4 * b.y + y) * stride + (size_t)b.x * 3, rw);
+                    px = block_scratch_.data();
+                }
+                if (!write_rolled(*g_, buf, 3 * b.x, 3 * b.w, 4 * b.y, 4 * b.h, px, roll, rows, bytes))
+                    return false;
+            }
+            return true;
+        };
+        if (!put(block_buf_[block_bank_], out, packed_, pstride, bw, roll_, p_.h) ||
+            (p_.fovea && !put(half_buf_, half_out_, half_packed_, crk::palette_texels_w(p_.w / 2), hbw, roll_ / 2,
+                              p_.h / 2)) ||
+            (motion() && !set_motion_on(g_))) {
+            *written = false;
+            return bytes;
+        }
+        if (p_.fovea)
+            for (const PixelRect &b : half_out_)
+                half_bytes_ += (size_t)b.w * 3 * 4 * b.h;
+        return bytes;
+    }
     for (const PixelRect &b : out) {
         const size_t n = (size_t)b.w * b.h * 8;
         const uint8_t *px = packed_.data() + (size_t)b.y * bw * 8;   /* whole rows: in place */
@@ -873,6 +1120,17 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
         planner_.reset();
         return stage_blocks(now_ms, fresh);
     }
+    /* scroll: a picture that moved up or down is compared with what the
+     * buffer holds rolled as far (and the buffer's rows rolled with it) */
+    int scrolled = 0;
+    if (p_.scroll && fresh && !buffer_stale_ && !first_ && opaque_ && !hidden) {
+        scrolled = crk::scroll_estimate(shown_.data(), front_.data(), p_.w, p_.h, kScrollMax);
+        if (scrolled) {
+            crk::roll_atlas(shown_.data(), p_.w, p_.h, scrolled, &roll_scratch_);
+            roll_ = (uint32_t)(((int64_t)roll_ - scrolled) % (int64_t)p_.h + p_.h) % p_.h;
+            planner_.reset();   /* its quiet tiles were the picture's before it moved */
+        }
+    }
     if (hidden)
         held_plan_.assign(planner_.tiles(), 0);
     UploadPlan p;
@@ -881,7 +1139,7 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
     if (p_.map_updates && !p_.always_packed && !buffer_stale_ && !p.rects.empty())
         trim_map(&p, shown_.data(), front_.data(), p_.w, p_.h);
     hidden_tiles_ += p.hidden_tiles;
-    if (p.rects.empty() && opaque_ && !refine && !buffer_stale_) {
+    if (p.rects.empty() && opaque_ && !refine && !buffer_stale_ && !scrolled) {
         planned_hidden(false);
         if (uncover)
             uncovers_++;
@@ -915,6 +1173,7 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
     staged_.refine = refine;
     staged_.raw = raw;
     staged_.rects = whole ? all : p.rects;
+    staged_.scrolled = scrolled;
     // A whole refine can exceed even a full burst. Keep showing the packed
     // bank until the last strip commits. A new picture invalidates the prefix.
     if (p_.map_updates && refine && !fresh && whole && !pacer_.share()) {
@@ -937,7 +1196,8 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
     if (p_.always_packed) {
         /* the blocks that changed, the buffer whole when stale */
         staged_.packed = true;
-        staged_.raw = staged_.accepted = write_packed(staged_.rects, whole, buffer_stale_, &written);
+        const bool refit = refit_due(now_ms);
+        staged_.raw = staged_.accepted = write_packed(staged_.rects, whole, buffer_stale_ || refit, refit, now_ms, &written);
     } else {
         staged_.accepted = crk::write_rects(
             front_.data(), p_.w, 1, staged_.rects, &rect_scratch_,
@@ -950,6 +1210,22 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
     }
     if (staged_.kind == Kind::Refining)
         return Stage::Wrote;
+    if (p_.scroll) {
+        if (scrolled) {
+            scrolls_++;
+            scroll_rows_ += (uint64_t)std::abs(scrolled);
+        }
+        if (last_write_ms_ >= 0 && fresh) {
+            const double dt = (double)(now_ms - last_write_ms_);
+            interval_ms_ = interval_ms_ < 0 ? dt : interval_ms_ * 0.75 + dt * 0.25;
+        }
+        if (fresh)
+            last_write_ms_ = now_ms;
+        if (p_.smooth && scrolled > 0 && scrolled <= kGlideMax)
+            glide(scrolled, now_ms);
+        else if (p_.smooth && (scrolled || whole))
+            stop_glide();
+    }
     /* A failed flush makes the next write whole, and until it goes the
      * target holds or the packed quad shows: the held tiles can be taken as
      * written now. */
@@ -1048,6 +1324,7 @@ void VideoLayer::committed(bool ok, int64_t now_ms)
              * and never a half-written one. The packed quad keeps showing
              * if it was. */
             buffer_stale_ = true;
+            stop_glide();   /* the next write is whole, rows as u_roll is now */
             parked_ = !s.refine;
             show_blocks(s.refine ? true : blocks_shown_);
             /* A settle write that failed still has a frame to show: the next
@@ -1153,6 +1430,9 @@ size_t VideoLayer::buffer_bytes() const
 {
     if (!g_)
         return 0;
+    if (p_.palette)
+        return (block_buf_[0] ? crk::palette_bytes(p_.w, p_.h) : 0) + (palette_buf_ ? crk::kPaletteTextureBytes : 0) +
+               (half_buf_ ? crk::palette_bytes(p_.w / 2, p_.h / 2) : 0);
     const size_t b = crk::block_bytes(p_.w, p_.h);
     if (p_.always_packed)
         return block_buf_[0] ? b : 0;
@@ -1174,6 +1454,22 @@ std::string VideoLayer::stats() const
                   (unsigned long long)packed_writes_, (unsigned long long)refines_,
                   (unsigned long long)held_budget_);
     std::string s = b;
+    if (p_.palette) {
+        char q[200];
+        std::snprintf(q, sizeof q,
+                      ", palette: %u colours, %llu fits (%.1f ms on average, %zu bins the last), error %.1f after "
+                      "the last fit, %.1f in recent writes",
+                      palette_.size(), (unsigned long long)fits_, fits_ ? fit_us_ / 1000.0 / fits_ : 0.0,
+                      palette_.bins(), base_err_ < 0 ? 0.0 : base_err_,
+                      recent_px_ > 0 ? recent_err_ / recent_px_ : 0.0);
+        s += q;
+        if (motion()) {
+            std::snprintf(q, sizeof q, ", %llu scrolled (%llu rows), %llu glides, %llu KB of borders at half size",
+                          (unsigned long long)scrolls_, (unsigned long long)scroll_rows_, (unsigned long long)glides_,
+                          (unsigned long long)(half_bytes_ / 1024));
+            s += q;
+        }
+    }
     if (clock_.fps() != p_.fps)
         s += ", at most " + std::to_string(clock_.fps()) + " a second for another client (others_fps)";
     if (!hidden_tiles_)

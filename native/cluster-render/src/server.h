@@ -33,6 +33,8 @@ class Server {
 public:
     static const size_t kMaxClients = 16;
     static const size_t kMaxOutput = 1 << 20;
+    /* video_stats: about this often to a layer's owner (PROTOCOL.md). */
+    static const int64_t kVideoStatsMs = 1000;
 
     Server(Compositor *comp, SlotManager *slots, const std::string &backend);
     ~Server();
@@ -117,6 +119,14 @@ private:
         uint64_t budget_cap_sent = 0;
         std::string budget_reason_sent;
         uint32_t fps_cap_sent = 0;   /* the fps of its last fps_cap event; 0: none or none sent */
+        /* By video layer ref with stats: its write_stats() at its last
+         * video_stats event, and when (PROTOCOL.md "stats"). */
+        struct StatsSent {
+            int64_t ms = -1;
+            uint64_t frames = 0, bytes = 0;
+            uint64_t holds = 0;
+        };
+        std::map<uint32_t, StatsSent> stats_sent;
         bool closing = false;
         /* Its first op other than status came (the hello, or anything
          * else from a client that sends none). */

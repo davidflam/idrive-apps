@@ -2,40 +2,51 @@
 
 ## Unreleased
 
-## 0.16.6
+Adaptive resolution on the full-panel map follows the current upload
+budget. Quality, Balanced and Performance limit the reduction and frame
+rate. The manual scale is kept. Off by default.
 
-CarPlay and Android Auto maps skip extra picture conversions above 30 fps
-by default and ask the renderer to reduce map traffic on the cluster link.
+Map scaling now applies even when the readouts start after the map.
+A still scaled map is redrawn when the readouts go away.
 
-## 0.16.5
+The app's map performance page has a new option, Compact blocks (the
+`perf` command's `blocks`, the status's `perf_blocks`): the whole panel's
+map goes as packed 4x4 blocks instead of the palette, a third fewer bytes
+an update and a little softer; scroll, smooth, half-size sides and the
+smooth enlarging are the palette's and are off with it. Off by default.
 
-Save logs shows whether CarPlay's or Android Auto's audio glitches come with
-the cluster map's stream, the car's Wi-Fi or the head unit's CPU:
+The map on the whole cluster with the app's Smoother map on goes at the
+panel's own 1920x720 as packed blocks, drawn 1:1, instead of 1536x576
+scaled up 1.25x: thin streets and small names stay sharper for about half
+the bytes of the exact 1536x576 picture. Ticking or unticking Smoother map rewrites the
+size; both take effect at the next head-unit start. Without Smoother map
+nothing changes.
 
-- `samples.log`: once a second, for the last hour or so, the cluster
-  stream's bytes, packets, frames, largest frame, queue wait and losses,
-  the map's pictures and cluster-render's upload, each P2P interface's and
-  wlan1's traffic and errors, and the CPU time and run-queue wait of
-  carplay's, aapd's, the AVB stream handler's, the ALSA routing adapter's
-  and the tool's own threads, with which interface CarPlay and Android Auto
-  use, the Wi-Fi band, the map's state and every process restart. It is
-  kept in RAM only, never on the eMMC.
-- `patchd-logs.json` (`audio`): CarPlay's and Android Auto's own lines
-  about audio glitches, underruns, lost and late packets and
-  retransmissions, with their times.
+That 1920x720 map now goes, with a cluster-render that takes it, drawn
+from an adaptive palette of 64 colours fitted from the map itself (day or
+night), as 6-bit indexes, instead of packed 4x4 blocks: sharp, without
+blocks; on a PC it takes half the CPU time of packing blocks (not yet
+measured on a car). The log's
+`render: map layer on panel` line ends `, as palette indexes`, and
+cluster-render's stats line counts the palette's fits, their time and its
+error.
 
-The head unit's log daemon (DLT) takes a reader only while its tracing is
-on, so while a wireless CarPlay or Android Auto session runs the patch
-service keeps tracing on and raises only that app's Cinemo log contexts to
-INFO; every other app logs as it does. Both go back 25 s after the session
-ends. **Start capture** works as it does, also during a session.
+The map under the app's readouts on the whole cluster (the two boxes'
+insides and the band's black rows) and under the cluster's bezel at the top
+(its upper corners and the driver camera's housing), 32% of a 1920x720
+frame, is no longer packed or sent: the app says what its readouts hide whole (`dash`'s
+`cover`), and while the map fills the panel its frames go black and
+unchanging there. When the readouts go, the newest frame is sent whole
+before the map goes back to the centre; the HUD gets the whole frame.
 
-## 0.16.4
-
-On iDrive 7, Android Auto's connection to the phone lets its receive
-buffer grow with the traffic, so the main and cluster map video and the
-audio keep up while the map pans. It takes effect the next time Android
-Auto starts.
+The app's Map performance page turns on, for that palette map, smart
+scrolling (only the rows a moving map gained are sent), smooth motion on
+the cluster between updates, and less detail at the sides (half size), each
+off until ticked and kept across restarts (`perf_state_file`); and stats
+for nerds: the map's updates a second and KB an update in the status, for
+the app's bottom band. Its Map resolution sends that map 1.25, 1.5 or 2
+times smaller, enlarged smoothly by the cluster: fewer bytes an update,
+more updates a second, a softer picture.
 
 `woc-glprobe`: which shaders the head unit's RAMSES accepts, for the app's
 Diagnostics page (the control command `glprobe`). In a process of its own,
@@ -89,6 +100,41 @@ render's status gives `always_packed` as it runs. It is the app's
 "Smoother map (experimental)" checkbox; it takes effect at the next
 head-unit start, and is kept like every opt-in setting (a removal, Undo
 update, a reinstall).
+## 0.16.6
+
+CarPlay and Android Auto maps skip extra picture conversions above 30 fps
+by default and ask the renderer to reduce map traffic on the cluster link.
+
+## 0.16.5
+
+Save logs shows whether CarPlay's or Android Auto's audio glitches come with
+the cluster map's stream, the car's Wi-Fi or the head unit's CPU:
+
+- `samples.log`: once a second, for the last hour or so, the cluster
+  stream's bytes, packets, frames, largest frame, queue wait and losses,
+  the map's pictures and cluster-render's upload, each P2P interface's and
+  wlan1's traffic and errors, and the CPU time and run-queue wait of
+  carplay's, aapd's, the AVB stream handler's, the ALSA routing adapter's
+  and the tool's own threads, with which interface CarPlay and Android Auto
+  use, the Wi-Fi band, the map's state and every process restart. It is
+  kept in RAM only, never on the eMMC.
+- `patchd-logs.json` (`audio`): CarPlay's and Android Auto's own lines
+  about audio glitches, underruns, lost and late packets and
+  retransmissions, with their times.
+
+The head unit's log daemon (DLT) takes a reader only while its tracing is
+on, so while a wireless CarPlay or Android Auto session runs the patch
+service keeps tracing on and raises only that app's Cinemo log contexts to
+INFO; every other app logs as it does. Both go back 25 s after the session
+ends. **Start capture** works as it does, also during a session.
+
+## 0.16.4
+
+On iDrive 7, Android Auto's connection to the phone lets its receive
+buffer grow with the traffic, so the main and cluster map video and the
+audio keep up while the map pans. It takes effect the next time Android
+Auto starts.
+
 ## 0.16.3
 
 The shutdown checks for CarPlay and Android Auto run together and wait up to half a second for service status. A slow check leaves the other service’s recovery record intact.

@@ -598,6 +598,8 @@ public:
     void set_clock(int64_t (*clock_us)()) { clock_us_ = clock_us; }
     /* Layers by id, for status reports. */
     std::vector<const Layer *> layers() const;
+    /* Its video layer id; null: none (or not a video). */
+    const VideoLayer *video_layer(uint32_t id) const;
     /* The sum of the target's layers' write_stats(). */
     WriteStats write_stats(int target) const;
     std::vector<const Asset *> assets() const;
@@ -959,6 +961,22 @@ private:
     int atlas_fx_ = 0, block_fx_ = 0, image_fx_ = 0;
     int text_fx_ = 0;   /* the text layers' (text_layer.h); 0: none */
     bool text_tried_ = false;
+    /* The packed map's sharpened shader (VideoParams sharpen), compiled at
+     * the first layer that asks; 0: none, the plain one draws it. */
+    int block_sharp_fx_ = 0;
+    bool block_sharp_tried_ = false;
+    int block_effect_for(const VideoParams &vp);
+    /* The adaptive palette's shader (VideoParams palette), likewise. */
+    int palette_fx_ = 0;
+    bool palette_tried_ = false;
+    bool palette_effect();
+    /* Its motion shader (VideoParams scroll, smooth, fovea), likewise. */
+    int motion_fx_ = 0;
+    bool motion_tried_ = false;
+    bool motion_effect();
+    int upscale_fx_ = 0;
+    bool upscale_tried_ = false;
+    bool upscale_effect();
     int sdf_fx_ = 0;    /* distance fonts' in GLSL ES 3.00, compiled at the first; 0: none */
     bool sdf_tried_ = false;
     bool sdf_effect();
