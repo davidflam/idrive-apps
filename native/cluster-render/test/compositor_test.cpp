@@ -690,6 +690,44 @@ static void fused_map()
     }
 }
 
+static void faint_map_changes()
+{
+    // Exercise every 4x4 position, both chroma planes and the short final
+    // row. Height 40 also puts the Y/UV boundary inside a planner tile.
+    const unsigned w = 64;
+    for (unsigned h : {32u, 40u, 48u}) {
+        bool exact = true;
+        std::vector<uint8_t> a(w*h*3/2, 100), b, mask;
+        crk::UploadPlanner planner(w, h*3/2, 1, 16, 16, 8, 150);
+        for (unsigned y = 0; y < h; y += 4)
+            for (unsigned x = 0; x < w; x += 4) {
+                const unsigned pos = y*w + x;
+                for (unsigned state = 0; state < 3; ++state) {
+                    for (unsigned j = 0; j < 4; ++j)
+                        std::fill_n(a.data()+pos+j*w, 4, state == 0 ? 100 : 0);
+                    if (state == 1)
+                        a[pos+3*w+3] = 100;
+                    const unsigned uv = (h+y/2+1)*w + x/2+1;
+                    for (unsigned at : {pos+3*w+3, uv, uv+w/2}) {
+                        b = a;
+                        b[at] += 3;
+                        planner.reset();
+                        const auto plan = planner.plan(a.data(), b.data(), 0, nullptr, nullptr, false,
+                                                       h, 1, h, &mask);
+                        auto accepted = a;
+                        crk::copy_rects(accepted.data(), b.data(), w, 1, plan.rects);
+                        exact &= accepted == (state == 2 ? b : a) && mask.size() == w*h/16;
+                        if (mask.size() == w*h/16)
+                            exact &= mask[y/4*(w/4)+x/4] == (state == 2);
+                    }
+                }
+                for (unsigned j = 0; j < 4; ++j)
+                    std::fill_n(a.data()+pos+j*w, 4, 100);
+            }
+        ok("native planner: only fully black blocks expose faint Y, U or V changes immediately", exact);
+    }
+}
+
 static void packed_cover()
 {
     const unsigned w = 1280, h = 480;
@@ -5037,6 +5075,7 @@ int main()
     motion_probe();
     map_log_window();
     fused_map();
+    faint_map_changes();
     packed_cover();
     native_detail();
     native_indexed();

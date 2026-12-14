@@ -23,6 +23,14 @@ struct TileChanges {
 
     uint8_t scan(const uint8_t *a, const uint8_t *b, uint32_t stride, PixelRect r)
     {
+        // A constant width lets the compiler drop both inner loops on native tiles.
+        if (r.w == 16)
+            return scan_rows(a, b, stride, r, 16);
+        return scan_rows(a, b, stride, r, r.w);
+    }
+
+    uint8_t scan_rows(const uint8_t *a, const uint8_t *b, uint32_t stride, PixelRect r, unsigned width)
+    {
         unsigned peak = 0;
 #if defined(__SSE2__)
         __m128i top = _mm_setzero_si128();
@@ -32,7 +40,7 @@ struct TileChanges {
             uint64_t row = 0;
             unsigned x = 0;
 #if defined(__SSE2__)
-            for (; x + 16 <= r.w; x += 16) {
+            for (; x + 16 <= width; x += 16) {
                 const auto u = _mm_loadu_si128(reinterpret_cast<const __m128i *>(a + at + x));
                 const auto v = _mm_loadu_si128(reinterpret_cast<const __m128i *>(b + at + x));
                 const auto d = _mm_or_si128(_mm_subs_epu8(u, v), _mm_subs_epu8(v, u));
@@ -40,7 +48,7 @@ struct TileChanges {
                 row |= uint64_t(65535 ^ _mm_movemask_epi8(_mm_cmpeq_epi8(u, v))) << x;
             }
 #endif
-            for (; x < r.w; ++x) {
+            for (; x < width; ++x) {
                 const unsigned u = a[at+x], v = b[at+x];
                 peak = std::max(peak, u > v ? u-v : v-u);
                 row |= uint64_t(u != v) << x;
@@ -199,6 +207,26 @@ uint8_t tile_delta(const uint8_t *a, const uint8_t *b, size_t stride, size_t x_b
 bool leaves_black(const uint8_t *shown, const uint8_t *cur, uint32_t w, uint32_t h,
                   uint32_t x0, uint32_t y0, uint32_t tw, uint32_t th)
 {
+#if defined(__SSE2__)
+    // Reject a complete native tile if every touched 4x4 luma block
+    // starts with a nonzero pixel. U and V each cover twice the width.
+    const bool chroma = y0 >= h;
+    if (tw == 16 && !(x0 % 4) && !(y0 % 4) && !(w % 32) && (chroma || y0 + th <= h) &&
+        (!chroma || x0 % (w / 2) + tw <= w / 2)) {
+        const unsigned x = chroma ? 2 * (x0 % (w / 2)) : x0;
+        const unsigned y = chroma ? 2 * (y0 - h) : y0;
+        const unsigned rows = chroma ? 2 * th : th;
+        __m128i mn = _mm_set1_epi8(-1);
+        for (unsigned j = 0; j < rows; j += 4) {
+            const auto *p = shown + size_t(y + j) * w + x;
+            mn = _mm_min_epu8(mn, _mm_loadu_si128(reinterpret_cast<const __m128i *>(p)));
+            if (chroma)
+                mn = _mm_min_epu8(mn, _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + 16)));
+        }
+        if (!(_mm_movemask_epi8(_mm_cmpeq_epi8(mn, _mm_setzero_si128())) & 0x1111))
+            return false;
+    }
+#endif
     for (uint32_t y = y0; y < y0 + th; ++y) {
         const bool uv = y >= h;
         const uint32_t top = (uv ? 2 * (y - h) : y) & ~3u;

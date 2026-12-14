@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Speed up compact map planning for 16-pixel-wide tiles. Check faint
+changes in groups when the previous image rules out a black block.
+The same updates remain eligible for immediate display.
+
 Map statistics compare colour variation and exact block repetition in
 aligned 4x4, 8x8 and 16x16 regions without changing the packed picture.
 
