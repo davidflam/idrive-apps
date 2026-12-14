@@ -103,7 +103,10 @@ public:
     // capacity. Detail due to settle always wins over the estimate.
     UploadPlan plan(const uint8_t *shown, const uint8_t *cur, int64_t now_ms, const uint8_t *hidden = nullptr,
                     uint8_t *held = nullptr, bool want_delta = true, uint32_t side_height = 0,
-                    size_t soft_bytes = 0);
+                    size_t soft_bytes = 0, uint32_t packed_height = 0,
+                    std::vector<uint8_t> *blocks = nullptr);
+    // Complete atlas tiles only. The caller still supplies masked pixels.
+    void set_cover(const std::vector<PixelRect> &rects, uint32_t picture_h);
     size_t tiles() const { return (size_t)cols_ * rows_; }
     /* The texture was written whole: no tile is quiet. */
     void reset();
@@ -118,7 +121,7 @@ private:
     uint32_t w_, h_, bpp_, tile_w_, tile_h_, cols_, rows_, threshold_;
     int64_t settle_ms_;
     std::vector<int64_t> quiet_since_;   /* per tile; -1: equal to what is shown */
-    std::vector<uint8_t> priority_;
+    std::vector<uint8_t> priority_, covered_;
     std::vector<size_t> open_runs_, next_runs_;
     uint32_t quiet_ = 0;                 /* tiles the last plan left quiet, hidden ones within the threshold included */
     int64_t settle_due_ms_ = -1;

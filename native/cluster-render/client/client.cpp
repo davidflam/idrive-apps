@@ -173,7 +173,7 @@ void Client::disconnect(int64_t now_ms)
     }
     for (auto &kv : layers_)
         kv.second.sent = false;
-    repeats_ = always_packed_ = sharpen_ = palette_ = motion_ = upscale_ = preload_ = others_fps_ = render_state_ = samplers_ = host_layers_ = host_hide_ = fresh_ms_ = canvas_ = curves_ = nodes_ = draw_ = instances_ = cube_ = values_ = shm_frames_ = bin_slot_ = scene_anim_ = over_order_ = text_ = false;
+    repeats_ = map_cover_ = always_packed_ = sharpen_ = palette_ = motion_ = upscale_ = preload_ = others_fps_ = render_state_ = samplers_ = host_layers_ = host_hide_ = fresh_ms_ = canvas_ = curves_ = nodes_ = draw_ = instances_ = cube_ = values_ = shm_frames_ = bin_slot_ = scene_anim_ = over_order_ = text_ = false;
     shm_.clear();
     shm_due_.clear();
     if (cur_fd_ >= 0)
@@ -262,6 +262,7 @@ void Client::read_events()
             backend = j["backend"];
             targets = j["targets"];
             repeats_ = j["repeat"] == "1";
+            map_cover_ = j["map_cover"] == "1";
             always_packed_ = j["always_packed"] == "1";
             sharpen_ = j["sharpen"] == "1";
             palette_ = j["palette"] == "1";
@@ -301,6 +302,10 @@ void Client::read_events()
              * fonts and text layers likewise. */
             if (canvas_ || text_)
                 replay(true);
+            if (map_cover_)
+                for (const auto &kv : layers_)
+                    if (!kv.second.cover.empty())
+                        queue_for(kv.first, kv.second.cover);
             if (on_ready)
                 on_ready();
         } else if (ev == "shm") {
@@ -342,6 +347,9 @@ void Client::read_events()
             if (on_quarantine)
                 on_quarantine(quarantine);
         } else if (ev == "video_stats") {
+            if (on_video_work)
+                on_video_work((uint32_t)std::strtoul(j["ref"].c_str(), nullptr, 10),
+                              std::strtoull(j["work_us"].c_str(), nullptr, 10));
             if (on_video_holds)
                 on_video_holds((uint32_t)std::strtoul(j["ref"].c_str(), nullptr, 10),
                                std::strtoull(j["holds"].c_str(), nullptr, 10));
@@ -1099,6 +1107,20 @@ void Client::edit(uint32_t ref, const std::string &lines)
     }
     queue(json_object({{"op", json_quote("edit")}, {"ref", num(ref)}, {"lines", json_quote(lines)}}));
     send_now();
+}
+
+void Client::map_cover(uint32_t ref, const std::string &rects)
+{
+    auto it = layers_.find(ref);
+    if (it == layers_.end() || it->second.kind != "video")
+        return;
+    auto &saved = it->second.cover;
+    const auto msg = json_object({{"op", json_quote("map_cover")}, {"ref", num(ref)}, {"rects", json_quote(rects)}});
+    saved = rects.empty() ? std::string() : msg;
+    if (ready_ && map_cover_) {
+        queue_for(ref, msg);
+        send_now();
+    }
 }
 
 void Client::set(uint32_t ref, const LayerOptions &lo)

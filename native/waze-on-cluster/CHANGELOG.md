@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+Send the renderer inward-rounded cover hints when supported. Let
+adaptive profiles reduce detail under sustained rendering pressure
+even with spare upload capacity. Keep fixed resolutions unchanged.
+
+Skip covered spans when scaling panel maps and copying VPP output.
+Guard the edges, preserve the HUD source and redraw still maps when
+the dashboard changes. Report skipped output pixels with map stats.
+
 Request the full renderer report every five seconds during normal
 operation. Keep the live stream and picture counters at one second.
 

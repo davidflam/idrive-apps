@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+Pack four compact map blocks at a time from constant chroma on SSE4.1
+and newer. Skip the RGB fit for flat fills and well-separated two-tone
+edges. Keep the scalar output byte for byte and report block counts
+with the existing map statistics.
+
+Fuse compact map tile comparisons and block marking. Use negotiated
+cover hints for exact equality checks, shortcut flat SSE blocks and
+update sparse dictionary banks incrementally. Report preparation time
+for fresh map writes in video stats.
+
+Keep clean tiles out of dense compact map updates and reuse unchanged
+blocks at reduced sizes too. Send weak changes over black blocks without
+waiting for the side budget or the quiet-tile deadline.
+
 Group map diagnostics into five-second windows without slowing dashboard
 statistics. Skip idle windows unless verbose logging is on. Avoid locking
 the shared backlog on polls with no new lines.

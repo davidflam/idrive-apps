@@ -61,6 +61,7 @@
 #include <memory>
 
 #include "layer.h"
+#include "block_pack.h"
 #include "map_upload.h"
 #include "occlusion.h"
 #include "palette.h"
@@ -197,9 +198,11 @@ public:
     // Cumulative wall time in microseconds. Writes include deferred
     // refreshes, while offer-to-flush counts successful fresh frames.
     struct Timing {
+        crk::PackStats blocks;
         uint64_t writes = 0, plan = 0, mark = 0, shift = 0, pack = 0, index = 0, upload = 0, flush = 0;
-        uint64_t searches = 0, over = 0;
+        uint64_t searches = 0, over = 0, work_us = 0;
     };
+    bool map_cover(const std::string &rects);
     const Timing &timing() const { return timing_; }
     uint64_t budget_holds() const override { return held_budget_; }
     size_t buffer_bytes() const override;

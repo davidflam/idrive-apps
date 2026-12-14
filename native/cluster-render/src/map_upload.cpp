@@ -319,7 +319,12 @@ UploadPlan MapUpload::choose(const Bytes &blocks, unsigned bank, bool index,
                                                 : changes(dst.bytes, dictionary_, n, stride_, bpp_);
         if (cost(delta) < cost(direct)) {
             dst.indexed = true;
-            dst.bytes.assign(dictionary_.begin(), dictionary_.begin() + n);
+            if (reuse && delta.bytes < n / 2) {
+                dst.bytes.resize(n);
+                crk::copy_rects(dst.bytes.data(), dictionary_.data(), width(), bpp_, delta.rects);
+            } else {
+                dst.bytes.assign(dictionary_.begin(), dictionary_.begin() + n);
+            }
             return delta;
         }
     }
@@ -339,15 +344,27 @@ UploadPlan MapUpload::patch(const Bytes &src, const std::vector<PixelRect> &bloc
     if (mask && index && banks_[0].indexed && bpp_ == 4 && !roll) {
         // The native unrolled plane is complete. If the table overflows,
         // rebuild or replace the whole index texture with direct pixels.
-        raw_ = src;
         UploadPlan full;
         full.bytes = src.size();
         full.rects.push_back({0, 0, width(), rows_});
-        return choose(src, 0, true, std::move(full), true, mask);
+        auto plan = choose(src, 0, true, std::move(full), true, mask);
+        // The indexed plane already owns the pixels needed for upload.
+        // Only a fallback to direct patches needs a persistent raw copy.
+        if (!banks_[0].indexed)
+            raw_ = src;
+        else
+            raw_.clear();
+        return plan;
     }
     const uint32_t lines = bpp_ == 1 ? 4 : 1;
     const uint32_t unit = bpp_ == 1 ? 3 : 8;
     const uint32_t height = rows_ * lines;
+    if (raw_.empty() && banks_[0].indexed && bpp_ == 4) {
+        // A caller can stop supplying a mask or change the roll.
+        raw_.resize((size_t)stride_ * height);
+        for (uint32_t y = 0; y < height; ++y)
+            std::memcpy(raw_.data() + (y+roll)%height * stride_, src.data() + y*stride_, stride_);
+    }
     raw_.resize((size_t)stride_ * height);
     dirty_.assign(rows_, Span{cols_, 0});
     UploadPlan direct;

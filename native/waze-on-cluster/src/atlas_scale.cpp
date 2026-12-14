@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Robert Nisipeanu
 #include "atlas_scale.h"
 
+#include <algorithm>
 #include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
@@ -144,36 +145,145 @@ bool AtlasScaler::configure(uint32_t w, uint32_t h, uint32_t dw, uint32_t dh, un
     return true;
 }
 
+// Round inward. Chroma interpolation can affect the fit of the
+// neighbouring 4x4 block. Sharpening reads one more pixel beyond it.
+std::shared_ptr<const PanelCover> panel_cover(crk::QuadRect q, uint32_t w, uint32_t h,
+                                              const std::vector<crk::QuadRect> &rects)
+{
+    if (!q.w || !q.h || !w || !h || rects.empty())
+        return {};
+    auto edge = [](uint32_t d, uint32_t size, uint32_t texture, bool start) -> uint32_t {
+        if (!d || d == size)
+            return d ? texture & ~3u : 0;
+        const uint64_t n = (uint64_t)d * texture;
+        if (start)
+            return ((n + size - 1) / size + 5 + 3) & ~3u;
+        const uint32_t end = n / size;
+        return end > 5 ? (end - 5) & ~3u : 0;
+    };
+    std::vector<crk::QuadRect> boxes;
+    std::vector<uint32_t> cuts{0, h};
+    for (auto r : rects) {
+        uint32_t l = std::max(q.x, r.x), t = std::max(q.y, r.y);
+        uint32_t b = std::min(q.y + q.h, r.y + r.h), a = std::min(q.x + q.w, r.x + r.w);
+        if (l >= a || t >= b)
+            continue;
+        l = edge(l - q.x, q.w, w, true);
+        a = edge(a - q.x, q.w, w, false);
+        t = edge(t - q.y, q.h, h, true);
+        b = edge(b - q.y, q.h, h, false);
+        if (l < a && t < b) {
+            boxes.push_back({l, t, a - l, b - t});
+            cuts.push_back(t);
+            cuts.push_back(b);
+        }
+    }
+    if (boxes.empty())
+        return {};
+    auto plan = std::make_shared<PanelCover>();
+    std::sort(cuts.begin(), cuts.end());
+    std::sort(boxes.begin(), boxes.end(), [](crk::QuadRect a, crk::QuadRect b) { return a.x < b.x; });
+    // Merge overlaps once, including for native save/restore.
+    for (size_t i = 1; i < cuts.size(); ++i) {
+        uint32_t x = 0, y = cuts[i - 1], rows = cuts[i] - y;
+        if (!rows)
+            continue;
+        for (auto r : boxes) {
+            if (y < r.y || y >= r.y + r.h || r.x + r.w <= x)
+                continue;
+            if (x < r.x)
+                plan->visible.push_back({x, y, r.x - x, rows});
+            x = std::max(x, r.x);
+            plan->hidden.push_back({x, y, r.x + r.w - x, rows});
+            plan->pixels += (r.x + r.w - x) * rows;
+            x = r.x + r.w;
+        }
+        if (x < w)
+            plan->visible.push_back({x, y, w - x, rows});
+    }
+    // The client's swap can give us a different buffer on every
+    // frame. Visit it in address order, coalescing whole covered rows.
+    plan->width = w;
+    plan->height = h;
+    for (auto r : plan->hidden) {
+        for (uint32_t y = r.y; y < r.y + r.h; ++y)
+            plan->spans.push_back({y * w + r.x, r.w});
+        for (uint32_t y = r.y / 2; y < (r.y + r.h) / 2; ++y)
+            for (uint32_t x : {r.x / 2, w / 2 + r.x / 2})
+                plan->spans.push_back({(h + y) * w + x, r.w / 2});
+    }
+    auto &spans = plan->spans;
+    std::sort(spans.begin(), spans.end(), [](PanelCover::Span a, PanelCover::Span b) { return a.offset < b.offset; });
+    size_t n = 0;
+    for (auto r : spans) {
+        if (n && r.offset != w * h && spans[n-1].offset + spans[n-1].size == r.offset)
+            spans[n-1].size += r.size;
+        else
+            spans[n++] = r;
+    }
+    spans.resize(n);
+    return plan;
+}
+
+static crk::QuadRect chroma(crk::QuadRect r)
+{
+    return {r.x / 2, r.y / 2, r.w / 2, r.h / 2};
+}
+
+void PanelCover::clear_hidden(uint8_t *dst, uint32_t w, uint32_t h) const
+{
+    if (w == width && h == height)
+        for (auto r : spans)
+            std::memset(dst + r.offset, r.offset < w * h ? 0 : 128, r.size);
+}
+
+void PanelCover::copy(const uint8_t *src, uint8_t *dst, uint32_t w, uint32_t h) const
+{
+    const size_t bytes = (size_t)w * (h + h / 2);
+    size_t offset = 0;
+    if (w == width && h == height) {
+        for (auto r : spans) {
+            if (offset < r.offset)
+                std::memcpy(dst + offset, src + offset, r.offset - offset);
+            std::memset(dst + r.offset, r.offset < w * h ? 0 : 128, r.size);
+            offset = r.offset + r.size;
+        }
+    }
+    if (offset < bytes)
+        std::memcpy(dst + offset, src + offset, bytes - offset);
+}
+
 /* Horizontal into a power-of-two ring buffer of 16-bit rows (scaled 256: the
  * kOne-weighted sum over 16), then vertical row by row into 32-bit sums
  * (scaled 2^20), keeping the horizontal strip resident in L1 cache. */
 void AtlasScaler::plane(const uint8_t *src, uint32_t sp, uint32_t sh, uint8_t *dst, uint32_t dp, const Axis &x,
-                        const Axis &y)
+                        const Axis &y, crk::QuadRect area)
 {
     const uint32_t dw = (uint32_t)x.first.size(), dh = (uint32_t)y.first.size();
+    const uint32_t end = area.x + area.w;
     if (x.src_len == dw && y.src_len == dh) {
-        for (uint32_t j = 0; j < dh; j++)
-            std::memcpy(dst + (size_t)j * dp, src + (size_t)j * sp, dw);
+        for (uint32_t j = area.y; j < area.y + area.h; j++)
+            std::memcpy(dst + (size_t)j * dp + area.x, src + (size_t)j * sp + area.x, area.w);
         return;
     }
     const uint32_t mask = y.ring_h - 1;
     uint16_t *const rows = rows_.data();
 
-    uint32_t built = 0;
-    for (uint32_t j = 0; j < dh; j++) {
+    uint32_t built = y.first[area.y];
+    for (uint32_t j = area.y; j < area.y + area.h; j++) {
         const uint32_t need = y.first[j] + y.count[j];
         const uint32_t limit = need < sh ? need : sh;
         while (built < limit) {
             const uint8_t *s = src + (size_t)built * sp;
             uint16_t *o = rows + (size_t)(built & mask) * dw;
-            uint32_t i = 0;
+            uint32_t i = area.x;
 #if defined(__SSE2__)
             const __m128i zero = _mm_setzero_si128();
             const __m128i eight = _mm_set1_epi32(8);
             const uint32_t *xf = x.first.data();
             const int16_t *xw = x.wt_pad.data();
             if (x.tap_stride == 4) {
-                for (; i < x.simd_end; i += 4) {
+                for (; i + 4 <= std::min(x.simd_end, end); i += 4) {
                     uint32_t u0, u1, u2, u3;
                     std::memcpy(&u0, s + xf[i], 4);
                     std::memcpy(&u1, s + xf[i + 1], 4);
@@ -199,7 +309,7 @@ void AtlasScaler::plane(const uint8_t *src, uint32_t sp, uint32_t sh, uint8_t *d
                     _mm_storel_epi64(reinterpret_cast<__m128i *>(o + i), pack_u32_to_u16(res));
                 }
             } else if (x.tap_stride == 8) {
-                for (; i < x.simd_end; i += 4) {
+                for (; i + 4 <= std::min(x.simd_end, end); i += 4) {
                     const __m128i p0 = _mm_unpacklo_epi8(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(s + xf[i])), zero);
                     const __m128i p1 =
                         _mm_unpacklo_epi8(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(s + xf[i + 1])), zero);
@@ -227,7 +337,7 @@ void AtlasScaler::plane(const uint8_t *src, uint32_t sp, uint32_t sh, uint8_t *d
                 }
             }
 #endif
-            for (; i < dw; i++) {
+            for (; i < end; i++) {
                 const uint8_t *p = s + x.first[i];
                 const uint16_t *wt = &x.weight[x.offset[i]];
                 uint32_t a = 0;
@@ -242,9 +352,9 @@ void AtlasScaler::plane(const uint8_t *src, uint32_t sp, uint32_t sh, uint8_t *d
         const uint32_t yf = y.first[j];
         uint8_t *o = dst + (size_t)j * dp;
 #if defined(__SSE2__)
-        uint32_t i = 0;
+        uint32_t i = area.x;
         const __m128i half = _mm_set1_epi32(1 << 19);
-        for (; i + 8 <= dw; i += 8) {
+        for (; i + 8 <= end; i += 8) {
             __m128i a0 = half, a1 = half;
             for (uint32_t k = 0; k < yk; k++) {
                 const uint16_t *row = rows + (size_t)((yf + k) & mask) * dw + i;
@@ -259,7 +369,7 @@ void AtlasScaler::plane(const uint8_t *src, uint32_t sp, uint32_t sh, uint8_t *d
             const __m128i p8 = _mm_packus_epi16(p16, p16);
             _mm_storel_epi64(reinterpret_cast<__m128i *>(o + i), p8);
         }
-        for (; i < dw; i++) {
+        for (; i < end; i++) {
             uint32_t a = 1u << 19;
             for (uint32_t k = 0; k < yk; k++)
                 a += (uint32_t)rows[(size_t)((yf + k) & mask) * dw + i] * wt[k];
@@ -268,15 +378,15 @@ void AtlasScaler::plane(const uint8_t *src, uint32_t sp, uint32_t sh, uint8_t *d
         }
 #else
         uint32_t *a = acc_.data();
-        for (uint32_t i = 0; i < dw; i++)
+        for (uint32_t i = area.x; i < end; i++)
             a[i] = 1u << 19;   /* rounds the shift below */
         for (uint32_t k = 0; k < yk; k++) {
             const uint16_t *row = rows + (size_t)((yf + k) & mask) * dw;
             const uint32_t w = wt[k];
-            for (uint32_t i = 0; i < dw; i++)
+            for (uint32_t i = area.x; i < end; i++)
                 a[i] += (uint32_t)row[i] * w;
         }
-        for (uint32_t i = 0; i < dw; i++) {
+        for (uint32_t i = area.x; i < end; i++) {
             const uint32_t v = a[i] >> 20;
             o[i] = (uint8_t)(v > 255 ? 255 : v);
         }
@@ -284,17 +394,26 @@ void AtlasScaler::plane(const uint8_t *src, uint32_t sp, uint32_t sh, uint8_t *d
     }
 }
 
-void AtlasScaler::scale(const uint8_t *src, std::vector<uint8_t> *dst)
+void AtlasScaler::scale(const uint8_t *src, std::vector<uint8_t> *dst, const PanelCover *cover)
 {
     dst->resize(dst_bytes());
     uint8_t *d = dst->data();
-    /* Y, from the crop's top-left */
-    plane(src + (size_t)crop_y_ * w_ + crop_x_, w_, crop_h_, d, dw_, yx_, yy_);
-    /* U and V, side by side under Y */
     const uint8_t *su = src + (size_t)w_ * h_ + (size_t)(crop_y_ / 2) * w_ + crop_x_ / 2, *sv = su + w_ / 2;
     uint8_t *du = d + (size_t)dw_ * dh_, *dv = du + dw_ / 2;
-    plane(su, w_, crop_h_ / 2, du, dw_, cx_, cy_);
-    plane(sv, w_, crop_h_ / 2, dv, dw_, cx_, cy_);
+    auto draw = [&](crk::QuadRect r) {
+        // Absolute indices keep the original filter phase, including the
+        // source row shared by two bands on a fractional scale.
+        plane(src + (size_t)crop_y_ * w_ + crop_x_, w_, crop_h_, d, dw_, yx_, yy_, r);
+        plane(su, w_, crop_h_ / 2, du, dw_, cx_, cy_, chroma(r));
+        plane(sv, w_, crop_h_ / 2, dv, dw_, cx_, cy_, chroma(r));
+    };
+    if (cover && cover->width == dw_ && cover->height == dh_) {
+        for (auto r : cover->visible)
+            draw(r);
+        cover->clear_hidden(d, dw_, dh_);
+    } else {
+        draw({0, 0, dw_, dh_});
+    }
     const uint8_t *round_lut = bits_ ? rlut_ : nullptr;
     const bool rounded = black_bg_ && key_background(d, round_lut);
     if (radius_) {
@@ -673,7 +792,7 @@ void ScaleWorker::run()
             }
         }
         if (made_ == shape_)
-            scaler_.scale(in_.data(), &out_);
+            scaler_.scale(in_.data(), &out_, made_.cover.get());
         else
             out_.clear();
         frames_++;

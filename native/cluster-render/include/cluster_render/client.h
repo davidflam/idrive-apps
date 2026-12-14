@@ -518,6 +518,7 @@ public:
     /* Optional budget holds for the interval, delivered just before on_video_stats.
      * Older servers omit the count (zero). */
     std::function<void(uint32_t ref, uint64_t holds)> on_video_holds;
+    std::function<void(uint32_t ref, uint64_t work_us)> on_video_work;
     std::function<void(uint32_t ref, uint64_t frames, uint64_t bytes, uint64_t ms)> on_video_stats;
     /* The service keeps this app off the display until the next ignition
      * cycle (PROTOCOL.md "quarantine"): why; empty: it does not, or not
@@ -529,6 +530,9 @@ public:
     /* The service's hello: its backend ("id7", "id8") and targets ("map:1088x480,..."). */
     std::string backend, targets;
     /* The service's hello takes a video layer's always_packed (VideoOptions). */
+    // Masked output rectangles, retained for reconnect. Older peers
+    // receive the same complete black-masked frames without the hint.
+    void map_cover(uint32_t ref, const std::string &rects);
     bool takes_always_packed() const { return always_packed_; }
     /* The service's hello takes a video layer's sharpen (VideoOptions). */
     bool takes_sharpen() const { return sharpen_; }
@@ -591,6 +595,7 @@ private:
         uint32_t canvas = 0;             /* the canvas a layer draws in */
         bool cube = false;               /* an asset that is a cube map */
         VideoOptions vo;
+        std::string cover;
         ImageOptions io;
         EffectOptions eo;
         MeshOptions mo;
@@ -697,6 +702,7 @@ private:
     static const size_t kMaxSpare = 4;
     uint32_t last_frame_ref_ = 0;   /* the layer whose frame went last; cur_px_'s while it is sent */
     bool repeats_ = false;          /* the service takes repeats (its hello) */
+    bool map_cover_ = false;
     bool always_packed_ = false;    /* and always_packed */
     bool sharpen_ = false;          /* and sharpen */
     bool palette_ = false;          /* and palette */

@@ -88,6 +88,10 @@ MapFeed::MapFeed(const FeedConfig &cfg)
         if (changed)
             sync_card();   /* the card follows the video's state */
     };
+    client_.on_video_work = [this](uint32_t ref, uint64_t work) {
+        if (ref == layer_)
+            work_us_ = work;
+    };
     client_.on_video_holds = [this](uint32_t ref, uint64_t holds) {
         if (ref == layer_)
             holds_ = holds;
@@ -95,15 +99,23 @@ MapFeed::MapFeed(const FeedConfig &cfg)
     client_.on_video_stats = [this](uint32_t ref, uint64_t frames, uint64_t bytes, uint64_t ms) {
         if (ref != layer_ || !ms)
             return;
+        if (cfg_.perf.stats && (cover_ms_ += ms) >= 5000) {
+            if (skipped_px_ || masked_px_)
+                log_info("render: cover skipped %llu px/s (CPU scale or VPP copy), native masked %llu px/s",
+                         (unsigned long long)(skipped_px_ * 1000 / cover_ms_),
+                         (unsigned long long)(masked_px_ * 1000 / cover_ms_));
+            skipped_px_ = masked_px_ = cover_ms_ = 0;
+        }
         map_fps_ = (double)frames * 1000.0 / (double)ms;
         map_kb_ = frames ? (double)bytes / (double)frames / 1024.0 : 0.0;
         if (!adapting_ || resize_due_ || outgoing_ || layer_state_ != "shown" || !lo_.visible)
             return;
         const unsigned target = fps_cap() ? std::min(layer_fps_, fps_cap()) : layer_fps_;
-        resize_due_ = resolution_.sample(cap_kb_, target, frames, bytes, ms, holds_);
+        resize_due_ = resolution_.sample(cap_kb_, target, frames, bytes, ms, holds_, work_us_);
         if (resize_due_)
-            log_info("render: adaptive map %u%% -> %u%%, %.1f fps, %.1f KiB/frame, %llu holds, cap %u KiB/s, next step back after %llu s",
-                     effective_scale_, resolution_.scale(), map_fps_, map_kb_, (unsigned long long)holds_, cap_kb_,
+            log_info("render: adaptive map %u%% -> %u%%, %.1f fps, %.1f KiB/frame, %.1f ms prep/frame, %llu holds, cap %u KiB/s, next step back after %llu s",
+                     effective_scale_, resolution_.scale(), map_fps_, map_kb_,
+                     frames ? work_us_ / (1000.0 * frames) : 0.0, (unsigned long long)holds_, cap_kb_,
                      (unsigned long long)(resolution_.wait_ms() / 1000));
     };
     client_.on_target = [this](const std::string &t, const std::string &state, const std::string &holder,
@@ -173,6 +185,7 @@ void MapFeed::make_layer()
     if (held_new_)
         unmask(&held_);
     cover_v_.clear();
+    shape_.cover.reset();
     under_ok_ = false;
     /* The map area: all of the map slot's scene, the centred 1088x480 of a
      * whole-panel one, a fitted centre on the HUD. */
@@ -301,6 +314,7 @@ void MapFeed::make_layer()
     vo.native_detail = panel && !cfg_.perf.adaptive && scale == 100 && vo.always_packed && vo.map_updates;
     vo.stats = layer_motion_ && (cfg_.perf.stats || adapting_);
     map_fps_ = map_kb_ = -1;
+    skipped_px_ = masked_px_ = cover_ms_ = 0;
     vo.fresh_ms = client_.takes_fresh_ms() ? kFreshMs : 0;
     layer_fresh_ = vo.fresh_ms != 0;
     lo_ = cr::LayerOptions();
@@ -474,6 +488,16 @@ void MapFeed::retire_layer()
     if (outgoing_)
         client_.drop(outgoing_);
     outgoing_ = 0;
+    std::vector<uint8_t>().swap(outgoing_vpp_);
+}
+
+void MapFeed::uncover_outgoing()
+{
+    if (outgoing_ && !outgoing_vpp_.empty()) {
+        client_.map_cover(outgoing_, "");
+        if (client_.frame(outgoing_, &outgoing_vpp_, id_))
+            outgoing_vpp_.clear();
+    }
 }
 
 /* Keep the last picture until the replacement is shown. Never stack
@@ -487,7 +511,6 @@ void MapFeed::adapt(int64_t now_ms)
         else if (!refused_.empty() || layer_state_ == "error" || now_ms >= retire_ms_) {
             remake_layer();
             if (!scaling_ && held_new_ && !in_worker_ && !elsewhere_ && !held_.empty()) {
-                mask(&held_);
                 send_newest();
             }
         }
@@ -502,13 +525,13 @@ void MapFeed::adapt(int64_t now_ms)
         return;
     }
     outgoing_ = layer_;
+    if (gpu_part_ && held_part_.set() && shape_.cover)
+        outgoing_vpp_.swap(held_);
     retire_ms_ = now_ms + 1500;
     next_send_ms_ = 0;
     make_layer();
-    if (!scaling_) {
-        mask(&held_);
+    if (!scaling_ && held_new_)
         send_newest();
-    }
 }
 
 void MapFeed::remake_layer()
@@ -583,7 +606,10 @@ void MapFeed::set_full_live(bool on)
     if (on == cfg_.full_live)
         return;
     cfg_.full_live = on;
-    retire_layer();
+    if (!on && !outgoing_vpp_.empty())
+        uncover_outgoing();
+    else
+        retire_layer();
     uint32_t tw, th;
     /* a map_rect or a host places it; the HUD's is never on the panel */
     if (!cfg_.full_panel || cfg_.target == "hud" || !layer_ || hosted() || cfg_.rect.set() ||
@@ -596,6 +622,8 @@ void MapFeed::set_full_live(bool on)
     lo_.y = (int)q.y;
     lo_.w = q.w;
     lo_.h = q.h;
+    if (outgoing_)
+        client_.set(outgoing_, lo_);
     client_.set(layer_, lo_);
     log_info("render: map %s, quad %ux%u at %u,%u", on ? "on the whole panel" : "back in the centre, the gauges shown",
              q.w, q.h, q.x, q.y);
@@ -619,8 +647,17 @@ void MapFeed::set_perf(const FeedConfig::Perf &p)
         remake_layer();   /* its next write whole */
 }
 
+static bool same_cover(const std::vector<crk::QuadRect> &a, const std::vector<crk::QuadRect> &b)
+{
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](crk::QuadRect x, crk::QuadRect y) {
+        return x.x == y.x && x.y == y.y && x.w == y.w && x.h == y.h;
+    });
+}
+
 void MapFeed::set_cover(const std::vector<crk::QuadRect> &rects)
 {
+    if (same_cover(cfg_.cover, rects))
+        return;   // dashboard heartbeat, keep the worker's current plan
     cfg_.cover = rects;
     update_cover();
 }
@@ -633,65 +670,54 @@ void MapFeed::set_cover(const std::vector<crk::QuadRect> &rects)
  * is the map, not black. */
 void MapFeed::update_cover()
 {
+    std::shared_ptr<const PanelCover> plan;
+    if (layer_ && whole_panel() && !hosted() && (!scaling_ || panel_scale_) && (!part_.set() || gpu_part_) &&
+        !cfg_.rect.set() && lo_.x >= 0 && lo_.y >= 0)
+        plan = panel_cover({(uint32_t)lo_.x, (uint32_t)lo_.y, lo_.w, lo_.h}, frame_w_, frame_h_, cfg_.cover);
     std::vector<crk::QuadRect> v;
-    const crk::QuadRect q{(uint32_t)lo_.x, (uint32_t)lo_.y, lo_.w, lo_.h};
-    if (layer_ && whole_panel() && !hosted() && (!scaling_ || panel_scale_) && !part_.set() && !cfg_.rect.set() && q.w && q.h &&
-        frame_w_ && frame_h_ && lo_.x >= 0 && lo_.y >= 0) {
-        for (const crk::QuadRect &r : cfg_.cover) {
-            /* the part of it over the quad */
-            const uint32_t px0 = std::max(r.x, q.x), py0 = std::max(r.y, q.y);
-            const uint32_t px1 = std::min(r.x + r.w, q.x + q.w), py1 = std::min(r.y + r.h, q.y + q.h);
-            if (px1 <= px0 || py1 <= py0)
-                continue;
-            const uint64_t x0 = (uint64_t)(px0 - q.x) * frame_w_, y0 = (uint64_t)(py0 - q.y) * frame_h_;
-            const uint64_t x1 = (uint64_t)(px1 - q.x) * frame_w_, y1 = (uint64_t)(py1 - q.y) * frame_h_;
-            uint32_t vx0 = (uint32_t)((x0 + q.w - 1) / q.w), vy0 = (uint32_t)((y0 + q.h - 1) / q.h);
-            uint32_t vx1 = (uint32_t)std::min<uint64_t>(x1 / q.w, frame_w_);
-            uint32_t vy1 = (uint32_t)std::min<uint64_t>(y1 / q.h, frame_h_);
-            vx0 = (vx0 + 3) & ~3u;
-            vy0 = (vy0 + 3) & ~3u;
-            vx1 &= ~3u;
-            vy1 &= ~3u;
-            if (vx1 > vx0 && vy1 > vy0)
-                v.push_back(crk::QuadRect{vx0, vy0, vx1 - vx0, vy1 - vy0});
-        }
-    }
-    const auto same = [](const crk::QuadRect &a, const crk::QuadRect &b) {
-        return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
-    };
-    if (v.size() == cover_v_.size() && std::equal(v.begin(), v.end(), cover_v_.begin(), same))
+    if (plan)
+        v = plan->hidden;
+    if (same_cover(v, cover_v_))
         return;
-    if (panel_scale_ && !cover_v_.empty()) {
-        /* The worker returns the original unmasked. If it is busy its
-         * result will already use the new cover. Otherwise rescale even
-         * a still picture, without waiting for another decoded frame. */
-        if (!in_worker_ && !elsewhere_ && !held_.empty()) {
+    if (!cover_v_.empty())
+        uncover_outgoing();
+    // A masked VPP send keeps the original. An unmasked send swapped
+    // it into the client. Never replace the former with a black copy.
+    if (panel_scale_) {
+        if (held_part_.set() && !held_new_ && !shape_.cover && !client_.latest(layer_, &held_))
+            held_.clear();
+        shape_.cover = plan;
+        next_send_ms_ = 0;
+        if (!in_worker_ && !elsewhere_ && !held_.empty())
             held_new_ = true;
-            next_send_ms_ = 0;
-        }
-    } else if (!cover_v_.empty() && under_ok_) {
-        /* the newest frame whole again: held, or the layer's last sent anew */
-        if (held_new_ && !elsewhere_ && !in_worker_) {
+    } else if (!scaling_ && !elsewhere_ && !in_worker_) {
+        if (!held_new_ && layer_ && client_.connected())
+            held_new_ = client_.latest(layer_, &held_);
+        if (held_new_)
             unmask(&held_);
-        } else if (layer_ && client_.connected()) {
-            std::vector<uint8_t> copy;
-            if (client_.latest(layer_, &copy) && masked(copy)) {
-                unmask(&copy);
-                if (!sending() || unseen() || !client_.frame(layer_, &copy, id_))
-                    hold(&copy, id_);
-            }
-        }
     }
-    uint64_t px = 0;
-    for (const crk::QuadRect &r : v)
-        px += (uint64_t)r.w * r.h;
-    if (!v.empty())
-        log_info("render: the map under the readouts not sent: %zu rects, %llu of the frame's %ux%u pixels",
-                 v.size(), (unsigned long long)px, frame_w_, frame_h_);
+    if (plan)
+        log_info("render: the map under the readouts not sent: %zu rects, %u of the frame's %ux%u pixels",
+                 v.size(), plan->pixels, frame_w_, frame_h_);
     else if (!cover_v_.empty())
         log_info("render: the map under the readouts sent again");
     cover_v_.swap(v);
+    if (layer_ && cfg_.always_packed && cfg_.video.map_updates) {
+        std::string hint;
+        for (const auto &r : cover_v_) {
+            if (!hint.empty())
+                hint += ';';
+            hint += std::to_string(r.x) + "," + std::to_string(r.y) + "," +
+                    std::to_string(r.w) + "," + std::to_string(r.h);
+        }
+        client_.map_cover(layer_, hint);
+    }
     under_ok_ = false;
+    if (!scaling_ && held_new_ && !elsewhere_ && !in_worker_) {
+        mask(&held_);
+        if (sending() && !unseen())
+            send_newest();
+    }
 }
 
 bool parse_cover(const std::string &text, std::vector<crk::QuadRect> *out)
@@ -739,29 +765,24 @@ void MapFeed::mask(std::vector<uint8_t> *atlas)
     size_t n = 0;
     for (const crk::QuadRect &r : cover_v_)
         n += (size_t)r.w * r.h * 3 / 2;
-    /* A scaled panel keeps the original in held_, also used by the HUD. */
-    if (!panel_scale_)
-        under_.resize(n);
-    uint8_t *u = panel_scale_ ? nullptr : under_.data();
+    masked_px_ += n * 2 / 3;
+    under_.resize(n);
+    uint8_t *u = under_.data();
     for (const crk::QuadRect &r : cover_v_) {
         for (uint32_t y = r.y; y < r.y + r.h; y++) {
-            if (u) {
-                memcpy(u, a + (size_t)y * w + r.x, r.w);
-                u += r.w;
-            }
+            memcpy(u, a + (size_t)y * w + r.x, r.w);
+            u += r.w;
             memset(a + (size_t)y * w + r.x, 0, r.w);
         }
         for (uint32_t plane = 0; plane < 2; plane++)
             for (uint32_t y = r.y / 2; y < (r.y + r.h) / 2; y++) {
                 uint8_t *row = a + (size_t)(h + y) * w + plane * (w / 2) + r.x / 2;
-                if (u) {
-                    memcpy(u, row, r.w / 2);
-                    u += r.w / 2;
-                }
+                memcpy(u, row, r.w / 2);
+                u += r.w / 2;
                 memset(row, 128, r.w / 2);
             }
     }
-    under_ok_ = !panel_scale_;
+    under_ok_ = true;
 }
 
 /* What mask() kept put back: the newest frame whole. */
@@ -918,20 +939,41 @@ void MapFeed::send_newest()
 {
     if (!held_new_)
         client_.repeat(layer_, id_);
-    else if (!elsewhere_ && (!scaling_ || (held_part_.set() && worker_.idle())))
-        held_new_ = !client_.frame(layer_, &held_, id_);
+    else if (!elsewhere_ && (!scaling_ || (held_part_.set() && worker_.idle()))) {
+        if (held_part_.set() && panel_scale_ && shape_.cover) {
+            if (!masked(held_))
+                return;
+            scaled_.resize(held_.size());
+            shape_.cover->copy(held_.data(), scaled_.data(), frame_w_, frame_h_);
+            skipped_px_ += shape_.cover->pixels;
+            held_new_ = !client_.frame(layer_, &scaled_, id_);
+        } else {
+            held_new_ = !client_.frame(layer_, &held_, id_);
+        }
+    }
 }
 
 void MapFeed::send_pending(int64_t now_ms)
 {
     uint64_t sid = 0;
     if (worker_.take(&scaled_, &sid, shape_, in_worker_ ? &held_ : nullptr)) {
+        const bool returned = in_worker_;
         in_worker_ = false;
-        if (unseen())
+        if (returned && !scaling_ && !held_.empty()) {
+            held_new_ = true;
+            mask(&held_);
+            if (sending() && !unseen())
+                send_newest();
+        } else if (returned && scaled_.empty() && panel_scale_) {
+            // A different cover/size invalidates the worker result, not
+            // the original. Submit it again even on a motionless map.
+            held_new_ = !held_.empty();
+            next_send_ms_ = 0;
+        } else if (unseen())
             held_new_ = !held_.empty();   /* scaled again when seen */
         else if (!scaled_.empty() && layer_ && scaling_) {
-            if (panel_scale_)
-                mask(&scaled_);
+            if (shape_.cover)
+                skipped_px_ += shape_.cover->pixels;
             client_.frame(layer_, &scaled_, sid);
         }
     }
@@ -942,14 +984,7 @@ void MapFeed::send_pending(int64_t now_ms)
     /* a VPP-made picture goes as it is, after the worker's */
     if (held_part_.set()) {
         if (held_new_ && sending() && worker_.idle() && !unseen() && !awaiting(now_ms)) {
-            if (panel_scale_ && !cover_v_.empty()) {
-                /* masked in a copy: held_ stays whole for another cover */
-                scaled_ = held_;
-                mask(&scaled_);
-                held_new_ = !client_.frame(layer_, &scaled_, id_);
-            } else {
-                held_new_ = !client_.frame(layer_, &held_, id_);
-            }
+            send_newest();
         }
         return;
     }
@@ -1115,7 +1150,7 @@ void MapFeed::keep_newest()
 {
     if (held_part_.set()) {   /* the layer's last VPP-made picture, for a layer of its part */
         if (!held_new_)
-            held_new_ = client_.latest(layer_, &held_);
+            held_new_ = panel_scale_ && shape_.cover ? !held_.empty() : client_.latest(layer_, &held_);
     } else if (scaling_)
         held_new_ = true;
     else if (!held_new_)

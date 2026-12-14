@@ -434,7 +434,7 @@ void fit_block(const Block &p, uint8_t *out, bool simd)
 {
     int lo = 0, hi = 0, sum[3] = {0, 0, 0};
 #if defined(__SSE2__)
-    __m128i r_lo, r_hi, g_lo, g_hi, b_lo, b_hi;
+    __m128i r_lo{}, r_hi{}, g_lo{}, g_hi{}, b_lo{}, b_hi{};
     const __m128i zero = _mm_setzero_si128();
     auto sum16_u8 = [zero](__m128i v) {
         const __m128i s = _mm_sad_epu8(v, zero);
@@ -449,6 +449,20 @@ void fit_block(const Block &p, uint8_t *out, bool simd)
         const __m128i vr = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p.c[0]));
         const __m128i vg = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p.c[1]));
         const __m128i vb = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p.c[2]));
+#if defined(__SSE4_1__)
+        // Flat streets, fills and black dashboard interiors have identical
+        // endpoints. Check all 48 bytes before doing either least-squares fit.
+        auto spread = [zero](__m128i v) {
+            return _mm_xor_si128(v, _mm_shuffle_epi8(v, zero));
+        };
+        const auto diff = _mm_or_si128(spread(vr), _mm_or_si128(spread(vg), spread(vb)));
+        if (_mm_testz_si128(diff, diff)) {
+            const int rgb[] = {p.c[0][0], p.c[1][0], p.c[2][0]};
+            const uint64_t pair = uint64_t(to565(rgb)) * 65537;
+            std::memcpy(out, &pair, sizeof pair);
+            return;
+        }
+#endif
         sum[0] = sum16_u8(vr);
         sum[1] = sum16_u8(vg);
         sum[2] = sum16_u8(vb);
@@ -589,6 +603,7 @@ void fit_block(const Block &p, uint8_t *out, bool simd)
 }
 
 struct PackScratch {
+    PackStats stats;
     std::vector<uint8_t> planes;
     std::vector<int16_t> cu, cv;
 
@@ -608,12 +623,13 @@ struct PackScratch {
 /* Blocks bx0 .. bx1 - 1 of block rows by0 .. by1 - 1, block (bx, by) at
  * out + ((by - by0) * stride + bx - bx0) * 8. Converts only the horizontal
  * column span [bx0 * 4, bx1 * 4) using reusable scratch. */
-void pack_part(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t bx0, uint32_t bx1, uint32_t by0, uint32_t by1,
+void pack_rgb(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t bx0, uint32_t bx1, uint32_t by0, uint32_t by1,
                uint8_t *out, size_t stride, bool simd, PackScratch *scratch)
 {
     if (bx0 >= bx1 || by0 >= by1)
         return;
     const uint32_t span_w = (bx1 - bx0) * 4;
+    scratch->stats.rgb += (bx1-bx0)*(by1-by0);
     scratch->ensure(span_w);
     const size_t plane = (size_t)span_w * 4;
     uint8_t *planes = scratch->planes.data();
@@ -663,6 +679,125 @@ void pack_part(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t bx0, uint3
     }
 }
 
+#if defined(__SSE4_1__)
+// Four adjacent blocks share nine chroma columns, including the right
+// neighbour for odd pixels. Check both planes and the vertical filter halo.
+bool constant_chroma(const uint8_t *a, unsigned w, unsigned h, unsigned x, unsigned y)
+{
+    const unsigned last = std::min(h / 2 - 1, y + 2);
+    const unsigned extra = x + 8 < w / 2;
+    for (unsigned c : {0u, w / 2}) {
+        const uint8_t *row = a + (size_t)(h + (y ? y - 1 : 0)) * w + c + x;
+        const uint64_t value = *row * 0x0101010101010101ULL;
+        for (unsigned j = y ? y - 1 : 0; ; ++j) {
+            uint64_t v;
+            std::memcpy(&v, row, 8);
+            if (v != value || row[7 + extra] != uint8_t(value))
+                return false;
+            if (j == last)
+                break;
+            row += w;
+        }
+    }
+    return true;
+}
+
+void fit_luma(const uint8_t *a, unsigned w, unsigned h, unsigned x, unsigned y,
+              uint8_t *out, PackStats &stats)
+{
+    const auto *uv = a + (size_t)(h + y / 2) * w + x / 2;
+    const int u = (uv[0]-128) * 8, v = (uv[w / 2]-128) * 8;
+    const int bias[] = {(11485 * v + 32768) >> 16, (-2819 * u - 5850 * v + 32768) >> 16,
+                        (14516 * u + 32768) >> 16};
+    auto rgb = [&](int l) {
+        const int c[] = {clamp_int(l + bias[0]), clamp_int(l + bias[1]), clamp_int(l + bias[2])};
+        return to565(c);
+    };
+    const auto *p = a + (size_t)y * w + x;
+    auto row = [&](unsigned i) { return _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + i * w)); };
+    const auto r0 = row(0), r1 = row(1), r2 = row(2), r3 = row(3);
+    const auto ab = _mm_unpacklo_epi32(r0, r1), cd = _mm_unpacklo_epi32(r2, r3);
+    const auto ef = _mm_unpackhi_epi32(r0, r1), gh = _mm_unpackhi_epi32(r2, r3);
+    const __m128i blocks[] = {_mm_unpacklo_epi64(ab, cd), _mm_unpackhi_epi64(ab, cd),
+                              _mm_unpacklo_epi64(ef, gh), _mm_unpackhi_epi64(ef, gh)};
+    for (auto l : blocks) {
+        const int first = _mm_cvtsi128_si32(l) & 255;
+        const auto eq = _mm_cmpeq_epi8(l, _mm_set1_epi8(first));
+        const unsigned different = 65535 ^ _mm_movemask_epi8(eq);
+        if (!different) {
+            const uint64_t pair = uint64_t(rgb(first)) * 65537;
+            std::memcpy(out, &pair, 8);
+            ++stats.flat;
+        } else {
+            const auto pick = _mm_set1_epi8(__builtin_ctz(different));
+            const int second = _mm_cvtsi128_si32(_mm_shuffle_epi8(l, pick)) & 255;
+            const auto other = _mm_cmpeq_epi8(l, _mm_set1_epi8(second));
+            if (std::abs(first - second) >= 48 && unsigned(_mm_movemask_epi8(other)) == different) {
+                const int hi = std::max(first, second), lo = std::min(first, second);
+                const uint16_t c0 = rgb(hi), c1 = rgb(lo);
+                int high[3], low[3];
+                expand565(c0, high);
+                expand565(c1, low);
+                int dd = 0;
+                for (int i = 0; i < 3; ++i)
+                    dd += (high[i] - low[i]) * (high[i] - low[i]);
+                // RGB565 rounding moves an endpoint by at most 6 RGB units.
+                // Beyond 6 times that distance both selectors are endpoints
+                // and the least-squares refit returns those same two colours.
+                if (dd > 36 * 36) {
+                    const auto bits = _mm_and_si128(first == lo ? eq : other, _mm_set1_epi8(1));
+                    const auto pairs = _mm_maddubs_epi16(bits, _mm_set1_epi32(0x40100401));
+                    const auto rows = _mm_hadd_epi16(pairs, pairs);
+                    const uint32_t codes = _mm_cvtsi128_si32(_mm_packus_epi16(rows, rows));
+                    const uint64_t packed = c0 | (uint64_t(c1) << 16) | (uint64_t(codes) << 32);
+                    std::memcpy(out, &packed, 8);
+                    ++stats.two;
+                    out += 8;
+                    continue;
+                }
+            }
+            // One translation per channel, including saturating highlights.
+            // Keep the exact refit for gradients and low-contrast lettering.
+            Block b;
+            for (int i = 0; i < 3; ++i) {
+                const auto delta = _mm_set1_epi8(std::abs(bias[i]));
+                const auto channel = bias[i] < 0 ? _mm_subs_epu8(l, delta) : _mm_adds_epu8(l, delta);
+                _mm_storeu_si128(reinterpret_cast<__m128i *>(b.c[i]), channel);
+            }
+            fit_block(b, out, true);
+            ++stats.luma;
+        }
+        out += 8;
+    }
+}
+#endif
+
+void pack_part(const uint8_t *a, uint32_t w, uint32_t h, uint32_t x0, uint32_t x1, uint32_t y0, uint32_t y1,
+               uint8_t *out, size_t stride, bool simd, PackScratch *scratch)
+{
+#if defined(__SSE4_1__)
+    if (simd && x1 - x0 >= 4) {
+        for (unsigned y = y0; y < y1; ++y) {
+            unsigned start = x0;
+            for (unsigned x = x0; x + 4 <= x1; x += 4) {
+                if (!constant_chroma(a, w, h, 2 * x, 2 * y))
+                    continue;
+                if (x > start)
+                    pack_rgb(a, w, h, start, x, y, y + 1, out + (start - x0) * 8, stride, true, scratch);
+                fit_luma(a, w, h, 4 * x, 4 * y, out + (x - x0) * 8, scratch->stats);
+                start = x + 4;
+            }
+            if (start < x1)
+                pack_rgb(a, w, h, start, x1, y, y + 1, out + (start - x0) * 8, stride, true, scratch);
+            if (y + 1 < y1)
+                out += stride * 8;
+        }
+        return;
+    }
+#endif
+    pack_rgb(a, w, h, x0, x1, y0, y1, out, stride, simd, scratch);
+}
+
 /* Block rows by0 .. by1 - 1. */
 void pack_rows(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t by0, uint32_t by1, uint8_t *out, bool simd,
                PackScratch *scratch, const uint8_t *mask = nullptr)
@@ -704,9 +839,10 @@ public:
     }
 
     void run(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, uint32_t n,
-             const uint8_t *mask = nullptr)
+             const uint8_t *mask, PackStats *stats)
     {
         std::lock_guard<std::mutex> call_lock(call_mu_);
+        caller_scratch_.stats = {};
         const uint32_t want = n - 1;
         if (workers_.size() < want) {
             try {
@@ -723,10 +859,14 @@ public:
         const uint32_t rows = h / 4;
         if (active_workers == 0) {
             pack_rows(atlas, w, h, 0, rows, out, true, &caller_scratch_, mask);
+            if (stats)
+                stats->add(caller_scratch_.stats);
             return;
         }
         {
             std::lock_guard<std::mutex> lock(mu_);
+            totals_ = {};
+            collect_ = stats != nullptr;
             atlas_ = atlas;
             mask_ = mask;
             w_ = w;
@@ -742,6 +882,10 @@ public:
         pack_rows(atlas, w, h, 0, rows / parts, out, true, &caller_scratch_, mask);
         std::unique_lock<std::mutex> lock(mu_);
         cv_done_.wait(lock, [this] { return remaining_ == 0; });
+        if (stats) {
+            stats->add(totals_);
+            stats->add(caller_scratch_.stats);
+        }
     }
 
 private:
@@ -773,8 +917,11 @@ private:
                 }
             }
             if (run_slice) {
+                scratch.stats = {};
                 pack_rows(atlas, w, h, by0, by1, out, true, &scratch, mask);
                 std::lock_guard<std::mutex> lock(mu_);
+                if (collect_)
+                    totals_.add(scratch.stats);
                 if (--remaining_ == 0)
                     cv_done_.notify_one();
             }
@@ -787,6 +934,8 @@ private:
     std::condition_variable cv_done_;
     std::vector<std::thread> workers_;
     PackScratch caller_scratch_;
+    PackStats totals_;
+    bool collect_ = false;
     const uint8_t *atlas_ = nullptr, *mask_ = nullptr;
     uint8_t *out_ = nullptr;
     uint32_t w_ = 0, h_ = 0, rows_ = 0, parts_ = 1, active_workers_ = 0, remaining_ = 0;
@@ -833,31 +982,34 @@ void pack_blocks_scalar(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *o
     pack_rows(atlas, w, h, 0, h / 4, out, false, &local_scratch());
 }
 
-void pack_blocks(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, unsigned threads)
+void pack_blocks(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, unsigned threads, PackStats *stats)
 {
-    const uint32_t rows = h / 4;
-    const uint32_t n = std::max(1u, std::min(threads, rows));
-    if (n <= 1) {
-        pack_rows(atlas, w, h, 0, rows, out, true, &local_scratch());
-        return;
-    }
-    pack_pool().run(atlas, w, h, out, n);
+    pack_marked(atlas, w, h, nullptr, out, threads, stats);
 }
 
 void pack_marked(const uint8_t *atlas, uint32_t w, uint32_t h, const uint8_t *mask,
-                 uint8_t *out, unsigned threads)
+                 uint8_t *out, unsigned threads, PackStats *stats)
 {
     const unsigned n = std::min(threads, h / 4);
-    if (n <= 1)
-        pack_rows(atlas, w, h, 0, h / 4, out, true, &local_scratch(), mask);
-    else
-        pack_pool().run(atlas, w, h, out, n, mask);
+    if (n <= 1) {
+        auto &scratch = local_scratch();
+        scratch.stats = {};
+        pack_rows(atlas, w, h, 0, h / 4, out, true, &scratch, mask);
+        if (stats)
+            stats->add(scratch.stats);
+    } else {
+        pack_pool().run(atlas, w, h, out, n, mask, stats);
+    }
 }
 
 void pack_block_rect(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t bx0, uint32_t by0, uint32_t bx1,
-                     uint32_t by1, uint8_t *out)
+                     uint32_t by1, uint8_t *out, PackStats *stats)
 {
-    pack_part(atlas, w, h, bx0, bx1, by0, by1, out, bx1 - bx0, true, &local_scratch());
+    auto &scratch = local_scratch();
+    scratch.stats = {};
+    pack_part(atlas, w, h, bx0, bx1, by0, by1, out, bx1 - bx0, true, &scratch);
+    if (stats)
+        stats->add(scratch.stats);
 }
 
 bool block_differs(const uint8_t *a, const uint8_t *b, uint32_t w, uint32_t h, uint32_t bx, uint32_t by)

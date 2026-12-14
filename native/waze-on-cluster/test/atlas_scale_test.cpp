@@ -36,8 +36,77 @@ static std::vector<uint8_t> atlas(uint32_t w, uint32_t h, uint8_t y, uint8_t u, 
     return a;
 }
 
+static void cover_test()
+{
+    const crk::QuadRect panel{0, 0, 1920, 720};
+    const std::vector<crk::QuadRect> boxes{
+        {200,132,324,380}, {1396,132,324,380}, {0,660,1920,60}, {0,0,96,120},
+        {96,0,128,60}, {224,0,140,28}, {776,0,44,72}, {820,0,304,100},
+        {1604,0,156,36}, {1760,0,92,80}, {1852,0,68,132}, {205,140,91,143}};
+    std::vector<uint8_t> src(1920 * 1080), full, scaled, copy;
+    for (size_t i = 0; i < src.size(); ++i)
+        src[i] = (uint8_t)(i * 37 + i / 1920 * 59 + i / 13);
+    auto original = src;
+    for (unsigned scale : {100u, 110u, 125u, 150u, 175u, 200u}) {
+        const unsigned w = (192000 / scale) & ~7u, h = (72000 / scale) & ~7u;
+        auto plan = panel_cover(panel, w, h, boxes);
+        AtlasScaler s;
+        s.configure(1920, 720, w, h, 2);
+        s.scale(src.data(), &full);
+        scaled.assign(full.size(), 71);
+        s.scale(src.data(), &scaled, plan.get());
+        copy.assign(full.size(), 72);
+        plan->copy(full.data(), copy.data(), w, h);
+        bool safe = scaled == copy && src == original;
+        auto expected = full;
+        unsigned count = 0;
+        for (auto r : plan->hidden) {
+            bool inside = false;
+            for (auto b : boxes)
+                inside |= r.x * 1920 >= b.x * w && r.y * 720 >= b.y * h &&
+                          (r.x + r.w) * 1920 <= (b.x + b.w) * w && (r.y + r.h) * 720 <= (b.y + b.h) * h;
+            safe &= inside && !((r.x | r.y | r.w | r.h) & 3);
+            for (unsigned y = r.y; y < r.y + r.h; ++y)
+                for (unsigned x = r.x; x < r.x + r.w; ++x) {
+                    ++count;
+                    expected[y*w+x] = 0;
+                    expected[(h+y/2)*w+x/2] = expected[(h+y/2)*w+w/2+x/2] = 128;
+                }
+        }
+        ok("cover: CPU and VPP match every visible Y/U/V byte and only clear inside the dashboard",
+           safe && count && count == plan->pixels && scaled == expected);
+        s.scale(src.data(), &scaled);
+        ok("cover: uncover with reused storage restores the original", scaled == full);
+    }
+    ScaleWorker worker;
+    ScaleShape sh;
+    sh.w = 1920; sh.h = 720; sh.dw = 1536; sh.dh = 576;
+    for (bool resize : {false, true}) {
+        sh.cover = panel_cover(panel, sh.dw, sh.dh, boxes);
+        auto next = sh;
+        next.cover.reset();
+        if (resize) {
+            next.dw = 1280;
+            next.dh = 480;
+            next.cover = panel_cover(panel, next.dw, next.dh, boxes);
+        }
+        pollfd fd{worker.done_fd(), POLLIN, 0};
+        uint64_t id = 0;
+        ok("cover: reject old result after uncover or resize and recover the same source",
+           worker.submit(&src, 10, sh) && poll(&fd, 1, 5000) == 1 &&
+           worker.take(&scaled, &id, next, &src) && scaled.empty() && src == original);
+        AtlasScaler ref;
+        ref.configure(sh.w, sh.h, next.dw, next.dh, 0);
+        ref.scale(original.data(), &full, next.cover.get());
+        ok("cover: resubmit without another decode", worker.submit(&src, 10, next) &&
+           poll(&fd, 1, 5000) == 1 && worker.take(&scaled, &id, next, &src) &&
+           id == 10 && scaled == full && src == original);
+    }
+}
+
 int main()
 {
+    cover_test();
     AtlasScaler s;
     std::vector<uint8_t> out;
 

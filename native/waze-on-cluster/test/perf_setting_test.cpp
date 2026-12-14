@@ -182,5 +182,27 @@ int main()
             a.sample(5500, 20, 19, 1200 * 1024, 1000, 0);
         ok("five timely samples recover after the wait", a.scale() == 100);
     }
+    {
+        AdaptiveResolution a;
+        a.reset(0);
+        auto sample = [&](unsigned frames, unsigned us) {
+            return a.sample(5500, 20, frames, 1600000, 1000, 0, frames * us);
+        };
+        bool kept = true;
+        for (int i = 0; i < 8; ++i)
+            kept &= !sample(4, 50000) && !sample(14, 12000);
+        ok("slow source and cheap frames do not lower quality", kept);
+        ok("sustained rendering pressure with bandwidth to spare",
+           !sample(14, 40000) && !sample(14, 40000) && sample(14, 40000) && a.scale() == 110);
+        for (int i = 0; i < 16; ++i)
+            sample(14, 40000);
+        ok("work pressure respects the quality ceiling", a.scale() == 125);
+        for (int i = 0; i < 35; ++i)
+            sample(20, 36000);
+        ok("expensive frames prevent a premature recovery", a.scale() == 125);
+        for (int i = 0; i < 5; ++i)
+            sample(20, 10000);
+        ok("five timely cheap intervals restore detail", a.scale() == 110);
+    }
     return failures ? 1 : 0;
 }

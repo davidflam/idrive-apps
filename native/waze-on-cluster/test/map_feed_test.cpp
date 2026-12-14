@@ -1941,6 +1941,44 @@ static std::vector<uint8_t> masked_copy(const std::vector<uint8_t> &f, unsigned 
     return m;
 }
 
+// Compare the actual eight-byte compact encoding, including the four
+// neighbouring samples a sharpened visible pixel can read.
+static void visible_blocks()
+{
+    const std::vector<crk::QuadRect> boxes{
+        {200,132,324,380}, {1396,132,324,380}, {0,660,1920,60}, {0,0,96,120},
+        {96,0,128,60}, {224,0,140,28}, {776,0,44,72}, {820,0,304,100},
+        {1604,0,156,36}, {1760,0,92,80}, {1852,0,68,132}};
+    std::vector<uint8_t> visible(1920*720, 1);
+    for (auto b : boxes)
+        for (unsigned y = b.y; y < b.y + b.h; ++y)
+            std::fill_n(visible.begin() + y*1920 + b.x, b.w, 0);
+    for (unsigned scale : {100u, 110u, 125u, 150u, 175u, 200u}) {
+        const unsigned w = (192000 / scale) & ~7u, h = (72000 / scale) & ~7u;
+        auto cover = panel_cover({0, 0, 1920, 720}, w, h, boxes);
+        std::vector<uint8_t> a(w*h*3/2), b(a.size()), before(w*h/2), after(before.size());
+        for (size_t i = 0; i < a.size(); ++i)
+            a[i] = (uint8_t)(i * 31 + i / w * 71 + i / 17);
+        cover->copy(a.data(), b.data(), w, h);
+        crk::pack_blocks(a.data(), w, h, before.data(), 1);
+        crk::pack_blocks(b.data(), w, h, after.data(), 1);
+        auto same = [&](unsigned x, unsigned y) {
+            const size_t p = ((y / 4) * (w / 4) + x / 4) * 8;
+            return std::equal(before.begin()+p, before.begin()+p+8, after.begin()+p);
+        };
+        bool safe = before != after;
+        for (unsigned y = 0; y < 720 && safe; ++y)
+            for (unsigned x = 0; x < 1920 && safe; ++x) {
+                if (!visible[y*1920+x])
+                    continue;
+                const unsigned u = (2*x+1)*w/3840, v = (2*y+1)*h/1440;
+                safe = same(u, v) && (!u || same(u-1, v)) && (!v || same(u, v-1)) &&
+                       (u+1 == w || same(u+1, v)) && (v+1 == h || same(u, v+1));
+            }
+        ok("cover: every visible pixel and sharpening neighbour reads identical packed bytes", safe);
+    }
+}
+
 static void readouts_cover()
 {
     std::vector<crk::QuadRect> c;
@@ -1981,8 +2019,8 @@ static void readouts_cover()
     const std::vector<crk::QuadRect> &v = r.feed->cover();
     /* the 1088x480 frame drawn 1632x720 at 144,0: scaled by 2/3 */
     ok("cover: on the whole panel, in the frame's pixels, on 4-pixel edges, cut to the quad",
-       v.size() == 3 && v[0].x == 40 && v[0].y == 88 && v[0].w == 212 && v[0].h == 252 && v[1].x == 836 &&
-           v[1].w == 212 && v[2].x == 0 && v[2].y == 440 && v[2].w == 1088 && v[2].h == 40);
+       v.size() == 3 && v[0].x == 44 && v[0].y == 96 && v[0].w == 204 && v[0].h == 240 && v[1].x == 840 &&
+           v[1].w == 204 && v[2].x == 0 && v[2].y == 448 && v[2].w == 1088 && v[2].h == 32);
     const std::vector<uint8_t> m = masked_copy(f, 1088, 480, v);
     ok("cover: the frame drawn black under it", r.drawing("panel", m, &with) && with);
     std::vector<uint8_t> whole;
@@ -2032,7 +2070,7 @@ static void perf_techniques()
         if (l->layer_kind() == crs::LayerKind::Video)
             vl = static_cast<const crs::VideoLayer *>(l);
     ok("compact map and stats", vl && !vl->video().palette && vl->video().always_packed && vl->video().stats);
-    ok("full readout cover", r.feed->cover().size() == 4 && r.feed->cover()[0].y == 132);
+    ok("full readout cover", r.feed->cover().size() == 4 && r.feed->cover()[1].y == 140);
     const FeedStatus st = r.st();
     ok("perf: the status has the map's updates a second and KB an update", st.map_fps >= 0 && st.map_kb >= 0);
     r.feed->set_perf(FeedConfig::Perf());
@@ -2043,7 +2081,7 @@ static void perf_techniques()
             vl = static_cast<const crs::VideoLayer *>(l);
     ok("perf: all off, the map made again without them, the cover whole again",
        vl && !vl->video().palette && !vl->video().scroll && !vl->video().fovea && !vl->video().stats &&
-           r.feed->cover().size() == 4 && r.feed->cover()[0].y == 132 && r.st().map_fps < 0);
+           r.feed->cover().size() == 4 && r.feed->cover()[1].y == 140 && r.st().map_fps < 0);
 }
 
 /* perf gpu: the whole panel's smaller map asked of the decoder's VPP (the
@@ -2066,6 +2104,7 @@ static void perf_gpu()
     fc.full_panel = true;
     fc.always_packed = true;
     fc.perf.scale = 150;
+    fc.video.dirty_threshold = 0;
     fc.perf.gpu = true;
     r.feed.reset(new MapFeed(fc));
     r.feed->set_stream(true, false, Picture::Shown);
@@ -2086,6 +2125,20 @@ static void perf_gpu()
     r.pump(1500, &small);
     ok("gpu: VPP's pictures written, the CPU worker idle",
        r.received() > got + 5 && r.feed->scaled_frames() == scaled && r.st().state == "showing");
+    ok("gpu: the VPP output takes the inward cover", r.feed->cover().size() == 4 &&
+       r.feed->cover()[1].x == 140 && r.feed->cover()[1].y == 96);
+    bool exact = false;
+    const auto masked = masked_copy(small, 1280, 480, r.feed->cover());
+    ok("gpu: VPP pixels masked on the panel", shows_packed(r, "panel", masked, 1280, 480, &exact));
+    const auto sent = r.received();
+    r.feed->set_cover({});
+    r.pump(300);
+    ok("gpu: uncover sends the still picture without CPU scaling",
+       r.feed->cover().empty() && r.received() > sent && r.feed->scaled_frames() == scaled &&
+       shows_packed(r, "panel", small, 1280, 480, &exact));
+    r.feed->set_cover(c);
+    r.pump(300);
+    ok("gpu: reapply without a new decode", r.feed->cover().size() == 4 && r.received() > sent + 1);
     r.part = OutputPart();
     FeedConfig::Perf p = fc.perf;
     p.gpu = false;
@@ -2140,8 +2193,9 @@ static void perf_scale()
            !vl->video().fovea && vl->params.rect.w == 1920 && vl->params.rect.h == 720);
     const std::vector<crk::QuadRect> &v = r.feed->cover();
     ok("scale 150: the cover inside the scaled readouts",
-       v.size() == 4 && v[0].x == 136 && v[0].y == 88 && v[2].y == 440 && v[2].w == 1280);
+       v.size() == 4 && v[1].x == 140 && v[1].y == 96 && v[3].y == 448 && v[3].w == 1280);
     ok("scale 150: frames written and shown", r.st().state == "showing" && r.st().map_fps >= 0);
+    ok("scale 150: covered compact frames contribute to adaptive preparation time", vl && vl->timing().work_us > 0);
     r.pump(200);
     std::vector<uint8_t> original;
     ok("scale 150: the HUD gets the original under the cover", r.feed->latest(&original) && original == f);
@@ -2198,6 +2252,13 @@ static void perf_scale()
                video.map_updates && !video.native_detail && !video.palette && video.always_packed);
             ok("adaptive: internal stats and profile fps", video.stats && video.fps == 20 + profile * 5);
         }
+        r.feed->set_cover({});
+        r.pump(300);
+        ok("adaptive: uncover preserves the full HUD frame", r.feed->cover().empty() &&
+           r.feed->latest(&original) && original == f);
+        r.feed->set_cover(c);
+        r.pump(300);
+        ok("adaptive: rebuilt cover", !r.feed->cover().empty());
         ok("adaptive: previous layer retired, stats stay off on the dashboard",
            videos == 1 && r.st().state == "showing" && r.st().map_fps < 0);
     }
@@ -2212,6 +2273,7 @@ int main()
 {
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, nullptr, _IONBF, 0);
+    visible_blocks();
     readouts_cover();
     perf_techniques();
     perf_scale();

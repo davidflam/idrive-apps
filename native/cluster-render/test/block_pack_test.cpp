@@ -300,11 +300,61 @@ static void test_sharp()
     ok("sharp: the ground beside it no darker", side_s[0] >= side[0]);
 }
 
+static void test_hybrid()
+{
+    // Constant chroma with flat fills, two-tone text and a gradient.
+    const unsigned w = 48, h = 16, n = w*h/16;
+    std::vector<uint8_t> a(w*h*3/2, 128), ref(n*8), out(n*8), mask(n, 1);
+    for (unsigned y = 0; y < h; ++y)
+        for (unsigned x = 0; x < w; ++x)
+            a[y*w+x] = x < 16 ? 17 : x < 32 ? ((x+y)%2 ? 12 : 240) : x+y*5;
+    PackStats stats;
+    pack_blocks_scalar(a.data(), w, h, ref.data());
+    pack_blocks(a.data(), w, h, out.data(), 3, &stats);
+    ok("hybrid: flat, two-colour and gradients have the reference bytes", out == ref);
+#if defined(__SSE4_1__)
+    ok("hybrid: worker counts include all three constant-chroma paths",
+       stats.flat == 16 && stats.two == 16 && stats.luma == 16 && !stats.rgb);
+#else
+    ok("hybrid: portable fallback counts every block", stats.rgb == n);
+#endif
+    mask[0] = 0;
+    mask[n-1] = 2;
+    pack_marked(a.data(), w, h, mask.data(), out.data(), 2, &stats);
+    ok("hybrid: counts exclude retained and moved blocks",
+       stats.flat + stats.two + stats.luma + stats.rgb == 2*n - 2);
+    bool same = true;
+    for (unsigned plane : {0u, w/2}) {
+        for (unsigned y : {1u, 4u}) {
+            auto b = a;
+            b[(h+y)*w+8+plane] = 255;
+            pack_blocks_scalar(b.data(), w, h, ref.data());
+            pack_block_rect(b.data(), w, h, 0, 1, 4, 2, out.data());
+            same &= !std::memcmp(out.data(), ref.data()+w*2, 32);
+        }
+    }
+    ok("hybrid: rightmost chroma tap on both filter rows and planes", same);
+    unsigned seed = 17;
+    auto byte = [&]() { seed = 1664525*seed + 1013904223; return seed >> 24; };
+    for (unsigned i = 0; i < 2048; ++i) {
+        const unsigned u = byte(), v = byte(), light = byte(), dark = byte();
+        for (unsigned j = 0; j < w*h; ++j)
+            a[j] = i%3 ? ((byte() & 1) ? light : dark) : byte();
+        for (unsigned j = w*h; j < a.size(); ++j)
+            a[j] = j%w < w/2 ? u : v;
+        pack_blocks_scalar(a.data(), w, h, ref.data());
+        pack_blocks(a.data(), w, h, out.data(), 1);
+        same &= out == ref;
+    }
+    ok("hybrid: saturated colours and close endpoints match scalar", same);
+}
+
 int main()
 {
     test_rect_and_differs();
     test_rgb_matches_atlas_shader();
     test_simd_equals_scalar();
+    test_hybrid();
     test_layout();
     test_sharp();
     test_flat_and_two_level();

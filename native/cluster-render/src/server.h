@@ -134,7 +134,7 @@ private:
         struct StatsSent {
             int64_t ms = -1;
             uint64_t frames = 0, bytes = 0;
-            uint64_t holds = 0;
+            uint64_t holds = 0, work_us = 0;
             MapLogWindow log;
         };
         std::map<uint32_t, StatsSent> stats_sent;

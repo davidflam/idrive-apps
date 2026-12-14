@@ -42,11 +42,12 @@ public:
         level_ = std::min(level_, limit_);
         restart();
     }
-    void restart() { low_ = high_ = previous_cap_ = 0; }
+    void restart() { low_ = high_ = slow_ = previous_cap_ = 0; }
     /* the wait before the next step down, now */
     uint64_t wait_ms() const { return wait_; }
 
-    bool sample(unsigned cap, unsigned target, uint64_t frames, uint64_t bytes, uint64_t ms, uint64_t holds)
+    bool sample(unsigned cap, unsigned target, uint64_t frames, uint64_t bytes, uint64_t ms, uint64_t holds,
+                uint64_t work_us = 0)
     {
         if (!cap || !ms || ms > 3000) {
             restart();
@@ -62,20 +63,24 @@ public:
         const bool moving = frames * 1000.0 >= target * ms * 0.5;
         const bool settling = since_ < kSettleMs;
         const bool blocked = holds && behind;
+        // Time preparing fresh writes, excluding pacing and flush. Zero
+        // from an older peer leaves bandwidth-only behaviour intact.
+        const bool expensive = frames && double(work_us) * target >= 600000.0 * frames;
+        slow_ = !settling && moving && behind && expensive ? slow_ + ms : 0;
         const bool busy = (!settling && load >= 0.85) || blocked;
         high_ = busy ? high_ + ms : 0;
         if (moving && !settling)
             peak_ = std::max(load, peak_ * std::exp(-double(ms) / 10000.0));
         // Estimate the cost of the larger frame from the recent peak before stepping up.
         const double ratio = level_ ? double(scale()) / levels()[level_ - 1] : 1;
-        if (settling || frames * 1000.0 < target * ms * 0.95)
+        if (settling || expensive || frames * 1000.0 < target * ms * 0.95)
             low_ = 0;   // idle or CPU-bound intervals cannot justify a larger layer
         else if (!holds && peak_ < 0.60 && peak_ * ratio * ratio < 0.75)
             low_ += ms;
         else
             low_ = 0;
-        if ((cut && (bytes || holds)) || high_ >= 1000) {
-            low_ = high_ = 0;
+        if ((cut && (bytes || holds)) || high_ >= 1000 || slow_ >= 3000) {
+            low_ = high_ = slow_ = 0;
             if (level_ < limit_) {
                 if (went_down_ && since_ < kBounceMs)
                     wait_ = std::min<uint64_t>(wait_ * 2, uint64_t(kMaxWaitMs));
@@ -86,7 +91,7 @@ public:
             }
         } else if (low_ >= 5000 && since_ >= wait_ && level_) {
             --level_;
-            low_ = high_ = 0;
+            low_ = high_ = slow_ = 0;
             went_down_ = true;
             since_ = 0;
             peak_ *= ratio * ratio;   /* the larger frame's cost, until measured */
@@ -102,7 +107,7 @@ private:
         return steps;
     }
     unsigned level_ = 0, limit_ = 3, previous_cap_ = 0;
-    uint64_t low_ = 0, high_ = 0;
+    uint64_t low_ = 0, high_ = 0, slow_ = 0;
     /* since the last change (long ago at first), the wait before a step
      * down, and whether the last change was one */
     uint64_t since_ = kCalmMs, wait_ = kStepDownMs;

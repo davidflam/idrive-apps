@@ -503,10 +503,14 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
         const uint64_t writes = t.writes - timing.writes;
         if (frames || bytes || holds || writes || w.failed != baseline.failed || cld::log_verbose)
             log_info("map layer %u: %ux%u at %u fps, %llu frames, %llu bytes, %llu holds in %lld ms, "
-                     "%.1f ms mean offer to flush",
+                     "%.1f ms mean offer to flush, blocks flat %llu two %llu luma %llu rgb %llu",
                      id, p.w, p.h, fps, (unsigned long long)frames, (unsigned long long)bytes,
                      (unsigned long long)holds, (long long)elapsed,
-                     frames ? double(w.age_ms - baseline.age_ms) / frames : 0.0);
+                     frames ? double(w.age_ms - baseline.age_ms) / frames : 0.0,
+                     (unsigned long long)(t.blocks.flat - timing.blocks.flat),
+                     (unsigned long long)(t.blocks.two - timing.blocks.two),
+                     (unsigned long long)(t.blocks.luma - timing.blocks.luma),
+                     (unsigned long long)(t.blocks.rgb - timing.blocks.rgb));
         if (p.native_detail && writes) {
             const double divisor = 1000.0 * writes;
             log_info("native layer %u: %llu writes, mean ms plan %.2f mark %.2f shift %.2f "
@@ -1379,6 +1383,7 @@ void Server::on_json(Client &c, const std::string &body, int64_t now_ms)
                                  {"smooth", "1"},
                                  {"fovea", "1"},
                                  {"video_stats", "1"},
+                                 {"map_cover", "1"},
                                  {"upscale", "1"},
                                  {"host_edge", "1"},
                                  {"preload", "1"},
@@ -1489,6 +1494,12 @@ void Server::on_json(Client &c, const std::string &body, int64_t now_ms)
                    !comp_->animate_value(c.id, va->second, (uint32_t)anim_d, a, &err)) {
             error(c, op, ref, err);
         }
+        return;
+    }
+    if (op == "map_cover") {
+        if (!l || l->layer_kind() != LayerKind::Video ||
+            !static_cast<VideoLayer *>(l)->map_cover(str(j, "rects")))
+            error(c, op, ref, "invalid map cover");
         return;
     }
     if (op == "repeat") {
@@ -2563,15 +2574,18 @@ void Server::report(int64_t now_ms)
                 sent.frames = w.frames;
                 sent.bytes = w.bytes;
                 sent.holds = w.holds;
+                sent.work_us = v->timing().work_us;
                 continue;
             }
             send(c, cr::json_object({{"ev", cr::json_quote("video_stats")},
                                      {"ref", std::to_string(kv.first)},
                                      {"frames", std::to_string(w.frames - sent.frames)},
                                      {"holds", std::to_string(w.holds - sent.holds)},
+                                     {"work_us", std::to_string(v->timing().work_us - sent.work_us)},
                                      {"bytes", std::to_string(w.bytes - sent.bytes)},
                                      {"ms", std::to_string(now_ms - sent.ms)}}));
             sent.ms = now_ms;
+            sent.work_us = v->timing().work_us;
             sent.frames = w.frames;
             sent.bytes = w.bytes;
             sent.holds = w.holds;

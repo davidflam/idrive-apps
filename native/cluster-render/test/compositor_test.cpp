@@ -501,12 +501,18 @@ static void map_log_window()
         w.bytes += 1000;
         t.writes += 2;
         t.pack += 5000;
+        t.blocks.flat += 10;
+        t.blocks.two += 4;
+        t.blocks.luma += 5;
+        t.blocks.rgb += 8;
         window.sample(77, p, 20, i * 1000, w, t);
     }
     cld::log_lines_since(&seq, &lines);
     ok("map log: no formatting during partial windows", lines.empty());
     window.sample(77, p, 20, 5100, w, t);
     cld::log_lines_since(&seq, &lines);
+    ok("map log: aggregate codec paths in the same window", !lines.empty() &&
+       lines[0].find("blocks flat 40 two 16 luma 20 rgb 32") != std::string::npos);
     ok("map log: real interval and weighted means", lines.size() == 2 &&
        lines[0].find("10 frames, 4000 bytes, 0 holds in 5100 ms, 15.0 ms") != std::string::npos &&
        lines[1].find("8 writes") != std::string::npos && lines[1].find("pack 2.50") != std::string::npos);
@@ -526,6 +532,57 @@ static void map_log_window()
     cld::log_verbose = old;
     cld::log_lines_since(&seq, &lines);
     ok("map log: verbose restores one-second idle detail", lines.size() == 1);
+}
+
+static void fused_map()
+{
+    // Deliberately cross the Y/UV seam, the U/V seam and partial tiles.
+    for (unsigned tile : {16u, 64u}) {
+        const unsigned w = 196, h = 108;
+        crk::UploadPlanner planner(w, h*3/2, 1, tile, tile, 8, 150);
+        planner.set_cover({{0, 0, 80, 80}}, h);
+        std::vector<uint8_t> old(w*h*3/2, 128), cur, mask;
+        bool same = true;
+        for (unsigned frame = 0; frame < 60; ++frame) {
+            cur = old;
+            for (unsigned i = frame; i < cur.size(); i += 79 + frame)
+                cur[i] ^= (uint8_t)(1 + (i*7 + frame) % 47);
+            if (frame == 30)
+                planner.set_cover({}, h);
+            auto p = planner.plan(old.data(), cur.data(), frame*50, nullptr, nullptr, false, h, 250, h, &mask);
+            auto accepted = old;
+            crk::copy_rects(accepted.data(), cur.data(), w, 1, p.rects);
+            if (mask.size() != w*h/16)
+                same = false;
+            else
+                for (unsigned y = 0; y < h/4; ++y)
+                    for (unsigned x = 0; x < w/4; ++x)
+                        same &= bool(mask[y*(w/4)+x]) == crk::block_differs(old.data(), accepted.data(), w, h, x, y);
+            old.swap(accepted);
+        }
+        ok("fused mask matches accepted pixels under pressure, stale cover and uncover", same);
+    }
+}
+
+static void packed_cover()
+{
+    const unsigned w = 1280, h = 480;
+    crk::UploadPlanner planner(w, h * 3 / 2, 1, 64, 64, 8, 1000);
+    std::vector<uint8_t> a(w*h*3/2, 128), b(a.size(), 90);
+    std::fill_n(a.begin(), w*h, 75);
+    for (unsigned y = 0; y < h; ++y) {
+        std::fill_n(a.begin() + y*w, 192, 0);
+        std::fill_n(b.begin() + y*w, 192, 0);
+    }
+    auto p = planner.plan(a.data(), b.data(), 0, nullptr, nullptr, false, 0, 0, h);
+    ok("cover: a dense pan keeps clean tiles out of the packed plan", !p.whole && p.bytes < b.size());
+    crk::copy_rects(a.data(), b.data(), w, 1, p.rects);
+    ok("cover: dense pan matches every byte", a == b);
+    b[4*w+8] = 6;
+    b[h*w+w/2+4] += 4;
+    p = planner.plan(a.data(), b.data(), 20, nullptr, nullptr, false, h, 1, h);
+    crk::copy_rects(a.data(), b.data(), w, 1, p.rects);
+    ok("cover: faint luma and chroma exposed at once even under pressure", a == b && !p.deferred);
 }
 
 static void native_detail()
@@ -585,6 +642,9 @@ static void native_detail()
         auto id = r.comp->add_video(1, r.panel, params(Klass::Content, R(0, 0, w, h)), vp, r.now, &err);
         auto *v = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
         ok("native: layer admitted", v && v->video().native_detail == detail);
+        ok("cover: accept aligned hints, reject invalid geometry and clear on request",
+           v && v->map_cover("0,0,80,96;0,668,1920,52") && !v->map_cover("1,0,16,16") &&
+           !v->map_cover("0,0,1924,720") && !v->map_cover("0,0,80,96;") && v->map_cover(""));
         if (!v)
             continue;
         std::vector<uint8_t> src(w*h*3/2, 128), expected(w*h/2);
@@ -4846,6 +4906,8 @@ int main()
     packed_motion();
     map_uploads();
     map_log_window();
+    fused_map();
+    packed_cover();
     native_detail();
     native_indexed();
     compact_updates();

@@ -2551,6 +2551,21 @@ static void video_stats()
     ok("video_stats: about once a second with the frames and bytes written", sane && moving >= 1 && moving <= 3);
     ok("video_stats: a still map's say 0 frames", got.size() >= moving + 2 && got.back().frames == 0 &&
                                                      got.back().bytes == 0);
+    w.drop(map);
+    cr::VideoOptions compact;
+    compact.map_updates = compact.always_packed = compact.stats = true;
+    const uint32_t ref = w.video(lo, compact);
+    uint64_t work = 0;
+    w.on_video_work = [&](uint32_t id, uint64_t us) { if (id == ref) work += us; };
+    w.map_cover(ref, "0,0,64,64");
+    for (int i = 0; i < 80; ++i) {
+        const auto f = atlas(seed++);
+        w.frame(ref, f.data(), f.size(), seed);
+        r.pump(20);
+    }
+    w.map_cover(ref, "");
+    r.pump(50);
+    ok("video_stats: a compact map reports preparation time through cover changes", work && ew.layer[ref] == "shown");
 }
 
 /* A palette video asking for upscale over the socket: the hello takes it

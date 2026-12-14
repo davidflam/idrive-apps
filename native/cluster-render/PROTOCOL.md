@@ -122,6 +122,14 @@ Layer fields (all optional):
 
 Kind fields:
 
+When the service hello advertises `map_cover: 1`, a client may send
+`{"op":"map_cover","ref":7,"rects":"0,0,80,96;0,668,1920,52"}` after
+creating a compact map layer and on changes. Use up to 528 disjoint
+`x,y,w,h` rectangles aligned to four in **video** pixels, or an empty
+string to clear. The producer still masks the complete atlas. Hints
+only accelerate equality checks, so a stale hint cannot hide a change.
+Replay after reconnect only if the new service supports it.
+
 | Kind | Field | Default | |
 |---|---|---|---|
 | video | `vw`, `vh` | 1088, 480 | the frame size; width a multiple of 4, height even, up to 1920x720 |
@@ -1142,7 +1150,7 @@ Every JSON message has `ev`.
 | `target` | `target`, `state`, `holder`, `reason`, `retry_in_ms`, `rendering`, `guide_disabled`, `disabled` | a target's state changed |
 | `budget` | `cap_kb_per_s`, `max_kb_per_s`, `floor_kb_per_s`, `reason` | the upload cap changed |
 | `quarantine` | `reason` | in place of the hello, to an app the [loss guard](README.md#loss-guard) keeps off the display until the next ignition cycle; nothing the client sends on that connection reaches the display. A client may stop sending until it reconnects |
-| `video_stats` | `ref`, `frames` (updates written), `bytes` (written), `ms` (over how long, about 1000), `holds` (optional, attempts deferred by the upload budget during this interval) | a video layer sent with `stats` 1, about once a second, a still one's too |
+| `video_stats` | `ref`, `frames` (updates written), `bytes` (written), `ms` (over how long, about 1000), `holds` (optional, attempts deferred by the upload budget during this interval), `work_us` (optional, total preparation time of fresh compact map writes in microseconds, excluding flush and pacing) | a video layer sent with `stats` 1, about once a second, a still one's too |
 | `fps_cap` | `fps` (0: not held any more), `app` (the client whose layer holds it; empty with 0) | another client's `others_fps` holds this client's video layers to `fps` updates a second, at another rate, or no longer ([above](#bandwidth-for-a-layer)) |
 | `shm` | `ref`, `ok` (1: the layer's frames may go through its shared buffer), `reason` (why not, with 0) | the answer to `shm` |
 | `error` | `op`, `ref`, `reason`; `line` for an edit line; `target` for a `host`, and `into` for one with `into` | a message was refused, or an edit line changed nothing |

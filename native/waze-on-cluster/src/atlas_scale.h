@@ -20,6 +20,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "map_geometry.h"
+
 #include <atomic>
 #include <condition_variable>
 #include <memory>
@@ -28,6 +30,20 @@
 #include <vector>
 
 namespace woc {
+
+// Disjoint output rectangles. A worker keeps the exact plan of its
+// submission, even when the dashboard changes while it runs.
+struct PanelCover {
+    std::vector<crk::QuadRect> hidden, visible;
+    uint32_t pixels = 0;
+    struct Span { uint32_t offset, size; };
+    std::vector<Span> spans;  // hidden atlas bytes in address order
+    uint32_t width = 0, height = 0;
+    void copy(const uint8_t *src, uint8_t *dst, uint32_t w, uint32_t h) const;
+    void clear_hidden(uint8_t *dst, uint32_t w, uint32_t h) const;
+};
+std::shared_ptr<const PanelCover> panel_cover(crk::QuadRect quad, uint32_t w, uint32_t h,
+                                              const std::vector<crk::QuadRect> &rects);
 
 class AtlasScaler {
 public:
@@ -41,7 +57,7 @@ public:
     size_t dst_bytes() const { return (size_t)dw_ * (dh_ + dh_ / 2); }
 
     /* src: a w x atlas_height(h) atlas; *dst is resized to dst_bytes(). */
-    void scale(const uint8_t *src, std::vector<uint8_t> *dst);
+    void scale(const uint8_t *src, std::vector<uint8_t> *dst, const PanelCover *cover = nullptr);
 
     /* Rounded corners of radius r output pixels (0: square), anti-aliased:
      * the corners fade to black (Y 16, U and V 128), which a HUD shows as
@@ -73,7 +89,8 @@ private:
         std::vector<int16_t> wt_pad;    /* dst * tap_stride zero-padded weights for horizontal SIMD */
         void build(uint32_t src, uint32_t dst);
     };
-    void plane(const uint8_t *src, uint32_t sp, uint32_t sh, uint8_t *dst, uint32_t dp, const Axis &x, const Axis &y);
+    void plane(const uint8_t *src, uint32_t sp, uint32_t sh, uint8_t *dst, uint32_t dp, const Axis &x, const Axis &y,
+               crk::QuadRect area);
     /* The corner mask on one plane (pw x ph, pitch dp) of radius r with
      * coverage table cov (r x r, 0-256, the top-left corner). */
     static void corners(uint8_t *p, uint32_t dp, uint32_t pw, uint32_t ph, uint32_t r, const std::vector<uint16_t> &cov,
@@ -103,11 +120,12 @@ struct ScaleShape {
     unsigned level_bits = 0;
     uint32_t radius = 0;
     bool black = false;
+    std::shared_ptr<const PanelCover> cover;
     bool operator==(const ScaleShape &o) const
     {
         return w == o.w && h == o.h && dw == o.dw && dh == o.dh && crop_x == o.crop_x && crop_y == o.crop_y &&
                crop_w == o.crop_w && crop_h == o.crop_h && level_bits == o.level_bits && radius == o.radius &&
-               black == o.black;
+               black == o.black && cover == o.cover;
     }
     bool operator!=(const ScaleShape &o) const { return !(*this == o); }
 };

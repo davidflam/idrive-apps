@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cstdlib>
 
 #if defined(__SSE4_1__)
 #include <smmintrin.h>
@@ -14,6 +15,123 @@
 namespace crk {
 
 namespace {
+
+// One bit per changed byte, held only until the planner admits the tile.
+// This avoids revisiting the same Y and chroma bytes for each 4x4 block.
+struct TileChanges {
+    uint64_t bits[64];
+
+    uint8_t scan(const uint8_t *a, const uint8_t *b, uint32_t stride, PixelRect r)
+    {
+        unsigned peak = 0;
+#if defined(__SSE2__)
+        __m128i top = _mm_setzero_si128();
+#endif
+        for (unsigned y = 0; y < r.h; ++y) {
+            const size_t at = (size_t)(r.y + y) * stride + r.x;
+            uint64_t row = 0;
+            unsigned x = 0;
+#if defined(__SSE2__)
+            for (; x + 16 <= r.w; x += 16) {
+                const auto u = _mm_loadu_si128(reinterpret_cast<const __m128i *>(a + at + x));
+                const auto v = _mm_loadu_si128(reinterpret_cast<const __m128i *>(b + at + x));
+                const auto d = _mm_or_si128(_mm_subs_epu8(u, v), _mm_subs_epu8(v, u));
+                top = _mm_max_epu8(top, d);
+                row |= uint64_t(65535 ^ _mm_movemask_epi8(_mm_cmpeq_epi8(u, v))) << x;
+            }
+#endif
+            for (; x < r.w; ++x) {
+                const unsigned u = a[at+x], v = b[at+x];
+                peak = std::max(peak, u > v ? u-v : v-u);
+                row |= uint64_t(u != v) << x;
+            }
+            bits[y] = row;
+        }
+#if defined(__SSE2__)
+        top = _mm_max_epu8(top, _mm_srli_si128(top, 8));
+        top = _mm_max_epu8(top, _mm_srli_si128(top, 4));
+        top = _mm_max_epu8(top, _mm_srli_si128(top, 2));
+        top = _mm_max_epu8(top, _mm_srli_si128(top, 1));
+        peak = std::max(peak, unsigned(_mm_cvtsi128_si32(top) & 255));
+#endif
+        return (uint8_t)peak;
+    }
+
+    void mark(uint8_t *mask, unsigned w, unsigned h, PixelRect r) const
+    {
+        const unsigned bw = w / 4;
+        unsigned y = 0;
+        for (; y < r.h && r.y + y < h; y += 4) {
+            uint64_t row = bits[y] | bits[y+1] | bits[y+2] | bits[y+3];
+            auto *out = mask + (r.y+y)/4 * bw + r.x/4;
+            // One nibble per block. Extract the low bit of each nonzero nibble.
+            row |= row >> 1;
+            row |= row >> 2;
+            row &= 0x1111111111111111ULL;
+            while (row) {
+                out[__builtin_ctzll(row) / 4] = 1;
+                row &= row - 1;
+            }
+        }
+        if (y == r.h)
+            return;
+        // Output row b reads chroma rows 2b-1 through 2b+2.
+        // Intersect that footprint with this tile, then fold U and V
+        // independently. No neighbouring sample crosses the plane seam.
+        const unsigned first = r.y + y - h, end = r.y + r.h - h;
+        const unsigned last = std::min(h/4, end/2 + 1);
+        for (unsigned by = first ? first/2-1 : 0; by < last; ++by) {
+            uint64_t row = 0;
+            for (unsigned v = std::max(first, by ? 2*by-1 : 0); v < std::min(end, 2*by+3); ++v)
+                row |= bits[h+v-r.y];
+            for (unsigned i = 0; row && i < r.w;) {
+                const unsigned u = (r.x+i) % (w/2), n = std::min(w/2-u, r.w-i);
+                const uint64_t plane = n == 64 ? row : row & ((uint64_t(1) << n)-1);
+                auto *out = mask + by*bw + u/2;
+                if (u && (plane & 1))
+                    out[-1] = 1;
+                // Block b uses columns 2b, 2b+1 and 2b+2.
+                uint64_t marks = (plane | (plane >> 1) | (plane >> 2)) & 0x5555555555555555ULL;
+                if (marks == (0x5555555555555555ULL >> (64-n)))
+                    std::memset(out, 1, n/2);
+                else
+                    while (marks) {
+                        out[__builtin_ctzll(marks)/2] = 1;
+                        marks &= marks-1;
+                    }
+                i += n;
+                if (i == r.w)
+                    break;
+                row >>= n;
+            }
+        }
+    }
+};
+
+// A hint can race a queued frame or an uncover. Never trust geometry
+// alone: skip thresholding and marking only on exact equality.
+bool same_tile(const uint8_t *a, const uint8_t *b, unsigned stride, PixelRect r)
+{
+#if defined(__SSE2__)
+    if (!(r.w % 16)) {
+        auto diff = _mm_setzero_si128();
+        for (unsigned y = r.y; y < r.y+r.h; ++y)
+            for (unsigned x = 0; x < r.w; x += 16) {
+                const size_t at = (size_t)y*stride + r.x + x;
+                const auto u = _mm_loadu_si128(reinterpret_cast<const __m128i *>(a+at));
+                const auto v = _mm_loadu_si128(reinterpret_cast<const __m128i *>(b+at));
+                diff = _mm_or_si128(diff, _mm_xor_si128(u, v));
+            }
+        return _mm_movemask_epi8(_mm_cmpeq_epi8(diff, _mm_setzero_si128())) == 65535;
+    }
+#endif
+    for (unsigned y = r.y; y < r.y+r.h; ++y) {
+        const size_t at = (size_t)y*stride + r.x;
+        if (std::memcmp(a+at, b+at, r.w))
+            return false;
+    }
+    return true;
+}
 
 /* The tile's largest channel difference, stopping early once any byte exceeds
  * limit (when limit < 255, returns limit + 1 on early exit). */
@@ -75,6 +193,36 @@ uint8_t tile_delta(const uint8_t *a, const uint8_t *b, size_t stride, size_t x_b
 #endif
 }
 
+// A compact map can expose a dark road after the dashboard disappears.
+// Only revisit weak changes eligible for deferral. A black source block
+// is a reason to send earlier, never permission to discard a change.
+bool leaves_black(const uint8_t *shown, const uint8_t *cur, uint32_t w, uint32_t h,
+                  uint32_t x0, uint32_t y0, uint32_t tw, uint32_t th)
+{
+    for (uint32_t y = y0; y < y0 + th; ++y) {
+        const bool uv = y >= h;
+        const uint32_t top = (uv ? 2 * (y - h) : y) & ~3u;
+        const uint32_t step = uv ? 2 : 4;
+        for (uint32_t x = x0; x < x0 + tw; x += step) {
+            const size_t p = (size_t)top * w + ((uv ? 2 * (x % (w / 2)) : x) & ~3u);
+            if (shown[p])
+                continue;
+            const size_t off = (size_t)y * w + x;
+            if (!std::memcmp(shown + off, cur + off, std::min(step, x0 + tw - x)))
+                continue;
+            uint32_t bits = 0;
+            for (unsigned i = 0; i < 4; ++i) {
+                uint32_t row;
+                std::memcpy(&row, shown + p + (size_t)i * w, 4);
+                bits |= row;
+            }
+            if (!bits)
+                return true;
+        }
+    }
+    return false;
+}
+
 int delta_bin(uint8_t d)
 {
     return 31 - __builtin_clz((unsigned)d);
@@ -128,6 +276,24 @@ UploadPlanner::UploadPlanner(uint32_t w, uint32_t h, uint32_t bpp, uint32_t tile
 {
 }
 
+void UploadPlanner::set_cover(const std::vector<PixelRect> &rects, uint32_t h)
+{
+    covered_.clear();
+    if (rects.empty() || bpp_ != 1 || h + h/2 != h_)
+        return;
+    covered_.assign(tiles(), 0);
+    auto add = [&](PixelRect r) {
+        for (unsigned y = (r.y + tile_h_-1)/tile_h_; y < rows_ && std::min((y+1)*tile_h_, h_) <= r.y+r.h; ++y)
+            for (unsigned x = (r.x + tile_w_-1)/tile_w_; x < cols_ && std::min((x+1)*tile_w_, w_) <= r.x+r.w; ++x)
+                covered_[y*cols_+x] = 1;
+    };
+    for (auto r : rects) {
+        add(r);
+        add({r.x/2, h+r.y/2, r.w/2, r.h/2});
+        add({w_/2+r.x/2, h+r.y/2, r.w/2, r.h/2});
+    }
+}
+
 void UploadPlanner::reset()
 {
     std::fill(quiet_since_.begin(), quiet_since_.end(), -1);
@@ -136,10 +302,32 @@ void UploadPlanner::reset()
 }
 
 UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t now_ms, const uint8_t *hidden,
-                               uint8_t *held, bool want_delta, uint32_t side_height, size_t soft_bytes)
+                               uint8_t *held, bool want_delta, uint32_t side_height, size_t soft_bytes, uint32_t packed_height,
+                               std::vector<uint8_t> *blocks)
 {
     if (!shown)
         hidden = nullptr;
+    if (bpp_ != 1 || w_ % 4 || packed_height % 4 || (uint64_t)packed_height * 3 != (uint64_t)h_ * 2)
+        packed_height = 0;
+    bool fused = blocks && packed_height && shown && !hidden && tile_w_ <= 64 && tile_h_ <= 64 &&
+                       !(tile_w_ % 4 || tile_h_ % 4);
+    // A dense pan typically exceeds the threshold in the first row.
+    // Sample only to choose between two exact algorithms. The old early
+    // exit wins when building the complete per-byte mask would be waste.
+    if (fused) {
+        unsigned strong = 0, total = 0;
+        for (unsigned y = 0; y < packed_height; y += 37)
+            for (unsigned x = 0; x < w_; x += 71) {
+                const size_t at = (size_t)y*w_ + x;
+                strong += unsigned(std::abs(int(shown[at]) - int(cur[at]))) > threshold_;
+                ++total;
+            }
+        if (strong * 5 > total * 3)
+            fused = false;
+    }
+    if (blocks)
+        blocks->assign(fused ? (size_t)w_*packed_height/16 : 0, 0);
+    TileChanges changes;
     UploadPlan p;
     p.tiles = cols_ * rows_;
     const size_t stride = (size_t)w_ * bpp_;
@@ -186,12 +374,17 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
                 }
                 const bool side = budget && limit > threshold_;
                 const uint32_t visible_limit = want_delta ? 255u : side ? 32u : std::min(255u, limit);
-                const uint8_t d = shown ? tile_delta(shown, cur, stride, (size_t)x0 * bpp_, y0, (size_t)tw * bpp_, th,
-                                                     visible_limit)
-                                        : 0;
+                const PixelRect tile{x0, y0, tw, th};
+                const bool covered = packed_height && shown && !covered_.empty() && covered_[ty*cols_+tx] &&
+                                     same_tile(shown, cur, w_, tile);
+                const uint8_t d = !shown || covered ? 0 : fused ? changes.scan(shown, cur, w_, tile) :
+                    tile_delta(shown, cur, stride, (size_t)x0 * bpp_, y0, (size_t)tw * bpp_, th, visible_limit);
                 if (want_delta && d > 0)
                     p.delta_tiles[delta_bin(d)]++;
-                if (side && d > limit && d <= 32 && (since < 0 || now_ms - since < delay)) {
+                if (packed_height && d && d <= (side ? 32 : limit) &&
+                    leaves_black(shown, cur, w_, packed_height, x0, y0, tw, th)) {
+                    write = true;
+                } else if (side && d > limit && d <= 32 && (since < 0 || now_ms - since < delay)) {
                     // Decide after counting the centre, strong changes and
                     // deadlines in all three planes, independent of row order.
                     priority_[(size_t)ty * cols_ + tx] = 2;
@@ -216,6 +409,8 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
                     since = -1;
                 }
                 if (write) {
+                    if (fused)
+                        changes.mark(blocks->data(), w_, packed_height, tile);
                     since = -1;
                     p.dirty_tiles++;
                 }
@@ -250,6 +445,13 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
                 if (write && priority_[i] == 2) {
                     int64_t &since = quiet_since_[i];
                     if (p.dirty_tiles < capacity) {
+                        // Only a deferred candidate subsequently admitted
+                        // by the side budget needs its scratch rebuilt.
+                        if (fused) {
+                            const PixelRect tile{x, y, std::min(tile_w_, w_-x), std::min(tile_h_, h_-y)};
+                            changes.scan(shown, cur, w_, tile);
+                            changes.mark(blocks->data(), w_, packed_height, tile);
+                        }
                         ++p.dirty_tiles;
                         since = -1;
                     } else {
@@ -272,7 +474,9 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
             open_runs_.swap(next_runs_);
         }
     }
-    if (p.dirty_tiles > 0 && !p.deferred && !p.hidden_tiles && (uint64_t)p.dirty_tiles * 100 >= (uint64_t)p.tiles * kWholePercent) {
+    // Preserve clean regions on a busy packed map. Expanding to the
+    // whole atlas would compare every covered block a second time.
+    if ((!packed_height || p.dirty_tiles == p.tiles) && p.dirty_tiles > 0 && !p.deferred && !p.hidden_tiles && (uint64_t)p.dirty_tiles * 100 >= (uint64_t)p.tiles * kWholePercent) {
         p.rects.assign(1, PixelRect{0, 0, w_, h_});
         p.whole = true;
         p.quiet_tiles = 0;

@@ -416,8 +416,12 @@ private:
     unsigned panel_fps_ = 0;
     bool adapting_ = false, resize_due_ = false;
     unsigned effective_scale_ = 100, layer_fps_ = 0;
-    uint64_t holds_ = 0;
+    uint64_t holds_ = 0, work_us_ = 0;
     uint32_t outgoing_ = 0;
+    // The last unmasked VPP output is valid only for the outgoing
+    // texture. Keep it until its replacement is actually shown.
+    std::vector<uint8_t> outgoing_vpp_;
+    void uncover_outgoing();
     int64_t retire_ms_ = 0;
     void retire_layer();
     void adapt(int64_t now_ms);
@@ -484,6 +488,7 @@ private:
     std::vector<uint8_t> under_;
     bool under_ok_ = false;
     uint32_t frame_w_ = 0, frame_h_ = 0;
+    uint64_t skipped_px_ = 0, masked_px_ = 0, cover_ms_ = 0;
     void update_cover();
     bool layer_motion_ = false;
     double map_fps_ = -1, map_kb_ = -1;

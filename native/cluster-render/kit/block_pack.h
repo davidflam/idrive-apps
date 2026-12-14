@@ -50,22 +50,33 @@ inline uint32_t block_texels_w(uint32_t w) { return w / 2; }
 inline uint32_t block_texels_h(uint32_t h) { return h / 4; }
 inline size_t block_bytes(uint32_t w, uint32_t h) { return (size_t)w / 4 * (h / 4) * 8; }
 
+// Accumulated per worker, merged once per slice under the pool lock.
+struct PackStats {
+    uint64_t flat = 0, two = 0, luma = 0, rgb = 0;
+    void add(const PackStats &s) {
+        flat += s.flat;
+        two += s.two;
+        luma += s.luma;
+        rgb += s.rgb;
+    }
+};
+
 /* Packs the w x h picture of a w x atlas_height(h) atlas into out
  * (block_bytes(w, h)), its block rows split between `threads` threads (the
  * caller's and threads - 1 started for the call; the caller's packs the
  * rows of any that cannot start). */
-void pack_blocks(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, unsigned threads);
+void pack_blocks(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, unsigned threads, PackStats *stats = nullptr);
 /* The same on one thread without SSE2, which pack_blocks equals byte for
  * byte. */
 void pack_blocks_scalar(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out);
 /* Fit mask entries equal to 1, keeping unchanged (0) and copied (2) blocks. */
 void pack_marked(const uint8_t *atlas, uint32_t w, uint32_t h, const uint8_t *mask,
-                 uint8_t *out, unsigned threads);
+                 uint8_t *out, unsigned threads, PackStats *stats = nullptr);
 /* Blocks bx0 .. bx1 - 1 x by0 .. by1 - 1 alone, row by row into out
  * ((bx1 - bx0) * (by1 - by0) * 8 bytes): the bytes pack_blocks gives them,
  * which is texel rect (2 bx0, by0, 2 (bx1 - bx0), by1 - by0) of the buffer. */
 void pack_block_rect(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t bx0, uint32_t by0, uint32_t bx1,
-                     uint32_t by1, uint8_t *out);
+                     uint32_t by1, uint8_t *out, PackStats *stats = nullptr);
 /* Whether block (bx, by) packs otherwise from atlas a than from b: a byte it
  * is made from differs (its 4x4 luma, and the chroma around it that the
  * atlas shader's siting reaches). */
