@@ -69,12 +69,12 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
     RgbChannel *job = process_.ready();
     if (job && report_caps_) {
         report_caps_ = false;
-        cld::log('I', "hybrid RGB: dma_buf_import %d modifiers %d async_pipeline %d gpu_timer %d fused_detection %d source memfd",
+        cld::log('I', "hybrid RGB: dma_buf_import %d modifiers %d async_pipeline %d gpu_timer %d fused_detection 0 dma_buf_verified %d source memfd",
                  !!(job->capabilities & RgbChannel::DmaBufImport),
                  !!(job->capabilities & RgbChannel::DmaBufModifiers),
                  !!(job->capabilities & RgbChannel::AsyncPipeline),
                  !!(job->capabilities & RgbChannel::GpuTimer),
-                 !!(job->capabilities & RgbChannel::FusedDetection));
+                 !!(job->capabilities & RgbChannel::DmaBufVerified));
     }
     if (!job || changed < 8192) {
         ++cpu_;
@@ -153,10 +153,14 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
     const int wait_ms = timeout_ms_ ? timeout_ms_ : cost_.wait_ms(count, transfer_bytes, us(cpu_end-cpu_start));
     if (!process_.finish(wait_ms)) {
         if (process_.timed_out()) {
-            retry_at_ = cld::now_ms() + backoff_ms_;
-            cld::log('W', "hybrid RGB: timeout wait_ms %d retry_ms %u trials %u gpu_blocks %u",
-                     wait_ms, backoff_ms_, trials_, count);
-            backoff_ms_ = std::min(32000u, backoff_ms_*2);
+            // A fresh process repeats shader warm-up and full audits.
+            // Allow one recovery per service, even across layer changes.
+            disabled_ = retried_;
+            retried_ = true;
+            if (!disabled_)
+                retry_at_ = cld::now_ms() + 1000;
+            cld::log('W', "hybrid RGB: timeout wait_ms %d retry_ms %u trials %u gpu_blocks %u cpu_only %d",
+                     wait_ms, disabled_ ? 0u : 1000u, trials_, count, disabled_);
         } else {
             disabled_ = true;
             cld::log('W', "hybrid RGB: worker failed, CPU only after %u trials", trials_);
@@ -224,8 +228,7 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
     }
     if (detect)
         ++detections_;
-    if (++trials_ == 60)
-        backoff_ms_ = 1000;
+    ++trials_;
     const long elapsed = us(Clock::now()-begin);
     const long cpu_us = cpu_blocks ? us(cpu_end-cpu_start) : 0;
     cost_.complete(changed, count, audit, cpu_us, job->worker_us, elapsed, transfer_bytes, job->upload_us);

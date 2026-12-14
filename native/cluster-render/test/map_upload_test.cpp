@@ -585,7 +585,59 @@ static void test_incremental_dictionary()
     plan = plane.patch(raw, {all}, 0, true, mask.data());
     apply(plan);
     ok("persistent dictionary: dense scattered IDs stay bounded and trim the prefix",
-       plane.indexed(0) && plan.rects.size() <= 64 && plan.bytes < n * 2 && reconstructs());
+       plane.indexed(0) && plan.rects.size() <= 64 && plan.bytes < n * 2 &&
+       !plan.grouped_writes && !plan.grouped_extra_bytes && reconstructs());
+
+    std::fill(mask.begin(), mask.end(), 0);
+    // Exercise a sparse row that starts the alternative grouped plan followed
+    // by a dense row, which deliberately stays on the exact path.
+    for (unsigned i : {8u, 9u, 12u, 13u}) {
+        mask[i] = 1;
+        put(i, 17);
+    }
+    for (unsigned i = per_prefix_row; i < 2 * per_prefix_row; i += 2) {
+        mask[i] = 1;
+        put(i, 23 + (i & 2));
+    }
+    plan = plane.patch(raw, {all}, 0, true, mask.data());
+    apply(plan);
+    ok("persistent dictionary: sparse grouping followed by a dense exact row reconstructs",
+       plane.indexed(0) && plan.rects.size() <= 64 && reconstructs());
+}
+
+static void test_parallel_dictionary_lookup()
+{
+    const unsigned cols = 480, rows = 180, n = cols * rows;
+    const PixelRect all{0, 0, cols, rows};
+    MapUpload parallel(cols * 4, rows * 4), serial(cols * 4, rows * 4);
+    MapUpload::Bytes raw((size_t)n * 8);
+    auto put = [&](unsigned i, uint64_t value) { std::memcpy(raw.data() + 8 * i, &value, 8); };
+    for (unsigned i = 0; i < n; ++i)
+        put(i, i % 128);
+    parallel.patch(raw, {all}, 0, true);
+    serial.patch(raw, {all}, 0, true);
+    // Leave unrelated dirty spans before a masked update.
+    parallel.patch(raw, {{0, rows - 1, 1, 1}}, 0, true);
+
+    // More than 4096 selected blocks takes the parallel lookup path. Runs
+    // of sixteen also cover the SIMD shortcut; the rest of the frame stays
+    // masked out. Apply the same selectors to the reference in serial-size
+    // batches and require an identical persistent texture.
+    constexpr unsigned changed = 6144, batch = 2048;
+    std::vector<uint8_t> mask(n);
+    for (unsigned i = 0; i < changed; ++i) {
+        mask[i] = 1;
+        put(i, (i / 16 + 17) % 128);
+    }
+    parallel.patch(raw, {all}, 0, true, mask.data());
+    std::fill(mask.begin(), mask.end(), 0);
+    for (unsigned first = 0; first < changed; first += batch) {
+        std::fill(mask.begin() + first, mask.begin() + first + batch, 1);
+        serial.patch(raw, {all}, 0, true, mask.data());
+        std::fill(mask.begin() + first, mask.begin() + first + batch, 0);
+    }
+    ok("persistent dictionary: parallel old-ID lookup exactly matches serial batches",
+       parallel.indexed(0) && serial.indexed(0) && parallel.pixels(0) == serial.pixels(0));
 }
 
 static void test_pacer()
@@ -862,6 +914,7 @@ int main()
     test_r8_atlas_writes();
     test_write_rects();
     test_incremental_dictionary();
+    test_parallel_dictionary_lookup();
     test_pacer();
     test_share_pacer();
     if (failures) {

@@ -2,10 +2,14 @@
 
 ## Unreleased
 
+Balance CPU packing by changed blocks and search existing dictionary
+entries in parallel on large updates. Limit rectangle grouping to sparse
+rows and defer more peripheral detail after slow updates. Keep change
+detection on the CPU, allow one GPU restart and test DMA-BUF import
+with a synthetic image during worker startup.
+
 Measure each native map planning phase and compare one and two CPU
-threads on the head unit. Sample change detection inside GPU packing,
-check the decisions against the CPU, and group nearby texture updates
-when fewer writes justify sending the additional bytes.
+threads on the head unit.
 
 Retry timed-out GPU packing after a pause and verify the new worker
 against the CPU. Adapt the wait and work split to transfer size and

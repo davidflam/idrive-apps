@@ -162,7 +162,7 @@ int main(int argc, char **argv)
         crk::pack_marked(atlas.data(), 1920, 720, mask.data(), ref.data(), 3);
         // Two audits, then an 8192-block split hangs. Poison each output
         // so that stale data cannot conceal a missing CPU repair.
-        for (unsigned j = 0; j < 5; ++j) {
+        for (unsigned j = 0; j < 6; ++j) {
             std::fill(out.begin(), out.end(), 77);
             bool done = false;
             for (int retry = 0; retry < 400 && !done; ++retry) {
@@ -173,6 +173,13 @@ int main(int argc, char **argv)
             assert(done && out == ref);
             if (j == 2)
                 assert(!restart.pack(atlas.data(), mask, 16384, out, nullptr));
+        }
+        // The second timed-out split was repaired, but the worker must
+        // stay off even beyond the former two-second backoff.
+        usleep(2100000);
+        for (unsigned i = 0; i < 20; ++i) {
+            assert(!restart.pack(atlas.data(), mask, 16384, out, nullptr));
+            usleep(10000);
         }
     }
     {

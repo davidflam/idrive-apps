@@ -14,6 +14,7 @@ struct RgbChannel {
         AsyncPipeline = 1u << 2,
         GpuTimer = 1u << 3,
         FusedDetection = 1u << 4,
+        DmaBufVerified = 1u << 5,
     };
     uint32_t count, upload_us, compute_us, read_us, worker_us;
     uint32_t sync_us, copy_us, capabilities, chunks, measure_gpu;

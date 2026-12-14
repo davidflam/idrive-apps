@@ -27,7 +27,7 @@ private:
     const int timeout_ms_; // Nonzero only for deterministic worker tests.
     std::string path_;
     int64_t retry_at_ = 0;
-    unsigned backoff_ms_ = 1000;
+    bool retried_ = false;
     long snapshot_us_ = 0;
     unsigned capture_delay_ = 0, detections_ = 0;
     bool report_caps_ = true;

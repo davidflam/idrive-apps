@@ -39,7 +39,8 @@ private:
     Bytes raw_, dictionary_;
     struct Span { uint32_t first, end; };
     std::vector<Span> dirty_;
-    std::vector<uint16_t> lookup_;
+    std::vector<uint16_t> lookup_, old_ids_;
+    std::vector<uint32_t> positions_;
     size_t encode(const Bytes &blocks, size_t limit, bool reuse, const uint8_t *mask = nullptr);
     crk::UploadPlan choose(const Bytes &blocks, unsigned bank, bool index,
                            crk::UploadPlan direct, bool persistent, const uint8_t *mask = nullptr);

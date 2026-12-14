@@ -8,6 +8,8 @@
 #include <emmintrin.h>
 #endif
 #include <cstring>
+#include <system_error>
+#include <thread>
 
 namespace crs {
 using crk::PixelRect;
@@ -132,6 +134,49 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
         std::fill_n(dictionary_.begin(), start, 0);
     }
     const size_t capacity = (limit - start) / row * cols_;
+    // Entries already present in a persistent dictionary are immutable.
+    // Resolve dense old-entry lookups in parallel, then add genuine misses
+    // below in row-major order so stable IDs and encoded bytes stay exact.
+    constexpr uint16_t kMiss = 0xffff;
+    old_ids_.clear();
+    // Masked patches bypass dirty_ entirely. Scan the current mask, never
+    // the spans of a previous unmasked patch. Skip near-full tables.
+    if (reuse && mask && !palette && count_ + 4096 < capacity) {
+        positions_.clear();
+        for (uint32_t i = 0; i < rows_ * cols_; ++i)
+            if (mask[i])
+                positions_.push_back(i);
+        if (positions_.size() >= 4096) {
+            old_ids_.resize((size_t)rows_ * cols_);
+            const auto find_old = [&](size_t first, size_t end) {
+                for (size_t n = first; n < end; ++n) {
+                    old_ids_[positions_[n]] = kMiss;
+                    uint64_t key;
+                    std::memcpy(&key, blocks.data() + positions_[n] * 8, 8);
+                    uint16_t pos = (uint16_t)(((key ^ (key >> 31)) * 11400714819323198485ull) >> 48);
+                    for (unsigned probes = 0; probes < 32 && lookup_[pos]; ++probes, ++pos) {
+                        const unsigned id = lookup_[pos] - 1;
+                        if (!std::memcmp(dictionary_.data() + start + id * 8, &key, 8)) {
+                            old_ids_[positions_[n]] = (uint16_t)id;
+                            break;
+                        }
+                    }
+                }
+            };
+            const size_t middle = positions_.size() / 2;
+            std::thread upper;
+            try {
+                upper = std::thread(find_old, 0, middle);
+            } catch (const std::system_error &) {
+                // Resource pressure must only select the serial path.
+                old_ids_.clear();
+            }
+            if (upper.joinable()) {
+                find_old(middle, positions_.size());
+                upper.join();
+            }
+        }
+    }
     uint64_t recent_key = 0;
     unsigned recent_id = 0;
     bool recent_valid = false;
@@ -155,7 +200,10 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
                 std::memcpy(&key, src, 8);
             }
             unsigned id;
-            if (!is_palette && recent_valid && key == recent_key) {
+            const uint16_t old_id = old_ids_.empty() ? kMiss : old_ids_[i];
+            if (old_id != kMiss) {
+                id = old_id;
+            } else if (!is_palette && recent_valid && key == recent_key) {
                 id = recent_id;
             } else if (!is_palette && previous_valid && key == previous_key) {
                 id = previous_id;
@@ -357,7 +405,15 @@ static bool encoded_changes(const uint8_t *a, const uint8_t *b, uint32_t stride,
             if (x == stride)
                 break;
         }
-        const size_t groups = grouped_valid ? group_row(exact, exact_count, bpp, grouped) : exact_count;
+        size_t changed = 0;
+        for (size_t i = 0; i < exact_count; ++i)
+            changed += area(exact[i]) * bpp;
+        // Grouping pays for isolated selector changes. During dense map
+        // motion the extra dynamic-programming plan did not save writes in
+        // practice, so keep that path for rows whose changed bytes are at
+        // most one quarter of the row.
+        const bool sparse = changed * 4 <= (size_t)stride * h;
+        const size_t groups = grouped_valid && sparse ? group_row(exact, exact_count, bpp, grouped) : exact_count;
         if (!grouped_active && groups < exact_count) {
             // Copy history only once a row has a cheaper partition. The
             // usual one-span rows stay on the allocation-free exact path.

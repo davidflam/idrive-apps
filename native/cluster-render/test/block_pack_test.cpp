@@ -259,6 +259,18 @@ static void test_rect_and_differs()
             exact = exact && out[i] == (mask[i / 8] == 1 ? scalar[i] : 77);
     }
     ok("parallel sparse rows match scalar and preserve retained and moved blocks", exact);
+    std::fill(mask.begin(), mask.end(), uint8_t(0));
+    for (uint32_t by = 3; by < 19; ++by)
+        for (uint32_t bx = 7; bx < bw - 9; ++bx)
+            mask[(size_t)by * bw + bx] = 1;
+    std::vector<uint8_t> skewed(scalar.size(), 91);
+    PackStats skewed_stats;
+    pack_marked(a.data(), W, H, mask.data(), skewed.data(), 4, &skewed_stats);
+    const size_t skewed_blocks = (size_t)(19 - 3) * (bw - 16);
+    bool skewed_exact = skewed_stats.flat + skewed_stats.two + skewed_stats.luma + skewed_stats.rgb == skewed_blocks;
+    for (size_t i = 0; i < skewed.size(); ++i)
+        skewed_exact = skewed_exact && skewed[i] == (mask[i / 8] ? scalar[i] : 91);
+    ok("parallel packing balances a concentrated band and keeps exact bytes and statistics", skewed_exact);
     std::vector<uint8_t> b = a;
     b[(size_t)41 * W + 101] ^= 1;   /* a luma pixel of block (25, 10) */
     ok("block_differs: the block of a changed luma pixel, not its neighbour",

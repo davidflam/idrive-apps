@@ -46,35 +46,27 @@ the renderer local configuration for CPU-only packing. The fixed native
 the compute shader and warms up while the CPU continues to draw.
 Other sizes, initial fills, palette pictures and refinements use the CPU.
 
+At startup, `dma_buf_verified 1` means a synthetic 16×16 RGBA pattern
+survived GBM mapping, DMA-BUF export, EGL import and GLES readback.
+Zero means unavailable or failed. The map still uses memfd and SSBOs.
+
 The worker uploads the IDs of selected 4x4 blocks and only the atlas rows
 between the first and last selected block, including the chroma filter halo.
 It returns eight bytes per selected block through anonymous shared memory.
 Unchanged and motion-copied blocks stay intact. The CPU retains indexing,
 the dictionary, the upload budget and presentation.
 
-On sampled jobs the worker compares the selected 4×4 blocks against
-a snapshot of the previous atlas, including all chroma filter neighbours.
-The input reflects only regions admitted by the CPU planner. On dense
-samples the shader receives candidate blocks and skips RGB work for
-identical inputs in the same dispatch. On sparse samples the CPU has
-already filtered the mask. The CPU verifies every change flag before
-merging. A disagreement rejects the job and disables the worker.
-Look for `GPU detection` to compare candidate, changed and skipped
-counts with snapshot, verification and total time in microseconds.
-Total includes the snapshot and packing call. The snapshot is already
-within the native mark interval and verification is part of packing.
-
-The first two jobs, the first two detection jobs and every 60 jobs
-thereafter compare all materialized blocks with the CPU and keep its
-result. Detection samples the first three eligible GPU jobs and then
-one in 30, with a pause after unused snapshots. For live jobs the renderer checks
+Production frames use CPU change detection only. The fused shader
+comparison remains available to the worker tests. The first two jobs
+and every 60th job thereafter compare all materialized blocks with
+the CPU and keep its result. For live jobs the renderer checks
 up to 32 distributed blocks before copying the output. This sampling
 cannot catch every possible mismatch. A mismatch or worker error
 disables the GPU until the next service start. A job timeout discards
 the worker and its mapping. The CPU completes any missing blocks.
-Retry on eligible updates after 1, 2, 4, 8, 16 and then 32 seconds,
-resetting the delay after 60 successful jobs. Each restart repeats
-warm-up and verification. The adaptive 12–32 ms worker budget includes
+The first timeout allows one retry after a second, including warm-up
+and verification. A second timeout selects CPU packing until service
+restart (`cpu_only 1`). The adaptive 12–32 ms worker budget includes
 parallel CPU time. When the budget expires, poll once without waiting.
 
 Below 8,192 changed blocks the CPU handles the whole update. The first

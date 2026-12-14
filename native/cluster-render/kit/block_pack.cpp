@@ -897,6 +897,25 @@ public:
                 stats->add(caller_scratch_.stats);
             return;
         }
+        std::vector<uint32_t> bounds(parts + 1);
+        for (uint32_t t = 0; t <= parts; ++t)
+            bounds[t] = rows * t / parts;
+        if (mask) {
+            const uint32_t bw = w / 4;
+            std::vector<uint32_t> prefix(rows + 1);
+            for (uint32_t y = 0; y < rows; ++y)
+                prefix[y + 1] = prefix[y] + (uint32_t)std::count(mask + (size_t)y * bw,
+                                                                 mask + (size_t)(y + 1) * bw, uint8_t(1));
+            const uint32_t marked = prefix.back();
+            if (marked >= parts) {
+                for (uint32_t t = 1; t < parts; ++t) {
+                    const uint32_t target = (marked * t + parts - 1) / parts;
+                    uint32_t y = (uint32_t)(std::lower_bound(prefix.begin(), prefix.end(), target) - prefix.begin());
+                    y = std::max(y, bounds[t - 1] + 1);
+                    bounds[t] = std::min(y, rows - (parts - t));
+                }
+            }
+        }
         {
             std::lock_guard<std::mutex> lock(mu_);
             totals_ = {};
@@ -906,14 +925,13 @@ public:
             w_ = w;
             h_ = h;
             out_ = out;
-            rows_ = rows;
-            parts_ = parts;
+            bounds_ = std::move(bounds);
             active_workers_ = active_workers;
             remaining_ = active_workers;
             gen_++;
         }
         cv_work_.notify_all();
-        pack_rows(atlas, w, h, 0, rows / parts, out, true, &caller_scratch_, mask);
+        pack_rows(atlas, w, h, bounds_[0], bounds_[1], out, true, &caller_scratch_, mask);
         std::unique_lock<std::mutex> lock(mu_);
         cv_done_.wait(lock, [this] { return remaining_ == 0; });
         if (stats) {
@@ -946,8 +964,8 @@ private:
                     h = h_;
                     out = out_;
                     const uint32_t t = idx + 1;
-                    by0 = rows_ * t / parts_;
-                    by1 = rows_ * (t + 1) / parts_;
+                    by0 = bounds_[t];
+                    by1 = bounds_[t + 1];
                 }
             }
             if (run_slice) {
@@ -967,12 +985,13 @@ private:
     std::condition_variable cv_work_;
     std::condition_variable cv_done_;
     std::vector<std::thread> workers_;
+    std::vector<uint32_t> bounds_;
     PackScratch caller_scratch_;
     PackStats totals_;
     bool collect_ = false;
     const uint8_t *atlas_ = nullptr, *mask_ = nullptr;
     uint8_t *out_ = nullptr;
-    uint32_t w_ = 0, h_ = 0, rows_ = 0, parts_ = 1, active_workers_ = 0, remaining_ = 0;
+    uint32_t w_ = 0, h_ = 0, active_workers_ = 0, remaining_ = 0;
     uint64_t gen_ = 0;
     bool stop_ = false;
 };

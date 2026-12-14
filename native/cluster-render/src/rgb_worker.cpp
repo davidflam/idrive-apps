@@ -127,6 +127,82 @@ struct Context {
     uint32_t capabilities = 0;
     GLint width = -1, height = -1, count = -1, sparse = -1, detect_changes = -1;
 
+    // One isolated CPU -> GBM -> EGL -> GLES round trip before warm-up.
+    // No map data or production SSBOs are involved. A driver advertising
+    // import may still reject linear buffers or expose a different layout.
+    bool probe_dma_buf(const char *extensions)
+    {
+        if (!owner.gbm || !(capabilities & crs::RgbChannel::DmaBufImport) ||
+            !has_word(extensions, "GL_OES_EGL_image"))
+            return false;
+        auto create = symbol<void *(*)(void *, uint32_t, uint32_t, uint32_t, uint32_t)>(owner.gbm_lib, "gbm_bo_create");
+        auto destroy = symbol<void (*)(void *)>(owner.gbm_lib, "gbm_bo_destroy");
+        auto export_fd = symbol<int (*)(void *)>(owner.gbm_lib, "gbm_bo_get_fd");
+        auto pitch = symbol<uint32_t (*)(void *)>(owner.gbm_lib, "gbm_bo_get_stride");
+        auto map = symbol<void *(*)(void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t *, void **)>(
+            owner.gbm_lib, "gbm_bo_map");
+        auto unmap = symbol<void (*)(void *, void *)>(owner.gbm_lib, "gbm_bo_unmap");
+        using Gen = void (*)(GLsizei, GLuint *);
+        using Delete = void (*)(GLsizei, const GLuint *);
+        using Bind = void (*)(GLenum, GLuint);
+        auto gen_rb = gl.load<Gen>(egl, "glGenRenderbuffers");
+        auto bind_rb = gl.load<Bind>(egl, "glBindRenderbuffer");
+        auto delete_rb = gl.load<Delete>(egl, "glDeleteRenderbuffers");
+        auto gen_fb = gl.load<Gen>(egl, "glGenFramebuffers");
+        auto bind_fb = gl.load<Bind>(egl, "glBindFramebuffer");
+        auto delete_fb = gl.load<Delete>(egl, "glDeleteFramebuffers");
+        auto target = gl.load<void (*)(GLenum, EGLImage)>(egl, "glEGLImageTargetRenderbufferStorageOES");
+        auto attach = gl.load<void (*)(GLenum, GLenum, GLenum, GLuint)>(egl, "glFramebufferRenderbuffer");
+        auto read = gl.load<void (*)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *)>(egl, "glReadPixels");
+        if (!create || !destroy || !export_fd || !pitch || !map || !unmap || !gen_rb || !bind_rb ||
+            !delete_rb || !gen_fb || !bind_fb || !delete_fb || !target || !attach || !read)
+            return false;
+        constexpr EGLint abgr8888 = 0x34324241; // DRM_FORMAT_ABGR8888
+        constexpr unsigned side = 16;
+        void *bo = create(owner.gbm, side, side, abgr8888, (1u << 2) | (1u << 4)); // rendering, linear
+        if (!bo)
+            return false;
+        uint8_t pattern[side][side*4];
+        uint32_t stride = 0;
+        void *token = nullptr;
+        auto *dst = static_cast<uint8_t *>(map(bo, 0, 0, side, side, 2, &stride, &token)); // write
+        if (!dst || dst == MAP_FAILED) {
+            destroy(bo);
+            return false;
+        }
+        for (unsigned y = 0; y < side; ++y) {
+            for (unsigned x = 0; x < side*4; ++x)
+                pattern[y][x] = uint8_t(17*y + x);
+            memcpy(dst + y*stride, pattern[y], side*4);
+        }
+        unmap(bo, token);
+        const int fd = export_fd(bo);
+        const EGLint attrs[] = {EGL_WIDTH, side, EGL_HEIGHT, side, 0x3271, abgr8888,
+                                0x3272, fd, 0x3273, 0, 0x3274, EGLint(pitch(bo)), EGL_NONE};
+        EGLImage image = fd < 0 ? nullptr : create_image(display, EGL_NO_CONTEXT, 0x3270, nullptr, attrs);
+        if (fd >= 0)
+            close(fd);
+        destroy(bo);
+        if (!image)
+            return false;
+        constexpr GLenum rb = 0x8d41, fb = 0x8d40, color = 0x8ce0;
+        GLuint r = 0, f = 0;
+        gen_rb(1, &r);
+        bind_rb(rb, r);
+        target(rb, image);
+        gen_fb(1, &f);
+        bind_fb(fb, f);
+        attach(fb, color, rb, r);
+        uint8_t pixels[sizeof pattern]{};
+        read(0, 0, side, side, 0x1908, 0x1401, pixels); // RGBA, unsigned byte
+        bind_fb(fb, 0);
+        bind_rb(rb, 0);
+        delete_fb(1, &f);
+        delete_rb(1, &r);
+        destroy_image(display, image);
+        return no_error(gl, "DMA-BUF probe") && !memcmp(pattern, pixels, sizeof pixels);
+    }
+
     ~Context()
     {
         if (program)
@@ -230,6 +306,8 @@ struct Context {
             *why = "compute limits insufficient";
             return false;
         }
+        if (probe_dma_buf(gl_extensions))
+            capabilities |= crs::RgbChannel::DmaBufVerified;
         program = compile(gl, crk::kRgbShader, why);
         if (!program)
             return false;
