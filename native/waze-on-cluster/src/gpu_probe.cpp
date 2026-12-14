@@ -25,7 +25,7 @@ int main(int argc, char **argv)
     setenv("MESA_SHADER_CACHE_DISABLE", "true", 1);
     setenv("MESA_GLSL_CACHE_DISABLE", "true", 1);
     setvbuf(stdout, nullptr, _IOLBF, 0);
-    std::printf("mgu-gpu %s start v%s synthetic only\n", argv[1], WOC_VERSION);
+    std::printf("mgu-gpu %s start v%s diagnostic only\n", argv[1], WOC_VERSION);
     if (!std::strcmp(argv[1], "--cl"))
         probe_cl();
     else

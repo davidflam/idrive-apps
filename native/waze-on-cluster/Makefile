@@ -493,10 +493,18 @@ $(T)/stub/$(RAMSES_SONAME): $(CR)/abi/libramses19.symbols
 	$(PYTHON) $(CR)/tools/ramses_abi.py stub-source $< > $(@D)/ramses_stub.c
 	gcc -shared -Wl,-soname,$(RAMSES_SONAME) -o $@ $(@D)/ramses_stub.c
 
-GPU_PROBE_SRC = src/gpu_probe.cpp src/gpu_probe_egl.cpp src/gpu_probe_cl.cpp
-$(T)/woc-gpu-probe: $(GPU_PROBE_SRC) component.json
+.PHONY: test-gpu-rgb
+test-gpu-rgb: $(BUILD)/host/gpu_rgb_test
+	$(PYTHON) test/gpu_rgb_test.py $<
+
+$(BUILD)/host/gpu_rgb_test: src/gpu_probe_egl.cpp src/gpu_rgb_shader.h $(KIT)/block_pack.cpp $(KIT)/block_pack.h
 	@mkdir -p $(@D)
-	g++ $(filter-out -g,$(CXXFLAGS)) $(WOC_LINK) -DWOC_VERSION='"$(VERSION)"' -o $@ $(GPU_PROBE_SRC) -ldl
+	$(CXX) $(CXXFLAGS) -I$(KIT) -DGPU_PROBE_STANDALONE -o $@ src/gpu_probe_egl.cpp $(KIT)/block_pack.cpp -ldl -pthread
+
+GPU_PROBE_SRC = src/gpu_probe.cpp src/gpu_probe_egl.cpp src/gpu_probe_cl.cpp $(KIT)/block_pack.cpp
+$(T)/woc-gpu-probe: $(GPU_PROBE_SRC) src/gpu_rgb_shader.h $(KIT)/block_pack.h component.json
+	@mkdir -p $(@D)
+	g++ $(WOC_FLAGS) $(WOC_LINK) -DWOC_VERSION='"$(VERSION)"' -o $@ $(GPU_PROBE_SRC) -ldl
 	strip $@
 	$(PYTHON) $(CR)/dcsm/tools/abi.py check $@ $(CR)/dcsm/abi/libvsomeip3.so.3.symbols
 

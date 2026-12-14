@@ -3,6 +3,9 @@
 /* A bounded, display-less EGL/GLES capability and compute probe. The caller
  * runs this in a short-lived child process. It never opens a window or uses
  * the compositor's EGL display. */
+#include "block_pack.h"
+#include "gpu_rgb_shader.h"
+
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -293,7 +296,7 @@ uint32_t hash_pair(uint32_t a, uint32_t b)
     return x ^ (x >> 16);
 }
 
-GLuint program(GL &gl)
+GLuint program(GL &gl, bool rgb)
 {
     // Synthetic full-range luma blocks with fixed white and black endpoints.
     // The histogram exercises shared writes without publishing dictionary IDs.
@@ -319,8 +322,9 @@ void main() {
     x^=x>>16; x*=0x7feb352du; x^=x>>15; x*=0x846ca68bu; x^=x>>16;
     atomicAdd(buckets[x & 65535u],1u);
 })";
+    const char *shader_text = rgb ? kRgbShader : source;
     GLuint shader = gl.create_shader(GL_COMPUTE_SHADER);
-    gl.shader_source(shader, 1, &source, nullptr);
+    gl.shader_source(shader, 1, &shader_text, nullptr);
     gl.compile_shader(shader);
     GLint ok = 0;
     gl.get_shader(shader, GL_COMPILE_STATUS, &ok);
@@ -357,6 +361,100 @@ bool read_buffer(GL &gl, GLuint buffer, std::vector<uint32_t> &out)
     return gl.unmap_buffer(GL_SHADER_STORAGE_BUFFER) != 0;
 }
 
+// Read only the bounded anonymous input supplied by the parent. An empty
+// stdin keeps the synthetic capability check useful on a static stream.
+bool rgb_trial(GL &gl)
+{
+    const int first = fgetc(stdin);
+    if (first == EOF)
+        return false;
+    ungetc(first, stdin);
+    const auto compile = now_us();
+    const GLuint p = program(gl, true);
+    if (!p) {
+        line("rgb", "shader unavailable");
+        return true;
+    }
+    const GLint width = gl.get_uniform(p, "width"), height = gl.get_uniform(p, "height");
+    if (width < 0 || height < 0) {
+        line("rgb", "missing size uniforms");
+        gl.delete_program(p);
+        return true;
+    }
+    gl.use_program(p);
+    GLuint buffers[2]{};
+    gl.gen_buffers(2, buffers);
+    printf("rgb: full atlas 3 CPU threads compile_us %llu\n", (unsigned long long)(now_us() - compile));
+    size_t capacity = 0;
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        uint32_t shape[2];
+        const size_t got = fread(shape, 1, sizeof shape, stdin);
+        if (!got && feof(stdin))
+            break;
+        if (got != sizeof shape || !shape[0] || !shape[1] || (shape[0] | shape[1]) % 4 ||
+            shape[0] > 1920 || shape[1] > 720) {
+            line("rgb", "invalid sample dimensions");
+            break;
+        }
+        const unsigned w = shape[0], h = shape[1], count = w*h/16;
+        std::vector<uint8_t> atlas(w*h*3/2), expected(crk::block_bytes(w,h));
+        std::vector<uint32_t> output(count*2);
+        if (fread(atlas.data(), 1, atlas.size(), stdin) != atlas.size()) {
+            line("rgb", "truncated sample");
+            break;
+        }
+        gl.uniform_1ui(width, w);
+        gl.uniform_1ui(height, h);
+        if (capacity < atlas.size()) {
+            capacity = atlas.size();
+            for (unsigned i = 0; i < 2; ++i) {
+                gl.bind_buffer(GL_SHADER_STORAGE_BUFFER, buffers[i]);
+                gl.buffer_data(GL_SHADER_STORAGE_BUFFER, i ? expected.size() : capacity, nullptr, GL_DYNAMIC_DRAW);
+                gl.bind_buffer_base(GL_SHADER_STORAGE_BUFFER, i, buffers[i]);
+            }
+        }
+        gl.finish();
+        const auto cpu = now_us();
+        crk::pack_blocks(atlas.data(), w, h, expected.data(), 3);
+        const auto start = now_us();
+        gl.bind_buffer(GL_SHADER_STORAGE_BUFFER, buffers[0]);
+        gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, 0, atlas.size(), atlas.data());
+        gl.finish();
+        const auto uploaded = now_us();
+        gl.dispatch_compute((count+63)/64, 1, 1);
+        gl.memory_barrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+        gl.finish();
+        const auto computed = now_us();
+        if (!read_buffer(gl, buffers[1], output)) {
+            line("rgb", "readback failed");
+            break;
+        }
+        const auto done = now_us();
+        unsigned mismatch = 0, colors = 0, selectors = 0;
+        for (unsigned j = 0; j < count; ++j) {
+            const bool c = memcmp(&output[2*j], &expected[8*j], 4) != 0;
+            const bool s = memcmp(&output[2*j+1], &expected[8*j+4], 4) != 0;
+            colors += c;
+            selectors += s;
+            mismatch += c || s;
+        }
+        printf("rgb: %s pass %u %ux%u blocks %u cpu_us %llu upload_us %llu compute_us %llu "
+               "read_us %llu total_us %llu mismatch %u endpoints %u selectors %u verify %s\n",
+               pass ? "warm" : "cold", pass, w, h, count, (unsigned long long)(start-cpu),
+               (unsigned long long)(uploaded-start), (unsigned long long)(computed-uploaded),
+               (unsigned long long)(done-computed), (unsigned long long)(done-start),
+               mismatch, colors, selectors, mismatch ? "failed" : "ok");
+        // Drivers may compile lazily on the first dispatch.
+        if (mismatch || done-start > (pass ? 100000u : 1500000u)) {
+            line("rgb", mismatch ? "stopped on mismatch" : "stopped on slow pass");
+            break;
+        }
+    }
+    gl.delete_buffers(2, buffers);
+    gl.delete_program(p);
+    return true;
+}
+
 void benchmark(GL &gl)
 {
     constexpr unsigned count = 86400, bins = 65536;
@@ -385,7 +483,7 @@ void benchmark(GL &gl)
     }
     printf("compute: synthetic luma4x4 fixed endpoints blocks %u bins %u scalar_us %llu\n",
            count, bins, (unsigned long long)(now_us()-cpu));
-    const GLuint p = program(gl);
+    const GLuint p = program(gl, false);
     if (!p)
         return;
     GLuint buffers[3]{};
@@ -515,8 +613,12 @@ void probe_egl(bool allow_software)
                                   identity.find("swiftshader") != std::string::npos;
             if (software && !allow_software)
                 line("compute", "software renderer skipped");
-            else if (invocations >= 64 && storage >= 3)
-                benchmark(gl);
+            else if (invocations >= 64 && storage >= 3) {
+                if (!rgb_trial(gl)) {
+                    line("rgb", "no sample, synthetic fallback");
+                    benchmark(gl);
+                }
+            }
             else
                 line("compute", "limits insufficient for block probe");
         }

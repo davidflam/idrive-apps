@@ -24,7 +24,7 @@ GlProbeRun::~GlProbeRun()
 }
 
 bool GlProbeRun::start(const std::string &exe, const std::string &out_path, int64_t now_ms, std::string *err,
-                       const char *diagnostic)
+                       const char *diagnostic, int input_fd)
 {
     if (pid_ > 0) {
         *err = "already running";
@@ -42,7 +42,9 @@ bool GlProbeRun::start(const std::string &exe, const std::string &out_path, int6
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     for (int fd = 0; fd <= 2; fd++) {
-        if (diagnostic && fd == STDOUT_FILENO)
+        if (fd == STDIN_FILENO && input_fd >= 0)
+            posix_spawn_file_actions_adddup2(&fa, input_fd, fd);
+        else if (diagnostic && fd == STDOUT_FILENO)
             posix_spawn_file_actions_addopen(&fa, fd, out_path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
         else
             posix_spawn_file_actions_addopen(&fa, fd, "/dev/null", fd ? O_WRONLY : O_RDONLY, 0);

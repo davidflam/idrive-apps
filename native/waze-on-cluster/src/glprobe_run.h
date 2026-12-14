@@ -42,7 +42,7 @@ public:
     // With a diagnostic argument, capture the helper's stdout into
     // out_path instead of reading a RAMSES effect report.
     bool start(const std::string &exe, const std::string &out_path, int64_t now_ms, std::string *err,
-               const char *diagnostic = nullptr);
+               const char *diagnostic = nullptr, int input_fd = -1);
     bool running() const { return pid_ > 0; }
     /* tests: a shorter limit */
     void set_timeout_ms(int64_t ms) { timeout_ms_ = ms; }

@@ -31,8 +31,11 @@
 #include <sstream>
 #include <pthread.h>
 #include <sys/signalfd.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <vector>
+
+#include <linux/memfd.h>
 
 #include "alt_screen.h"
 #include "app_note.h"
@@ -76,6 +79,94 @@ namespace {
 /* The local conf earlier versions read, kept on the unit for a downgrade.
  * This version does not read it. */
 const char kUnreadLocalConf[] = "/var/opt/waze-on-cluster/waze-on-cluster.local.conf";
+
+/* Keep three real atlases in an anonymous RAM file for the isolated GPU
+ * helper. No picture bytes reach the filesystem or the diagnostic text. */
+class GpuAtlasSamples {
+public:
+    ~GpuAtlasSamples()
+    {
+        if (fd_ >= 0)
+            close(fd_);
+    }
+
+    void observe(const std::vector<uint8_t> &atlas, uint64_t id, const OutputPart &part,
+                 uint32_t whole_w, uint32_t whole_h, int64_t now)
+    {
+        const uint32_t w = part.set() ? part.dw : whole_w;
+        const uint32_t h = part.set() ? part.dh : whole_h;
+        if (!valid(atlas, w, h) || count_ >= 3)
+            return;
+        if (first_ms_ < 0) {
+            first_ms_ = now;
+            append(atlas, w, h, id);
+            return;
+        }
+        static const int64_t due[] = {0, 4000, 8000};
+        if (count_ && now - first_ms_ >= due[count_] && id != last_id_)
+            append(atlas, w, h, id);
+    }
+
+    int release()
+    {
+        if (fd_ >= 0 && lseek(fd_, 0, SEEK_SET) < 0) {
+            close(fd_);
+            fd_ = -1;
+        }
+        const int fd = fd_;
+        fd_ = -1;
+        return fd;
+    }
+
+private:
+    static bool valid(const std::vector<uint8_t> &atlas, uint32_t w, uint32_t h)
+    {
+        return w >= 4 && h >= 4 && w <= 1920 && h <= 720 && !(w % 4) && !(h % 4) &&
+               atlas.size() == (size_t)w * atlas_height(h);
+    }
+
+    static bool write_all(int fd, const void *data, size_t bytes)
+    {
+        const uint8_t *p = static_cast<const uint8_t *>(data);
+        while (bytes) {
+            const ssize_t n = write(fd, p, bytes);
+            if (n > 0) {
+                p += n;
+                bytes -= (size_t)n;
+            } else if (n < 0 && errno == EINTR) {
+                continue;
+            } else {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void append(const std::vector<uint8_t> &atlas, uint32_t w, uint32_t h, uint64_t id)
+    {
+        if (fd_ < 0) {
+#ifdef SYS_memfd_create
+            fd_ = (int)syscall(SYS_memfd_create, "woc-gpu-atlases", MFD_CLOEXEC);
+#endif
+        }
+        const uint32_t header[] = {w, h};
+        if (fd_ < 0 || !write_all(fd_, header, sizeof header) ||
+            !write_all(fd_, atlas.data(), atlas.size())) {
+            if (fd_ >= 0)
+                close(fd_);
+            fd_ = -1;
+            count_ = 3;
+            return;
+        }
+        last_id_ = id;
+        ++count_;
+    }
+
+    int fd_ = -1;
+    int64_t first_ms_ = -1;
+    unsigned count_ = 0;
+    uint64_t last_id_ = 0;
+};
 
 /* turn_card_blocked: why the turn card gets no manoeuvres
  * (cluster_nav_view.h), "" when nothing keeps them away. */
@@ -525,6 +616,7 @@ int serve(Config cfg)
     Control control(&server);
     server.set_control(&control);
     GlProbeRun gpu_probe;
+    GpuAtlasSamples gpu_samples;
     gpu_probe.set_timeout_ms(8000);
     std::string gpu_exe, gpu_dir;
     int64_t gpu_due = -1;
@@ -636,10 +728,14 @@ int serve(Config cfg)
                 feed.repeat(id, now);
             else if (part.set()) {
                 gpu_pictured = part == feed.part();
+                if (gpu_pictured && gpu_due >= 0 && gpu_step == 0)
+                    gpu_samples.observe(frame, id, part, vc.tex_width, vc.tex_height, now);
                 feed.offer_part(&frame, id, part, now);
-            }
-            else
+            } else {
+                if (gpu_due >= 0 && gpu_step == 0)
+                    gpu_samples.observe(frame, id, part, vc.tex_width, vc.tex_height, now);
                 feed.offer(&frame, id, now);
+            }
         }
         // Probe once per service run after startup, with each driver in
         // its own child. Never use a result to change the picture.
@@ -658,8 +754,11 @@ int serve(Config cfg)
             const char *arg = egl ? "--egl" : "--cl";
             const auto path = gpu_dir + (egl ? "/gpu-egl.txt" : "/gpu-cl.txt");
             std::string why;
-            if (!gpu_probe.start(gpu_exe, path, now, &why, arg))
+            const int samples = egl ? gpu_samples.release() : -1;
+            if (!gpu_probe.start(gpu_exe, path, now, &why, arg, samples))
                 log_warn("gpu-probe: %s unavailable: %s", arg, why.c_str());
+            if (samples >= 0)
+                close(samples);
         }
         if (now - alt_read_ms >= 1000) {
             const AltScreen::State s = cfg.num("alt_screen_port") ? alt.read() : AltScreen::Unknown;

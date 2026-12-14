@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Compare experimental GPU RGB block compression with the CPU packer on
+up to three decoded panel pictures. Report timing and differing block
+counts without exporting pictures or changing the live map.
+
 Collect head-unit GPU capabilities and a bounded synthetic compute trial
 once per service run after the first full-panel stream starts. Include
 both diagnostic reports in the log export. Map packing stays on the CPU.
