@@ -519,6 +519,34 @@ static void test_incremental_dictionary()
     apply(plan);
     bool same = plane.indexed(0) && reconstructs();
 
+    // Three changed prefix pixels in one row. The first two are close
+    // enough that four clean bytes cost less than a second write, while the
+    // distant third pixel remains separate.
+    for (unsigned i : {8u, 9u, 12u, 13u, 80u, 81u}) {
+        mask[i] = 1;
+        put(i, 17);
+    }
+    plan = plane.patch(raw, {all}, 0, true, mask.data());
+    apply(plan);
+    ok("persistent dictionary: dynamic grouping minimizes nearby selector writes",
+       same && plan.rects.size() == 2 && plan.bytes == 16 &&
+       plan.grouped_writes == 1 && plan.grouped_extra_bytes == 4 && reconstructs());
+    std::fill(mask.begin(), mask.end(), 0);
+
+    // Merging the first row horizontally would destroy the cheaper vertical
+    // merge at x=24. Compare complete plans and retain the exact one.
+    const unsigned prefix_row = cols * 4;
+    for (unsigned i : {48u, 49u, 52u, 53u, prefix_row + 48, prefix_row + 49}) {
+        mask[i] = 1;
+        put(i, 19);
+    }
+    plan = plane.patch(raw, {all}, 0, true, mask.data());
+    apply(plan);
+    ok("persistent dictionary: grouping preserves a cheaper vertical merge",
+       plan.rects.size() == 2 && plan.bytes == 12 && !plan.grouped_writes &&
+       !plan.grouped_extra_bytes && reconstructs());
+    std::fill(mask.begin(), mask.end(), 0);
+
     // Four IDs in two vertically adjacent RGBA pixels change to existing
     // entries. One 1x2 rectangle is eight bytes.
     const unsigned per_prefix_row = cols * 4;

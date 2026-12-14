@@ -9,6 +9,35 @@ that need it, and there is nothing to set up. If something an app draws doesn't
 show, follow that app's instructions; for Maps on cluster, see
 [If the map doesn't show](../../apps/robertn_waze_cluster/README.md#if-the-map-doesnt-show).
 
+## Experimental native panel update planning
+
+The 1920×720 iDrive 7 panel plans changes in 16×16 tiles of the YUV
+atlas. Eligible scans use either the compositor alone or the compositor
+and one persistent thread working on disjoint ranges. Only the compositor
+updates thresholds, deadlines, block masks and the upload budget.
+Dense scans with early exit and scans building exact change masks keep
+separate cost histories. Each alternates the first eight eligible calls,
+discards the first pair for warm-up and uses two threads when their
+smoothed total planning time is at least 5% lower. Every 32nd call tries
+the other mode. Hidden regions use the serial path.
+
+In the renderer log, `planner layer` counts all plans including empty
+ones. Times are in milliseconds. `slot` covers acquiring the frame,
+`sample` the initial density estimate, `scan` the separate parallel scan,
+`policy` the ordered tile decisions (including comparison on serial
+calls), and `merge` the budget pass, rectangle construction and deadlines.
+`serial_total` and `parallel_total` are means for each mode, excluding
+slot acquisition. Zero calls in a mode produce a zero mean. Compare
+similar scenes. The older `native layer` plan time covers only writes
+and includes preparation outside the planner.
+
+On encoded texture rows, dynamic programming compares contiguous groups
+of changed spans. The cost is bytes plus 64 equivalent bytes per write.
+The renderer compares complete plans after vertical coalescing and
+keeps the original on a tie. The 64-write limit and coarse fallback
+remain in effect. `rectangle DP layer` reports the reduction in planned
+writes and the extra clean bytes included in selected groups.
+
 ## Experimental native panel RGB packing
 
 The test package enables `hybrid_rgb = 1` on iDrive 7. Set it to 0 in
@@ -23,8 +52,22 @@ It returns eight bytes per selected block through anonymous shared memory.
 Unchanged and motion-copied blocks stay intact. The CPU retains indexing,
 the dictionary, the upload budget and presentation.
 
-The first two jobs and every 60 jobs thereafter compare all selected
-blocks with the CPU and keep its result. For live jobs the renderer checks
+On sampled jobs the worker compares the selected 4×4 blocks against
+a snapshot of the previous atlas, including all chroma filter neighbours.
+The input reflects only regions admitted by the CPU planner. On dense
+samples the shader receives candidate blocks and skips RGB work for
+identical inputs in the same dispatch. On sparse samples the CPU has
+already filtered the mask. The CPU verifies every change flag before
+merging. A disagreement rejects the job and disables the worker.
+Look for `GPU detection` to compare candidate, changed and skipped
+counts with snapshot, verification and total time in microseconds.
+Total includes the snapshot and packing call. The snapshot is already
+within the native mark interval and verification is part of packing.
+
+The first two jobs, the first two detection jobs and every 60 jobs
+thereafter compare all materialized blocks with the CPU and keep its
+result. Detection samples the first three eligible GPU jobs and then
+one in 30, with a pause after unused snapshots. For live jobs the renderer checks
 up to 32 distributed blocks before copying the output. This sampling
 cannot catch every possible mismatch. A mismatch or worker error
 disables the GPU until the next service start. A job timeout discards

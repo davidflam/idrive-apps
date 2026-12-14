@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Measure each native map planning phase and compare one and two CPU
+threads on the head unit. Sample change detection inside GPU packing,
+check the decisions against the CPU, and group nearby texture updates
+when fewer writes justify sending the additional bytes.
+
 Retry timed-out GPU packing after a pause and verify the new worker
 against the CPU. Adapt the wait and work split to transfer size and
 recent timings. Pipeline large jobs through alternating buffers and log

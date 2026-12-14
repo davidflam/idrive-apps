@@ -200,6 +200,7 @@ public:
     // Cumulative wall time in microseconds. Writes include deferred
     // refreshes, while offer-to-flush counts successful fresh frames.
     struct Timing {
+        uint64_t grouped_writes = 0, grouped_extra_bytes = 0;
         uint64_t diagnostic_samples = 0;
         crk::ChromaStats chroma;
         uint64_t chroma_us = 0;
@@ -207,6 +208,9 @@ public:
         uint64_t region_us = 0;
         crk::PackStats blocks;
         uint64_t writes = 0, plan = 0, mark = 0, shift = 0, pack = 0, index = 0, upload = 0, flush = 0;
+        uint64_t plan_total[2] = {};
+        uint64_t plan_calls = 0, plan_idle = 0, plan_parallel = 0;
+        uint64_t plan_slot = 0, plan_sample = 0, plan_scan = 0, plan_policy = 0, plan_merge = 0;
         uint64_t searches = 0, over = 0, work_us = 0;
     };
     bool map_cover(const std::string &rects);
@@ -441,6 +445,7 @@ private:
     uint64_t age_ms_ = 0;   /* the sent frames' ages at their flush, summed */
     Timing timing_;
     int64_t pressure_until_ = -1, offered_us_ = -1, stage_us_ = 0, staged_us_ = 0;
+    uint64_t plan_slot_us_ = 0;
     uint64_t elapsed_us_ = 0;
     unsigned skip_shift_ = 0;
 

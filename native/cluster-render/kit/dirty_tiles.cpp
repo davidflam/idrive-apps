@@ -3,8 +3,12 @@
 #include "dirty_tiles.h"
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <cstdlib>
+#include <mutex>
+#include <thread>
 
 #if defined(__SSE4_1__)
 #include <smmintrin.h>
@@ -18,8 +22,9 @@ namespace {
 
 // One bit per changed byte, held only until the planner admits the tile.
 // This avoids revisiting the same Y and chroma bytes for each 4x4 block.
+template<class Row, unsigned Height>
 struct TileChanges {
-    uint64_t bits[64];
+    Row bits[Height];
 
     uint8_t scan(const uint8_t *a, const uint8_t *b, uint32_t stride, PixelRect r)
     {
@@ -272,6 +277,112 @@ void add_run(UploadPlan *p, const PixelRect &r, const std::vector<size_t> &open,
 
 }  // namespace
 
+class ParallelTileScan {
+public:
+    ParallelTileScan() : worker_([this] { run(); }) {}
+
+    ~ParallelTileScan()
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stop_ = true;
+        }
+        work_.notify_one();
+        worker_.join();
+    }
+
+    void scan(const uint8_t *a, const uint8_t *b, uint32_t width,
+              uint32_t height, uint32_t cols,
+              uint32_t rows, const std::vector<uint8_t> *covered,
+              const std::vector<uint8_t> *limits, bool keep_changes)
+    {
+        const size_t total = (size_t)cols * rows;
+        scans_.resize(total);
+        const size_t split = total / 2;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            a_ = a;
+            b_ = b;
+            width_ = width;
+            height_ = height;
+            cols_ = cols;
+            covered_ = covered;
+            limits_ = limits;
+            keep_changes_ = keep_changes;
+            first_ = split;
+            last_ = total;
+            pending_ = true;
+        }
+        work_.notify_one();
+        scan_range(0, split);
+        std::unique_lock<std::mutex> lock(mutex_);
+        done_.wait(lock, [this] { return !pending_; });
+    }
+
+    void mark(size_t i, uint8_t *mask, unsigned w, unsigned h, PixelRect r) const
+    {
+        scans_[i].changes.mark(mask, w, h, r);
+    }
+    uint8_t delta(size_t i) const { return scans_[i].delta; }
+
+private:
+    struct Scan {
+        TileChanges<uint16_t, 16> changes;
+        uint8_t delta = 0;
+    };
+
+    void scan_range(size_t first, size_t last)
+    {
+        const uint8_t *cover = covered_->empty() ? nullptr : covered_->data();
+        for (size_t i = first; i < last;) {
+            const uint32_t y = (i / cols_) * 16;
+            const uint32_t th = std::min(16u, height_ - y);
+            for (uint32_t x = (i % cols_) * 16; x < width_ && i < last; x += 16, ++i) {
+                const PixelRect tile{x, y, std::min(16u, width_ - x), th};
+                auto &result = scans_[i];
+                if (cover && cover[i] && same_tile(a_, b_, width_, tile))
+                    result.delta = 0;
+                else if (keep_changes_)
+                    result.delta = result.changes.scan(a_, b_, width_, tile);
+                else
+                    result.delta = tile_delta(a_, b_, width_, x, y, tile.w, th, (*limits_)[i]);
+            }
+        }
+    }
+
+    void run()
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        for (;;) {
+            work_.wait(lock, [this] { return pending_ || stop_; });
+            if (stop_)
+                return;
+            const size_t first = first_, last = last_;
+            lock.unlock();
+            scan_range(first, last);
+            lock.lock();
+            pending_ = false;
+            done_.notify_one();
+        }
+    }
+
+    std::vector<Scan> scans_;
+    const uint8_t *a_ = nullptr, *b_ = nullptr;
+    const std::vector<uint8_t> *covered_ = nullptr, *limits_ = nullptr;
+    uint32_t width_ = 0, height_ = 0, cols_ = 0;
+    size_t first_ = 0, last_ = 0;
+    bool pending_ = false, stop_ = false, keep_changes_ = false;
+    std::mutex mutex_;
+    std::condition_variable work_, done_;
+    std::thread worker_;
+};
+
+static uint32_t elapsed_us(std::chrono::steady_clock::time_point start)
+{
+    return (uint32_t)std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - start).count();
+}
+
 uint8_t max_abs_diff(const uint8_t *a, const uint8_t *b, size_t n)
 {
     size_t i = 0;
@@ -297,12 +408,14 @@ uint8_t max_abs_diff(const uint8_t *a, const uint8_t *b, size_t n)
 }
 
 UploadPlanner::UploadPlanner(uint32_t w, uint32_t h, uint32_t bpp, uint32_t tile_w, uint32_t tile_h,
-                             uint32_t threshold, int64_t settle_ms)
+                             uint32_t threshold, int64_t settle_ms, unsigned scan_threads)
     : w_(w), h_(h), bpp_(bpp), tile_w_(tile_w), tile_h_(tile_h), cols_((w + tile_w - 1) / tile_w),
       rows_((h + tile_h - 1) / tile_h), threshold_(threshold), settle_ms_(settle_ms),
-      quiet_since_((size_t)cols_ * rows_, -1)
+      quiet_since_((size_t)cols_ * rows_, -1), scan_threads_(scan_threads)
 {
 }
+
+UploadPlanner::~UploadPlanner() = default;
 
 void UploadPlanner::set_cover(const std::vector<PixelRect> &rects, uint32_t h)
 {
@@ -333,6 +446,9 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
                                uint8_t *held, bool want_delta, uint32_t side_height, size_t soft_bytes, uint32_t packed_height,
                                std::vector<uint8_t> *blocks)
 {
+    using Clock = std::chrono::steady_clock;
+    UploadPlan p;
+    const auto sample_start = Clock::now();
     if (!shown)
         hidden = nullptr;
     if (bpp_ != 1 || w_ % 4 || packed_height % 4 || (uint64_t)packed_height * 3 != (uint64_t)h_ * 2)
@@ -353,32 +469,71 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
         if (strong * 5 > total * 3)
             fused = false;
     }
+    p.sample_us = elapsed_us(sample_start);
     if (blocks)
         blocks->assign(fused ? (size_t)w_*packed_height/16 : 0, 0);
-    TileChanges changes;
-    UploadPlan p;
+    TileChanges<uint64_t, 64> changes;
     p.tiles = cols_ * rows_;
     const size_t stride = (size_t)w_ * bpp_;
     const uint32_t hidden_limit = std::min<uint32_t>(threshold_, 255);
     int64_t revisit = -1;
     const bool pressure = w_ >= 2 && side_height && threshold_ && threshold_ < 16 && settle_ms_ > 0;
     const bool budget = pressure && soft_bytes && shown && bpp_ == 1;
-    if (budget)
-        priority_.assign(p.tiles, 0);
     const int64_t delay = std::min<int64_t>(150, settle_ms_);
-    open_runs_.clear();
+    const auto tile_limit = [&](uint32_t x0, uint32_t y, uint32_t tw, uint32_t th) {
+        uint32_t limit = threshold_;
+        if (pressure) {
+            const uint32_t plane = y >= side_height ? w_ / 2 : w_;
+            const uint32_t x = x0 % plane;
+            if (!(y < side_height && y + th > side_height) && x + tw <= plane &&
+                (x + tw <= plane / 4 || x >= plane - plane / 4))
+                limit = std::min(16u, threshold_ * 2);
+        }
+        return limit;
+    };
+    auto &cost = scan_cost_[fused];
+    const bool eligible = shown && !hidden && !want_delta && packed_height &&
+                         tile_w_ == 16 && tile_h_ == 16 && bpp_ == 1 && p.tiles >= 256;
+    bool parallel_scan = eligible && (scan_threads_ == 2 || (!scan_threads_ && cost.parallel()));
+    if (parallel_scan) {
+        const auto scan_start = Clock::now();
+        if (!fused) {
+            priority_.assign(p.tiles, (uint8_t)std::min(255u, threshold_));
+            if (pressure) {
+                for (uint32_t ty = 0; ty < rows_; ++ty)
+                    for (uint32_t tx = 0; tx < cols_; ++tx) {
+                        const uint32_t y = ty * tile_h_, x = tx * tile_w_;
+                        const auto limit = tile_limit(x, y, std::min(tile_w_, w_-x), std::min(tile_h_, h_-y));
+                        if (limit > threshold_)
+                            priority_[(size_t)ty * cols_ + tx] = budget ? 32 : limit;
+                    }
+            }
+        }
+        if (!parallel_)
+            try {
+                parallel_.reset(new ParallelTileScan);
+            } catch (...) {
+                parallel_scan = false;
+                scan_threads_ = 1;
+            }
+        if (parallel_scan) {
+            parallel_->scan(shown, cur, w_, h_, cols_, rows_,
+                            &covered_, &priority_, fused);
+            p.scan_us = elapsed_us(scan_start);
+            p.parallel_scan = true;
+        }
+    }
+    priority_.assign(p.tiles, 0);
+    const auto policy_start = Clock::now();
     for (uint32_t ty = 0; ty < rows_; ty++) {
         const uint32_t y0 = ty * tile_h_, th = std::min(tile_h_, h_ - y0);
-        next_runs_.clear();
-        bool in_run = false;
-        uint32_t run_x = 0;
-        for (uint32_t tx = 0; tx <= cols_; tx++) {
-            const uint32_t x0 = std::min(tx * tile_w_, w_);
+        for (uint32_t tx = 0; tx < cols_; tx++) {
+            const size_t i = (size_t)ty * cols_ + tx;
+            const uint32_t x0 = tx * tile_w_;
             bool write = false;
-            if (tx < cols_ && hidden && hidden[(size_t)ty * cols_ + tx]) {
+            if (hidden && hidden[i]) {
                 /* Not seen: kept as the buffer holds it. A difference within
                  * the threshold leaves it quiet, but not settling. */
-                const size_t i = (size_t)ty * cols_ + tx;
                 const uint32_t tw = std::min(tile_w_, w_ - x0);
                 const uint8_t d = tile_delta(shown, cur, stride, (size_t)x0 * bpp_, y0, (size_t)tw * bpp_, th,
                                              hidden_limit);
@@ -388,24 +543,17 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
                     p.quiet_tiles++;
                 quiet_since_[i] = -1;
                 p.hidden_tiles++;
-            } else if (tx < cols_) {
-                int64_t &since = quiet_since_[(size_t)ty * cols_ + tx];
+            } else {
+                int64_t &since = quiet_since_[i];
                 const uint32_t tw = std::min(tile_w_, w_ - x0);
-                uint32_t limit = threshold_;
-                if (pressure) {
-                    // U and V share a row. Leave seams and mixed tiles alone.
-                    const uint32_t plane = y0 >= side_height ? w_ / 2 : w_;
-                    const uint32_t x = x0 % plane;
-                    if (!(y0 < side_height && y0 + th > side_height) && x + tw <= plane &&
-                        (x + tw <= plane / 4 || x >= plane - plane / 4))
-                        limit = std::min(16u, threshold_ * 2);
-                }
+                const uint32_t limit = tile_limit(x0, y0, tw, th);
                 const bool side = budget && limit > threshold_;
                 const uint32_t visible_limit = want_delta ? 255u : side ? 32u : std::min(255u, limit);
                 const PixelRect tile{x0, y0, tw, th};
-                const bool covered = packed_height && shown && !covered_.empty() && covered_[ty*cols_+tx] &&
+                const bool covered = !parallel_scan && packed_height && shown && !covered_.empty() && covered_[i] &&
                                      same_tile(shown, cur, w_, tile);
-                const uint8_t d = !shown || covered ? 0 : fused ? changes.scan(shown, cur, w_, tile) :
+                const uint8_t d = !shown || covered ? 0 : parallel_scan ? parallel_->delta(i) :
+                    fused ? changes.scan(shown, cur, w_, tile) :
                     tile_delta(shown, cur, stride, (size_t)x0 * bpp_, y0, (size_t)tw * bpp_, th, visible_limit);
                 if (want_delta && d > 0)
                     p.delta_tiles[delta_bin(d)]++;
@@ -415,7 +563,7 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
                 } else if (side && d > limit && d <= 32 && (since < 0 || now_ms - since < delay)) {
                     // Decide after counting the centre, strong changes and
                     // deadlines in all three planes, independent of row order.
-                    priority_[(size_t)ty * cols_ + tx] = 2;
+                    priority_[i] = 2;
                 } else if (!shown || d > limit) {
                     write = true;
                 } else if (d > 0) {
@@ -437,27 +585,23 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
                     since = -1;
                 }
                 if (write) {
-                    if (fused)
-                        changes.mark(blocks->data(), w_, packed_height, tile);
+                    if (fused) {
+                        if (parallel_scan)
+                            parallel_->mark(i, blocks->data(), w_, packed_height, tile);
+                        else
+                            changes.mark(blocks->data(), w_, packed_height, tile);
+                    }
                     since = -1;
                     p.dirty_tiles++;
                 }
             }
-            if (budget) {
-                if (write)
-                    priority_[(size_t)ty * cols_ + tx] = 1;
-                continue;
-            }
-            if (write && !in_run) {
-                run_x = x0;
-                in_run = true;
-            } else if (!write && in_run) {
-                add_run(&p, PixelRect{run_x, y0, x0 - run_x, th}, open_runs_, &next_runs_);
-                in_run = false;
-            }
+            if (write)
+                priority_[i] = 1;
         }
-        open_runs_.swap(next_runs_);
     }
+    p.policy_us = elapsed_us(policy_start);
+    const auto merge_start = Clock::now();
+    open_runs_.clear();
     if (budget) {
         // 24 input bytes per 8 packed bytes. Rounding partial tiles up
         // is conservative. The upload pacer still charges actual bytes.
@@ -477,8 +621,12 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
                         // by the side budget needs its scratch rebuilt.
                         if (fused) {
                             const PixelRect tile{x, y, std::min(tile_w_, w_-x), std::min(tile_h_, h_-y)};
-                            changes.scan(shown, cur, w_, tile);
-                            changes.mark(blocks->data(), w_, packed_height, tile);
+                            if (parallel_scan)
+                                parallel_->mark(i, blocks->data(), w_, packed_height, tile);
+                            else {
+                                changes.scan(shown, cur, w_, tile);
+                                changes.mark(blocks->data(), w_, packed_height, tile);
+                            }
                         }
                         ++p.dirty_tiles;
                         since = -1;
@@ -501,6 +649,24 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
             }
             open_runs_.swap(next_runs_);
         }
+    } else {
+        for (uint32_t ty = 0; ty < rows_; ++ty) {
+            next_runs_.clear();
+            const uint32_t y = ty * tile_h_;
+            uint32_t start = w_;
+            for (uint32_t tx = 0; tx <= cols_; ++tx) {
+                const bool write = tx < cols_ && priority_[(size_t)ty * cols_ + tx];
+                const uint32_t x = std::min(w_, tx * tile_w_);
+                if (write && start == w_)
+                    start = x;
+                if (!write && start != w_) {
+                    add_run(&p, PixelRect{start, y, x - start, std::min(tile_h_, h_ - y)},
+                            open_runs_, &next_runs_);
+                    start = w_;
+                }
+            }
+            open_runs_.swap(next_runs_);
+        }
     }
     // Preserve clean regions on a busy packed map. Expanding to the
     // whole atlas would compare every covered block a second time.
@@ -518,6 +684,10 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
         for (int64_t since : quiet_since_)
             if (since >= 0 && (settle_due_ms_ < 0 || since + settle_ms_ < settle_due_ms_))
                 settle_due_ms_ = since + settle_ms_;
+    p.merge_us = elapsed_us(merge_start);
+    p.total_us = elapsed_us(sample_start);
+    if (eligible && !scan_threads_)
+        cost.record(parallel_scan, p.total_us);
     return p;
 }
 

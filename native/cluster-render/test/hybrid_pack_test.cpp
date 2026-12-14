@@ -16,7 +16,10 @@ using namespace crs;
 static int fake_worker()
 {
     auto *job = static_cast<RgbChannel *>(mmap(nullptr, sizeof(RgbChannel), PROT_READ|PROT_WRITE, MAP_SHARED, 0, 0));
-    if (job == MAP_FAILED || send(1, "R", 1, MSG_NOSIGNAL) != 1)
+    if (job == MAP_FAILED)
+        return 1;
+    job->capabilities |= RgbChannel::FusedDetection;
+    if (send(1, "R", 1, MSG_NOSIGNAL) != 1)
         return 1;
     char c;
     for (unsigned i = 0; recv(1, &c, 1, 0) == 1 && c == 'P'; ++i) {
@@ -28,7 +31,16 @@ static int fake_worker()
         crk::pack_blocks(job->atlas, 1920, 720, ref.data(), 3);
         for (unsigned j = 0; j < job->count; ++j)
             memcpy(job->output + j*8, ref.data() + job->ids[j]*8, 8);
-        if (i == 2)
+        if (job->detect_changes) {
+            job->changed_count = 0;
+            for (unsigned j = 0; j < job->count; ++j) {
+                const auto id = job->ids[j];
+                job->changed[j] = crk::block_differs(job->atlas, job->reference, 1920, 720, id%480, id/480);
+                if (i == 2 && j == 1)
+                    job->changed[j] ^= 1;
+                job->changed_count += job->changed[j];
+            }
+        } else if (i == 2)
             job->output[0] ^= 1;
         if (send(1, "D", 1, MSG_NOSIGNAL) != 1)
             break;
@@ -103,6 +115,7 @@ int main(int argc, char **argv)
         for (int i = 0; i < 2000 && !(channel = worker.ready()); ++i)
             usleep(10000);
         assert(channel);
+        assert(channel->capabilities & RgbChannel::FusedDetection);
         for (unsigned i = 0; i < sizeof channel->atlas; ++i)
             channel->atlas[i] = (i * 37 + (i >> 7)) & 255;
         std::vector<uint8_t> expected(RgbChannel::blocks*8);
@@ -121,6 +134,24 @@ int main(int argc, char **argv)
             assert(channel->measure_gpu || !channel->gpu_ns);
             assert(!std::memcmp(channel->output, expected.data(), n*8));
         }
+        // Include both image boundaries and the filter taps shared with
+        // adjacent 4x4 blocks, in both halves of the UV plane.
+        std::memcpy(channel->reference, channel->atlas, sizeof channel->atlas);
+        for (unsigned k : {0u, 1919u, 1920*720-1u, 1920*720+2u, 1920*721+960u,
+                           1920*722+4u, 1920*723+959u, 1920*1080-1u})
+            channel->reference[k] ^= 17;
+        channel->detect_changes = 1;
+        channel->count = RgbChannel::blocks;
+        assert(worker.submit() && worker.finish(2000));
+        unsigned total = 0;
+        for (unsigned i = 0; i < RgbChannel::blocks; ++i) {
+            const bool changed = crk::block_differs(channel->atlas, channel->reference, 1920, 720, i%480, i/480);
+            assert(channel->changed[i] == unsigned(changed));
+            total += changed;
+            if (changed)
+                assert(!std::memcmp(channel->output + i*8, expected.data() + i*8, 8));
+        }
+        assert(total > 8 && total == channel->changed_count);
     }
     HybridPack hybrid(mesa ? argv[1] : "/proc/self/exe", 2000);
     std::vector<uint8_t> atlas(1920*720*3/2), mask(RgbChannel::blocks);
@@ -143,6 +174,31 @@ int main(int argc, char **argv)
             if (j == 2)
                 assert(!restart.pack(atlas.data(), mask, 16384, out, nullptr));
         }
+    }
+    {
+        HybridPack detector(mesa ? argv[1] : "/proc/self/exe", 2000);
+        std::fill(mask.begin(), mask.end(), 1);
+        crk::pack_blocks(atlas.data(), 1920, 720, out.data(), 3);
+        for (unsigned pass = 0; pass < 3; ++pass) {
+            bool captured = false;
+            for (unsigned retry = 0; retry < 2000 && !captured; ++retry) {
+                captured = detector.capture_reference(atlas.data());
+                if (!captured)
+                    usleep(10000);
+            }
+            assert(captured);
+            for (unsigned i = pass; i < atlas.size(); i += 197)
+                atlas[i] ^= 123;
+            crk::pack_blocks(atlas.data(), 1920, 720, ref.data(), 3);
+            assert(detector.pack(atlas.data(), mask, mask.size(), out, nullptr, captured));
+            assert(out == ref);
+        }
+        // The fake worker corrupts a live change flag. CPU repairs the
+        // assigned interval and stops using the untrusted worker.
+        if (!mesa)
+            assert(!detector.pack(atlas.data(), mask, mask.size(), out, nullptr));
+        std::fill(out.begin(), out.end(), 77);
+        ref = out;
     }
     unsigned seed = 192;
     for (unsigned pass = 0; pass < 4; ++pass) {

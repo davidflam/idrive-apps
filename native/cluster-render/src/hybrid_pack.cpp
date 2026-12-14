@@ -25,8 +25,29 @@ HybridPack::HybridPack(const std::string &worker, int timeout_ms) : timeout_ms_(
     cld::log('I', "hybrid RGB: %s, CPU until verified", disabled_ ? "unavailable" : "starting");
 }
 
+bool HybridPack::capture_reference(const uint8_t *shown)
+{
+    // Sample the first two audits, the first live split, then one in 30
+    // GPU jobs. Avoid copying the atlas repeatedly on CPU-only streaks.
+    if (disabled_ || retry_at_ || (detections_ >= 3 && trials_ % 30))
+        return false;
+    if (capture_delay_) {
+        --capture_delay_;
+        return false;
+    }
+    auto *job = process_.ready();
+    if (!job || !(job->capabilities & RgbChannel::FusedDetection))
+        return false;
+    const auto start = std::chrono::steady_clock::now();
+    std::memcpy(job->reference, shown, sizeof job->reference);
+    snapshot_us_ = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    capture_delay_ = 15;
+    return true;
+}
+
 bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, size_t changed,
-                      std::vector<uint8_t> &packed, crk::PackStats *stats)
+                      std::vector<uint8_t> &packed, crk::PackStats *stats, bool detect)
 {
     if (disabled_ || mask.size() != RgbChannel::blocks || packed.size() != mask.size()*8)
         return false;
@@ -36,7 +57,7 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
             return false;
         }
         retry_at_ = 0;
-        trials_ = 0;
+        trials_ = detections_ = capture_delay_ = 0;
         cost_ = PackCost{};
         report_caps_ = true;
         cld::log('I', "hybrid RGB: restarting worker, CPU until verified");
@@ -48,11 +69,12 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
     RgbChannel *job = process_.ready();
     if (job && report_caps_) {
         report_caps_ = false;
-        cld::log('I', "hybrid RGB: dma_buf_import %d modifiers %d async_pipeline %d gpu_timer %d source memfd",
+        cld::log('I', "hybrid RGB: dma_buf_import %d modifiers %d async_pipeline %d gpu_timer %d fused_detection %d source memfd",
                  !!(job->capabilities & RgbChannel::DmaBufImport),
                  !!(job->capabilities & RgbChannel::DmaBufModifiers),
                  !!(job->capabilities & RgbChannel::AsyncPipeline),
-                 !!(job->capabilities & RgbChannel::GpuTimer));
+                 !!(job->capabilities & RgbChannel::GpuTimer),
+                 !!(job->capabilities & RgbChannel::FusedDetection));
     }
     if (!job || changed < 8192) {
         ++cpu_;
@@ -91,12 +113,15 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
     // Give a contiguous middle interval of the sorted changed IDs to
     // the GPU. The CPU's top and bottom row workers can run in parallel.
     const unsigned skip = (changed - count) / 2;
-    const bool audit = trials_ < 2 || trials_ % 60 == 0;
+    detect = detect && (job->capabilities & RgbChannel::FusedDetection);
+    const bool audit = trials_ < 2 || trials_ % 60 == 0 || (detect && detections_ < 2);
     const unsigned cpu_blocks = audit ? changed : changed - count;
     const auto ids = ids_.data() + skip;
     const RgbRows rows(ids[0], ids[count-1]);
     const size_t bytes = rows.y_bytes + rows.uv_bytes;
-    const bool report = audit || choice.probe || trials_ < 6 || (trials_ + 1) % 50 == 0;
+    job->detect_changes = detect;
+    const size_t transfer_bytes = detect ? bytes * 2 : bytes;
+    const bool report = detect || audit || choice.probe || trials_ < 6 || (trials_ + 1) % 50 == 0;
     job->measure_gpu = report;
     job->count = count;
     std::memcpy(job->ids, ids, count*sizeof(uint32_t));
@@ -125,7 +150,7 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
         cpu_pack(cpu_mask_.data(), count);
         return true;
     };
-    const int wait_ms = timeout_ms_ ? timeout_ms_ : cost_.wait_ms(count, bytes, us(cpu_end-cpu_start));
+    const int wait_ms = timeout_ms_ ? timeout_ms_ : cost_.wait_ms(count, transfer_bytes, us(cpu_end-cpu_start));
     if (!process_.finish(wait_ms)) {
         if (process_.timed_out()) {
             retry_at_ = cld::now_ms() + backoff_ms_;
@@ -140,10 +165,43 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
     }
     const auto received = Clock::now();
 
+    capture_delay_ = 0;
+    unsigned detected = 0;
+    if (detect) {
+        // Verify every decision, including every omitted output. A stale
+        // or corrupt flag must never cause an old packed block to survive.
+        bool valid = true;
+        for (unsigned j = 0; j < count; ++j) {
+            const unsigned id = ids[j];
+            const bool different = crk::block_differs(atlas, job->reference, 1920, 720, id%480, id/480);
+            if (job->changed[j] != unsigned(different)) {
+                valid = false;
+                break;
+            }
+            detected += different;
+        }
+        if (!valid || detected != job->changed_count) {
+            cld::log('W', "hybrid RGB: detection mismatch, CPU only");
+            disabled_ = true;
+            process_.stop();
+            return recover();
+        }
+    }
+    const auto verified = detect ? Clock::now() : received;
     unsigned checked = 0;
     const unsigned step = audit ? 1 : (count + 31) / 32;
-    for (unsigned j = 0; j < count; j += step) {
+    // Even when a sparse change falls between all regular sample
+    // positions, validate at least one materialized output.
+    unsigned offset = 0;
+    if (detect && detected && !audit) {
+        while (!job->changed[offset])
+            ++offset;
+        offset %= step;
+    }
+    for (unsigned j = offset; j < count; j += step) {
         const unsigned id = ids[j];
+        if (detect && !job->changed[j])
+            continue;
         uint8_t ref[8];
         if (!audit)
             crk::pack_block_rect(atlas, 1920, 720, id%480, id/480, id%480+1, id/480+1, ref);
@@ -157,17 +215,25 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
     }
     if (!audit) {
         for (unsigned j = 0; j < count; ++j)
-            std::memcpy(packed.data() + 8*ids[j], job->output + 8*j, 8);
+            if (!detect || job->changed[j])
+                std::memcpy(packed.data() + 8*ids[j], job->output + 8*j, 8);
         if (cpu_blocks)
             ++split_;
         else
             ++gpu_;
     }
+    if (detect)
+        ++detections_;
     if (++trials_ == 60)
         backoff_ms_ = 1000;
     const long elapsed = us(Clock::now()-begin);
     const long cpu_us = cpu_blocks ? us(cpu_end-cpu_start) : 0;
-    cost_.complete(changed, count, audit, cpu_us, job->worker_us, elapsed, bytes, job->upload_us);
+    cost_.complete(changed, count, audit, cpu_us, job->worker_us, elapsed, transfer_bytes, job->upload_us);
+    if (detect)
+        cld::log('I', "GPU detection: %s candidates %u changed %u skipped %u reference_bytes %zu "
+                 "snapshot_us %ld verify_us %ld total_us %ld",
+                 audit ? "audit" : "live", count, detected, count-detected, bytes,
+                 snapshot_us_, us(verified-received), elapsed+snapshot_us_);
     if (report)
         cld::log('I', "hybrid RGB: %s probe %d CPU %u GPU %u split %u cpu_blocks %u gpu_blocks %u "
                  "checked %u ok atlas_bytes %zu cpu_est_us %.0f predicted_us %.0f wall_us %ld "

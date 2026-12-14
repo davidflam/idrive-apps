@@ -554,6 +554,9 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
         }
         if (p.native_detail && writes) {
             const double divisor = 1000.0 * writes;
+            log_info("rectangle DP layer %u: %llu fewer writes, %llu extra bytes",
+                     id, (unsigned long long)(t.grouped_writes - timing.grouped_writes),
+                     (unsigned long long)(t.grouped_extra_bytes - timing.grouped_extra_bytes));
             log_info("native layer %u: %llu writes, mean ms plan %.2f mark %.2f shift %.2f "
                      "pack %.2f index %.2f upload %.2f flush %.2f, %llu searches, %llu over target",
                      id, (unsigned long long)writes, (t.plan - timing.plan) / divisor,
@@ -562,6 +565,24 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
                      (t.upload - timing.upload) / divisor, (t.flush - timing.flush) / divisor,
                      (unsigned long long)(t.searches - timing.searches),
                      (unsigned long long)(t.over - timing.over));
+        }
+        const uint64_t plans = t.plan_calls - timing.plan_calls;
+        if (p.native_detail && plans) {
+            const double divisor = 1000.0 * plans;
+            const uint64_t parallel = t.plan_parallel - timing.plan_parallel;
+            const uint64_t serial = plans - parallel;
+            log_info("planner layer %u: %llu plans %llu idle %llu parallel, mean ms slot %.2f sample %.2f "
+                     "scan %.2f policy %.2f merge %.2f serial_total %.2f parallel_total %.2f",
+                     id, (unsigned long long)plans,
+                     (unsigned long long)(t.plan_idle - timing.plan_idle),
+                     (unsigned long long)(t.plan_parallel - timing.plan_parallel),
+                     (t.plan_slot - timing.plan_slot) / divisor,
+                     (t.plan_sample - timing.plan_sample) / divisor,
+                     (t.plan_scan - timing.plan_scan) / divisor,
+                     (t.plan_policy - timing.plan_policy) / divisor,
+                     (t.plan_merge - timing.plan_merge) / divisor,
+                     serial ? (t.plan_total[0] - timing.plan_total[0]) / (1000.0 * serial) : 0.,
+                     parallel ? (t.plan_total[1] - timing.plan_total[1]) / (1000.0 * parallel) : 0.);
         }
     }
     ms = now;

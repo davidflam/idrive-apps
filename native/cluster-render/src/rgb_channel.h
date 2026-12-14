@@ -13,12 +13,19 @@ struct RgbChannel {
         DmaBufModifiers = 1u << 1,
         AsyncPipeline = 1u << 2,
         GpuTimer = 1u << 3,
+        FusedDetection = 1u << 4,
     };
     uint32_t count, upload_us, compute_us, read_us, worker_us;
     uint32_t sync_us, copy_us, capabilities, chunks, measure_gpu;
+    // When enabled, compare every selected block's exact YUV source bytes
+    // with reference. changed[] is positional (like output), and output for
+    // a zero flag is intentionally left unspecified.
+    uint32_t detect_changes, changed_count;
     uint64_t gpu_ns;
     uint8_t atlas[1920*720*3/2];
+    uint8_t reference[1920*720*3/2];
     uint32_t ids[blocks];
+    uint32_t changed[blocks];
     uint8_t output[blocks*8];
 };
 

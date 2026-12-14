@@ -261,7 +261,7 @@ $(H)/host_service: $(O)/test/host_service.o $(CORE_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
 
 $(H)/map_upload_test: $(KO)/test/map_upload_test.o $(KO)/src/map_upload.o $(KO)/kit/map_geometry.o $(KO)/kit/dirty_tiles.o
-	$(CXX) $(CXXFLAGS) -o $@ $^
+	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
 
 $(H)/yuv_atlas_test: $(KO)/test/yuv_atlas_test.o $(KO)/kit/yuv_atlas.o
 	$(CXX) $(CXXFLAGS) -o $@ $^

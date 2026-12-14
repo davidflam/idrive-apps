@@ -125,7 +125,7 @@ struct Context {
     GetQueryObject64 get_query_object64 = nullptr;
     GLuint queries[2]{};
     uint32_t capabilities = 0;
-    GLint width = -1, height = -1, count = -1, sparse = -1;
+    GLint width = -1, height = -1, count = -1, sparse = -1, detect_changes = -1;
 
     ~Context()
     {
@@ -238,15 +238,18 @@ struct Context {
         height = gl.get_uniform(program, "height");
         count = gl.get_uniform(program, "count");
         sparse = gl.get_uniform(program, "sparse");
-        if (width < 0 || height < 0 || count < 0 || sparse < 0) {
+        detect_changes = gl.get_uniform(program, "detectChanges");
+        if (width < 0 || height < 0 || count < 0 || sparse < 0 || detect_changes < 0) {
             *why = "shader uniforms unavailable";
             return false;
         }
         gl.uniform_1ui(width, 1920);
         gl.uniform_1ui(height, 720);
         gl.uniform_1ui(sparse, 1);
+        capabilities |= crs::RgbChannel::FusedDetection;
         const size_t sizes[] = {
-            sizeof(crs::RgbChannel::atlas), sizeof(crs::RgbChannel::output), sizeof(crs::RgbChannel::ids)};
+            sizeof(crs::RgbChannel::atlas) + sizeof(crs::RgbChannel::reference),
+            sizeof(crs::RgbChannel::output), sizeof(crs::RgbChannel::ids)};
         for (unsigned slot = 0; slot < 2; ++slot) {
             gl.gen_buffers(3, buffers[slot]);
             for (unsigned i = 0; i < 3; ++i) {
@@ -285,6 +288,14 @@ struct Context {
             const uint64_t synced = now_us();
             if (!read_output(gl, buffers[slot][1], channel->output + offsets[slot]*8, counts[slot]*8))
                 return false;
+            if (channel->detect_changes) {
+                if (!read_output(gl, buffers[slot][2],
+                                 reinterpret_cast<uint8_t *>(channel->changed + offsets[slot]),
+                                 counts[slot]*sizeof(uint32_t)))
+                    return false;
+                for (unsigned j = 0; j < counts[slot]; ++j)
+                    channel->changed[offsets[slot]+j] >>= 31;
+            }
             const uint64_t copied = now_us();
             sync_us += synced-sync_start;
             copy_us += copied-synced;
@@ -323,6 +334,13 @@ struct Context {
                                channel->atlas + rows.y_offset);
             gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, rows.uv_offset, rows.uv_bytes,
                                channel->atlas + rows.uv_offset);
+            if (channel->detect_changes) {
+                const size_t reference = sizeof(channel->atlas);
+                gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, reference + rows.y_offset, rows.y_bytes,
+                                   channel->reference + rows.y_offset);
+                gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, reference + rows.uv_offset, rows.uv_bytes,
+                                   channel->reference + rows.uv_offset);
+            }
             gl.bind_buffer(GL_SHADER_STORAGE_BUFFER, buffers[slot][2]);
             gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, 0, amount*sizeof(uint32_t), channel->ids+offset);
             const uint64_t uploaded = now_us();
@@ -332,6 +350,7 @@ struct Context {
             for (unsigned binding = 0; binding < 3; ++binding)
                 gl.bind_buffer_base(GL_SHADER_STORAGE_BUFFER, binding, buffers[slot][binding]);
             gl.uniform_1ui(count, amount);
+            gl.uniform_1ui(detect_changes, channel->detect_changes != 0);
             const uint64_t dispatch_start = now_us();
             if (measure_gpu)
                 begin_query(time_elapsed, queries[slot]);
@@ -364,6 +383,10 @@ struct Context {
         channel->capabilities = capabilities;
         channel->chunks = chunks;
         channel->gpu_ns = gpu_timer_valid ? gpu_ns : 0;
+        channel->changed_count = 0;
+        if (channel->detect_changes)
+            for (unsigned i = 0; i < n; ++i)
+                channel->changed_count += channel->changed[i] != 0;
         return true;
     }
 };
@@ -388,13 +411,16 @@ int main()
         return fail(why.c_str());
     }
     channel->capabilities = context.capabilities;
-    fprintf(stderr, "cluster-rgb-worker: dma_buf_import=%d modifiers=%d async_pipeline=%d gpu_timer=%d source=memfd\n",
+    fprintf(stderr, "cluster-rgb-worker: dma_buf_import=%d modifiers=%d async_pipeline=%d gpu_timer=%d "
+                    "fused_detection=%d source=memfd\n",
             !!(context.capabilities & crs::RgbChannel::DmaBufImport),
             !!(context.capabilities & crs::RgbChannel::DmaBufModifiers),
             !!(context.capabilities & crs::RgbChannel::AsyncPipeline),
-            !!(context.capabilities & crs::RgbChannel::GpuTimer));
+            !!(context.capabilities & crs::RgbChannel::GpuTimer),
+            !!(context.capabilities & crs::RgbChannel::FusedDetection));
     // Compile lazily inside drivers and prove one sparse block before ready.
     memset(channel->atlas, 128, sizeof channel->atlas);
+    channel->detect_changes = 0;
     channel->ids[0] = 0;
     if (!context.run(channel, 1)) {
         munmap(mapping, sizeof *channel);

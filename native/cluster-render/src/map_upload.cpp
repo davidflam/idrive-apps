@@ -247,28 +247,89 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
 
 static size_t cost(const UploadPlan &p) { return p.bytes + kRectCost * p.rects.size(); }
 
+// Partition sorted, disjoint spans of a single encoded row. The cost of
+// ending a group at i is best[j] + (end[i] - x[j]) * unit + kRectCost.
+// Carry the best start j forward: extending to the next endpoint adds
+// the same number of bytes to every previous choice. This gives linear
+// time and one backpointer per span. Prefer separate writes on ties.
+static size_t group_row(const std::array<PixelRect, kMaxWrites> &exact, size_t n, uint32_t bpp,
+                        std::array<PixelRect, kMaxWrites> &grouped)
+{
+    if (n < 2)
+        return n;
+    const size_t unit = (size_t)exact[0].h * bpp;
+    std::array<size_t, kMaxWrites> parent;
+    size_t best = 0, start = 0, prefix = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (best <= prefix + (exact[i].x - exact[start].x) * unit) {
+            start = i;
+            prefix = best;
+        }
+        parent[i] = start;
+        best = prefix + (exact[i].x + exact[i].w - exact[start].x) * unit + kRectCost;
+    }
+    size_t count = 0;
+    for (size_t i = n; i;) {
+        const auto &right = exact[i-1];
+        i = parent[i-1];
+        const auto &left = exact[i];
+        grouped[count++] = {left.x, left.y, right.x + right.w - left.x, left.h};
+    }
+    std::reverse(grouped.begin(), grouped.begin() + count);
+    return count;
+}
+
+static bool append_row(UploadPlan *plan, std::array<size_t, kMaxWrites> *open, size_t *open_count,
+                       const std::array<PixelRect, kMaxWrites> &spans, size_t span_count, uint32_t bpp)
+{
+    std::array<size_t, kMaxWrites> next;
+    size_t used = 0, cur = 0;
+    for (size_t i = 0; i < span_count; ++i) {
+        const PixelRect &r = spans[i];
+        while (cur < *open_count && plan->rects[(*open)[cur]].x < r.x)
+            ++cur;
+        if (cur < *open_count && plan->rects[(*open)[cur]].x == r.x &&
+            plan->rects[(*open)[cur]].w == r.w) {
+            plan->rects[(*open)[cur]].h += r.h;
+            next[used++] = (*open)[cur++];
+        } else {
+            if (plan->rects.size() == kMaxWrites)
+                return false;
+            next[used++] = plan->rects.size();
+            plan->rects.push_back(r);
+        }
+        plan->bytes += area(r) * bpp;
+    }
+    std::copy_n(next.begin(), used, open->begin());
+    *open_count = used;
+    return true;
+}
+
 // Encoded bytes need equality only. Coalesce identical spans vertically.
 // A tile size that exceeds the write limit can be abandoned immediately.
 static bool encoded_changes(const uint8_t *a, const uint8_t *b, uint32_t stride, uint32_t rows,
                             uint32_t bpp, uint32_t tile, UploadPlan &out, uint32_t stable_begin, uint32_t stable_end)
 {
     const uint32_t step = tile == 1 ? 4 : tile * (bpp == 1 ? 4 : 8);
-    std::array<size_t, kMaxWrites> open, next;
-    size_t count = 0;
+    UploadPlan exact_plan, grouped_plan;
+    std::array<size_t, kMaxWrites> exact_open, grouped_open;
+    size_t exact_open_count = 0, grouped_open_count = 0;
+    bool grouped_active = false, grouped_valid = true;
     for (uint32_t y = 0; y < rows; y += tile) {
         const uint32_t h = std::min(tile, rows - y);
         // Existing entries of a persistent dictionary are immutable.
         // Skip only complete comparison tiles to keep rectangle boundaries.
         if (y >= stable_begin && y + h <= stable_end) {
-            count = 0;
+            exact_open_count = grouped_open_count = 0;
             continue;
         }
         const size_t off = (size_t)y * stride;
         if (!std::memcmp(a + off, b + off, (size_t)h * stride)) {
-            count = 0;
+            exact_open_count = grouped_open_count = 0;
             continue;
         }
-        size_t used = 0, cur = 0;
+        std::array<PixelRect, kMaxWrites> exact, grouped;
+        size_t exact_count = 0;
         uint32_t left = stride;
         for (uint32_t x = 0;; x = std::min(x + step, stride)) {
             bool differs = false;
@@ -288,25 +349,36 @@ static bool encoded_changes(const uint8_t *a, const uint8_t *b, uint32_t stride,
             }
             if (left < x) {
                 const uint32_t px = left / bpp, width = (x - left) / bpp;
-                while (cur < count && out.rects[open[cur]].x < px)
-                    ++cur;
-                if (cur < count && out.rects[open[cur]].x == px && out.rects[open[cur]].w == width) {
-                    out.rects[open[cur]].h += h;
-                    next[used++] = open[cur++];
-                } else {
-                    if (out.rects.size() == kMaxWrites)
-                        return false;
-                    next[used++] = out.rects.size();
-                    out.rects.push_back({px, y, width, h});
-                }
-                out.bytes += (size_t)(x - left) * h;
+                if (exact_count == kMaxWrites)
+                    return false;
+                exact[exact_count++] = {px, y, width, h};
                 left = stride;
             }
             if (x == stride)
                 break;
         }
-        std::copy_n(next.begin(), used, open.begin());
-        count = used;
+        const size_t groups = grouped_valid ? group_row(exact, exact_count, bpp, grouped) : exact_count;
+        if (!grouped_active && groups < exact_count) {
+            // Copy history only once a row has a cheaper partition. The
+            // usual one-span rows stay on the allocation-free exact path.
+            grouped_plan = exact_plan;
+            std::copy_n(exact_open.begin(), exact_open_count, grouped_open.begin());
+            grouped_open_count = exact_open_count;
+            grouped_active = true;
+        }
+        if (grouped_active && grouped_valid &&
+            !append_row(&grouped_plan, &grouped_open, &grouped_open_count,
+                        groups == exact_count ? exact : grouped, groups, bpp))
+            grouped_valid = false;
+        if (!append_row(&exact_plan, &exact_open, &exact_open_count, exact, exact_count, bpp))
+            return false;
+    }
+    if (grouped_active && grouped_valid && cost(grouped_plan) < cost(exact_plan)) {
+        grouped_plan.grouped_writes = (uint32_t)(exact_plan.rects.size() - grouped_plan.rects.size());
+        grouped_plan.grouped_extra_bytes = grouped_plan.bytes - exact_plan.bytes;
+        out = std::move(grouped_plan);
+    } else {
+        out = std::move(exact_plan);
     }
     return true;
 }

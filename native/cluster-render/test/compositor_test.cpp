@@ -540,6 +540,14 @@ static void map_log_window()
         w.age_ms += i * 15;
         w.bytes += 1000;
         t.writes += 2;
+        t.grouped_writes += 1;
+        t.grouped_extra_bytes += 4;
+        t.plan_calls += 3;
+        t.plan_idle += 1;
+        t.plan_parallel += 2;
+        t.plan_total[0] += 1500;
+        t.plan_total[1] += 2000;
+        t.plan_scan += 900;
         t.pack += 5000;
         t.blocks.flat += 10;
         t.blocks.two += 4;
@@ -553,9 +561,14 @@ static void map_log_window()
     cld::log_lines_since(&seq, &lines);
     ok("map log: aggregate codec paths in the same window", !lines.empty() &&
        lines[0].find("blocks flat 40 two 16 luma 20 rgb 32") != std::string::npos);
-    ok("map log: real interval and weighted means", lines.size() == 2 &&
+    ok("map log: real interval and weighted means", lines.size() == 4 &&
        lines[0].find("10 frames, 4000 bytes, 0 holds in 5100 ms, 15.0 ms") != std::string::npos &&
-       lines[1].find("8 writes") != std::string::npos && lines[1].find("pack 2.50") != std::string::npos);
+       lines[2].find("8 writes") != std::string::npos && lines[2].find("pack 2.50") != std::string::npos);
+    ok("map log: grouping and planner phase denominators", lines.size() == 4 &&
+       lines[1].find("4 fewer writes, 16 extra bytes") != std::string::npos &&
+       lines[3].find("12 plans 4 idle 8 parallel") != std::string::npos &&
+       lines[3].find("scan 0.30") != std::string::npos &&
+       lines[3].find("serial_total 1.50 parallel_total 1.00") != std::string::npos);
     lines.clear();
     window.sample(77, p, 20, 10100, w, t);
     cld::log_lines_since(&seq, &lines);
@@ -630,6 +643,58 @@ static void fused_map()
         }
         ok("fused mask matches accepted pixels under pressure, stale cover and uncover", same);
     }
+}
+
+static void parallel_native_planner()
+{
+    const unsigned w = 1920, h = 720;
+    crk::UploadPlanner serial(w, h*3/2, 1, 16, 16, 8, 150, 1);
+    crk::UploadPlanner parallel(w, h*3/2, 1, 16, 16, 8, 150, 2);
+    std::vector<uint8_t> shown(w*h*3/2, 100), cur, a, b;
+    auto equal = [](const crk::UploadPlan &x, const crk::UploadPlan &y) {
+        if (x.whole != y.whole || x.dirty_tiles != y.dirty_tiles || x.quiet_tiles != y.quiet_tiles ||
+            x.settled_tiles != y.settled_tiles || x.deferred != y.deferred ||
+            x.hidden_tiles != y.hidden_tiles || x.bytes != y.bytes || x.rects.size() != y.rects.size() ||
+            std::memcmp(x.delta_tiles, y.delta_tiles, sizeof x.delta_tiles))
+            return false;
+        for (size_t i = 0; i < x.rects.size(); ++i)
+            if (std::memcmp(&x.rects[i], &y.rects[i], sizeof x.rects[i]))
+                return false;
+        return true;
+    };
+    bool exact = true, used = true;
+    for (unsigned frame = 0; frame < 5; ++frame) {
+        cur = shown;
+        if (frame == 1) {
+            const std::vector<crk::PixelRect> cover{{0, 0, 640, 320}};
+            serial.set_cover(cover, h);
+            parallel.set_cover(cover, h);
+        }
+        if (frame == 4) {
+            for (size_t i = 0; i < cur.size(); ++i)
+                cur[i] = (uint8_t)(i*29 + frame);
+        } else {
+            for (size_t i = frame*17; i < cur.size(); i += 193-frame*17)
+                cur[i] ^= (uint8_t)(3 + i%41);
+        }
+        const size_t budget = frame == 2 ? 120000 : 0;
+        auto pa = serial.plan(shown.data(), cur.data(), frame*100, nullptr, nullptr, false,
+                              h, budget, h, &a);
+        auto pb = parallel.plan(shown.data(), cur.data(), frame*100, nullptr, nullptr, false,
+                                h, budget, h, &b);
+        exact &= equal(pa, pb) && a == b;
+        used &= pb.parallel_scan && pb.scan_us < 1000000;
+        crk::copy_rects(shown.data(), cur.data(), w, 1, pa.rects);
+    }
+    ok("native planner: persistent two-thread scan is byte-for-byte equivalent", exact);
+    ok("native planner: sparse, pressured, covered and dense scans use two threads", used);
+    crk::UploadPlanner adaptive(w, h*3/2, 1, 16, 16, 8, 150, 0);
+    bool schedule = true;
+    for (unsigned i = 0; i < 8; ++i) {
+        auto idle = adaptive.plan(shown.data(), shown.data(), i*50, nullptr, nullptr, false, 0, 0, h, &a);
+        schedule &= idle.parallel_scan == bool(i%2) && idle.rects.empty();
+    }
+    ok("native planner: alternate serial and parallel calibration without writes", schedule);
 }
 
 static void faint_map_changes()
@@ -5060,6 +5125,7 @@ int main()
     map_diagnostics();
     map_log_window();
     fused_map();
+    parallel_native_planner();
     faint_map_changes();
     packed_cover();
     native_detail();

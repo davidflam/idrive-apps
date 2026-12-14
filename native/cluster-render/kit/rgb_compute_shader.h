@@ -12,14 +12,44 @@ precision highp int;
 layout(local_size_x=64) in;
 layout(std430,binding=0) readonly buffer Input { uint words[]; };
 layout(std430,binding=1) writeonly buffer Output { uvec2 blocks[]; };
-layout(std430,binding=2) readonly buffer Ids { uint ids[]; };
+// The high bit is free for every valid ID. Return the exact-change result in
+// it so fused detection keeps the ES 3.1 minimum of three SSBO bindings.
+layout(std430,binding=2) buffer Ids { uint ids[]; };
 uniform uint width;
 uniform uint height;
 uniform uint count;
 uniform uint sparse;
+uniform uint detectChanges;
 
 uint byteAt(uint offset) {
     return (words[offset >> 2u] >> ((offset & 3u) * 8u)) & 255u;
+}
+
+uint referenceByteAt(uint offset) {
+    uint base=width*height*3u/2u;
+    offset+=base;
+    return (words[offset >> 2u] >> ((offset & 3u) * 8u)) & 255u;
+}
+
+bool sourceChanged(uint bx,uint by) {
+    uint x0=bx*4u, y0=by*4u;
+    for (uint y=y0;y<y0+4u;++y)
+        for (uint x=x0;x<x0+4u;++x) {
+            uint at=y*width+x;
+            if (byteAt(at)!=referenceByteAt(at)) return true;
+        }
+    // rgbAt() reads the two chroma samples covering the four pixels plus
+    // the preceding/following filter row and the next horizontal sample.
+    uint cw=width>>1u, ch=height>>1u, uv=width*height;
+    uint row=by*2u, first=row!=0u ? row-1u : 0u;
+    uint last=min(row+2u,ch-1u);
+    uint firstX=bx*2u, lastX=min(firstX+2u,cw-1u);
+    for (uint y=first;y<=last;++y)
+        for (uint x=firstX;x<=lastX;++x) {
+            uint u=uv+y*width+x, v=u+cw;
+            if (byteAt(u)!=referenceByteAt(u) || byteAt(v)!=referenceByteAt(v)) return true;
+        }
+    return false;
 }
 
 int clampByte(int v) {
@@ -94,6 +124,11 @@ void main() {
     if (outId>=count) return;
     uint id=sparse!=0u ? ids[outId] : outId;
     uint bx=id%bw, by=id/bw;
+    if (detectChanges!=0u) {
+        bool changed=sourceChanged(bx,by);
+        ids[outId]=id|(changed ? 0x80000000u : 0u);
+        if (!changed) return;
+    }
     ivec3 p[16];
     ivec3 sum=ivec3(0);
     int lo=0, hi=0, llo=1<<30, lhi=-1;

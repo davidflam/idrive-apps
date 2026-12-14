@@ -145,7 +145,8 @@ VideoLayer::VideoLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &
     : Layer(id, target, seq, pacer), p_(p), atlas_effect_(atlas_effect), block_effect_(block_effect),
       atlas_bytes_((size_t)p.w * crk::atlas_height(p.h)), atlas_h_(crk::atlas_height(p.h)),
       planner_(p.w, crk::atlas_height(p.h), 1, native_panel(p) ? 16 : crk::kTileSize,
-               native_panel(p) ? 16 : crk::kTileSize, p.dirty_threshold, p.dirty_settle_ms),
+               native_panel(p) ? 16 : crk::kTileSize, p.dirty_threshold, p.dirty_settle_ms,
+               native_panel(p) ? 0 : 1),
       motion_(p.w, crk::atlas_height(p.h), 1, crk::kTileSize, crk::kTileSize, p.dirty_threshold, 0),
       dictionary_(dictionary), cache_(cache), map_(p.w, p.h, p.palette), sides_(p.w / 2, p.h / 2, true)
 {
@@ -834,6 +835,8 @@ Stage VideoLayer::stage(int64_t now_ms)
     if (p_.native_detail || (p_.stats && p_.map_updates && p_.always_packed))
         stage_us_ = steady_us_now();
     take_slot();
+    if (p_.native_detail)
+        plan_slot_us_ = steady_us_now() - stage_us_;
     forced_write_ = !paced;
     if (forced_write_) {
         /* Held tiles the newest frame no longer differs from past the
@@ -932,8 +935,11 @@ bool VideoLayer::patch_map(MapUpload &plane, int buffer, const std::vector<Pixel
         return true;
     const int64_t start = p_.native_detail ? steady_us_now() : 0;
     const auto plan = plane.patch(source, blocks, roll, dictionary_, mask);
-    if (p_.native_detail)
+    if (p_.native_detail) {
         timing_.index += steady_us_now() - start;
+        timing_.grouped_writes += plan.grouped_writes;
+        timing_.grouped_extra_bytes += plan.grouped_extra_bytes;
+    }
     bool ok;
     const size_t accepted = crk::write_rects(
         plane.pixels(0).data(), plane.width(), plane.bpp(), plan.rects, &rect_scratch_,
@@ -1074,13 +1080,19 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
         marked = std::count(block_mask_.begin(), block_mask_.end(), uint8_t(1));
     else
         block_mask_.assign((size_t)bw * bh, fill ? 1 : 0);
+    // On sampled dense updates pass candidate blocks to the fused shader
+    // without rescanning every 4x4 footprint here. The admitted atlas is
+    // assembled below, so deferred pixels never enter the GPU comparison.
+    const bool detect = p_.native_detail && p_.hybrid && staged_.fresh && !fill && !first_ &&
+                        !buffer_stale_ && (fused ? marked >= 8192 : staged_.raw >= 8192*24) &&
+                        p_.hybrid->capture_reference(shown_.data());
     auto mark = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {   /* a picture rect */
         const uint32_t bx0 = x0 / 4 ? x0 / 4 - 1 : 0, by0 = y0 / 4 ? y0 / 4 - 1 : 0;
         const uint32_t bx1 = std::min(bw, (x1 + 3) / 4 + 1), by1 = std::min(bh, (y1 + 3) / 4 + 1);
         for (uint32_t by = by0; by < by1; by++)
             for (uint32_t bx = bx0; bx < bx1; bx++) {
                 uint8_t &m = block_mask_[(size_t)by * bw + bx];
-                if (!m && crk::block_differs(front_.data(), shown_.data(), p_.w, p_.h, bx, by)) {
+                if (!m && (detect || crk::block_differs(front_.data(), shown_.data(), p_.w, p_.h, bx, by))) {
                     m = 1;
                     ++marked;
                 }
@@ -1167,7 +1179,7 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
     if (compact) {
         const size_t changed = marked - moved;
         if (p_.hybrid && p_.w == 1920 && p_.h == 720 && staged_.fresh &&
-            p_.hybrid->pack(src, block_mask_, changed, packed_, stats)) {
+            p_.hybrid->pack(src, block_mask_, changed, packed_, stats, detect)) {
             prepared = true;
             converted = changed + moved;
             moved_ += moved;
@@ -1413,11 +1425,23 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
         if (elapsed_us_ > target)
             budget = std::max(budget / 2, budget * target / elapsed_us_);
     }
-    if (!refined_rows_)
+    if (!refined_rows_) {
         p = planner_.plan(shown_.data(), front_.data(), now_ms, hidden, hidden ? held_plan_.data() : nullptr,
                           false, pressure ? p_.h : 0, budget,
                           p_.map_updates && p_.always_packed && !p_.palette ? p_.h : 0,
                           p_.map_updates && p_.always_packed && !p_.palette ? &block_mask_ : nullptr);
+        if (p_.native_detail) {
+            ++timing_.plan_calls;
+            timing_.plan_slot += plan_slot_us_;
+            timing_.plan_idle += p.rects.empty();
+            timing_.plan_parallel += p.parallel_scan;
+            timing_.plan_total[p.parallel_scan] += p.total_us;
+            timing_.plan_sample += p.sample_us;
+            timing_.plan_scan += p.scan_us;
+            timing_.plan_policy += p.policy_us;
+            timing_.plan_merge += p.merge_us;
+        }
+    }
     deferred_ += p.deferred;
     if (p_.map_updates && !p_.always_packed && !buffer_stale_ && !p.rects.empty())
         trim_map(&p, shown_.data(), front_.data(), p_.w, p_.h);
