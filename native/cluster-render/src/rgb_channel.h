@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 namespace crs {
@@ -7,9 +8,36 @@ namespace crs {
 // until D. After a timeout the parent discards the whole channel.
 struct RgbChannel {
     static constexpr unsigned blocks = 86400;
-    uint32_t count, upload_us, compute_us, read_us;
+    uint32_t count, upload_us, compute_us, read_us, worker_us;
     uint8_t atlas[1920*720*3/2];
     uint32_t ids[blocks];
     uint8_t output[blocks*8];
+};
+
+/* Contiguous atlas rows needed by a sorted range of 4x4 block IDs. Y has
+ * four rows per block row. Chroma has two, plus one filtered row on either
+ * side where it exists. Each atlas row contains both U and V halves. */
+struct RgbRows {
+    static constexpr size_t width = 1920;
+    static constexpr size_t height = 720;
+    static constexpr size_t blocks_w = width / 4;
+
+    explicit RgbRows(unsigned first_id, unsigned last_id)
+    {
+        const size_t first_block_row = first_id / blocks_w;
+        const size_t last_block_row = last_id / blocks_w;
+        const size_t first_y_row = first_block_row * 4;
+        const size_t last_y_row = last_block_row * 4 + 3;
+        y_offset = first_y_row * width;
+        y_bytes = (last_y_row - first_y_row + 1) * width;
+
+        const size_t first_uv_row = first_block_row ? first_block_row * 2 - 1 : 0;
+        const size_t wanted_last_uv_row = last_block_row * 2 + 2;
+        const size_t last_uv_row = wanted_last_uv_row < height / 2 ? wanted_last_uv_row : height / 2 - 1;
+        uv_offset = width * height + first_uv_row * width;
+        uv_bytes = (last_uv_row - first_uv_row + 1) * width;
+    }
+
+    size_t y_offset = 0, y_bytes = 0, uv_offset = 0, uv_bytes = 0;
 };
 }

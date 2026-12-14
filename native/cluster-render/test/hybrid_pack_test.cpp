@@ -36,10 +36,44 @@ static int fake_worker()
     return 0;
 }
 
+static void policy_test()
+{
+    PackCost cost;
+    assert(cost.choose(8191).gpu == 0);
+    for (unsigned j = 0; j < 3; ++j) {
+        const auto choice = cost.choose(24000);
+        assert(choice.probe && choice.gpu == (j ? 12000u : 24000u));
+        cost.complete(24000, choice.gpu, j < 2, 1800, 24000, 26000);
+    }
+    // The old policy could stay on the CPU forever after two slow jobs.
+    for (unsigned j = 0; j < 47; ++j) {
+        assert(cost.choose(12000).gpu == 0);
+        cost.cpu(12000, 2400);
+    }
+    assert(cost.choose(12000).probe && cost.choose(12000).gpu == 6000);
+    cost.complete(12000, 6000, false, 2000, 3000, 4000);
+    assert(!cost.choose(12000).probe);
+    PackCost fast;
+    for (unsigned j = 0; j < 4; ++j)
+        fast.complete(40000, 20000, j < 2, j < 2 ? 22000 : 13000, 5400, j < 2 ? 23000 : 14500);
+    const auto best = fast.choose(40000);
+    assert(!best.probe && best.gpu > 0 && best.gpu < 40000 && best.predicted_us < best.cpu_us);
+    // A consistently fast GPU may take every changed block.
+    for (unsigned j = 0; j < 12; ++j)
+        fast.complete(40000, 20000, false, 22000, 1500, 22500);
+    assert(fast.choose(40000).gpu == 40000);
+    const RgbRows all(0, 86399), top(0, 479), bottom(85920, 86399), middle(480, 959);
+    assert(all.y_bytes + all.uv_bytes == 2073600);
+    assert(top.y_offset == 0 && top.uv_bytes == 3*1920);
+    assert(bottom.uv_offset + bottom.uv_bytes == 2073600 && bottom.uv_bytes == 3*1920);
+    assert(middle.y_bytes == 4*1920 && middle.uv_bytes == 4*1920);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 1 && std::string(argv[0]) == "/proc/self/exe")
         return fake_worker();
+    policy_test();
     RgbProcess bad;
     assert(!bad.start("/nonexistent/cluster-rgb-worker") && bad.failed());
     RgbProcess slow;
@@ -62,7 +96,7 @@ int main(int argc, char **argv)
             a = seed >> 24;
         }
         for (unsigned j = 0; j < mask.size(); ++j)
-            mask[j] = pass == 3 ? 1 : j % 5 == 0 ? 0 : j % 9 == 0 ? 2 : 1;
+            mask[j] = pass == 3 ? 1 : j % 5 == 0 || j == 1 ? 0 : j % 9 == 0 ? 2 : 1;
         const unsigned changed = std::count(mask.begin(), mask.end(), 1);
         crk::pack_marked(atlas.data(), 1920, 720, mask.data(), ref.data(), 3);
         const auto before = out;
@@ -73,7 +107,9 @@ int main(int argc, char **argv)
                 break;
             usleep(10000);
         }
-        if (pass >= 2 && !mesa) {
+        // Pass 2 of the fake worker is corrupt. The CPU repairs the
+        // uncommitted interval and the next call bypasses the worker.
+        if (pass == 3 && !mesa) {
             assert(!done && out == before);
             continue;
         }

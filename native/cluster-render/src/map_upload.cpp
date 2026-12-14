@@ -132,6 +132,9 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
         std::fill_n(dictionary_.begin(), start, 0);
     }
     const size_t capacity = (limit - start) / row * cols_;
+    uint64_t recent_key = 0;
+    unsigned recent_id = 0;
+    bool recent_valid = false;
     for (uint32_t y = 0; y < rows_; ++y) {
         const Span span = reuse && !mask ? dirty_[y] : Span{0, cols_};
         // Specialise the masked loop below for compact 8-byte blocks.
@@ -148,31 +151,40 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
             } else {
                 std::memcpy(&key, src, 8);
             }
-            uint16_t pos = (uint16_t)(((key ^ (key >> 31)) * 11400714819323198485ull) >> 48);
             unsigned id;
-            for (unsigned probes = 0;; ++probes, ++pos) {
-                if (probes == 32)
-                    return false;
-                const bool add = !lookup_[pos];
-                if (add && (count_ >= capacity || count_ >= 65535))
-                    return false;
-                id = add ? count_ : lookup_[pos] - 1;
-                uint8_t *dst = dictionary_.data() + start +
-                               (is_palette ? id / cols_ * row + id % cols_ * 3 : id * 8);
-                bool same = true;
-                for (unsigned k = 0; k < (is_palette ? 4u : 1u); ++k) {
-                    const size_t off = k * stride_;
-                    if (add)
-                        std::memcpy(dst + off, src + off, is_palette ? 3 : 8);
-                    else if (std::memcmp(dst + off, src + off, is_palette ? 3 : 8)) {
-                        same = false;
-                        break;
+            if (!is_palette && recent_valid && key == recent_key) {
+                id = recent_id;
+            } else {
+                uint16_t pos = (uint16_t)(((key ^ (key >> 31)) * 11400714819323198485ull) >> 48);
+                for (unsigned probes = 0;; ++probes, ++pos) {
+                    if (probes == 32)
+                        return false;
+                    const bool add = !lookup_[pos];
+                    if (add && (count_ >= capacity || count_ >= 65535))
+                        return false;
+                    id = add ? count_ : lookup_[pos] - 1;
+                    uint8_t *dst = dictionary_.data() + start +
+                                   (is_palette ? id / cols_ * row + id % cols_ * 3 : id * 8);
+                    bool same = true;
+                    for (unsigned k = 0; k < (is_palette ? 4u : 1u); ++k) {
+                        const size_t off = k * stride_;
+                        if (add)
+                            std::memcpy(dst + off, src + off, is_palette ? 3 : 8);
+                        else if (std::memcmp(dst + off, src + off, is_palette ? 3 : 8)) {
+                            same = false;
+                            break;
+                        }
                     }
+                    if (add)
+                        lookup_[pos] = (uint16_t)++count_;
+                    if (same)
+                        break;
                 }
-                if (add)
-                    lookup_[pos] = (uint16_t)++count_;
-                if (same)
-                    break;
+                if (!is_palette) {
+                    recent_key = key;
+                    recent_id = id;
+                    recent_valid = true;
+                }
             }
             const size_t at = is_palette ? (y / 6 * 4 + y % 6 / 3 * 2) * stride_ + x * 3 + y % 3 : i * 2;
             dictionary_[at] = (uint8_t)id;
@@ -230,7 +242,7 @@ static size_t cost(const UploadPlan &p) { return p.bytes + kRectCost * p.rects.s
 static bool encoded_changes(const uint8_t *a, const uint8_t *b, uint32_t stride, uint32_t rows,
                             uint32_t bpp, uint32_t tile, UploadPlan &out, uint32_t stable_begin, uint32_t stable_end)
 {
-    const uint32_t step = tile * (bpp == 1 ? 4 : 8);
+    const uint32_t step = tile == 1 ? 4 : tile * (bpp == 1 ? 4 : 8);
     std::array<size_t, kMaxWrites> open, next;
     size_t count = 0;
     for (uint32_t y = 0; y < rows; y += tile) {
@@ -254,7 +266,7 @@ static bool encoded_changes(const uint8_t *a, const uint8_t *b, uint32_t stride,
                 const uint32_t len = std::min(step, stride - x);
                 for (uint32_t j = 0; j < h; ++j) {
                     const size_t pos = off + j * stride + x;
-                    if (std::memcmp(a + pos, b + pos, len)) {
+                    if (tile == 1 ? std::memcmp(a + pos, b + pos, 4) : std::memcmp(a + pos, b + pos, len)) {
                         differs = true;
                         break;
                     }
@@ -321,6 +333,56 @@ static UploadPlan changes(const MapUpload::Bytes &before, const MapUpload::Bytes
     return p;
 }
 
+// The prefix and the newly appended entries can be planned separately.
+// Avoid reading immutable entries, including the partial last row.
+static bool persistent_changes(const MapUpload::Bytes &before, const MapUpload::Bytes &after,
+                               uint32_t stride, uint32_t prefix, uint32_t cols,
+                               size_t old_count, size_t count, UploadPlan *out)
+{
+    if (before.size() < size_t(prefix) * stride || count < old_count)
+        return false;
+    if (!encoded_changes(before.data(), after.data(), stride, prefix, 4, 1, *out, 0, 0)) {
+        // Highly scattered IDs: avoid many tiny writes. Keep the bounded
+        // tile planner and trim outer edges to whole RGBA pixels.
+        *out = changes(before, after, size_t(prefix) * stride, stride, 4);
+        for (auto &r : out->rects) {
+            const auto b = bounds(before.data(), after.data(), stride, {4*r.x, r.y, 4*r.w, r.h});
+            out->bytes -= area(r)*4 - area(b);
+            r = {b.x/4, b.y, b.w/4, b.h};
+        }
+    }
+    // Each compact dictionary entry is two RGBA pixels. New IDs are
+    // contiguous, so at most a leading partial row, full middle rows and a
+    // trailing partial row are needed.
+    // A newly allocated row must initialize its padding too. A later
+    // rebuild compares entire rows against the mirror kept in dst.bytes.
+    if (count > ((old_count + cols - 1) / cols) * cols)
+        count = (count + cols - 1) / cols * cols;
+    size_t id = old_count;
+    while (id < count) {
+        const uint32_t row = (uint32_t)(id / cols);
+        const uint32_t first = (uint32_t)(id % cols);
+        const uint32_t entries = (uint32_t)std::min<size_t>(count - id, cols - first);
+        const PixelRect r{2 * first, prefix + row, 2 * entries, 1};
+        if (!out->rects.empty()) {
+            PixelRect &last = out->rects.back();
+            if (!first && entries == cols && last.x == 0 && last.w == 2 * cols &&
+                last.y + last.h == r.y) {
+                last.h++;
+            } else {
+                if (out->rects.size() == kMaxWrites)
+                    return false;
+                out->rects.push_back(r);
+            }
+        } else {
+            out->rects.push_back(r);
+        }
+        out->bytes += (size_t)entries * 8;
+        id += entries;
+    }
+    return true;
+}
+
 UploadPlan MapUpload::choose(const Bytes &blocks, unsigned bank, bool index,
                              UploadPlan direct, bool persistent, const uint8_t *mask)
 {
@@ -331,21 +393,27 @@ UploadPlan MapUpload::choose(const Bytes &blocks, unsigned bank, bool index,
     const bool reuse = persistent && dst.indexed;
     const size_t old_count = count_;
     size_t n = index ? encode(blocks, limit, reuse, reuse ? mask : nullptr) : 0;
+    const bool retained = reuse && n;
     // A partial last row can acquire new entries. A rebuild can
     // replace any ID and must compare every row.
     uint32_t stable_end = 0;
-    if (reuse && n && bpp_ == 4)
+    if (retained && bpp_ == 4)
         stable_end = old_count == count_ ? n / stride_ : prefix_ + old_count / cols_;
     if (!n && reuse)
         n = encode(blocks, max, false);
     if (n) {
         // Direct foveated planes leave unused columns uninitialised
         // on the GPU. Never rely on those bytes when switching layouts.
-        auto delta = persistent && !dst.indexed ? changes({}, dictionary_, n, stride_, bpp_)
-            : changes(dst.bytes, dictionary_, n, stride_, bpp_, prefix_, stable_end);
+        UploadPlan delta;
+        const bool exact = retained && bpp_ == 4 &&
+                           persistent_changes(dst.bytes, dictionary_, stride_, prefix_, cols_,
+                                              old_count, count_, &delta);
+        if (!exact)
+            delta = persistent && !dst.indexed ? changes({}, dictionary_, n, stride_, bpp_)
+                : changes(dst.bytes, dictionary_, n, stride_, bpp_, prefix_, stable_end);
         if (cost(delta) < cost(direct)) {
             dst.indexed = true;
-            if (reuse && delta.bytes < n / 2) {
+            if (retained && delta.bytes < n / 2) {
                 dst.bytes.resize(n);
                 crk::copy_rects(dst.bytes.data(), dictionary_.data(), width(), bpp_, delta.rects);
             } else {

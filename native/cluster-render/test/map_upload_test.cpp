@@ -21,8 +21,10 @@
 #include "../kit/dirty_tiles.h"
 #include "../kit/map_geometry.h"
 #include "../kit/upload_pacer.h"
+#include "../src/map_upload.h"
 
 using namespace crk;
+using crs::MapUpload;
 
 static int failures;
 static void ok(const char *name, bool cond)
@@ -487,6 +489,77 @@ static void test_write_rects()
     ok("write_rects: the bytes taken before it are reported", taken == 1088 * 128);
 }
 
+/* Persistent compact dictionaries update only selected two-byte IDs and
+ * newly appended eight-byte entries. Reconstruct the texture after every
+ * plan and check the exact bytes saved by the fine-grained plan. */
+static void test_incremental_dictionary()
+{
+    const unsigned cols = 48, rows = 64, n = cols * rows;
+    MapUpload plane(cols * 4, rows * 4);
+    MapUpload::Bytes raw(n * 8), gpu(n * 8), mask(n);
+    const PixelRect all{0, 0, cols, rows};
+    auto put = [&](unsigned i, uint64_t value) { std::memcpy(raw.data() + 8 * i, &value, 8); };
+    auto apply = [&](const UploadPlan &p) {
+        copy_rects(gpu.data(), plane.pixels(0).data(), plane.width(), plane.bpp(), p.rects);
+    };
+    auto reconstructs = [&]() {
+        const size_t prefix = ((rows + 3) / 4) * cols * 8;
+        for (unsigned i = 0; i < n; ++i) {
+            const unsigned id = gpu[2 * i] | gpu[2 * i + 1] << 8;
+            if (prefix + 8 * id + 8 > gpu.size() ||
+                std::memcmp(gpu.data() + prefix + 8 * id, raw.data() + 8 * i, 8))
+                return false;
+        }
+        return true;
+    };
+
+    for (unsigned i = 0; i < n; ++i)
+        put(i, i % 32);
+    auto plan = plane.patch(raw, {all}, 0, true);
+    apply(plan);
+    bool same = plane.indexed(0) && reconstructs();
+
+    // Four IDs in two vertically adjacent RGBA pixels change to existing
+    // entries. One 1x2 rectangle is eight bytes.
+    const unsigned per_prefix_row = cols * 4;
+    for (unsigned i : {0u, 1u, per_prefix_row, per_prefix_row + 1}) {
+        mask[i] = 1;
+        put(i, 17);
+    }
+    plan = plane.patch(raw, {all}, 0, true, mask.data());
+    apply(plan);
+    ok("persistent dictionary: existing IDs send only their RGBA prefix pixels",
+       same && plan.bytes == 8 && plan.rects.size() == 1 && reconstructs());
+
+    std::fill(mask.begin(), mask.end(), 0);
+    // Three changed IDs occupy two prefix pixels and allocate three
+    // contiguous dictionary entries: 8 prefix + 24 dictionary bytes.
+    for (unsigned i : {2u, 3u, per_prefix_row + 2})
+        mask[i] = 1;
+    put(2, 1001);
+    put(3, 1002);
+    put(per_prefix_row + 2, 1003);
+    plan = plane.patch(raw, {all}, 0, true, mask.data());
+    apply(plan);
+    ok("persistent dictionary: new entries send exact prefix and appended bytes",
+       plan.bytes == 32 && plan.rects.size() <= 4 && reconstructs());
+
+    const auto repeat = plane.patch(raw, {all}, 0, true, mask.data());
+    ok("persistent dictionary: repeated masked values send no bytes", repeat.bytes == 0 && repeat.rects.empty());
+
+    std::fill(mask.begin(), mask.end(), 0);
+    for (unsigned y = 0; y < (rows + 3) / 4; ++y)
+        for (unsigned x = 1; x < cols; x += 3) {
+            const unsigned i = y * cols * 4 + 2 * x;
+            mask[i] = 1;
+            put(i, (i + 1) % 32);
+        }
+    plan = plane.patch(raw, {all}, 0, true, mask.data());
+    apply(plan);
+    ok("persistent dictionary: dense scattered IDs stay bounded and trim the prefix",
+       plane.indexed(0) && plan.rects.size() <= 64 && plan.bytes < n * 2 && reconstructs());
+}
+
 static void test_pacer()
 {
     UploadPacer none;
@@ -760,6 +833,7 @@ int main()
     test_random_noise();
     test_r8_atlas_writes();
     test_write_rects();
+    test_incremental_dictionary();
     test_pacer();
     test_share_pacer();
     if (failures) {

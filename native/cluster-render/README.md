@@ -17,7 +17,8 @@ the renderer local configuration for CPU-only packing. The fixed native
 the compute shader and warms up while the CPU continues to draw.
 Other sizes, initial fills, palette pictures and refinements use the CPU.
 
-The worker uploads the full YUV atlas plus the IDs of changed 4x4 blocks.
+The worker uploads the IDs of selected 4x4 blocks and only the atlas rows
+between the first and last selected block, including the chroma filter halo.
 It returns eight bytes per selected block through anonymous shared memory.
 Unchanged and motion-copied blocks stay intact. The CPU retains indexing,
 the dictionary, the upload budget and presentation.
@@ -27,14 +28,23 @@ blocks with the CPU and keep its result. For live jobs the renderer checks
 up to 32 distributed blocks before copying the output. This sampling
 cannot catch every possible mismatch. Any detected mismatch, worker
 failure or timeout switches to CPU for the rest of this service run.
-The renderer waits at most 20 ms for a submitted response after any CPU
-audit. Startup is polled without waiting.
+After its own portion the renderer waits up to 20 ms for the worker.
+If a split fails the CPU finishes the missing blocks. Startup is polled
+without waiting.
 
-GPU selection begins at 36,288 changed blocks (42%). A live job above
-17 ms raises the threshold by seven percentage points up to 70%.
-Below 11 ms it drops by the same step down to 42%. These are experimental
-settings. In `cluster-render.log`, look for `hybrid RGB:` and
-`rgb GPU worker disabled`. Audit wall time includes parallel CPU work.
+Below 8,192 changed blocks the CPU handles the whole update. The first
+eligible job sends all changed blocks to the GPU for comparison. The second
+checks half and the third tries a live 50/50 split. The cost model then
+estimates microseconds for GPU shares of 0, 25, 50, 75 and 100 percent.
+It adds staging overhead to the slower of the concurrent CPU and GPU
+branches and requires a predicted 5% saving over CPU alone. After 47
+eligible CPU-only choices it retries a half split. The CPU works on
+the outer ranges of changed block IDs while the GPU takes the middle.
+
+In `cluster-render.log`, look for `hybrid RGB:` and `rgb GPU worker disabled`.
+`worker_us` includes upload, dispatch and synchronized readback.
+`dispatch_us` measures submission and `read_wait_us` includes waiting
+for completion. Audit wall time includes the parallel CPU reference.
 Live wall time includes copying, verification and merging. CPU block
 classification counters exclude GPU-only conversions. Run
 `make test-hybrid-gl` on a host with Mesa GLES 3.1 to compare the merged
@@ -350,15 +360,17 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   For a masked compact update on SSE2, a fully marked run of 16
   identical blocks shares one dictionary lookup. When IDs stay stable,
   the upload planner skips complete comparison tiles containing only
-  old dictionary entries. New entries in a partially filled row and
-  dictionary rebuilds still go through the byte comparison.
+  old dictionary entries. Retained compact dictionaries reuse consecutive
+  identical IDs. Their changed index pixels and appended entries are
+  planned independently. New rows include padding to keep the texture
+  mirror accurate for later rebuilds.
 - **GPU block decoding.** On ES 3 with sharpening off, equal RGB565
   endpoints determine the pixel without reading the selector texel.
   Sharpening keeps the original interpolation to preserve rounding.
   The ES 2 sharpening shader now reuses the centre block for neighbours
   within the same 4x4 square, as the ES 3 shader already does. These
-  changes run on the display GPU. Packing and dictionary construction
-  remain on the host CPU and require no GPU readback.
+  changes run on the display GPU. The host CPU maintains the dictionary
+  and can share RGB packing with the head unit GPU as described above.
 - **Native panel detail.** Fixed 1920×720 compact maps with
   `native_detail` use 16×16 atlas tiles. A hold, a fresh upload over
   90% of the per-frame allowance or a smoothed staging time above 60%

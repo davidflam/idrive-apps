@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+Estimate packing costs per update and periodically retry the GPU. Pack
+disjoint ranges on the CPU and GPU in parallel, transfer just the required
+atlas rows and synchronize at readback. Report predicted and measured
+times alongside CPU, GPU and split decisions.
+
+Reuse consecutive compact dictionary IDs and send changed index pixels
+separately from appended dictionary entries. Trim scattered updates to
+RGBA boundaries within the existing write budget.
+
 Try GPU RGB compression on large native iDrive 7 panel updates. Keep
 the CPU in charge during warm-up and verification, on small changes
 and after any worker failure. Record decisions in the renderer log.

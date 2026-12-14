@@ -197,20 +197,25 @@ struct Context {
     {
         gl.uniform_1ui(count, n);
         const uint64_t start = now_us();
+        const crs::RgbRows rows(channel->ids[0], channel->ids[n-1]);
         gl.bind_buffer(GL_SHADER_STORAGE_BUFFER, buffers[0]);
-        gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, 0, sizeof channel->atlas, channel->atlas);
+        gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, rows.y_offset, rows.y_bytes,
+                           channel->atlas + rows.y_offset);
+        gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, rows.uv_offset, rows.uv_bytes,
+                           channel->atlas + rows.uv_offset);
         gl.bind_buffer(GL_SHADER_STORAGE_BUFFER, buffers[2]);
         gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, 0, n*sizeof(uint32_t), channel->ids);
-        gl.finish();
         const uint64_t uploaded = now_us();
         if (!no_error(gl, "upload"))
             return false;
         gl.dispatch_compute((n+63)/64, 1, 1);
         gl.memory_barrier(GL_BUFFER_UPDATE_BARRIER_BIT);
-        gl.finish();
         const uint64_t computed = now_us();
         if (!no_error(gl, "dispatch"))
             return false;
+        // map_buffer_range is the synchronization point. upload_us measures
+        // the three buffer submissions, compute_us the dispatch submission,
+        // and read_us includes the GPU wait plus copying and unmapping.
         if (!read_output(gl, buffers[1], channel->output, n*8))
             return false;
         const uint64_t done = now_us();
@@ -219,6 +224,7 @@ struct Context {
         channel->upload_us = uploaded-start;
         channel->compute_us = computed-uploaded;
         channel->read_us = done-computed;
+        channel->worker_us = done-start;
         return true;
     }
 };
@@ -267,9 +273,12 @@ int main()
         const unsigned count = channel->count;
         if (command != 'P' || !count || count > crs::RgbChannel::blocks)
             return fail("invalid request");
-        for (unsigned i = 0; i < count; ++i)
+        for (unsigned i = 0; i < count; ++i) {
             if (channel->ids[i] >= crs::RgbChannel::blocks)
                 return fail("invalid block id");
+            if (i && channel->ids[i] <= channel->ids[i-1])
+                return fail("block ids not strictly increasing");
+        }
         if (!context.run(channel, count))
             return fail("GPU work failed");
         if (!message('D'))
