@@ -8,7 +8,15 @@ namespace crs {
 // until D. After a timeout the parent discards the whole channel.
 struct RgbChannel {
     static constexpr unsigned blocks = 86400;
+    enum Capability : uint32_t {
+        DmaBufImport = 1u << 0,
+        DmaBufModifiers = 1u << 1,
+        AsyncPipeline = 1u << 2,
+        GpuTimer = 1u << 3,
+    };
     uint32_t count, upload_us, compute_us, read_us, worker_us;
+    uint32_t sync_us, copy_us, capabilities, chunks, measure_gpu;
+    uint64_t gpu_ns;
     uint8_t atlas[1920*720*3/2];
     uint32_t ids[blocks];
     uint8_t output[blocks*8];

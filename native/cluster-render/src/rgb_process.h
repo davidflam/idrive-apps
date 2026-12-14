@@ -29,6 +29,7 @@ public:
     /* Wait at most timeout_ms for one submitted job. */
     bool finish(int timeout_ms);
     void stop();
+    bool timed_out() const { return timed_out_; }
     bool failed() const { return failed_; }
 
 private:
@@ -44,7 +45,7 @@ private:
     RgbChannel *channel_ = nullptr;
     int64_t started_ms_ = 0;
     State state_ = Stopped;
-    bool failed_ = false;
+    bool failed_ = false, timed_out_ = false;
 };
 
 }  // namespace crs

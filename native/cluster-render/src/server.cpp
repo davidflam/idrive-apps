@@ -513,19 +513,7 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
                      (unsigned long long)(t.blocks.luma - timing.blocks.luma),
                      (unsigned long long)(t.blocks.rgb - timing.blocks.rgb),
                      (unsigned long long)(t.blocks.tail - timing.blocks.tail));
-        const auto &m = t.probe, &prev = timing.probe;
-        const uint64_t samples = m.samples - prev.samples;
-        if (samples) {
-            const auto valid = m.valid - prev.valid;
-            const auto last = valid ? m.last : MapMotion{};
-            log_info("motion layer %u: %llu samples %llu valid, mean us estimate %.1f check %.1f, "
-                     "blocks changed %llu existing %llu extra %llu, last dx %.1f dy %.1f deg %.2f scale %.4f inliers %u/%u",
-                     id, (unsigned long long)samples, (unsigned long long)valid,
-                     double(m.estimate_us - prev.estimate_us) / samples, double(m.check_us - prev.check_us) / samples,
-                     (unsigned long long)(m.changed - prev.changed), (unsigned long long)(m.existing - prev.existing),
-                     (unsigned long long)(m.extra - prev.extra), last.dx, last.dy, last.radians * 57.295779513,
-                     last.scale, last.inliers, last.points);
-        }
+        const uint64_t samples = t.diagnostic_samples - timing.diagnostic_samples;
         const auto &c = t.chroma, &old = timing.chroma;
         if (samples && c.sampled != old.sampled) {
             std::string ranges;

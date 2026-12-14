@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Retry timed-out GPU packing after a pause and verify the new worker
+against the CPU. Adapt the wait and work split to transfer size and
+recent timings. Pipeline large jobs through alternating buffers and log
+GPU timing and DMA-BUF capabilities. Remove the experimental motion
+estimator and speed up repeated dictionary lookups.
+
 Estimate packing costs per update and periodically retry the GPU. Pack
 disjoint ranges on the CPU and GPU in parallel, transfer just the required
 atlas rows and synchronize at readback. Report predicted and measured
@@ -13,7 +19,7 @@ RGBA boundaries within the existing write budget.
 
 Try GPU RGB compression on large native iDrive 7 panel updates. Keep
 the CPU in charge during warm-up and verification, on small changes
-and after any worker failure. Record decisions in the renderer log.
+and while recovering from worker timeouts. Record decisions in the renderer log.
 
 Speed up compact map indexing for repeated blocks and avoid scanning
 unchanged dictionary rows. The ES 3 map decoder can skip a texture
@@ -33,10 +39,6 @@ RGB565 endpoints after the SIMD refit. Packed bytes stay unchanged.
 Map statistics now measure how often small chroma variations could use
 a simpler fit, the resulting RGB error and how often repacking barely
 changes a block. Report incomplete four-block runs separately.
-
-Map statistics now report estimated motion, the cost of measuring it
-and how many more changed blocks could reuse previous map data. The
-renderer continues to draw the same image.
 
 Pack four compact map blocks at a time from constant chroma on SSE4.1
 and newer. Skip the RGB fit for flat fills and well-separated two-tone

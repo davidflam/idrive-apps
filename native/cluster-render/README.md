@@ -26,25 +26,40 @@ the dictionary, the upload budget and presentation.
 The first two jobs and every 60 jobs thereafter compare all selected
 blocks with the CPU and keep its result. For live jobs the renderer checks
 up to 32 distributed blocks before copying the output. This sampling
-cannot catch every possible mismatch. Any detected mismatch, worker
-failure or timeout switches to CPU for the rest of this service run.
-After its own portion the renderer waits up to 20 ms for the worker.
-If a split fails the CPU finishes the missing blocks. Startup is polled
-without waiting.
+cannot catch every possible mismatch. A mismatch or worker error
+disables the GPU until the next service start. A job timeout discards
+the worker and its mapping. The CPU completes any missing blocks.
+Retry on eligible updates after 1, 2, 4, 8, 16 and then 32 seconds,
+resetting the delay after 60 successful jobs. Each restart repeats
+warm-up and verification. The adaptive 12–32 ms worker budget includes
+parallel CPU time. When the budget expires, poll once without waiting.
 
 Below 8,192 changed blocks the CPU handles the whole update. The first
 eligible job sends all changed blocks to the GPU for comparison. The second
 checks half and the third tries a live 50/50 split. The cost model then
 estimates microseconds for GPU shares of 0, 25, 50, 75 and 100 percent.
+It models the selected atlas rows, upload rate, recent prediction
+errors and CPU cost on either side of the three-thread threshold.
 It adds staging overhead to the slower of the concurrent CPU and GPU
 branches and requires a predicted 5% saving over CPU alone. After 47
 eligible CPU-only choices it retries a half split. The CPU works on
 the outer ranges of changed block IDs while the GPU takes the middle.
 
 In `cluster-render.log`, look for `hybrid RGB:` and `rgb GPU worker disabled`.
+The worker checks EGL image import support and reports
+`dma_buf_import` and `modifiers`. Actual input remains a memfd.
+The probe cannot establish decoder export or format compatibility.
+With `async_pipeline`, large jobs alternate two sets of buffers within
+one update. Each slot waits on its own fence before reuse.
+
 `worker_us` includes upload, dispatch and synchronized readback.
-`dispatch_us` measures submission and `read_wait_us` includes waiting
-for completion. Audit wall time includes the parallel CPU reference.
+`dispatch_us` measures submission. `read_wait_us` includes fence wait
+(`sync_us`) and mapped output readback (`copy_us`). Without fences the
+latter includes implicit synchronization. `gpu_ns` measures GPU elapsed
+time for the dispatches when supported and available, otherwise zero.
+It can overlap host work. The renderer also reports staging, waiting
+for the worker and checking/merging the result in microseconds.
+Audit wall time includes the parallel CPU reference.
 Live wall time includes copying, verification and merging. CPU block
 classification counters exclude GPU-only conversions. Run
 `make test-hybrid-gl` on a host with Mesa GLES 3.1 to compare the merged
@@ -400,71 +415,30 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   the remaining time through successful commit, including other layers
   on the same target. The line also counts searches and fresh updates
   over the staging target after the initial fill.
-  A `motion layer` line reports a read-only estimate for compact maps
-  with video statistics enabled (also requested by adaptive mode).
-  Sample at most twice a second on fresh writes after the initial fill.
-  Match high-contrast luma patches within 24 pixels of their previous
-  positions. Fit translation, rotation and uniform scale. Require at least
-  eight matches within three pixels of the model and 40% agreement.
-  No prediction is used to draw the map.
-
-  - `samples` counts attempts, `valid` counts accepted non-static estimates.
-    `last` describes the last valid estimate in the window. Ignore it when
-    `valid` is zero. From the current frame to the previous one, `dx` and
-    `dy` are pixels right and down at the centre, `deg` is clockwise,
-    and `inliers` counts agreeing points out of the matched points.
-  - `estimate` and `check` are mean microseconds per attempt for estimation
-    and verification. Multiply their sum by `samples` for window cost.
-    The staging budget excludes these measurements. End-to-end elapsed
-    time still includes the work.
-  - Sample up to 1,024 block positions per attempt. `changed` counts marked
-    4x4 blocks whose eight packed bytes changed, including attempts without
-    a reliable estimate. `existing` counts those already copied by the
-    vertical fast path. `extra` counts other changed blocks identical to
-    the old block nearest the predicted centre. Sum `extra` and `changed`
-    across windows before dividing, skipping a zero denominator. This
-    estimates exact block reuse potential, not savings in bytes or CPU.
-    No interpolation or rotation of the pixels within a block is tested.
-
-  The `chroma layer` line samples up to 64 of those marked positions per
-  attempt, skipping vertical copies. It includes all packing paths. On
-  SSE4.1 the `tail` field of `map layer` counts the subset of `rgb` blocks
-  left outside complete groups of four in a run. Other RGB blocks belong
-  to groups that failed the joint constant-chroma check.
+  A `chroma layer` line samples up to 64 marked positions on a fresh
+  compact-map update, at most twice a second. It includes all packing
+  paths. On SSE4.1 the `tail` field of `map layer` counts the subset of
+  `rgb` blocks left outside complete groups of four in a run. Other RGB
+  blocks belong to groups that failed the joint constant-chroma check.
 
   - `same` counts repacked blocks identical to their previous eight bytes.
     Among the remaining blocks, `near2` and `near4` count those where no
     decoded channel changed by more than two or four levels respectively.
-    These counts overlap. `mean us` is the extra cost per motion attempt,
-    excluded from the staging budget.
+    These counts overlap. `mean us` is the extra cost per diagnostic
+    sample, excluded from the staging budget.
   - For each 4x4 block, measure the larger of the U and V ranges including
     filter taps. At each inclusive limit (`t0`, `t1`, `t2`, `t4`, `t8`),
     replace each plane by its rounded midpoint in a private trial fit.
     The four values give eligible blocks, byte-identical fits, mean absolute
     error over all 48 RGB channels per eligible block, and blocks with any
-    channel error above eight. Compare with the current packed image before
-    sharpening. A zero eligible count means no error data. The thresholds
-    are cumulative. Subtract `t0` counts to isolate newly eligible blocks
-    beyond single-block constant chroma. The trial never changes the map.
+    channel error above eight. The trial never changes the map.
 
-  The `regions layer` line uses the same anchors as the chroma trial.
-  For each sampled 4x4 block, inspect the aligned 4x4, 8x8 and 16x16
-  squares containing it in the current packed image. Skip incomplete
-  squares at the right and bottom edges. `mean us` is the extra time per
-  motion attempt, excluded from the staging budget.
-
-  - Each of `s4`, `s8` and `s16` gives six counts. `samples` is the
-    denominator for that size. `flat`, `le2`, `le4` and `le8` count
-    squares where the largest range in any decoded RGB channel before
-    sharpening is at most 0, 2, 4 or 8 levels. These counts overlap.
-  - `repeat` counts squares where every 4x4 block has the same eight
-    bytes. It is zero by convention for `s4`. A repeated pattern may have
-    high contrast. Flat colours can also have different encodings.
-  - Divide summed counts by summed samples for each size. Multiple
-    anchors may share a square, and neighbours can be unchanged. This
-    measures how often repacked anchors lie in uniform or repeating
-    areas. Actual CPU savings depend on how many neighbours need a fit
-    and the cost of finding such areas before packing.
+  The `regions layer` line uses the same anchors as the chroma trial. For
+  each sampled 4x4 block, it inspects the aligned 4x4, 8x8 and 16x16
+  squares containing it in the current packed image. `mean us` is the
+  extra time per diagnostic sample, excluded from the staging budget.
+  Each size reports samples, flat, within two, four and eight levels, and
+  repeated blocks.
 - **Bandwidth for a layer.** A layer sent with `others_fps` (PROTOCOL.md
   "Bandwidth for a layer"; only to a service whose hello has `others_fps`
   1) holds every other client's videos to at most that many writes a

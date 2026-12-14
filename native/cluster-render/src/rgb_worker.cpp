@@ -80,6 +80,30 @@ bool read_output(GL &gl, GLuint buffer, uint8_t *out, size_t bytes)
 }
 
 struct Context {
+    using GLsync = void *;
+    using GLuint64 = uint64_t;
+    using FenceSync = GLsync (*)(GLenum, GLbitfield);
+    using DeleteSync = void (*)(GLsync);
+    using ClientWaitSync = GLenum (*)(GLsync, GLbitfield, GLuint64);
+    using EGLImage = void *;
+    using CreateImage = EGLImage (*)(EGLDisplay, EGLContext, EGLenum, void *, const EGLint *);
+    using DestroyImage = EGLBoolean (*)(EGLDisplay, EGLImage);
+    using GenQueries = void (*)(GLsizei, GLuint *);
+    using DeleteQueries = void (*)(GLsizei, const GLuint *);
+    using BeginQuery = void (*)(GLenum, GLuint);
+    using EndQuery = void (*)(GLenum);
+    using GetQueryObject = void (*)(GLuint, GLenum, GLuint *);
+    using GetQueryObject64 = void (*)(GLuint, GLenum, GLuint64 *);
+    static constexpr GLenum sync_gpu_commands_complete = 0x9117;
+    static constexpr GLbitfield sync_flush_commands_bit = 0x1;
+    static constexpr GLenum already_signaled = 0x911a;
+    static constexpr GLenum condition_satisfied = 0x911c;
+    static constexpr GLenum time_elapsed = 0x88bf;
+    static constexpr GLenum query_result = 0x8866;
+    static constexpr GLenum query_result_available = 0x8867;
+    static constexpr GLenum gpu_disjoint = 0x8fbb;
+    static constexpr unsigned chunk_blocks = 16384;
+
     EGL egl;
     Display owner;
     EGLDisplay display = EGL_NO_DISPLAY;
@@ -87,15 +111,31 @@ struct Context {
     EGLSurface surface = EGL_NO_SURFACE;
     GL gl;
     GLuint program = 0;
-    GLuint buffers[3]{};
+    GLuint buffers[2][3]{};
+    FenceSync fence_sync = nullptr;
+    DeleteSync delete_sync = nullptr;
+    ClientWaitSync client_wait_sync = nullptr;
+    CreateImage create_image = nullptr;
+    DestroyImage destroy_image = nullptr;
+    GenQueries gen_queries = nullptr;
+    DeleteQueries delete_queries = nullptr;
+    BeginQuery begin_query = nullptr;
+    EndQuery end_query = nullptr;
+    GetQueryObject get_query_object = nullptr;
+    GetQueryObject64 get_query_object64 = nullptr;
+    GLuint queries[2]{};
+    uint32_t capabilities = 0;
     GLint width = -1, height = -1, count = -1, sparse = -1;
 
     ~Context()
     {
         if (program)
             gl.delete_program(program);
-        if (buffers[0])
-            gl.delete_buffers(3, buffers);
+        for (auto &slot : buffers)
+            if (slot[0])
+                gl.delete_buffers(3, slot);
+        if (queries[0] && delete_queries)
+            delete_queries(2, queries);
         if (display != EGL_NO_DISPLAY) {
             egl.make_current(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             if (surface != EGL_NO_SURFACE)
@@ -121,6 +161,16 @@ struct Context {
             return false;
         }
         const char *extensions = egl.query_string(display, EGL_EXTENSIONS);
+        // The input mapping is a memfd today. Report DMA-BUF only when both
+        // the import extension and the EGLImage entry points exist, so car
+        // logs can establish whether a future zero-copy transport is viable.
+        create_image = reinterpret_cast<CreateImage>(egl.get_proc("eglCreateImageKHR"));
+        destroy_image = reinterpret_cast<DestroyImage>(egl.get_proc("eglDestroyImageKHR"));
+        if (create_image && destroy_image && has_word(extensions, "EGL_EXT_image_dma_buf_import")) {
+            capabilities |= crs::RgbChannel::DmaBufImport;
+            if (has_word(extensions, "EGL_EXT_image_dma_buf_import_modifiers"))
+                capabilities |= crs::RgbChannel::DmaBufModifiers;
+        }
         const bool surfaceless = has_word(extensions, "EGL_KHR_surfaceless_context");
         const EGLint config_attributes[] = {
             EGL_SURFACE_TYPE, surfaceless ? 0 : EGL_PBUFFER_BIT,
@@ -147,6 +197,23 @@ struct Context {
         if (!gl.open(egl)) {
             *why = "ES 3.1 entry points unavailable";
             return false;
+        }
+        fence_sync = gl.load<FenceSync>(egl, "glFenceSync");
+        delete_sync = gl.load<DeleteSync>(egl, "glDeleteSync");
+        client_wait_sync = gl.load<ClientWaitSync>(egl, "glClientWaitSync");
+        if (fence_sync && delete_sync && client_wait_sync)
+            capabilities |= crs::RgbChannel::AsyncPipeline;
+        const char *gl_extensions = reinterpret_cast<const char *>(gl.get_string(0x1f03));
+        gen_queries = gl.load<GenQueries>(egl, "glGenQueriesEXT");
+        delete_queries = gl.load<DeleteQueries>(egl, "glDeleteQueriesEXT");
+        begin_query = gl.load<BeginQuery>(egl, "glBeginQueryEXT");
+        end_query = gl.load<EndQuery>(egl, "glEndQueryEXT");
+        get_query_object = gl.load<GetQueryObject>(egl, "glGetQueryObjectuivEXT");
+        get_query_object64 = gl.load<GetQueryObject64>(egl, "glGetQueryObjectui64vEXT");
+        if (has_word(gl_extensions, "GL_EXT_disjoint_timer_query") && gen_queries && delete_queries &&
+            begin_query && end_query && get_query_object && get_query_object64) {
+            capabilities |= crs::RgbChannel::GpuTimer;
+            gen_queries(2, queries);
         }
 #ifndef RGB_WORKER_TEST
         if (software(gl)) {
@@ -178,13 +245,14 @@ struct Context {
         gl.uniform_1ui(width, 1920);
         gl.uniform_1ui(height, 720);
         gl.uniform_1ui(sparse, 1);
-        gl.gen_buffers(3, buffers);
         const size_t sizes[] = {
             sizeof(crs::RgbChannel::atlas), sizeof(crs::RgbChannel::output), sizeof(crs::RgbChannel::ids)};
-        for (unsigned i = 0; i < 3; ++i) {
-            gl.bind_buffer(GL_SHADER_STORAGE_BUFFER, buffers[i]);
-            gl.buffer_data(GL_SHADER_STORAGE_BUFFER, sizes[i], nullptr, GL_DYNAMIC_DRAW);
-            gl.bind_buffer_base(GL_SHADER_STORAGE_BUFFER, i, buffers[i]);
+        for (unsigned slot = 0; slot < 2; ++slot) {
+            gl.gen_buffers(3, buffers[slot]);
+            for (unsigned i = 0; i < 3; ++i) {
+                gl.bind_buffer(GL_SHADER_STORAGE_BUFFER, buffers[slot][i]);
+                gl.buffer_data(GL_SHADER_STORAGE_BUFFER, sizes[i], nullptr, GL_DYNAMIC_DRAW);
+            }
         }
         if (!no_error(gl, "initialization")) {
             *why = "buffer initialization failed";
@@ -195,36 +263,107 @@ struct Context {
 
     bool run(crs::RgbChannel *channel, unsigned n)
     {
-        gl.uniform_1ui(count, n);
         const uint64_t start = now_us();
-        const crs::RgbRows rows(channel->ids[0], channel->ids[n-1]);
-        gl.bind_buffer(GL_SHADER_STORAGE_BUFFER, buffers[0]);
-        gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, rows.y_offset, rows.y_bytes,
-                           channel->atlas + rows.y_offset);
-        gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, rows.uv_offset, rows.uv_bytes,
-                           channel->atlas + rows.uv_offset);
-        gl.bind_buffer(GL_SHADER_STORAGE_BUFFER, buffers[2]);
-        gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, 0, n*sizeof(uint32_t), channel->ids);
-        const uint64_t uploaded = now_us();
-        if (!no_error(gl, "upload"))
-            return false;
-        gl.dispatch_compute((n+63)/64, 1, 1);
-        gl.memory_barrier(GL_BUFFER_UPDATE_BARRIER_BIT);
-        const uint64_t computed = now_us();
-        if (!no_error(gl, "dispatch"))
-            return false;
-        // map_buffer_range is the synchronization point. upload_us measures
-        // the three buffer submissions, compute_us the dispatch submission,
-        // and read_us includes the GPU wait plus copying and unmapping.
-        if (!read_output(gl, buffers[1], channel->output, n*8))
-            return false;
+        uint64_t upload_us = 0, dispatch_us = 0, sync_us = 0, copy_us = 0, gpu_ns = 0;
+        const bool measure_gpu = channel->measure_gpu && queries[0];
+        bool gpu_timer_valid = measure_gpu;
+        const bool pipelined = capabilities & crs::RgbChannel::AsyncPipeline;
+        const unsigned chunk_size = pipelined ? chunk_blocks : n;
+        const unsigned chunks = (n + chunk_size - 1) / chunk_size;
+        GLsync fences[2]{};
+        unsigned offsets[2]{}, counts[2]{};
+
+        const auto collect = [&](unsigned slot) {
+            const uint64_t sync_start = now_us();
+            if (fences[slot]) {
+                const GLenum status = client_wait_sync(fences[slot], sync_flush_commands_bit, 100000000);
+                delete_sync(fences[slot]);
+                fences[slot] = nullptr;
+                if (status != already_signaled && status != condition_satisfied)
+                    return false;
+            }
+            const uint64_t synced = now_us();
+            if (!read_output(gl, buffers[slot][1], channel->output + offsets[slot]*8, counts[slot]*8))
+                return false;
+            const uint64_t copied = now_us();
+            sync_us += synced-sync_start;
+            copy_us += copied-synced;
+            // Availability is queried after the fence, without asking the
+            // timer API itself to wait. A partial or disjoint sample is
+            // reported as zero rather than a misleading truncated total.
+            if (measure_gpu) {
+                GLuint available = 0;
+                get_query_object(queries[slot], query_result_available, &available);
+                GLint disjoint = 0;
+                gl.get_integer(gpu_disjoint, &disjoint);
+                if (available && !disjoint) {
+                    GLuint64 elapsed = 0;
+                    get_query_object64(queries[slot], query_result, &elapsed);
+                    gpu_ns += elapsed;
+                } else
+                    gpu_timer_valid = false;
+            }
+            return true;
+        };
+
+        // Alternate complete SSBO sets. This lets the driver work on the
+        // newly submitted chunk while the CPU collects the preceding one.
+        for (unsigned chunk = 0; chunk < chunks; ++chunk) {
+            const unsigned slot = chunk & 1;
+            if (chunk >= 2 && !collect(slot))
+                return false;
+            const unsigned offset = chunk * chunk_size;
+            const unsigned amount = std::min(chunk_size, n-offset);
+            offsets[slot] = offset;
+            counts[slot] = amount;
+            const crs::RgbRows rows(channel->ids[offset], channel->ids[offset+amount-1]);
+            const uint64_t upload_start = now_us();
+            gl.bind_buffer(GL_SHADER_STORAGE_BUFFER, buffers[slot][0]);
+            gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, rows.y_offset, rows.y_bytes,
+                               channel->atlas + rows.y_offset);
+            gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, rows.uv_offset, rows.uv_bytes,
+                               channel->atlas + rows.uv_offset);
+            gl.bind_buffer(GL_SHADER_STORAGE_BUFFER, buffers[slot][2]);
+            gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, 0, amount*sizeof(uint32_t), channel->ids+offset);
+            const uint64_t uploaded = now_us();
+            upload_us += uploaded-upload_start;
+            if (!no_error(gl, "upload"))
+                return false;
+            for (unsigned binding = 0; binding < 3; ++binding)
+                gl.bind_buffer_base(GL_SHADER_STORAGE_BUFFER, binding, buffers[slot][binding]);
+            gl.uniform_1ui(count, amount);
+            const uint64_t dispatch_start = now_us();
+            if (measure_gpu)
+                begin_query(time_elapsed, queries[slot]);
+            gl.dispatch_compute((amount+63)/64, 1, 1);
+            if (measure_gpu)
+                end_query(time_elapsed);
+            gl.memory_barrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+            if (pipelined)
+                fences[slot] = fence_sync(sync_gpu_commands_complete, 0);
+            const uint64_t dispatched = now_us();
+            dispatch_us += dispatched-dispatch_start;
+            if (!no_error(gl, "dispatch") || (pipelined && !fences[slot]))
+                return false;
+        }
+        const unsigned pending = std::min(chunks, 2u);
+        for (unsigned i = pending; i; --i) {
+            const unsigned chunk = chunks-i;
+            if (!collect(chunk & 1))
+                return false;
+        }
         const uint64_t done = now_us();
         if (!no_error(gl, "readback"))
             return false;
-        channel->upload_us = uploaded-start;
-        channel->compute_us = computed-uploaded;
-        channel->read_us = done-computed;
+        channel->upload_us = upload_us;
+        channel->compute_us = dispatch_us;
+        channel->sync_us = sync_us;
+        channel->copy_us = copy_us;
+        channel->read_us = sync_us + copy_us;
         channel->worker_us = done-start;
+        channel->capabilities = capabilities;
+        channel->chunks = chunks;
+        channel->gpu_ns = gpu_timer_valid ? gpu_ns : 0;
         return true;
     }
 };
@@ -248,6 +387,12 @@ int main()
         munmap(mapping, sizeof *channel);
         return fail(why.c_str());
     }
+    channel->capabilities = context.capabilities;
+    fprintf(stderr, "cluster-rgb-worker: dma_buf_import=%d modifiers=%d async_pipeline=%d gpu_timer=%d source=memfd\n",
+            !!(context.capabilities & crs::RgbChannel::DmaBufImport),
+            !!(context.capabilities & crs::RgbChannel::DmaBufModifiers),
+            !!(context.capabilities & crs::RgbChannel::AsyncPipeline),
+            !!(context.capabilities & crs::RgbChannel::GpuTimer));
     // Compile lazily inside drivers and prove one sparse block before ready.
     memset(channel->atlas, 128, sizeof channel->atlas);
     channel->ids[0] = 0;

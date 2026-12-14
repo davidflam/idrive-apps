@@ -63,7 +63,6 @@
 #include "layer.h"
 #include "block_pack.h"
 #include "map_upload.h"
-#include "map_motion.h"
 #include "occlusion.h"
 #include "palette.h"
 
@@ -200,13 +199,8 @@ public:
     WriteStats write_stats() const override;
     // Cumulative wall time in microseconds. Writes include deferred
     // refreshes, while offer-to-flush counts successful fresh frames.
-    struct MotionStats {
-        uint64_t samples = 0, valid = 0, estimate_us = 0, check_us = 0;
-        uint64_t changed = 0, existing = 0, extra = 0;
-        MapMotion last;
-    };
     struct Timing {
-        MotionStats probe;
+        uint64_t diagnostic_samples = 0;
         crk::ChromaStats chroma;
         uint64_t chroma_us = 0;
         crk::RegionStats regions;
@@ -327,7 +321,7 @@ private:
         Kind kind = Kind::None;
         bool fresh = false, whole = false, refine = false, was_shown = false, was_parked = false;
         bool packed = false;   /* an exact plan written as packed blocks (always_packed) */
-        uint64_t probe_us = 0;
+        uint64_t diagnostic_us = 0;
         int next_bank = 0;
         int scrolled = 0;   /* scroll: rows the picture moved, shown_ rolled by them */
         size_t raw = 0, accepted = 0;
@@ -450,16 +444,15 @@ private:
     uint64_t elapsed_us_ = 0;
     unsigned skip_shift_ = 0;
 
-    // Keep a bounded sample of the previous packed image across in-place writes.
-    struct MotionBlock {
+    struct DiagnosticBlock {
         size_t index;
-        uint64_t original, predicted;
-        bool reused;
+        uint64_t original;
     };
-    std::vector<MotionBlock> motion_blocks_;
-    int64_t probe_due_ms_ = 0;
-    void begin_probe();
-    void end_probe(const uint8_t *src);
+    std::vector<DiagnosticBlock> diagnostic_blocks_;
+    int64_t diagnostic_due_ms_ = 0;
+    void begin_diagnostics(size_t changed);
+    void end_diagnostics(const uint8_t *src);
+
     uint64_t deferred_ = 0, reused_ = 0, moved_ = 0, pack_us_ = 0;
     uint64_t sent_ = 0, same_ = 0, quiet_ = 0, superseded_ = 0, settled_ = 0, failed_ = 0, refused_ = 0,
              bytes_ = 0, whole_writes_ = 0, partial_writes_ = 0, rects_ = 0, packed_writes_ = 0, refines_ = 0,

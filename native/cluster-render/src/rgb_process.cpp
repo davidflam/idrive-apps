@@ -67,7 +67,7 @@ RgbProcess::~RgbProcess()
 bool RgbProcess::start(const std::string &path)
 {
     release(true);
-    failed_ = false;
+    failed_ = timed_out_ = false;
     state_ = Stopped;
     if (path.empty() || path[0] != '/') {
         fail("path is not absolute");
@@ -209,8 +209,10 @@ bool RgbProcess::finish(int timeout_ms)
     if (state_ != InFlight)
         return false;
     if (!receive('D', timeout_ms)) {
-        if (state_ == InFlight)
+        if (state_ == InFlight) {
+            timed_out_ = true;
             fail("work timed out");
+        }
         return false;
     }
     state_ = Ready;
@@ -221,7 +223,7 @@ void RgbProcess::stop()
 {
     release(true);
     state_ = Stopped;
-    failed_ = false;
+    failed_ = timed_out_ = false;
 }
 
 bool RgbProcess::receive(char expected, int timeout_ms)

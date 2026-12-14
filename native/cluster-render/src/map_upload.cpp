@@ -135,6 +135,9 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
     uint64_t recent_key = 0;
     unsigned recent_id = 0;
     bool recent_valid = false;
+    uint64_t previous_key = 0;
+    unsigned previous_id = 0;
+    bool previous_valid = false;
     for (uint32_t y = 0; y < rows_; ++y) {
         const Span span = reuse && !mask ? dirty_[y] : Span{0, cols_};
         // Specialise the masked loop below for compact 8-byte blocks.
@@ -154,6 +157,10 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
             unsigned id;
             if (!is_palette && recent_valid && key == recent_key) {
                 id = recent_id;
+            } else if (!is_palette && previous_valid && key == previous_key) {
+                id = previous_id;
+                std::swap(recent_key, previous_key);
+                std::swap(recent_id, previous_id);
             } else {
                 uint16_t pos = (uint16_t)(((key ^ (key >> 31)) * 11400714819323198485ull) >> 48);
                 for (unsigned probes = 0;; ++probes, ++pos) {
@@ -181,6 +188,9 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
                         break;
                 }
                 if (!is_palette) {
+                    previous_key = recent_key;
+                    previous_id = recent_id;
+                    previous_valid = recent_valid;
                     recent_key = key;
                     recent_id = id;
                     recent_valid = true;

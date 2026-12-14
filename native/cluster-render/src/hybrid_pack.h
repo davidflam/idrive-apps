@@ -11,7 +11,7 @@ namespace crs {
 // The CPU owns the previous frame, shifted blocks and dictionary throughout.
 class HybridPack {
 public:
-    explicit HybridPack(const std::string &worker = "", int timeout_ms = 20);
+    explicit HybridPack(const std::string &worker = "", int timeout_ms = 0);
     // True when the selected blocks are ready in packed (CPU, GPU or both).
     // False leaves the caller responsible for its ordinary CPU path.
     bool pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, size_t changed,
@@ -21,7 +21,11 @@ private:
     std::vector<uint32_t> ids_;
     std::vector<uint8_t> cpu_mask_;
     PackCost cost_;
-    const int timeout_ms_;
+    const int timeout_ms_; // Nonzero only for deterministic worker tests.
+    std::string path_;
+    int64_t retry_at_ = 0;
+    unsigned backoff_ms_ = 1000;
+    bool report_caps_ = true;
     unsigned trials_ = 0, gpu_ = 0, cpu_ = 0, split_ = 0;
     bool disabled_ = false;
 };

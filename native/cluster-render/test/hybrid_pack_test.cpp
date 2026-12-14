@@ -20,7 +20,7 @@ static int fake_worker()
         return 1;
     char c;
     for (unsigned i = 0; recv(1, &c, 1, 0) == 1 && c == 'P'; ++i) {
-        if (job->count == 1) {
+        if (job->count == 1 || (i == 2 && job->count == 8192)) {
             sleep(3);
             return 1;
         }
@@ -40,6 +40,16 @@ static void policy_test()
 {
     PackCost cost;
     assert(cost.choose(8191).gpu == 0);
+    const int short_wait = cost.wait_ms(8192, 204800, 0);
+    assert(short_wait >= 12 && short_wait < cost.wait_ms(80000, 2073600, 0));
+    assert(cost.wait_ms(8192, 204800, 5000) == short_wait - 5);
+    assert(cost.wait_ms(86400, 2073600, 40000) == 0);
+    std::vector<uint32_t> dense(16384), sparse(16384);
+    for (unsigned i = 0; i < dense.size(); ++i) {
+        dense[i] = i;
+        sparse[i] = i*5;
+    }
+    assert(cost.choose(16384, dense.data()).predicted_us < cost.choose(16384, sparse.data()).predicted_us);
     for (unsigned j = 0; j < 3; ++j) {
         const auto choice = cost.choose(24000);
         assert(choice.probe && choice.gpu == (j ? 12000u : 24000u));
@@ -83,12 +93,57 @@ int main(int argc, char **argv)
         usleep(10000);
     assert(job);
     job->count = 1;
-    assert(slow.submit() && !slow.finish(10) && slow.failed() && !slow.ready());
+    assert(slow.submit() && !slow.finish(10) && slow.failed() && slow.timed_out() && !slow.ready());
 
     const bool mesa = argc == 2;
+    if (mesa) {
+        RgbProcess worker;
+        assert(worker.start(argv[1]));
+        RgbChannel *channel = nullptr;
+        for (int i = 0; i < 2000 && !(channel = worker.ready()); ++i)
+            usleep(10000);
+        assert(channel);
+        for (unsigned i = 0; i < sizeof channel->atlas; ++i)
+            channel->atlas[i] = (i * 37 + (i >> 7)) & 255;
+        std::vector<uint8_t> expected(RgbChannel::blocks*8);
+        crk::pack_blocks(channel->atlas, 1920, 720, expected.data(), 3);
+        for (unsigned i = 0; i < RgbChannel::blocks; ++i)
+            channel->ids[i] = i;
+        // Tail chunks, slot reuse, and stale telemetry on unmeasured jobs.
+        for (unsigned n : {16384u, 16385u, 32769u, 86400u}) {
+            channel->count = n;
+            channel->measure_gpu = n % 2;
+            channel->gpu_ns = 123;
+            std::memset(channel->output, 0xa5, n*8);
+            assert(worker.submit() && worker.finish(2000));
+            const bool async = channel->capabilities & RgbChannel::AsyncPipeline;
+            assert(channel->chunks == (async ? (n+16383)/16384 : 1));
+            assert(channel->measure_gpu || !channel->gpu_ns);
+            assert(!std::memcmp(channel->output, expected.data(), n*8));
+        }
+    }
     HybridPack hybrid(mesa ? argv[1] : "/proc/self/exe", 2000);
     std::vector<uint8_t> atlas(1920*720*3/2), mask(RgbChannel::blocks);
     std::vector<uint8_t> out(mask.size()*8, 77), ref(out);
+    if (!mesa) {
+        HybridPack restart("/proc/self/exe", 250);
+        std::fill_n(mask.begin(), 16384, 1);
+        crk::pack_marked(atlas.data(), 1920, 720, mask.data(), ref.data(), 3);
+        // Two audits, then an 8192-block split hangs. Poison each output
+        // so that stale data cannot conceal a missing CPU repair.
+        for (unsigned j = 0; j < 5; ++j) {
+            std::fill(out.begin(), out.end(), 77);
+            bool done = false;
+            for (int retry = 0; retry < 400 && !done; ++retry) {
+                done = restart.pack(atlas.data(), mask, 16384, out, nullptr);
+                if (!done)
+                    usleep(10000);
+            }
+            assert(done && out == ref);
+            if (j == 2)
+                assert(!restart.pack(atlas.data(), mask, 16384, out, nullptr));
+        }
+    }
     unsigned seed = 192;
     for (unsigned pass = 0; pass < 4; ++pass) {
         for (auto &a : atlas) {

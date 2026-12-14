@@ -11,17 +11,17 @@ namespace crs {
 
 HybridPack::HybridPack(const std::string &worker, int timeout_ms) : timeout_ms_(timeout_ms)
 {
-    std::string path = worker;
-    if (path.empty()) {
+    path_ = worker;
+    if (path_.empty()) {
         char self[4096];
         const ssize_t n = readlink("/proc/self/exe", self, sizeof self);
         if (n > 0 && size_t(n) < sizeof self) {
-            path.assign(self, size_t(n));
-            path.resize(path.rfind('/') + 1);
-            path += "cluster-rgb-worker";
+            path_.assign(self, size_t(n));
+            path_.resize(path_.rfind('/') + 1);
+            path_ += "cluster-rgb-worker";
         }
     }
-    disabled_ = path.empty() || !process_.start(path);
+    disabled_ = path_.empty() || !process_.start(path_);
     cld::log('I', "hybrid RGB: %s, CPU until verified", disabled_ ? "unavailable" : "starting");
 }
 
@@ -30,7 +30,30 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
 {
     if (disabled_ || mask.size() != RgbChannel::blocks || packed.size() != mask.size()*8)
         return false;
+    if (retry_at_) {
+        if (changed < 8192 || cld::now_ms() < retry_at_) {
+            ++cpu_;
+            return false;
+        }
+        retry_at_ = 0;
+        trials_ = 0;
+        cost_ = PackCost{};
+        report_caps_ = true;
+        cld::log('I', "hybrid RGB: restarting worker, CPU until verified");
+        if (!process_.start(path_)) {
+            disabled_ = true;
+            return false;
+        }
+    }
     RgbChannel *job = process_.ready();
+    if (job && report_caps_) {
+        report_caps_ = false;
+        cld::log('I', "hybrid RGB: dma_buf_import %d modifiers %d async_pipeline %d gpu_timer %d source memfd",
+                 !!(job->capabilities & RgbChannel::DmaBufImport),
+                 !!(job->capabilities & RgbChannel::DmaBufModifiers),
+                 !!(job->capabilities & RgbChannel::AsyncPipeline),
+                 !!(job->capabilities & RgbChannel::GpuTimer));
+    }
     if (!job || changed < 8192) {
         ++cpu_;
         if (cpu_ % 200 == 0)
@@ -46,7 +69,14 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
         crk::pack_marked(atlas, 1920, 720, selected, packed.data(),
                          n < 8192 ? 1 : n < 32768 ? 2 : 3, stats);
     };
-    const auto choice = cost_.choose(changed);
+    ids_.clear();
+    ids_.reserve(RgbChannel::blocks);
+    for (unsigned i = 0; i < mask.size(); ++i)
+        if (mask[i] == 1)
+            ids_.push_back(i);
+    if (ids_.size() != changed)
+        return false;
+    const auto choice = cost_.choose(changed, ids_.data());
     const unsigned count = choice.gpu;
     if (!count) {
         cpu_pack(mask.data(), changed);
@@ -63,21 +93,13 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
     const unsigned skip = (changed - count) / 2;
     const bool audit = trials_ < 2 || trials_ % 60 == 0;
     const unsigned cpu_blocks = audit ? changed : changed - count;
-    ids_.clear();
-    ids_.reserve(RgbChannel::blocks);
-    unsigned seen = 0;
-    for (unsigned i = 0; i < mask.size(); ++i) {
-        if (mask[i] != 1)
-            continue;
-        if (seen >= skip && ids_.size() < count)
-            ids_.push_back(i);
-        ++seen;
-    }
-    if (seen != changed || ids_.size() != count)
-        return false;
-    const RgbRows rows(ids_.front(), ids_.back());
+    const auto ids = ids_.data() + skip;
+    const RgbRows rows(ids[0], ids[count-1]);
+    const size_t bytes = rows.y_bytes + rows.uv_bytes;
+    const bool report = audit || choice.probe || trials_ < 6 || (trials_ + 1) % 50 == 0;
+    job->measure_gpu = report;
     job->count = count;
-    std::memcpy(job->ids, ids_.data(), count*sizeof(uint32_t));
+    std::memcpy(job->ids, ids, count*sizeof(uint32_t));
     std::memcpy(job->atlas + rows.y_offset, atlas + rows.y_offset, rows.y_bytes);
     std::memcpy(job->atlas + rows.uv_offset, atlas + rows.uv_offset, rows.uv_bytes);
     if (!process_.submit())
@@ -88,60 +110,74 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
         cpu_pack(mask.data(), changed);
     else if (cpu_blocks) {
         cpu_mask_ = mask;
-        std::fill(cpu_mask_.begin()+ids_.front(), cpu_mask_.begin()+ids_.back()+1, 0);
+        std::fill(cpu_mask_.begin()+ids[0], cpu_mask_.begin()+ids[count-1]+1, 0);
         cpu_pack(cpu_mask_.data(), cpu_blocks);
     }
     const auto cpu_end = Clock::now();
     // If the CPU already packed its portion, finish only the missing
     // interval on failure. Never access the shared mapping after stop.
     const auto recover = [&]() {
-        disabled_ = true;
         if (audit || !cpu_blocks)
             return audit;
         cpu_mask_.assign(mask.size(), 0);
-        for (auto id : ids_)
-            cpu_mask_[id] = 1;
+        for (unsigned j = 0; j < count; ++j)
+            cpu_mask_[ids[j]] = 1;
         cpu_pack(cpu_mask_.data(), count);
         return true;
     };
-    if (!process_.finish(timeout_ms_)) {
-        cld::log('W', "hybrid RGB: worker failed, CPU only after %u trials", trials_);
+    const int wait_ms = timeout_ms_ ? timeout_ms_ : cost_.wait_ms(count, bytes, us(cpu_end-cpu_start));
+    if (!process_.finish(wait_ms)) {
+        if (process_.timed_out()) {
+            retry_at_ = cld::now_ms() + backoff_ms_;
+            cld::log('W', "hybrid RGB: timeout wait_ms %d retry_ms %u trials %u gpu_blocks %u",
+                     wait_ms, backoff_ms_, trials_, count);
+            backoff_ms_ = std::min(32000u, backoff_ms_*2);
+        } else {
+            disabled_ = true;
+            cld::log('W', "hybrid RGB: worker failed, CPU only after %u trials", trials_);
+        }
         return recover();
     }
+    const auto received = Clock::now();
 
     unsigned checked = 0;
     const unsigned step = audit ? 1 : (count + 31) / 32;
     for (unsigned j = 0; j < count; j += step) {
-        const unsigned id = ids_[j];
+        const unsigned id = ids[j];
         uint8_t ref[8];
         if (!audit)
             crk::pack_block_rect(atlas, 1920, 720, id%480, id/480, id%480+1, id/480+1, ref);
         ++checked;
         if (std::memcmp(job->output + 8*j, audit ? packed.data() + 8*id : ref, 8)) {
             cld::log('W', "hybrid RGB: mismatch block %u, CPU only", id);
+            disabled_ = true;
             process_.stop();
             return recover();
         }
     }
     if (!audit) {
         for (unsigned j = 0; j < count; ++j)
-            std::memcpy(packed.data() + 8*ids_[j], job->output + 8*j, 8);
+            std::memcpy(packed.data() + 8*ids[j], job->output + 8*j, 8);
         if (cpu_blocks)
             ++split_;
         else
             ++gpu_;
     }
-    ++trials_;
+    if (++trials_ == 60)
+        backoff_ms_ = 1000;
     const long elapsed = us(Clock::now()-begin);
     const long cpu_us = cpu_blocks ? us(cpu_end-cpu_start) : 0;
-    cost_.complete(changed, count, audit, cpu_us, job->worker_us, elapsed);
-    if (audit || choice.probe || trials_ <= 6 || trials_ % 50 == 0)
+    cost_.complete(changed, count, audit, cpu_us, job->worker_us, elapsed, bytes, job->upload_us);
+    if (report)
         cld::log('I', "hybrid RGB: %s probe %d CPU %u GPU %u split %u cpu_blocks %u gpu_blocks %u "
                  "checked %u ok atlas_bytes %zu cpu_est_us %.0f predicted_us %.0f wall_us %ld "
-                 "cpu_us %ld worker_us %u upload_us %u dispatch_us %u read_wait_us %u",
+                 "cpu_us %ld worker_us %u upload_us %u dispatch_us %u read_wait_us %u "
+                 "sync_us %u copy_us %u gpu_ns %llu chunks %u stage_us %ld parent_wait_us %ld merge_us %ld wait_ms %d",
                  audit ? "audit" : cpu_blocks ? "split" : "live", choice.probe, cpu_, gpu_, split_,
                  cpu_blocks, count, checked, rows.y_bytes + rows.uv_bytes, choice.cpu_us, choice.predicted_us,
-                 elapsed, cpu_us, job->worker_us, job->upload_us, job->compute_us, job->read_us);
+                 elapsed, cpu_us, job->worker_us, job->upload_us, job->compute_us, job->read_us,
+                 job->sync_us, job->copy_us, (unsigned long long)job->gpu_ns, job->chunks, us(cpu_start-begin), us(received-cpu_end),
+                 elapsed-us(received-begin), wait_ms);
     return true;
 }
 
