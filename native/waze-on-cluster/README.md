@@ -521,6 +521,39 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
   still sends the old one: the picture is scaled to fit, stretched, until
   the restart.
 
+### Head unit GPU diagnostic
+
+With `gpu_probe = 1` (shipped) and `cluster_target = panel`, the service
+waits ten seconds after the first decoded picture and starts two low-priority
+helpers in sequence, once per service run. Each has a seven-second alarm
+and an eight-second parent timeout. Neither joins RAMSES or reads map
+pixels. The map continues to use its normal CPU packer and dictionary.
+
+Export logs in the same session. Look for `gpu-probe:` in
+`waze-on-cluster.log` and the two files below. A missing driver, a missing
+headless context or a timeout is a useful result. The existing GL probe
+in the app tests RAMSES effects separately.
+
+- `run-waze-on-cluster-gpu-egl.txt` reports the headless EGL path, DMA-BUF
+  import and fence flags, GPU renderer, GLES version and compute limits.
+  On capable ES 3.1 hardware the synthetic trial packs selectors for 86,400
+  grayscale 4x4 blocks with fixed black and white endpoints, hashes the
+  results and atomically counts hits in 65,536 buckets. It checks both
+  outputs against a scalar CPU reference. This excludes colour fitting,
+  collision resolution, persistent IDs and the actual display transfer.
+  Known software renderers skip the trial.
+- `run-waze-on-cluster-gpu-cl.txt` reports whether the Intel CM runtime
+  loads and lists GPU devices and sharing capabilities exposed by OpenCL.
+  An advertised extension alone does not demonstrate surface sharing.
+
+Times are elapsed microseconds. `scalar_us` covers the CPU reference.
+`upload_us` includes clearing the histogram, `compute_us` includes the
+dispatch and wait, and `read_us` copies both outputs. `total_us` covers
+those three steps before verification. The first dispatch can include
+driver startup work. Compare subsequent warm passes with `verify ok`.
+There are at most three warm passes. A mismatch or a pass over 50 ms
+stops further passes.
+
 ### Logs
 
 For a report, use the app's **Logs** page (Maps on cluster README, "Logs

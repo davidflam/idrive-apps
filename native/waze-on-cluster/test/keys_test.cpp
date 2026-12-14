@@ -51,6 +51,8 @@ int main()
 
     cld::Config defaults;
     define_keys(&defaults);
+    ok("panel GPU diagnostic enabled by the shipped config only",
+       shipped.num("gpu_probe") == 1 && defaults.num("gpu_probe") == 0);
     ok("guidance is on by default", defaults.num("guidance") == 1);
     ok("the turn card at the top by default", defaults.str("turn_card") == "top");
     ok("the hooks' socket where patch/inmem.js names it", defaults.str("guidance_socket") == "/run/waze-on-cluster/guidance.sock" &&

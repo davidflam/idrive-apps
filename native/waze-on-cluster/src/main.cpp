@@ -28,6 +28,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <poll.h>
+#include <sstream>
 #include <pthread.h>
 #include <sys/signalfd.h>
 #include <unistd.h>
@@ -424,7 +425,7 @@ int serve(Config cfg)
         {"hud_keep_shown", 0, 1},
         {"freeze_ms", 0, 600000},   {"freeze_min_fps", 1, 60},       {"alt_screen_port", 0, 65535},
         {"idle_ms", 1000, 600000},  {"blank_ms", 1000, 600000},
-        {"alt_screen_uid", 0, 4294967294L}, {"gpu_copy", 0, 1},   {"hosted_vpp_scale", 0, 1},
+        {"alt_screen_uid", 0, 4294967294L}, {"gpu_copy", 0, 1}, {"gpu_probe", 0, 1},   {"hosted_vpp_scale", 0, 1},
         {"always_packed", 0, 1},     {"map_updates", 0, 1}};
     for (const Range &r : ranges)
         if (cfg.num(r.key) < r.lo || cfg.num(r.key) > r.hi) {
@@ -523,14 +524,24 @@ int serve(Config cfg)
     Server server(&feed, &guide, &card, &perf);
     Control control(&server);
     server.set_control(&control);
+    GlProbeRun gpu_probe;
+    gpu_probe.set_timeout_ms(8000);
+    std::string gpu_exe, gpu_dir;
+    int64_t gpu_due = -1;
+    unsigned gpu_step = 0;
     {
         /* the GL probe beside this binary, its results beside the FIFO */
         char self[4096];
         const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
         const std::string exe = n > 0 ? std::string(self, (size_t)n) : std::string();
         const std::string::size_type ex = exe.rfind('/'), fx = vc.fifo_path.rfind('/');
-        if (ex != std::string::npos && fx != std::string::npos)
+        if (ex != std::string::npos && fx != std::string::npos) {
             server.set_glprobe_paths(exe.substr(0, ex) + "/woc-glprobe", vc.fifo_path.substr(0, fx) + "/glprobe.txt");
+            if (full_panel && cfg.num("gpu_probe")) {
+                gpu_exe = exe.substr(0, ex) + "/woc-gpu-probe";
+                gpu_dir = vc.fifo_path.substr(0, fx);
+            }
+        }
     }
     if (!control.listen(cfg.str("socket_path"), (unsigned)std::strtoul(cfg.str("socket_mode").c_str(), nullptr, 8),
                         cfg.str("socket_group"), &err)) {
@@ -619,6 +630,8 @@ int serve(Config cfg)
         OutputPart part;
         bool gpu_pictured = false;
         if (producer.take(&frame, &id, &same, &part)) {
+            if (gpu_due < 0 && !gpu_exe.empty())
+                gpu_due = now + 10000;
             if (same)
                 feed.repeat(id, now);
             else if (part.set()) {
@@ -627,6 +640,26 @@ int serve(Config cfg)
             }
             else
                 feed.offer(&frame, id, now);
+        }
+        // Probe once per service run after startup, with each driver in
+        // its own child. Never use a result to change the picture.
+        if (gpu_probe.running()) {
+            GlProbeRun::End end;
+            if (gpu_probe.poll(now, &end)) {
+                std::istringstream report(end.report);
+                std::string line;
+                while (std::getline(report, line))
+                    log_info("gpu-probe: %.400s", line.c_str());
+                if (!end.done)
+                    log_warn("gpu-probe: %s", end.error.c_str());
+            }
+        } else if (gpu_due >= 0 && now >= gpu_due && gpu_step < 2) {
+            const bool egl = gpu_step++ == 0;
+            const char *arg = egl ? "--egl" : "--cl";
+            const auto path = gpu_dir + (egl ? "/gpu-egl.txt" : "/gpu-cl.txt");
+            std::string why;
+            if (!gpu_probe.start(gpu_exe, path, now, &why, arg))
+                log_warn("gpu-probe: %s unavailable: %s", arg, why.c_str());
         }
         if (now - alt_read_ms >= 1000) {
             const AltScreen::State s = cfg.num("alt_screen_port") ? alt.read() : AltScreen::Unknown;

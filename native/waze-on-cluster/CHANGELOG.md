@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Collect head-unit GPU capabilities and a bounded synthetic compute trial
+once per service run after the first full-panel stream starts. Include
+both diagnostic reports in the log export. Map packing stays on the CPU.
+
 Send the renderer inward-rounded cover hints when supported. Let
 adaptive profiles reduce detail under sustained rendering pressure
 even with spare upload capacity. Keep fixed resolutions unchanged.

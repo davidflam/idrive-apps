@@ -413,6 +413,8 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
     var IDS = ['WBA5R1C50KAB12345', 'AB12345', '4e:56:8d:d6:ba:f4', 'Alex Home WiFi', '203.0.113.77', 'Alex\'s iPhone', 'ghp_FAKEtoken0123456789abcdefghijklmnop'];
     put('var/opt/cluster-render/log/cluster-render.log', '2026-11-14 21:05:00.100 W INCIDENT map lost for WBA5R1C50KAB12345\n');
     put('var/opt/waze-on-cluster/log/waze-on-cluster.log', '2026-11-14 21:04:59.900 W INCIDENT peer 4e:56:8d:d6:ba:f4 gone\n');
+    put('run/waze-on-cluster/gpu-egl.txt', 'compute: verified 4096 blocks\n');
+    put('run/waze-on-cluster/gpu-cl.txt', 'opencl: unavailable\n');
     put('run/waze-on-cluster-journal/journal.log', '2026-11-14T20:59:12.500000Z waze-on-cluster-journal.service node[700]: journal-keep: boot 99ffee00, up 12 s\n' +
         '2026-11-14T21:00:00.000000Z kernel: connecting with4e:56:8d:d6:ba:f4 ssid "Alex Home WiFi", len (14)\n' +
         '2026-11-14T21:00:01.000000Z carplay.service carplay[812]: device name: Alex\'s iPhone\n');
@@ -464,6 +466,8 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
     var srv = serve('answer'), r;
     try { r = run(); } finally { srv.kill(); }
     var f = r.files;
+    assert.strictEqual(f['run-waze-on-cluster-gpu-egl.txt'], 'compute: verified 4096 blocks\n');
+    assert.strictEqual(f['run-waze-on-cluster-gpu-cl.txt'], 'opencl: unavailable\n');
     ['cluster-render.log', 'waze-on-cluster.log', 'kept-journal.log', 'kept-journal.log.1', 'kept-journal-20261114T195000Z-shutdown.log',
         'samples.log', 'samples.log.1',
         'waze-on-cluster.local.conf', 'patchd-logs.json', 'incidents.txt', 'wifi.txt', 'time.txt'].forEach(function (n) {

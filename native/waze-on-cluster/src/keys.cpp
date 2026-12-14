@@ -28,6 +28,7 @@ void define_keys(cld::Config *cfg)
     cfg->define("map_updates", "1");
     cfg->define("tex_level_bits", "2");
     cfg->define("gpu_copy", "1");
+    cfg->define("gpu_probe", "0");
     cfg->define("hosted_vpp_scale", "0");
     cfg->define("always_packed", "0");
     cfg->define("hide_bmw_guidance", "1");

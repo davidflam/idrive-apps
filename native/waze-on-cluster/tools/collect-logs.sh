@@ -96,8 +96,8 @@ copy "$ROOT/var/opt/waze-on-cluster/shutdown-aapd" boot-recovery-shutdown-aapd
 for f in /run/cluster-render/*; do
     copy "$f" "run-cluster-render-${f##*/}"
 done
-for f in status.json probe.txt; do
-    copy "/run/waze-on-cluster/$f" "run-waze-on-cluster-$f"
+for f in status.json probe.txt gpu-egl.txt gpu-cl.txt; do
+    copy "$ROOT/run/waze-on-cluster/$f" "run-waze-on-cluster-$f"
 done
 
 if command -v journalctl >/dev/null 2>&1; then

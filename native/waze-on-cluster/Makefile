@@ -353,7 +353,7 @@ target: daemons-target
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w" -v "$(abspath $(CR)):/cr" -w /w $(IMAGE) \
 		make -s -j$(JOBS) BUILD=$(BUILD) CR=/cr target-in-docker
 
-target-in-docker: $(T)/waze-on-cluster $(T)/woc-aa-relays $(T)/woc-glprobe $(T)/libwocpatch.so
+target-in-docker: $(T)/waze-on-cluster $(T)/woc-aa-relays $(T)/woc-glprobe $(T)/woc-gpu-probe $(T)/libwocpatch.so
 
 # The daemons for the head unit: static (musl), in the image
 # daemon/docker/Dockerfile pins, the crates Cargo.lock names; each checked
@@ -492,6 +492,13 @@ $(T)/stub/$(RAMSES_SONAME): $(CR)/abi/libramses19.symbols
 	mkdir -p $(@D)
 	$(PYTHON) $(CR)/tools/ramses_abi.py stub-source $< > $(@D)/ramses_stub.c
 	gcc -shared -Wl,-soname,$(RAMSES_SONAME) -o $@ $(@D)/ramses_stub.c
+
+GPU_PROBE_SRC = src/gpu_probe.cpp src/gpu_probe_egl.cpp src/gpu_probe_cl.cpp
+$(T)/woc-gpu-probe: $(GPU_PROBE_SRC) component.json
+	@mkdir -p $(@D)
+	g++ $(filter-out -g,$(CXXFLAGS)) $(WOC_LINK) -DWOC_VERSION='"$(VERSION)"' -o $@ $(GPU_PROBE_SRC) -ldl
+	strip $@
+	$(PYTHON) $(CR)/dcsm/tools/abi.py check $@ $(CR)/dcsm/abi/libvsomeip3.so.3.symbols
 
 $(T)/woc-glprobe: src/glprobe.cpp $(CR)/src/ramses_dlt.cpp $(CR)/src/ramses_dlt.h $(CR)/src/log.cpp $(CR)/src/ramses_dlt.list \
 		$(T)/stub/$(RAMSES_SONAME)
