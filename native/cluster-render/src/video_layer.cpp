@@ -1064,7 +1064,7 @@ void VideoLayer::begin_probe()
     staged_.probe_us = done - start;
 }
 
-void VideoLayer::end_probe()
+void VideoLayer::end_probe(const uint8_t *src)
 {
     const int64_t start = steady_us_now();
     auto &p = timing_.probe;
@@ -1082,6 +1082,21 @@ void VideoLayer::end_probe()
     const auto cost = steady_us_now() - start;
     p.check_us += cost;
     staged_.probe_us += cost;
+
+    const int64_t check = start + cost;
+    const size_t step = (motion_blocks_.size() + 63) / 64;
+    if (step) {
+        const unsigned bw = p_.w / 4;
+        for (size_t j = (p.samples - 1) % step; j < motion_blocks_.size(); j += step) {
+            const auto &b = motion_blocks_[j];
+            if (!b.reused)
+                timing_.chroma.sample(src, p_.w, p_.h, b.index % bw, b.index / bw,
+                                      packed_.data() + 8 * b.index, reinterpret_cast<const uint8_t *>(&b.original));
+        }
+    }
+    const auto chroma_us = steady_us_now() - check;
+    timing_.chroma_us += chroma_us;
+    staged_.probe_us += chroma_us;
 }
 
 size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole, bool fill, bool refit, int64_t now_ms,
@@ -1270,7 +1285,7 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
     if (p_.native_detail)
         timing_.pack += steady_us_now() - pack_start;
     if (probe)
-        end_probe();
+        end_probe(src);
     size_t bytes = 0;
     *written = true;
     if (p_.palette) {

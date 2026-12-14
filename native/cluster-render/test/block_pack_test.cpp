@@ -300,6 +300,70 @@ static void test_sharp()
     ok("sharp: the ground beside it no darker", side_s[0] >= side[0]);
 }
 
+static void test_chroma()
+{
+    const unsigned w = 12, h = 12;
+    std::vector<uint8_t> atlas(w*h*3/2, 128), actual(w*h/2), ref(w*h/2);
+    bool ranges = true, error = true;
+    for (unsigned plane : {0u, w/2}) {
+        for (unsigned row : {1u, 4u}) {
+            for (unsigned d = 0; d <= 9; ++d) {
+                auto &tap = atlas[(h+row)*w+plane+4];
+                tap = 128 + d;
+                pack_blocks_scalar(atlas.data(), w, h, actual.data());
+                ChromaStats s;
+                const auto *block = actual.data() + 32;
+                s.sample(atlas.data(), w, h, 1, 1, block, block);
+                tap = 128;
+                const unsigned index = d <= 2 ? d : d <= 4 ? 3 : d <= 8 ? 4 : 5;
+                for (unsigned i = 0; i < 5; ++i)
+                    ranges &= s.bins[i].count == (i == index);
+                ranges &= s.sampled == 1 && s.same == 1 && !s.near2 && !s.near4;
+                if (d > 8)
+                    continue;
+                auto uniform = atlas;
+                for (unsigned y = h; y < h*3/2; ++y)
+                    std::memset(uniform.data()+y*w+plane, 128+(d+1)/2, w/2);
+                pack_blocks_scalar(uniform.data(), w, h, ref.data());
+                unsigned sum = 0, peak = 0;
+                for (unsigned y = 4; y < 8; ++y)
+                    for (unsigned x = 4; x < 8; ++x) {
+                        uint8_t a[3], b[3];
+                        block_rgb(actual.data(), w, x, y, a);
+                        block_rgb(ref.data(), w, x, y, b);
+                        for (int c = 0; c < 3; ++c) {
+                            unsigned diff = std::abs(a[c]-b[c]);
+                            sum += diff;
+                            if (diff > peak)
+                                peak = diff;
+                        }
+                    }
+                const auto &bin = s.bins[index];
+                error &= bin.abs_error == sum && bin.over8 == (peak > 8) &&
+                         bin.identical == !std::memcmp(block, ref.data()+32, 8);
+            }
+        }
+    }
+    ok("chroma: both planes, vertical halo, right tap and all ranges", ranges);
+    ok("chroma: error matches a full scalar midpoint pack", error);
+    ChromaStats temporal;
+    uint8_t dark[8] = {}, green[8] = {32}, blue[8] = {1};
+    // Selector 3 mixes one third of the first endpoint into black.
+    std::memset(green + 4, 0xff, 4);
+    std::memset(blue + 4, 0xff, 4);
+    temporal.sample(atlas.data(), w, h, 0, 0, dark, green);
+    temporal.sample(atlas.data(), w, h, 0, 0, dark, blue);
+    ok("chroma: temporal thresholds overlap for small channel changes",
+       !temporal.same && temporal.near2 == 1 && temporal.near4 == 2);
+    ChromaStats edges;
+    pack_blocks_scalar(atlas.data(), w, h, actual.data());
+    uint8_t black[8] = {};
+    edges.sample(atlas.data(), w, h, 0, 0, actual.data(), black);
+    edges.sample(atlas.data(), w, h, 2, 2, actual.data()+64, black);
+    ok("chroma: clamp corner taps and reject large temporal changes",
+       edges.bins[0].identical == 2 && !edges.same && !edges.near2 && !edges.near4);
+}
+
 static void test_hybrid()
 {
     // Constant chroma with flat fills, two-tone text and a gradient.
@@ -321,6 +385,9 @@ static void test_hybrid()
     mask[0] = 0;
     mask[n-1] = 2;
     pack_marked(a.data(), w, h, mask.data(), out.data(), 2, &stats);
+#if defined(__SSE4_1__)
+    ok("hybrid: two three-block tails are part of RGB", stats.tail == 6 && stats.rgb == 6);
+#endif
     ok("hybrid: counts exclude retained and moved blocks",
        stats.flat + stats.two + stats.luma + stats.rgb == 2*n - 2);
     bool same = true;
@@ -354,6 +421,7 @@ int main()
     test_rect_and_differs();
     test_rgb_matches_atlas_shader();
     test_simd_equals_scalar();
+    test_chroma();
     test_hybrid();
     test_layout();
     test_sharp();

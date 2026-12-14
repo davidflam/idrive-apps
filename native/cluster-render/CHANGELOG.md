@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+Reuse the initial selector counts when a compact map block retains both
+RGB565 endpoints after the SIMD refit. Packed bytes stay unchanged.
+
+Map statistics now measure how often small chroma variations could use
+a simpler fit, the resulting RGB error and how often repacking barely
+changes a block. Report incomplete four-block runs separately.
+
 Map statistics now report estimated motion, the cost of measuring it
 and how many more changed blocks could reuse previous map data. The
 renderer continues to draw the same image.

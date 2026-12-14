@@ -52,13 +52,25 @@ inline size_t block_bytes(uint32_t w, uint32_t h) { return (size_t)w / 4 * (h / 
 
 // Accumulated per worker, merged once per slice under the pool lock.
 struct PackStats {
-    uint64_t flat = 0, two = 0, luma = 0, rgb = 0;
+    uint64_t flat = 0, two = 0, luma = 0, rgb = 0, tail = 0;
     void add(const PackStats &s) {
         flat += s.flat;
         two += s.two;
         luma += s.luma;
         rgb += s.rgb;
+        tail += s.tail;
     }
+};
+
+// Diagnostic only. Store disjoint ranges so each block needs at most one fit.
+struct ChromaStats {
+    struct Bin {
+        uint64_t count = 0, identical = 0, abs_error = 0, over8 = 0;
+    };
+    Bin bins[5]{};  // 0, 1, 2, 3-4, 5-8
+    uint64_t sampled = 0, same = 0, near2 = 0, near4 = 0;
+    void sample(const uint8_t *atlas, unsigned w, unsigned h, unsigned bx, unsigned by,
+                const uint8_t *packed, const uint8_t *previous);
 };
 
 /* Packs the w x h picture of a w x atlas_height(h) atlas into out

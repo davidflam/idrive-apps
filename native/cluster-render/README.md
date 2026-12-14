@@ -370,6 +370,27 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
     across windows before dividing, skipping a zero denominator. This
     estimates exact block reuse potential, not savings in bytes or CPU.
     No interpolation or rotation of the pixels within a block is tested.
+
+  The `chroma layer` line samples up to 64 of those marked positions per
+  attempt, skipping vertical copies. It includes all packing paths. On
+  SSE4.1 the `tail` field of `map layer` counts the subset of `rgb` blocks
+  left outside complete groups of four in a run. Other RGB blocks belong
+  to groups that failed the joint constant-chroma check.
+
+  - `same` counts repacked blocks identical to their previous eight bytes.
+    Among the remaining blocks, `near2` and `near4` count those where no
+    decoded channel changed by more than two or four levels respectively.
+    These counts overlap. `mean us` is the extra cost per motion attempt,
+    excluded from the staging budget.
+  - For each 4x4 block, measure the larger of the U and V ranges including
+    filter taps. At each inclusive limit (`t0`, `t1`, `t2`, `t4`, `t8`),
+    replace each plane by its rounded midpoint in a private trial fit.
+    The four values give eligible blocks, byte-identical fits, mean absolute
+    error over all 48 RGB channels per eligible block, and blocks with any
+    channel error above eight. Compare with the current packed image before
+    sharpening. A zero eligible count means no error data. The thresholds
+    are cumulative. Subtract `t0` counts to isolate newly eligible blocks
+    beyond single-block constant chroma. The trial never changes the map.
 - **Bandwidth for a layer.** A layer sent with `others_fps` (PROTOCOL.md
   "Bandwidth for a layer"; only to a service whose hello has `others_fps`
   1) holds every other client's videos to at most that many writes a

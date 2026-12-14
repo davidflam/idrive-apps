@@ -540,6 +540,10 @@ static void motion_probe()
         ok("motion: stats opt-in and exact matches among changed blocks",
            stats ? m.samples == 1 && m.valid == 1 && m.changed > 500 && m.extra * 10 > 9 * m.changed &&
                    m.extra <= m.changed && !m.existing : !m.samples);
+        const auto &chroma = v->timing().chroma;
+        ok("chroma: opt-in bounded sample of neutral map blocks",
+           stats ? chroma.sampled && chroma.sampled <= 64 && chroma.bins[0].identical == chroma.sampled
+                 : !chroma.sampled);
         std::vector<uint8_t> expected(w*h/2);
         crk::pack_blocks(cur.data(), w, h, expected.data(), 1);
         bool found = false;
@@ -621,12 +625,21 @@ static void map_log_window()
     t.probe.changed = 150;
     t.probe.existing = 20;
     t.probe.extra = 45;
+    t.chroma.sampled = 3;
+    t.chroma.same = 1;
+    t.chroma.bins[0].count = t.chroma.bins[0].identical = 1;
+    t.chroma.bins[2].count = t.chroma.bins[2].over8 = 1;
+    t.chroma.bins[2].abs_error = 48;
+    t.chroma_us = 90;
     window.sample(77, p, 20, 21100, w, t);
     window.sample(77, p, 20, 26100, w, t);
     cld::log_lines_since(&seq, &lines);
     ok("motion: separate mean costs, no duplicate counters in the idle window",
-       lines.size() == 1 && lines[0].find("motion layer 77: 2 samples 1 valid, mean us estimate 150.0 check 30.0, "
+       lines.size() == 2 && lines[0].find("motion layer 77: 2 samples 1 valid, mean us estimate 150.0 check 30.0, "
                                           "blocks changed 150 existing 20 extra 45") != std::string::npos);
+    ok("chroma: cumulative thresholds and mean cost, silent on idle",
+       lines.size() == 2 && lines[1].find("chroma layer 77: 3 blocks same 1 near2 0 near4 0, mean us 45.0") != std::string::npos &&
+       lines[1].find("t0=1/1/0.000/0 t1=1/1/0.000/0 t2=2/1/0.500/1 t4=2/1/0.500/1 t8=2/1/0.500/1") != std::string::npos);
 }
 
 static void fused_map()

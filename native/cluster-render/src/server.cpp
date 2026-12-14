@@ -503,14 +503,15 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
         const uint64_t writes = t.writes - timing.writes;
         if (frames || bytes || holds || writes || w.failed != baseline.failed || cld::log_verbose)
             log_info("map layer %u: %ux%u at %u fps, %llu frames, %llu bytes, %llu holds in %lld ms, "
-                     "%.1f ms mean offer to flush, blocks flat %llu two %llu luma %llu rgb %llu",
+                     "%.1f ms mean offer to flush, blocks flat %llu two %llu luma %llu rgb %llu tail %llu",
                      id, p.w, p.h, fps, (unsigned long long)frames, (unsigned long long)bytes,
                      (unsigned long long)holds, (long long)elapsed,
                      frames ? double(w.age_ms - baseline.age_ms) / frames : 0.0,
                      (unsigned long long)(t.blocks.flat - timing.blocks.flat),
                      (unsigned long long)(t.blocks.two - timing.blocks.two),
                      (unsigned long long)(t.blocks.luma - timing.blocks.luma),
-                     (unsigned long long)(t.blocks.rgb - timing.blocks.rgb));
+                     (unsigned long long)(t.blocks.rgb - timing.blocks.rgb),
+                     (unsigned long long)(t.blocks.tail - timing.blocks.tail));
         const auto &m = t.probe, &prev = timing.probe;
         const uint64_t samples = m.samples - prev.samples;
         if (samples) {
@@ -523,6 +524,30 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
                      (unsigned long long)(m.changed - prev.changed), (unsigned long long)(m.existing - prev.existing),
                      (unsigned long long)(m.extra - prev.extra), last.dx, last.dy, last.radians * 57.295779513,
                      last.scale, last.inliers, last.points);
+        }
+        const auto &c = t.chroma, &old = timing.chroma;
+        if (samples && c.sampled != old.sampled) {
+            std::string ranges;
+            unsigned long long count = 0, identical = 0, over8 = 0;
+            uint64_t error = 0;
+            unsigned i = 0;
+            for (int limit : {0, 1, 2, 4, 8}) {
+                const auto &a = c.bins[i], &b = old.bins[i];
+                count += a.count - b.count;
+                identical += a.identical - b.identical;
+                over8 += a.over8 - b.over8;
+                error += a.abs_error - b.abs_error;
+                char buf[96];
+                std::snprintf(buf, sizeof buf, " t%d=%llu/%llu/%.3f/%llu", limit, count, identical,
+                              count ? error / (48.0 * count) : 0.0, over8);
+                ranges += buf;
+                ++i;
+            }
+            log_info("chroma layer %u: %llu blocks same %llu near2 %llu near4 %llu, mean us %.1f,"
+                     " eligible/equal/mae/over8%s", id, (unsigned long long)(c.sampled - old.sampled),
+                     (unsigned long long)(c.same - old.same), (unsigned long long)(c.near2 - old.near2),
+                     (unsigned long long)(c.near4 - old.near4), double(t.chroma_us - timing.chroma_us) / samples,
+                     ranges.c_str());
         }
         if (p.native_detail && writes) {
             const double divisor = 1000.0 * writes;

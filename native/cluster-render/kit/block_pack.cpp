@@ -576,9 +576,13 @@ void fit_block(const Block &p, uint8_t *out, bool simd)
             n0[c] = 3 * (B * P[c] - C * Q);
             n1[c] = 3 * (A * Q - C * P[c]);
         }
+        const auto old0 = q0, old1 = q1;
         q0 = (uint16_t)(q(n0[0], 31) << 11 | q(n0[1], 63) << 5 | q(n0[2], 31));
         q1 = (uint16_t)(q(n1[0], 31) << 11 | q(n1[1], 63) << 5 | q(n1[2], 31));
-        counts(p, q0, q1, cnt, simd);
+        // The selector thresholds depend only on the two quantized endpoints.
+        // Keep the scalar reference independent of this shortcut.
+        if (!simd || q0 != old0 || q1 != old1)
+            counts(p, q0, q1, cnt, simd);
     }
     out[0] = (uint8_t)q0;
     out[1] = (uint8_t)(q0 >> 8);
@@ -679,6 +683,14 @@ void pack_rgb(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t bx0, uint32
     }
 }
 
+void chroma_bias(int cb, int cr, int bias[3])
+{
+    const int u = (cb - 128) * 8, v = (cr - 128) * 8;
+    bias[0] = (11485 * v + 32768) >> 16;
+    bias[1] = (-2819 * u - 5850 * v + 32768) >> 16;
+    bias[2] = (14516 * u + 32768) >> 16;
+}
+
 #if defined(__SSE4_1__)
 // Four adjacent blocks share nine chroma columns, including the right
 // neighbour for odd pixels. Check both planes and the vertical filter halo.
@@ -706,9 +718,8 @@ void fit_luma(const uint8_t *a, unsigned w, unsigned h, unsigned x, unsigned y,
               uint8_t *out, PackStats &stats)
 {
     const auto *uv = a + (size_t)(h + y / 2) * w + x / 2;
-    const int u = (uv[0]-128) * 8, v = (uv[w / 2]-128) * 8;
-    const int bias[] = {(11485 * v + 32768) >> 16, (-2819 * u - 5850 * v + 32768) >> 16,
-                        (14516 * u + 32768) >> 16};
+    int bias[3];
+    chroma_bias(uv[0], uv[w / 2], bias);
     auto rgb = [&](int l) {
         const int c[] = {clamp_int(l + bias[0]), clamp_int(l + bias[1]), clamp_int(l + bias[2])};
         return to565(c);
@@ -776,6 +787,8 @@ void pack_part(const uint8_t *a, uint32_t w, uint32_t h, uint32_t x0, uint32_t x
                uint8_t *out, size_t stride, bool simd, PackScratch *scratch)
 {
 #if defined(__SSE4_1__)
+    if (simd)
+        scratch->stats.tail += ((x1 - x0) % 4) * (y1 - y0);
     if (simd && x1 - x0 >= 4) {
         for (unsigned y = y0; y < y1; ++y) {
             unsigned start = x0;
@@ -1081,6 +1094,68 @@ void block_rgb_sharp(const uint8_t *packed, uint32_t w, uint32_t h, uint32_t x, 
         const double v = (wt * (a[k] + b[k] + d[k] + f[k]) + c[k]) / (1.0 + 4.0 * wt);
         rgb[k] = clamp_level(std::min(1.0, std::max(0.0, v)) * 255.0);
     }
+}
+
+void ChromaStats::sample(const uint8_t *atlas, unsigned w, unsigned h, unsigned bx, unsigned by,
+                         const uint8_t *packed, const uint8_t *previous)
+{
+    // Compare decoded channels before sharpening, including selector changes.
+    auto peak_error = [&](const uint8_t *other, uint64_t &sum) {
+        int peak = 0;
+        for (unsigned i = 0; i < 16; ++i) {
+            uint8_t a[3], b[3];
+            block_rgb(packed, 4, i % 4, i / 4, a);
+            block_rgb(other, 4, i % 4, i / 4, b);
+            for (int c = 0; c < 3; ++c) {
+                const int d = std::abs(a[c] - b[c]);
+                sum += d;
+                peak = std::max(peak, d);
+            }
+        }
+        return peak;
+    };
+    ++sampled;
+    if (!std::memcmp(packed, previous, 8)) {
+        ++same;
+    } else {
+        uint64_t ignored = 0;
+        const int peak = peak_error(previous, ignored);
+        near2 += peak <= 2;
+        near4 += peak <= 4;
+    }
+
+    // Include every tap of the chroma filter, clamped at picture edges.
+    int mid[2], spread = 0;
+    for (unsigned plane = 0; plane < 2; ++plane) {
+        int lo = 255, hi = 0;
+        for (unsigned y = by ? 2 * by - 1 : 0; y <= std::min(2 * by + 2, h / 2 - 1); ++y) {
+            const auto *row = atlas + size_t(h + y) * w + plane * (w / 2);
+            for (unsigned x = 2 * bx; x <= std::min(2 * bx + 2, w / 2 - 1); ++x) {
+                lo = std::min(lo, int(row[x]));
+                hi = std::max(hi, int(row[x]));
+            }
+        }
+        mid[plane] = (lo + hi + 1) / 2;
+        spread = std::max(spread, hi - lo);
+    }
+    if (spread > 8)
+        return;
+    auto &bin = bins[spread <= 2 ? spread : spread <= 4 ? 3 : 4];
+    ++bin.count;
+    int bias[3];
+    chroma_bias(mid[0], mid[1], bias);
+    Block block;
+    for (unsigned i = 0; i < 16; ++i) {
+        const int l = atlas[size_t(4 * by + i / 4) * w + 4 * bx + i % 4];
+        for (int c = 0; c < 3; ++c)
+            block.c[c][i] = clamp_int(l + bias[c]);
+    }
+    uint8_t candidate[8];
+    fit_block(block, candidate, true);
+    if (!std::memcmp(packed, candidate, 8))
+        ++bin.identical;
+    else
+        bin.over8 += peak_error(candidate, bin.abs_error) > 8;
 }
 
 }  // namespace crk
