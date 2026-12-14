@@ -390,6 +390,12 @@ int main()
             direct.resize(palette ? crk::palette_bytes(width, height) : crk::block_bytes(width, height));
             for (size_t i = 0; i < direct.size(); ++i)
                 direct[i] = (uint8_t)((i * 131 + i / (width * 3)) % 251);
+            // Mix equal endpoints with arbitrary selectors into the strip.
+            if (!palette)
+                for (size_t i = 0; i + 8 <= direct.size(); i += 19 * 8) {
+                    direct[i + 2] = direct[i];
+                    direct[i + 3] = direct[i + 1];
+                }
             // Repeat a strip, retaining enough distinct tiles for two-byte ids.
             const size_t strip = (size_t)width * (palette ? 24 : 16);
             for (size_t i = strip; i < direct.size(); ++i)

@@ -78,36 +78,50 @@ static const char *const kBlockColor = R"(    float ty = (blk.y + 0.5) * inv_tex
  * to the picture), then contrast-adaptive sharpening (AMD FidelityFX CAS's
  * cross form) per channel: the weight -amp / (8 - 3 * 0.6) of each
  * neighbour, amp = sqrt(min(mn, 1 - mx) / mx) over the five, so flat areas
- * and hard edges that already span the range are left nearly alone. Ten
- * fetches a pixel against two. */
+ * and hard edges that already span the range are left nearly alone. Read
+ * the centre block once and fetch another only across a 4x4 boundary. */
 static const char *const kSharpBody = R"(
-vec3 px(vec2 p) {
-    p = clamp(p, vec2(0.0), u_size - 1.0);
-    vec2 blk = floor(p * 0.25);
-    vec2 q = p - blk * 4.0;
+struct Block {
+    vec3 a;
+    vec3 b;
+    vec4 selectors;
+};
+Block readBlock(vec2 blk) {
     vec2 inv_tex = vec2(2.0, 4.0) / u_size;
 #ifdef MAP_INDEX
     blk = map_block(blk);
 #endif
     float ty = (blk.y + 0.5) * inv_tex.y;
     vec4 e = texture2D(u_image, vec2((blk.x * 2.0 + 0.5) * inv_tex.x, ty));
-    vec4 s = texture2D(u_image, vec2((blk.x * 2.0 + 1.5) * inv_tex.x, ty));
+    vec4 selectors = texture2D(u_image, vec2((blk.x * 2.0 + 1.5) * inv_tex.x, ty));
     vec3 c0 = rgb565(byte_of(e.r), byte_of(e.g));
     vec3 c1 = rgb565(byte_of(e.b), byte_of(e.a));
-    float row = byte_of(q.y < 1.0 ? s.r : q.y < 2.0 ? s.g : q.y < 3.0 ? s.b : s.a);
+    return Block(c0, c1, selectors);
+}
+vec3 pixel(Block block, vec2 q) {
+    float row = byte_of(q.y < 1.0 ? block.selectors.r : q.y < 2.0 ? block.selectors.g :
+                              q.y < 3.0 ? block.selectors.b : block.selectors.a);
     float mul = q.x < 1.0 ? 1.0 : q.x < 2.0 ? 0.25 : q.x < 3.0 ? 0.0625 : 0.015625;
     float shifted = floor(row * mul);
     float sel = shifted - floor(shifted * 0.25) * 4.0;
     float w = sel < 0.5 ? 0.0 : sel < 1.5 ? 1.0 : sel < 2.5 ? (1.0 / 3.0) : (2.0 / 3.0);
-    return mix(c0, c1, w);
+    return mix(block.a, block.b, w);
+}
+vec3 neighbour(Block centre, vec2 centreBlock, vec2 p) {
+    p = clamp(p, vec2(0.0), u_size - 1.0);
+    vec2 blk = floor(p * 0.25);
+    if (all(equal(blk, centreBlock))) return pixel(centre, p - blk * 4.0);
+    return pixel(readBlock(blk), p - blk * 4.0);
 }
 void main() {
     vec2 p = clamp(floor(v_uv * u_size), vec2(0.0), u_size - 1.0);
-    vec3 c = px(p);
-    vec3 a = px(p - vec2(0.0, 1.0));
-    vec3 b = px(p - vec2(1.0, 0.0));
-    vec3 d = px(p + vec2(1.0, 0.0));
-    vec3 f = px(p + vec2(0.0, 1.0));
+    vec2 blk = floor(p * 0.25);
+    Block centre = readBlock(blk);
+    vec3 c = pixel(centre, p - blk * 4.0);
+    vec3 a = neighbour(centre, blk, p - vec2(0.0, 1.0));
+    vec3 b = neighbour(centre, blk, p - vec2(1.0, 0.0));
+    vec3 d = neighbour(centre, blk, p + vec2(1.0, 0.0));
+    vec3 f = neighbour(centre, blk, p + vec2(0.0, 1.0));
     vec3 mn = min(min(min(a, b), min(d, f)), c);
     vec3 mx = max(max(max(a, b), max(d, f)), c);
     vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 0.00001), 0.0, 1.0));
@@ -159,18 +173,23 @@ uvec4 bytesAt(ivec2 p) {
 vec3 rgb565(uint v) {
     return vec3(v >> 11u, (v >> 5u) & 63u, v & 31u) * vec3(1.0/31.0, 1.0/63.0, 1.0/31.0);
 }
-Block readBlock(ivec2 b) {
+Block readBlock(ivec2 b, bool flatShortcut) {
     if (u_indexed > 0.5) {
         int cols = int(u_size.x) >> 2;
         int n = (b.y & 3) * cols + b.x;
         uvec4 pair = bytesAt(ivec2(n >> 1, b.y >> 2));
         uvec2 id = (n & 1) == 0 ? pair.rg : pair.ba;
         int i = int(id.x | (id.y << 8u));
-        int row = i / cols;
+        // The 1920-wide panel has a fixed divisor for every fragment.
+        int row = cols == 480 ? i / 480 : i / cols;
         b = ivec2(i - row * cols, ((int(u_size.y) + 15) >> 4) + row);
     }
     b.x *= 2;
     uvec4 e = bytesAt(b);
+    if (flatShortcut && all(equal(e.xy, e.zw))) {
+        vec3 flatColor = rgb565(e.x | (e.y << 8u));
+        return Block(flatColor, flatColor, 0u);
+    }
     uvec4 s = bytesAt(b + ivec2(1, 0));
     return Block(rgb565(e.x | (e.y << 8u)), rgb565(e.z | (e.w << 8u)),
                  s.x | (s.y << 8u) | (s.z << 16u) | (s.w << 24u));
@@ -185,17 +204,19 @@ vec3 pixel(Block b, ivec2 p) {
     const char *start = R"(
 void main() {
     ivec2 p = ivec2(clamp(floor(v_uv * u_size), vec2(0.0), u_size - 1.0));
-    Block centre = readBlock(p >> 2);
+    Block centre = readBlock(p >> 2, allowFlat);
     vec3 c = pixel(centre, p);
 )";
     if (!sharpen)
-        return std::string(decode) + start + "    colour = vec4(c, u_opacity);\n}";
+        return std::string(decode) + "const bool allowFlat = true;\n" + start + "    colour = vec4(c, u_opacity);\n}";
     // Fetch neighbours only when crossing a block boundary.
     return std::string(decode) + R"(
+// Keep the original interpolation rounding for sharpening.
+const bool allowFlat = false;
 vec3 neighbour(Block centre, ivec2 p, ivec2 delta) {
     ivec2 q = clamp(p + delta, ivec2(0), ivec2(u_size) - 1);
     if (all(equal(q >> 2, p >> 2))) return pixel(centre, q);
-    return pixel(readBlock(q >> 2), q);
+    return pixel(readBlock(q >> 2, allowFlat), q);
 }
 )" + start + R"(    vec3 a = neighbour(centre, p, ivec2(0, -1));
     vec3 b = neighbour(centre, p, ivec2(-1, 0));

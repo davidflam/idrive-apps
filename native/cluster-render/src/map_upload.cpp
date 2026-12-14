@@ -189,9 +189,22 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
                 const auto m = _mm_loadu_si128(reinterpret_cast<const __m128i *>(ptr));
                 unsigned bits = 0xffffu ^ _mm_movemask_epi8(_mm_cmpeq_epi8(m, _mm_setzero_si128()));
                 if (bits == 0xffffu) {
-                    for (unsigned j = 0; j < 16; ++j)
-                        if (!encode_one(x + j, false))
+                    // A run of sixteen identical compact blocks needs one
+                    // lookup and two contiguous stores of the resulting ID.
+                    const size_t i = (size_t)y * cols_ + x;
+                    const auto *src = blocks.data() + i * 8;
+                    if (!std::memcmp(src, src + 8, 15 * 8)) {
+                        if (!encode_one(x, false))
                             return 0;
+                        uint8_t *dst = dictionary_.data() + i * 2;
+                        const auto ids = _mm_set1_epi16((short)(dst[0] | dst[1] << 8));
+                        _mm_storeu_si128(reinterpret_cast<__m128i *>(dst), ids);
+                        _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + 16), ids);
+                    } else {
+                        for (unsigned j = 0; j < 16; ++j)
+                            if (!encode_one(x + j, false))
+                                return 0;
+                    }
                 } else {
                     while (bits) {
                         if (!encode_one(x + __builtin_ctz(bits), false))
@@ -215,13 +228,19 @@ static size_t cost(const UploadPlan &p) { return p.bytes + kRectCost * p.rects.s
 // Encoded bytes need equality only. Coalesce identical spans vertically.
 // A tile size that exceeds the write limit can be abandoned immediately.
 static bool encoded_changes(const uint8_t *a, const uint8_t *b, uint32_t stride, uint32_t rows,
-                            uint32_t bpp, uint32_t tile, UploadPlan &out)
+                            uint32_t bpp, uint32_t tile, UploadPlan &out, uint32_t stable_begin, uint32_t stable_end)
 {
     const uint32_t step = tile * (bpp == 1 ? 4 : 8);
     std::array<size_t, kMaxWrites> open, next;
     size_t count = 0;
     for (uint32_t y = 0; y < rows; y += tile) {
         const uint32_t h = std::min(tile, rows - y);
+        // Existing entries of a persistent dictionary are immutable.
+        // Skip only complete comparison tiles to keep rectangle boundaries.
+        if (y >= stable_begin && y + h <= stable_end) {
+            count = 0;
+            continue;
+        }
         const size_t off = (size_t)y * stride;
         if (!std::memcmp(a + off, b + off, (size_t)h * stride)) {
             count = 0;
@@ -271,7 +290,8 @@ static bool encoded_changes(const uint8_t *a, const uint8_t *b, uint32_t stride,
 }
 
 static UploadPlan changes(const MapUpload::Bytes &before, const MapUpload::Bytes &after,
-                          size_t bytes, uint32_t stride, uint32_t bpp)
+                          size_t bytes, uint32_t stride, uint32_t bpp,
+                          uint32_t stable_begin = 0, uint32_t stable_end = 0)
 {
     const uint32_t rows = (uint32_t)(bytes / stride);
     const uint32_t width = stride / bpp;
@@ -281,7 +301,7 @@ static UploadPlan changes(const MapUpload::Bytes &before, const MapUpload::Bytes
         const uint32_t common = std::min(rows, (uint32_t)(before.size() / stride));
         for (unsigned tile : {4u, 8u, 16u, 32u}) {
             UploadPlan delta;
-            if (!encoded_changes(before.data(), after.data(), stride, common, bpp, tile, delta))
+            if (!encoded_changes(before.data(), after.data(), stride, common, bpp, tile, delta, stable_begin, stable_end))
                 continue;
             if (common < rows) {
                 delta.rects.push_back({0, common, width, rows - common});
@@ -309,14 +329,20 @@ UploadPlan MapUpload::choose(const Bytes &blocks, unsigned bank, bool index,
     const size_t max = total - total / 16;
     const size_t limit = dst.indexed ? max : std::min(max, cost(direct) - cost(direct) / 16);
     const bool reuse = persistent && dst.indexed;
+    const size_t old_count = count_;
     size_t n = index ? encode(blocks, limit, reuse, reuse ? mask : nullptr) : 0;
+    // A partial last row can acquire new entries. A rebuild can
+    // replace any ID and must compare every row.
+    uint32_t stable_end = 0;
+    if (reuse && n && bpp_ == 4)
+        stable_end = old_count == count_ ? n / stride_ : prefix_ + old_count / cols_;
     if (!n && reuse)
         n = encode(blocks, max, false);
     if (n) {
         // Direct foveated planes leave unused columns uninitialised
         // on the GPU. Never rely on those bytes when switching layouts.
         auto delta = persistent && !dst.indexed ? changes({}, dictionary_, n, stride_, bpp_)
-                                                : changes(dst.bytes, dictionary_, n, stride_, bpp_);
+            : changes(dst.bytes, dictionary_, n, stride_, bpp_, prefix_, stable_end);
         if (cost(delta) < cost(direct)) {
             dst.indexed = true;
             if (reuse && delta.bytes < n / 2) {

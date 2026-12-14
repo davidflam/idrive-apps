@@ -931,6 +931,48 @@ static void native_indexed()
     ok("native: index planning recorded separately", v->timing().index && v->timing().writes >= 3);
 }
 
+static void compact_runs()
+{
+    const unsigned cols = 48, rows = 64, n = cols * rows;
+    MapUpload plane(cols * 4, rows * 4);
+    MapUpload::Bytes raw(n * 8), gpu(n * 8), mask(n, 1);
+    const crk::PixelRect all{0, 0, cols, rows};
+    auto put = [&](unsigned i, unsigned value) {
+        const uint64_t key = value * 0x928aff07bd5132ebULL;
+        std::memcpy(raw.data() + 8*i, &key, 8);
+    };
+    auto check = [&](bool first) {
+        const auto p = plane.patch(raw, {all}, 0, true, first ? nullptr : mask.data());
+        if (!plane.indexed(0))
+            return false;
+        crk::copy_rects(gpu.data(), plane.pixels(0).data(), plane.width(), 4, p.rects);
+        plane.commit(0, true);
+        for (unsigned i = 0; i < n; ++i) {
+            const size_t off = n * 2 + 8 * (gpu[2*i] + 256 * gpu[2*i+1]);
+            if (off + 8 > gpu.size() || std::memcmp(gpu.data()+off, raw.data()+8*i, 8))
+                return false;
+        }
+        return true;
+    };
+    // Leave one free entry in a row far beyond the index prefix.
+    for (unsigned i = 0; i < n; ++i)
+        put(i, i % (cols * 12 - 1));
+    bool same = check(true);
+    std::fill(mask.begin(), mask.end(), 0);
+    for (unsigned i = n-16; i < n; ++i) {
+        mask[i] = 1 + (i & 1);
+        put(i, 700);
+    }
+    ok("compact runs: repeat a two-byte ID in the last partial dictionary row", same && check(false));
+    raw.back() ^= 128;
+    ok("compact runs: last selector breaks a run and appends a new row", check(false));
+    for (unsigned i = n-16; i < n; ++i)
+        put(i, 432);
+    ok("compact runs: existing IDs need only index changes", check(false));
+    const auto unchanged = plane.patch(raw, {all}, 0, true, mask.data());
+    ok("compact runs: repeated masked update sends no bytes", plane.indexed(0) && !unchanged.bytes);
+}
+
 static void compact_updates()
 {
     const unsigned w = 1920, h = 720, cols = w / 4, rows = h / 4;
@@ -5079,6 +5121,7 @@ int main()
     packed_cover();
     native_detail();
     native_indexed();
+    compact_runs();
     compact_updates();
     panel_updates();
     map_stream();

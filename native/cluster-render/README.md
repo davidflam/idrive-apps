@@ -316,6 +316,18 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   own separate rows. Indexed updates reuse exact block masks, including
   vertically moved blocks. A dictionary rebuild always considers the
   full image. The upload budget and wire format stay the same.
+  For a masked compact update on SSE2, a fully marked run of 16
+  identical blocks shares one dictionary lookup. When IDs stay stable,
+  the upload planner skips complete comparison tiles containing only
+  old dictionary entries. New entries in a partially filled row and
+  dictionary rebuilds still go through the byte comparison.
+- **GPU block decoding.** On ES 3 with sharpening off, equal RGB565
+  endpoints determine the pixel without reading the selector texel.
+  Sharpening keeps the original interpolation to preserve rounding.
+  The ES 2 sharpening shader now reuses the centre block for neighbours
+  within the same 4x4 square, as the ES 3 shader already does. These
+  changes run on the display GPU. Packing and dictionary construction
+  remain on the host CPU and require no GPU readback.
 - **Native panel detail.** Fixed 1920×720 compact maps with
   `native_detail` use 16×16 atlas tiles. A hold, a fresh upload over
   90% of the per-frame allowance or a smoothed staging time above 60%

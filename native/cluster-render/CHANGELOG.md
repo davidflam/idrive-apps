@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Speed up compact map indexing for repeated blocks and avoid scanning
+unchanged dictionary rows. The ES 3 map decoder can skip a texture
+read for flat colours without sharpening. The ES 2 sharpening shader
+shares the centre block across neighbouring pixels.
+
 Speed up compact map planning for 16-pixel-wide tiles. Check faint
 changes in groups when the previous image rules out a black block.
 The same updates remain eligible for immediate display.
