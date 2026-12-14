@@ -107,6 +107,7 @@ bool crs::service_config(const cld::Config &cfg, int generation, ServiceConfig *
     sc.socket_mode = (unsigned)std::strtoul(cfg.str("socket_mode").c_str(), nullptr, 8);
     sc.socket_group = cfg.str("socket_group");
     sc.status_path = cfg.str("status_path");
+    sc.hybrid_rgb = generation == 7 && cfg.num("hybrid_rgb") == 1;
     sc.backend = generation == 8 ? "id8" : "id7";
     sc.ceiling.path = "/var/opt/cluster-render/state/upload-ceiling";
     sc.ceiling.user_set = ceiling_set;

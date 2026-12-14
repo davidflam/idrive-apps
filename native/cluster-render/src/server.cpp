@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 Robert Nisipeanu */
 #include "server.h"
+#include "hybrid_pack.h"
 
 #include "curves.h"
 
@@ -1306,6 +1307,12 @@ void Server::op_layer(Client &c, const cr::Json &j, int64_t now_ms)
         vp.upscale = k[16].cur != 0;
         vp.map_updates = k[17].cur != 0;
         vp.native_detail = k[18].cur != 0;
+        if (hybrid_enabled_ && vp.native_detail && vp.map_updates && vp.always_packed &&
+            !vp.palette && vp.w == 1920 && vp.h == 720) {
+            if (!hybrid_)
+                hybrid_ = std::make_shared<HybridPack>();
+            vp.hybrid = hybrid_;
+        }
         id = comp_->add_video(c.id, target, lp, vp, now_ms, &err);
     } else if (kind == "image") {
         double iw = lp.rect.w, ih = lp.rect.h, fps = 30;

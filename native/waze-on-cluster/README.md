@@ -523,13 +523,17 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
 
 ### Head unit GPU diagnostic
 
-With `gpu_probe = 1` (shipped) and `cluster_target = panel`, the service
+The hybrid package leaves the separate diagnostic off to avoid competing
+with the renderer. Its automated log export includes `cluster-render.log`,
+where the renderer reports `hybrid RGB:` decisions.
+
+With `gpu_probe = 1` and `cluster_target = panel`, the service
 waits ten seconds after the first decoded picture and starts two low-priority
 helpers in sequence, once per service run. Each has a seven-second alarm
 and an eight-second parent timeout. The capture service copies up to
 three decoded YUV atlases into an anonymous memory file before masking
 or scaling. Only the EGL child receives it. No pictures are written to
-the reports. The map keeps using its normal CPU packer and dictionary.
+the reports. The renderer selects the live packer independently.
 
 Export logs in the same session. Look for `gpu-probe:` in
 `waze-on-cluster.log` and the two files below. A missing driver, a missing

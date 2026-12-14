@@ -48,6 +48,7 @@ public:
 
     Server(Compositor *comp, SlotManager *slots, const std::string &backend);
     ~Server();
+    void enable_hybrid_rgb() { hybrid_enabled_ = true; }
 
     /* The systemd-passed socket (fd 3) if there is one, else path. */
     bool listen(const std::string &path, unsigned mode, const std::string &group, std::string *err);
@@ -233,6 +234,8 @@ private:
     Compositor *comp_;
     SlotManager *slots_;
     std::string backend_;
+    bool hybrid_enabled_ = false;
+    std::shared_ptr<HybridPack> hybrid_;
     SceneFiles scene_files_;
     std::vector<std::string> drop_ins_;
     int listen_fd_ = -1;

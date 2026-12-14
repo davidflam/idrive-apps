@@ -74,6 +74,7 @@ namespace crs {
 bool write_rolled(Graph &g, int buf, uint32_t tx, uint32_t tw, uint32_t y0, uint32_t n, const uint8_t *px,
                   uint32_t roll, uint32_t rows, size_t &accepted);
 
+class HybridPack;
 struct VideoParams {
     uint32_t w = 1088, h = 480;      /* the frame's size; the atlas is w x h*3/2 */
     uint32_t level_bits = 2;         /* round_levels (yuv_atlas.h); 0: exact */
@@ -117,6 +118,7 @@ struct VideoParams {
      * with or without scroll, smooth and fovea. */
     bool upscale = false;
     bool map_updates = false;
+    std::shared_ptr<HybridPack> hybrid;
     bool native_detail = false;   // budget-aware detail for the native compact panel
 };
 

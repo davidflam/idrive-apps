@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <string>
+#include "rgb_process.h"
+#include "block_pack.h"
+
+namespace crs {
+
+// Shared by the service's native panel layers on the compositor thread.
+// The CPU owns the previous frame, shifted blocks and dictionary throughout.
+class HybridPack {
+public:
+    explicit HybridPack(const std::string &worker = "", int timeout_ms = 20);
+    // True when the selected blocks are ready in packed (CPU audit or GPU).
+    // False leaves the caller responsible for its ordinary CPU path.
+    bool pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, size_t changed,
+              std::vector<uint8_t> &packed, crk::PackStats *stats);
+private:
+    RgbProcess process_;
+    std::vector<uint32_t> ids_;
+    const int timeout_ms_;
+    unsigned trials_ = 0, gpu_ = 0, cpu_ = 0, limit_ = 36288;
+    bool disabled_ = false;
+};
+
+}

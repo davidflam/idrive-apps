@@ -62,6 +62,7 @@ struct ServiceConfig {
     /* The loss guard (loss_guard.h). */
     LossGuardConfig loss_guard;
     /* Shader pacing (Compositor::set_shader_pace_ms); pace 0: none. */
+    bool hybrid_rgb = false;
     int shader_pace_ms = 125;
     int shader_burst = 16;
 };

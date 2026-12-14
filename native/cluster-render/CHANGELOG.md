@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Try GPU RGB compression on large native iDrive 7 panel updates. Keep
+the CPU in charge during warm-up and verification, on small changes
+and after any worker failure. Record decisions in the renderer log.
+
 Speed up compact map indexing for repeated blocks and avoid scanning
 unchanged dictionary rows. The ES 3 map decoder can skip a texture
 read for flat colours without sharpening. The ES 2 sharpening shader

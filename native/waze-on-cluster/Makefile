@@ -212,7 +212,7 @@ $(BUILD)/host/udp_probe_test: test/udp_probe_test.cpp src/framing_probe.cpp src/
 # The map feed against the shared renderer's service on fake display
 # backends, over its socket, with the freeze watch driving it: every service
 # source but the units' backends, the starter and its main.
-CR_CORE = $(filter-out $(addprefix $(CR)/src/,main.cpp settings.cpp graph_ramses19.cpp dcsm2_link.cpp config.cpp log.cpp \
+CR_CORE = $(filter-out $(addprefix $(CR)/src/,main.cpp rgb_worker.cpp settings.cpp graph_ramses19.cpp dcsm2_link.cpp config.cpp log.cpp \
                          unit_idrive7.cpp ramses_dlt.cpp unit_idrive8.cpp graph_ramses27.cpp launch.cpp generation.cpp refused.cpp head_unit.cpp), \
           $(wildcard $(CR)/src/*.cpp)) $(wildcard $(KIT)/*.cpp)
 # Each of its sources compiles once, with its header dependencies.
@@ -497,12 +497,12 @@ $(T)/stub/$(RAMSES_SONAME): $(CR)/abi/libramses19.symbols
 test-gpu-rgb: $(BUILD)/host/gpu_rgb_test
 	$(PYTHON) test/gpu_rgb_test.py $<
 
-$(BUILD)/host/gpu_rgb_test: src/gpu_probe_egl.cpp src/gpu_rgb_shader.h $(KIT)/block_pack.cpp $(KIT)/block_pack.h
+$(BUILD)/host/gpu_rgb_test: src/gpu_probe_egl.cpp src/gpu_rgb_shader.h $(KIT)/rgb_compute_shader.h $(KIT)/headless_gles.h $(KIT)/block_pack.cpp $(KIT)/block_pack.h
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -I$(KIT) -DGPU_PROBE_STANDALONE -o $@ src/gpu_probe_egl.cpp $(KIT)/block_pack.cpp -ldl -pthread
 
 GPU_PROBE_SRC = src/gpu_probe.cpp src/gpu_probe_egl.cpp src/gpu_probe_cl.cpp $(KIT)/block_pack.cpp
-$(T)/woc-gpu-probe: $(GPU_PROBE_SRC) src/gpu_rgb_shader.h $(KIT)/block_pack.h component.json
+$(T)/woc-gpu-probe: $(GPU_PROBE_SRC) src/gpu_rgb_shader.h $(KIT)/rgb_compute_shader.h $(KIT)/headless_gles.h $(KIT)/block_pack.h component.json
 	@mkdir -p $(@D)
 	g++ $(WOC_FLAGS) $(WOC_LINK) -DWOC_VERSION='"$(VERSION)"' -o $@ $(GPU_PROBE_SRC) -ldl
 	strip $@

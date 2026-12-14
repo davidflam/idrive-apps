@@ -11,6 +11,7 @@
 #include <cstring>
 
 #include "block_pack.h"
+#include "hybrid_pack.h"
 #include "yuv_atlas.h"
 
 namespace crs {
@@ -1214,7 +1215,12 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
     const bool indexed = compact && cache_ && dictionary_ && map_.indexed(0);
     if (compact) {
         const size_t changed = marked - moved;
-        if (changed * 4 < block_mask_.size() * 3) {
+        if (p_.hybrid && p_.w == 1920 && p_.h == 720 && staged_.fresh &&
+            p_.hybrid->pack(src, block_mask_, changed, packed_, stats)) {
+            prepared = true;
+            converted = changed + moved;
+            moved_ += moved;
+        } else if (changed * 4 < block_mask_.size() * 3) {
             // Split large sparse fits across disjoint rows with the existing pool.
             const unsigned threads = changed < 8192 ? 1 : changed < 32768 ? 2 : kPackThreads;
             crk::pack_marked(src, p_.w, p_.h, block_mask_.data(), packed_.data(), threads, stats);

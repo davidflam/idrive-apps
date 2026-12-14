@@ -9,6 +9,37 @@ that need it, and there is nothing to set up. If something an app draws doesn't
 show, follow that app's instructions; for Maps on cluster, see
 [If the map doesn't show](../../apps/robertn_waze_cluster/README.md#if-the-map-doesnt-show).
 
+## Experimental native panel RGB packing
+
+The test package enables `hybrid_rgb = 1` on iDrive 7. Set it to 0 in
+the renderer local configuration for CPU-only packing. The fixed native
+1920x720 compact map uses one isolated worker per renderer. It compiles
+the compute shader and warms up while the CPU continues to draw.
+Other sizes, initial fills, palette pictures and refinements use the CPU.
+
+The worker uploads the full YUV atlas plus the IDs of changed 4x4 blocks.
+It returns eight bytes per selected block through anonymous shared memory.
+Unchanged and motion-copied blocks stay intact. The CPU retains indexing,
+the dictionary, the upload budget and presentation.
+
+The first two jobs and every 60 jobs thereafter compare all selected
+blocks with the CPU and keep its result. For live jobs the renderer checks
+up to 32 distributed blocks before copying the output. This sampling
+cannot catch every possible mismatch. Any detected mismatch, worker
+failure or timeout switches to CPU for the rest of this service run.
+The renderer waits at most 20 ms for a submitted response after any CPU
+audit. Startup is polled without waiting.
+
+GPU selection begins at 36,288 changed blocks (42%). A live job above
+17 ms raises the threshold by seven percentage points up to 70%.
+Below 11 ms it drops by the same step down to 42%. These are experimental
+settings. In `cluster-render.log`, look for `hybrid RGB:` and
+`rgb GPU worker disabled`. Audit wall time includes parallel CPU work.
+Live wall time includes copying, verification and merging. CPU block
+classification counters exclude GPU-only conversions. Run
+`make test-hybrid-gl` on a host with Mesa GLES 3.1 to compare the merged
+output byte for byte, including unchanged and moved blocks.
+
 ## For developers
 
 The one renderer every app on a BMW iDrive 7 or iDrive 8 head unit (MGU)

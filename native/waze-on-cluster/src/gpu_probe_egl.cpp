@@ -5,6 +5,7 @@
  * the compositor's EGL display. */
 #include "block_pack.h"
 #include "gpu_rgb_shader.h"
+#include "headless_gles.h"
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -20,70 +21,7 @@
 
 namespace {
 
-using EGLBoolean = unsigned int;
-using EGLenum = unsigned int;
-using EGLint = int;
-using EGLDisplay = void *;
-using EGLConfig = void *;
-using EGLContext = void *;
-using EGLSurface = void *;
-using EGLNativeDisplayType = void *;
-using GLbitfield = unsigned int;
-using GLboolean = unsigned char;
-using GLenum = unsigned int;
-using GLint = int;
-using GLsizei = int;
-using GLuint = unsigned int;
-using GLchar = char;
-using GLsizeiptr = intptr_t;
-
-constexpr EGLDisplay EGL_NO_DISPLAY = nullptr;
-constexpr EGLContext EGL_NO_CONTEXT = nullptr;
-constexpr EGLSurface EGL_NO_SURFACE = nullptr;
-constexpr EGLNativeDisplayType EGL_DEFAULT_DISPLAY = nullptr;
-constexpr EGLenum EGL_OPENGL_ES_API = 0x30a0;
-constexpr EGLenum EGL_PLATFORM_GBM_KHR = 0x31d7;
-constexpr EGLenum EGL_PLATFORM_SURFACELESS_MESA = 0x31dd;
-constexpr EGLint EGL_NONE = 0x3038;
-constexpr EGLint EGL_EXTENSIONS = 0x3055;
-constexpr EGLint EGL_VENDOR = 0x3053;
-constexpr EGLint EGL_VERSION = 0x3054;
-constexpr EGLint EGL_SURFACE_TYPE = 0x3033;
-constexpr EGLint EGL_PBUFFER_BIT = 0x0001;
-constexpr EGLint EGL_RENDERABLE_TYPE = 0x3040;
-constexpr EGLint EGL_OPENGL_ES3_BIT = 0x0040;
-constexpr EGLint EGL_RED_SIZE = 0x3024;
-constexpr EGLint EGL_GREEN_SIZE = 0x3023;
-constexpr EGLint EGL_BLUE_SIZE = 0x3022;
-constexpr EGLint EGL_WIDTH = 0x3057;
-constexpr EGLint EGL_HEIGHT = 0x3056;
-constexpr EGLint EGL_CONTEXT_MAJOR_VERSION_KHR = 0x3098;
-constexpr EGLint EGL_CONTEXT_MINOR_VERSION_KHR = 0x30fb;
-
-constexpr GLenum GL_VENDOR = 0x1f00;
-constexpr GLenum GL_RENDERER = 0x1f01;
-constexpr GLenum GL_VERSION = 0x1f02;
-constexpr GLenum GL_COMPUTE_SHADER = 0x91b9;
-constexpr GLenum GL_COMPILE_STATUS = 0x8b81;
-constexpr GLenum GL_LINK_STATUS = 0x8b82;
-constexpr GLenum GL_SHADER_STORAGE_BUFFER = 0x90d2;
-constexpr GLenum GL_DYNAMIC_DRAW = 0x88e8;
-constexpr GLenum GL_MAP_READ_BIT = 0x0001;
-constexpr GLbitfield GL_BUFFER_UPDATE_BARRIER_BIT = 0x0200;
-constexpr GLenum GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS = 0x90eb;
-constexpr GLenum GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS = 0x90db;
-constexpr GLenum GL_MAX_COMPUTE_ATOMIC_COUNTERS = 0x8265;
-
-bool has_word(const char *words, const char *word)
-{
-    if (!words || !word || !*word)
-        return false;
-    const size_t n = strlen(word);
-    for (const char *p = words; (p = strstr(p, word)); p += n)
-        if ((p == words || p[-1] == ' ') && (!p[n] || p[n] == ' '))
-            return true;
-    return false;
-}
+using namespace crk::gpu;
 
 uint64_t now_us()
 {
@@ -108,183 +46,6 @@ void line(const char *kind, const char *message)
     printf("%s: %s\n", kind, message);
     fflush(stdout);
 }
-
-template <typename T> T symbol(void *lib, const char *name)
-{
-    return reinterpret_cast<T>(dlsym(lib, name));
-}
-
-struct EGL {
-    void *lib = nullptr;
-    EGLBoolean (*initialize)(EGLDisplay, EGLint *, EGLint *) = nullptr;
-    EGLBoolean (*terminate)(EGLDisplay) = nullptr;
-    EGLBoolean (*bind_api)(EGLenum) = nullptr;
-    EGLBoolean (*choose_config)(EGLDisplay, const EGLint *, EGLConfig *, EGLint, EGLint *) = nullptr;
-    EGLContext (*create_context)(EGLDisplay, EGLConfig, EGLContext, const EGLint *) = nullptr;
-    EGLBoolean (*destroy_context)(EGLDisplay, EGLContext) = nullptr;
-    EGLSurface (*create_pbuffer)(EGLDisplay, EGLConfig, const EGLint *) = nullptr;
-    EGLBoolean (*destroy_surface)(EGLDisplay, EGLSurface) = nullptr;
-    EGLBoolean (*make_current)(EGLDisplay, EGLSurface, EGLSurface, EGLContext) = nullptr;
-    const char *(*query_string)(EGLDisplay, EGLint) = nullptr;
-    void *(*get_proc)(const char *) = nullptr;
-    EGLDisplay (*get_platform_display)(EGLenum, void *, const EGLint *) = nullptr;
-
-    bool open()
-    {
-        lib = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
-        if (!lib)
-            return false;
-#define EGL_LOAD(member, name) member = symbol<decltype(member)>(lib, name)
-        EGL_LOAD(initialize, "eglInitialize");
-        EGL_LOAD(terminate, "eglTerminate");
-        EGL_LOAD(bind_api, "eglBindAPI");
-        EGL_LOAD(choose_config, "eglChooseConfig");
-        EGL_LOAD(create_context, "eglCreateContext");
-        EGL_LOAD(destroy_context, "eglDestroyContext");
-        EGL_LOAD(create_pbuffer, "eglCreatePbufferSurface");
-        EGL_LOAD(destroy_surface, "eglDestroySurface");
-        EGL_LOAD(make_current, "eglMakeCurrent");
-        EGL_LOAD(query_string, "eglQueryString");
-        EGL_LOAD(get_proc, "eglGetProcAddress");
-#undef EGL_LOAD
-        if (!initialize || !terminate || !bind_api || !choose_config || !create_context ||
-            !destroy_context || !create_pbuffer || !destroy_surface || !make_current || !query_string || !get_proc)
-            return false;
-        get_platform_display = symbol<decltype(get_platform_display)>(lib, "eglGetPlatformDisplay");
-        if (!get_platform_display)
-            get_platform_display = reinterpret_cast<decltype(get_platform_display)>(get_proc("eglGetPlatformDisplayEXT"));
-        return true;
-    }
-};
-
-struct Display {
-    EGLDisplay display = EGL_NO_DISPLAY;
-    void *gbm_lib = nullptr;
-    void *gbm = nullptr;
-    int fd = -1;
-    void (*gbm_destroy)(void *) = nullptr;
-
-    Display() = default;
-    Display(const Display &) = delete;
-    Display &operator=(const Display &) = delete;
-
-    ~Display()
-    {
-        if (gbm_destroy && gbm)
-            gbm_destroy(gbm);
-        if (gbm_lib)
-            dlclose(gbm_lib);
-        if (fd >= 0)
-            close(fd);
-    }
-};
-
-void make_display(EGL &egl, std::string *method, Display *d)
-{
-    const char *extensions = egl.query_string(EGL_NO_DISPLAY, EGL_EXTENSIONS);
-    if (egl.get_platform_display &&
-        (has_word(extensions, "EGL_KHR_platform_gbm") || has_word(extensions, "EGL_MESA_platform_gbm"))) {
-        d->fd = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
-        d->gbm_lib = dlopen("libgbm.so.1", RTLD_NOW | RTLD_LOCAL);
-        auto create = d->gbm_lib ? symbol<void *(*)(int)>(d->gbm_lib, "gbm_create_device") : nullptr;
-        d->gbm_destroy = d->gbm_lib ? symbol<void (*)(void *)>(d->gbm_lib, "gbm_device_destroy") : nullptr;
-        if (d->fd >= 0 && create && d->gbm_destroy) {
-            d->gbm = create(d->fd);
-            if (d->gbm) {
-                d->display = egl.get_platform_display(EGL_PLATFORM_GBM_KHR, d->gbm, nullptr);
-                if (d->display != EGL_NO_DISPLAY) {
-                    *method = "gbm renderD128";
-                    return;
-                }
-            }
-        }
-    }
-    if (egl.get_platform_display && has_word(extensions, "EGL_MESA_platform_surfaceless")) {
-        d->display = egl.get_platform_display(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr);
-        if (d->display != EGL_NO_DISPLAY)
-            *method = "surfaceless";
-    }
-}
-
-struct GL {
-    void *lib = nullptr;
-    const unsigned char *(*get_string)(GLenum) = nullptr;
-    void (*get_integer)(GLenum, GLint *) = nullptr;
-    GLuint (*create_shader)(GLenum) = nullptr;
-    void (*shader_source)(GLuint, GLsizei, const GLchar *const *, const GLint *) = nullptr;
-    void (*compile_shader)(GLuint) = nullptr;
-    void (*get_shader)(GLuint, GLenum, GLint *) = nullptr;
-    void (*get_shader_log)(GLuint, GLsizei, GLsizei *, GLchar *) = nullptr;
-    void (*delete_shader)(GLuint) = nullptr;
-    GLuint (*create_program)() = nullptr;
-    void (*attach_shader)(GLuint, GLuint) = nullptr;
-    void (*link_program)(GLuint) = nullptr;
-    void (*get_program)(GLuint, GLenum, GLint *) = nullptr;
-    void (*get_program_log)(GLuint, GLsizei, GLsizei *, GLchar *) = nullptr;
-    void (*delete_program)(GLuint) = nullptr;
-    void (*use_program)(GLuint) = nullptr;
-    GLint (*get_uniform)(GLuint, const GLchar *) = nullptr;
-    void (*uniform_1ui)(GLint, GLuint) = nullptr;
-    void (*gen_buffers)(GLsizei, GLuint *) = nullptr;
-    void (*delete_buffers)(GLsizei, const GLuint *) = nullptr;
-    void (*bind_buffer)(GLenum, GLuint) = nullptr;
-    void (*buffer_data)(GLenum, GLsizeiptr, const void *, GLenum) = nullptr;
-    void (*buffer_sub_data)(GLenum, intptr_t, GLsizeiptr, const void *) = nullptr;
-    void (*bind_buffer_base)(GLenum, GLuint, GLuint) = nullptr;
-    void (*dispatch_compute)(GLuint, GLuint, GLuint) = nullptr;
-    void (*memory_barrier)(GLbitfield) = nullptr;
-    void (*finish)() = nullptr;
-    void *(*map_buffer_range)(GLenum, intptr_t, GLsizeiptr, GLbitfield) = nullptr;
-    GLboolean (*unmap_buffer)(GLenum) = nullptr;
-
-    template <typename T> T load(EGL &egl, const char *name)
-    {
-        void *p = lib ? dlsym(lib, name) : nullptr;
-        if (!p)
-            p = egl.get_proc(name);
-        return reinterpret_cast<T>(p);
-    }
-
-    bool open(EGL &egl)
-    {
-        lib = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_LOCAL);
-#define GL_LOAD(member, name) member = load<decltype(member)>(egl, name)
-        GL_LOAD(get_string, "glGetString");
-        GL_LOAD(get_integer, "glGetIntegerv");
-        GL_LOAD(create_shader, "glCreateShader");
-        GL_LOAD(shader_source, "glShaderSource");
-        GL_LOAD(compile_shader, "glCompileShader");
-        GL_LOAD(get_shader, "glGetShaderiv");
-        GL_LOAD(get_shader_log, "glGetShaderInfoLog");
-        GL_LOAD(delete_shader, "glDeleteShader");
-        GL_LOAD(create_program, "glCreateProgram");
-        GL_LOAD(attach_shader, "glAttachShader");
-        GL_LOAD(link_program, "glLinkProgram");
-        GL_LOAD(get_program, "glGetProgramiv");
-        GL_LOAD(get_program_log, "glGetProgramInfoLog");
-        GL_LOAD(delete_program, "glDeleteProgram");
-        GL_LOAD(use_program, "glUseProgram");
-        GL_LOAD(get_uniform, "glGetUniformLocation");
-        GL_LOAD(uniform_1ui, "glUniform1ui");
-        GL_LOAD(gen_buffers, "glGenBuffers");
-        GL_LOAD(delete_buffers, "glDeleteBuffers");
-        GL_LOAD(bind_buffer, "glBindBuffer");
-        GL_LOAD(buffer_data, "glBufferData");
-        GL_LOAD(buffer_sub_data, "glBufferSubData");
-        GL_LOAD(bind_buffer_base, "glBindBufferBase");
-        GL_LOAD(dispatch_compute, "glDispatchCompute");
-        GL_LOAD(memory_barrier, "glMemoryBarrier");
-        GL_LOAD(finish, "glFinish");
-        GL_LOAD(map_buffer_range, "glMapBufferRange");
-        GL_LOAD(unmap_buffer, "glUnmapBuffer");
-#undef GL_LOAD
-        return get_string && get_integer && create_shader && shader_source && compile_shader && get_shader &&
-               get_shader_log && delete_shader && create_program && attach_shader && link_program && get_program &&
-               get_program_log && delete_program && use_program && get_uniform && uniform_1ui && gen_buffers &&
-               delete_buffers && bind_buffer && buffer_data && buffer_sub_data && bind_buffer_base && dispatch_compute &&
-               memory_barrier && finish && map_buffer_range && unmap_buffer;
-    }
-};
 
 uint32_t hash_pair(uint32_t a, uint32_t b)
 {
@@ -323,30 +84,10 @@ void main() {
     atomicAdd(buckets[x & 65535u],1u);
 })";
     const char *shader_text = rgb ? kRgbShader : source;
-    GLuint shader = gl.create_shader(GL_COMPUTE_SHADER);
-    gl.shader_source(shader, 1, &shader_text, nullptr);
-    gl.compile_shader(shader);
-    GLint ok = 0;
-    gl.get_shader(shader, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        char log[192]{};
-        gl.get_shader_log(shader, sizeof log - 1, nullptr, log);
-        line("compute", clean(log).c_str());
-        gl.delete_shader(shader);
-        return 0;
-    }
-    GLuint result = gl.create_program();
-    gl.attach_shader(result, shader);
-    gl.link_program(result);
-    gl.delete_shader(shader);
-    gl.get_program(result, GL_LINK_STATUS, &ok);
-    if (!ok) {
-        char log[192]{};
-        gl.get_program_log(result, sizeof log - 1, nullptr, log);
-        line("compute", clean(log).c_str());
-        gl.delete_program(result);
-        return 0;
-    }
+    std::string error;
+    const GLuint result = compile(gl, shader_text, &error);
+    if (!result)
+        line("compute", clean(error.c_str()).c_str());
     return result;
 }
 
@@ -376,14 +117,15 @@ bool rgb_trial(GL &gl)
         return true;
     }
     const GLint width = gl.get_uniform(p, "width"), height = gl.get_uniform(p, "height");
-    if (width < 0 || height < 0) {
+    const GLint count_uniform = gl.get_uniform(p, "count"), sparse = gl.get_uniform(p, "sparse");
+    if (width < 0 || height < 0 || count_uniform < 0 || sparse < 0) {
         line("rgb", "missing size uniforms");
         gl.delete_program(p);
         return true;
     }
     gl.use_program(p);
-    GLuint buffers[2]{};
-    gl.gen_buffers(2, buffers);
+    GLuint buffers[3]{};
+    gl.gen_buffers(3, buffers);
     printf("rgb: full atlas 3 CPU threads compile_us %llu\n", (unsigned long long)(now_us() - compile));
     size_t capacity = 0;
     for (unsigned pass = 0; pass < 3; ++pass) {
@@ -405,11 +147,14 @@ bool rgb_trial(GL &gl)
         }
         gl.uniform_1ui(width, w);
         gl.uniform_1ui(height, h);
+        gl.uniform_1ui(count_uniform, count);
+        gl.uniform_1ui(sparse, 0);
         if (capacity < atlas.size()) {
             capacity = atlas.size();
-            for (unsigned i = 0; i < 2; ++i) {
+            for (unsigned i = 0; i < 3; ++i) {
                 gl.bind_buffer(GL_SHADER_STORAGE_BUFFER, buffers[i]);
-                gl.buffer_data(GL_SHADER_STORAGE_BUFFER, i ? expected.size() : capacity, nullptr, GL_DYNAMIC_DRAW);
+                const size_t bytes = i == 0 ? capacity : i == 1 ? expected.size() : sizeof(uint32_t);
+                gl.buffer_data(GL_SHADER_STORAGE_BUFFER, bytes, nullptr, GL_DYNAMIC_DRAW);
                 gl.bind_buffer_base(GL_SHADER_STORAGE_BUFFER, i, buffers[i]);
             }
         }
@@ -450,7 +195,7 @@ bool rgb_trial(GL &gl)
             break;
         }
     }
-    gl.delete_buffers(2, buffers);
+    gl.delete_buffers(3, buffers);
     gl.delete_program(p);
     return true;
 }

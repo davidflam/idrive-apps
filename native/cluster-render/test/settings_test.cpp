@@ -147,6 +147,7 @@ int main()
         cld::Config c;
         define_keys(&c);
         ok("the shipped cluster-render.conf loads", c.load("cluster-render.conf", &err));
+        ok("experimental RGB enabled in shipped renderer", c.num("hybrid_rgb") == 1);
         GovernorConfig budget;
         ok("the shipped upload budget", load_budget(c, &budget, &err) && budget.max_bps == 5500 * 1024 &&
            budget.floor_bps == 2000 * 1024 && budget.step_bps == 500 * 1024);

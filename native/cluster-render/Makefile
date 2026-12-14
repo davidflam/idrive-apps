@@ -60,7 +60,7 @@ T = $(BUILD)/target
 H = $(BUILD)/host
 
 KIT_SRC  = kit/dirty_tiles.cpp kit/yuv_atlas.cpp kit/block_pack.cpp kit/palette.cpp
-CORE_SRC = src/slots.cpp src/governor.cpp src/stack.cpp src/recv_buffer.cpp src/layer.cpp src/map_upload.cpp src/map_motion.cpp src/video_layer.cpp \
+CORE_SRC = src/hybrid_pack.cpp src/rgb_process.cpp src/slots.cpp src/governor.cpp src/stack.cpp src/recv_buffer.cpp src/layer.cpp src/map_upload.cpp src/map_motion.cpp src/video_layer.cpp \
            src/video_composite.cpp src/mesh_layer.cpp src/occlusion.cpp src/asset.cpp src/canvas.cpp src/curves.cpp src/compositor.cpp src/scene_file.cpp \
            src/scene_edit.cpp src/text_layer.cpp \
            src/server.cpp src/service.cpp src/dcsm2_port.cpp src/dcsm27_port.cpp src/ramses_console.cpp \
@@ -75,7 +75,7 @@ CLIENT_SRC = client/client.cpp client/protocol.cpp client/text.cpp
 	test-ramses test-ramses27 test-dlt clean
 
 KIT_TESTS = $(H)/map_upload_test $(H)/yuv_atlas_test $(H)/frame_clock_test $(H)/block_pack_test $(H)/palette_test
-CPP_TESTS = $(H)/log_test $(H)/slots_test $(H)/governor_test $(H)/ceiling_test $(H)/compositor_test $(H)/video_composite_test \
+CPP_TESTS = $(H)/hybrid_pack_test $(H)/log_test $(H)/slots_test $(H)/governor_test $(H)/ceiling_test $(H)/compositor_test $(H)/video_composite_test \
 	$(H)/occlusion_test \
 	$(H)/service_test $(H)/idle_memory_test \
 	$(H)/dcsm2_port_test $(H)/ramses_console_test $(H)/ramses_dlt_test $(H)/dcsm27_port_test $(H)/generation_test $(H)/holds_test \
@@ -170,6 +170,17 @@ $(KO)/%.o: %.cpp
 	$(CXX) $(CXXFLAGS) -Ikit -MMD -MP -c -o $@ $<
 
 -include $(wildcard $(O)/*/*.d $(KO)/*/*.d)
+
+$(H)/hybrid_pack_test: $(O)/test/hybrid_pack_test.o $(O)/src/hybrid_pack.o $(O)/src/rgb_process.o $(O)/kit/block_pack.o $(O)/src/log.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
+
+.PHONY: test-hybrid-gl
+test-hybrid-gl: $(H)/hybrid_pack_test $(H)/rgb_worker
+	$< $(abspath $(H)/rgb_worker)
+
+$(H)/rgb_worker: src/rgb_worker.cpp $(wildcard kit/*.h src/*.h)
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) $(HOSTINC) -DRGB_WORKER_TEST -o $@ $< -ldl -pthread
 
 $(H)/log_test: $(O)/test/log_test.o $(O)/src/log.o
 	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
@@ -284,7 +295,7 @@ target:
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w/cluster-render" -w /w/cluster-render $(IMAGE) \
 		make -s -j$(JOBS) BUILD=$(BUILD) target-in-docker
 
-target-in-docker: $(T)/cluster-render $(T)/cluster-render-idrive7 $(T)/cluster-render-idrive8 \
+target-in-docker: $(T)/cluster-rgb-worker $(T)/cluster-render $(T)/cluster-render-idrive7 $(T)/cluster-render-idrive8 \
 	$(T)/libcluster_render_client.a
 
 $(T)/stub/$(RAMSES_SONAME): abi/libramses19.symbols
@@ -314,6 +325,12 @@ LAUNCH_FLAGS  = $(TARGET_BIN_FLAGS) $(HOSTINC) -pthread
 IDRIVE7_FLAGS = $(TARGET_BIN_FLAGS) $(CPPFLAGS) -pthread
 IDRIVE8_FLAGS = $(TARGET_BIN_FLAGS) $(CPPFLAGS27) -pthread
 LD_UNIT       = -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 -Wl,--gc-sections -Wl,--as-needed
+
+$(T)/cluster-rgb-worker: src/rgb_worker.cpp $(wildcard kit/*.h src/*.h)
+	@mkdir -p $(@D)
+	g++ $(SHARED_FLAGS) $(LD_UNIT) -o $@ $< -ldl
+	strip $@
+	$(PYTHON) dcsm/tools/abi.py check $@ dcsm/abi/libvsomeip3.so.3.symbols
 
 $(T)/shared/kit/%.o: kit/%.cpp
 	@mkdir -p $(@D)

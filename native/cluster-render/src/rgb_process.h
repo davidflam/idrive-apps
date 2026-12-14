@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/* Isolated persistent RGB compute worker. The renderer owns the shared
+ * channel until submit(), then waits for the worker's completion before
+ * reading it again. */
+#ifndef CRS_RGB_PROCESS_H
+#define CRS_RGB_PROCESS_H
+
+#include <stdint.h>
+#include <sys/types.h>
+
+#include <string>
+
+#include "rgb_channel.h"
+
+namespace crs {
+
+class RgbProcess {
+public:
+    RgbProcess() = default;
+    ~RgbProcess();
+
+    RgbProcess(const RgbProcess &) = delete;
+    RgbProcess &operator=(const RgbProcess &) = delete;
+
+    bool start(const std::string &absolute_path);
+    /* Nonblocking. Returns the channel once the worker has warmed up. */
+    RgbChannel *ready();
+    bool submit();
+    /* Wait at most timeout_ms for one submitted job. */
+    bool finish(int timeout_ms);
+    void stop();
+    bool failed() const { return failed_; }
+
+private:
+    enum State { Stopped, Starting, Ready, InFlight, Failed };
+
+    bool receive(char expected, int timeout_ms);
+    bool child_exited();
+    void fail(const char *why);
+    void release(bool terminate);
+
+    pid_t pid_ = -1;
+    int socket_ = -1;
+    RgbChannel *channel_ = nullptr;
+    int64_t started_ms_ = 0;
+    State state_ = Stopped;
+    bool failed_ = false;
+};
+
+}  // namespace crs
+
+#endif

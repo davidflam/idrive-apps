@@ -48,6 +48,8 @@ Service::Service(Gpu *gpu, Port *port, const ServiceConfig &cfg) : cfg_(cfg), sl
                std::to_string((unsigned long long)(gov->ceiling() / 1024));
     };
     server_.reset(new Server(comp_.get(), &slots_, cfg_.backend));
+    if (cfg_.hybrid_rgb)
+        server_->enable_hybrid_rgb();
     CeilingMemory *memory = memory_.get();
     server_->ceiling_text = [memory]() { return memory->status_text(); };
     server_->set_scene_files(cfg_.scene_files);

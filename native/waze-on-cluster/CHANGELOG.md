@@ -2,13 +2,16 @@
 
 ## Unreleased
 
+Keep the standalone GPU diagnostic off by default during the renderer's
+hybrid RGB trial. Share its compute shader with the renderer.
+
 Compare experimental GPU RGB block compression with the CPU packer on
 up to three decoded panel pictures. Report timing and differing block
 counts without exporting pictures or changing the live map.
 
 Collect head-unit GPU capabilities and a bounded synthetic compute trial
 once per service run after the first full-panel stream starts. Include
-both diagnostic reports in the log export. Map packing stays on the CPU.
+both diagnostic reports in the log export when enabled.
 
 Send the renderer inward-rounded cover hints when supported. Let
 adaptive profiles reduce detail under sustained rendering pressure
