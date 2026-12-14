@@ -483,6 +483,87 @@ static void map_uploads()
 
 // A large Compact Blocks plane can have more tiles than 16-bit ids.
 // Switch layouts twice and verify the actual bytes sent to the texture.
+static void motion_probe()
+{
+    // Deterministic texture, resampled with a known inverse transform.
+    const int w = 640, h = 320;
+    std::vector<uint8_t> old(w*h*3/2, 128), cur(old);
+    uint32_t seed = 42;
+    for (int y = 0; y < h; y += 8)
+        for (int x = 0; x < w; x += 8) {
+            seed = 1664525 * seed + 1013904223;
+            for (int j = 0; j < 8; ++j)
+                std::fill_n(old.begin() + (y+j)*w+x, 8, seed >> 24);
+        }
+    auto transform = [&](double dx, double dy, double angle, double scale) {
+        const double c = scale * std::cos(angle), s = scale * std::sin(angle);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const double u = x - (w-1)*.5, v = y - (h-1)*.5;
+                const int a = std::lround(x + dx + (c-1)*u - s*v);
+                const int b = std::lround(y + dy + s*u + (c-1)*v);
+                cur[y*w+x] = a >= 0 && a < w && b >= 0 && b < h ? old[b*w+a] : 128;
+            }
+        return estimate_map_motion(old.data(), cur.data(), w, h);
+    };
+    ok("motion: no evidence on a blank image or a still frame",
+       !estimate_map_motion(cur.data(), cur.data(), w, h).valid && !transform(0, 0, 0, 1).valid);
+    const auto turn = transform(3, -2, .017, 1.01);
+    std::printf("    motion: dx %.2f dy %.2f rotation %.4f scale %.4f (%u/%u)\n",
+                turn.dx, turn.dy, turn.radians, turn.scale, turn.inliers, turn.points);
+    ok("motion: estimate a small turn with translation and zoom", turn.valid &&
+       std::abs(turn.dx - 3) < 1 && std::abs(turn.dy + 2) < 1 &&
+       std::abs(turn.radians - .017) < .005 && std::abs(turn.scale - 1.01) < .005);
+    const auto pan = transform(-12, 8, 0, 1);
+    ok("motion: current to previous translation has the right signs",
+       pan.valid && std::abs(pan.dx + 12) < .5 && std::abs(pan.dy - 8) < .5);
+
+    for (bool stats : {false, true}) {
+        Rig r;
+        VideoParams vp;
+        vp.w = w; vp.h = h; vp.level_bits = vp.dirty_threshold = 0;
+        vp.always_packed = vp.map_updates = true;
+        vp.stats = stats;
+        r.gpu.reject = "u_indexed";
+        std::string err;
+        auto id = r.comp->add_video(1, r.panel, params(Klass::Content, R(0, 0, w, h)), vp, r.now, &err);
+        auto *v = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
+        ok("motion: test layer admitted", v != nullptr);
+        if (!v)
+            continue;
+        v->offer(old.data(), r.now);
+        r.run(200);
+        const auto &m = v->timing().probe;
+        ok("motion: first fill has no reference", !m.samples);
+        v->offer(cur.data(), r.now);
+        r.run(100);
+        ok("motion: stats opt-in and exact matches among changed blocks",
+           stats ? m.samples == 1 && m.valid == 1 && m.changed > 500 && m.extra * 10 > 9 * m.changed &&
+                   m.extra <= m.changed && !m.existing : !m.samples);
+        std::vector<uint8_t> expected(w*h/2);
+        crk::pack_blocks(cur.data(), w, h, expected.data(), 1);
+        bool found = false;
+        for (const auto &item : r.g("panel")->shown.buffers)
+            found |= item.second.px == expected;
+        ok("motion: bytes match the full reference with or without stats", found);
+        v->offer(old.data(), r.now);
+        r.run(600);
+        ok("motion: rate limited and no idle probes", m.samples == unsigned(stats));
+        if (stats) {
+            std::printf("    motion: %llu/%llu extra, estimate %llu us, check %llu us\n",
+                        (unsigned long long)m.extra, (unsigned long long)m.changed,
+                        (unsigned long long)m.estimate_us, (unsigned long long)m.check_us);
+            const auto extra = m.extra;
+            std::fill(cur.begin() + w*h, cur.end(), 25);
+            v->offer(cur.data(), r.now);
+            r.run(100);
+            ok("motion: identical shifted luma cannot hide changed chroma",
+               m.samples == 2 && m.valid == 2 && m.extra == extra);
+            std::fill(cur.begin() + w*h, cur.end(), 128);
+        }
+    }
+}
+
 static void map_log_window()
 {
     MapLogWindow window;
@@ -532,6 +613,20 @@ static void map_log_window()
     cld::log_verbose = old;
     cld::log_lines_since(&seq, &lines);
     ok("map log: verbose restores one-second idle detail", lines.size() == 1);
+    lines.clear();
+    t.probe.samples = 2;
+    t.probe.valid = 1;
+    t.probe.estimate_us = 300;
+    t.probe.check_us = 60;
+    t.probe.changed = 150;
+    t.probe.existing = 20;
+    t.probe.extra = 45;
+    window.sample(77, p, 20, 21100, w, t);
+    window.sample(77, p, 20, 26100, w, t);
+    cld::log_lines_since(&seq, &lines);
+    ok("motion: separate mean costs, no duplicate counters in the idle window",
+       lines.size() == 1 && lines[0].find("motion layer 77: 2 samples 1 valid, mean us estimate 150.0 check 30.0, "
+                                          "blocks changed 150 existing 20 extra 45") != std::string::npos);
 }
 
 static void fused_map()
@@ -637,6 +732,7 @@ static void native_detail()
         vp.level_bits = 0;
         vp.always_packed = vp.map_updates = true;
         vp.native_detail = detail;
+        vp.stats = detail;
         std::string err;
         r.gpu.reject = "u_indexed";  // compare the direct GPU bytes to a full reference
         auto id = r.comp->add_video(1, r.panel, params(Klass::Content, R(0, 0, w, h)), vp, r.now, &err);
@@ -707,6 +803,8 @@ static void native_detail()
             }
             ok("native: reuses shifted blocks", v->stats().find(" shifted blocks reused") != std::string::npos &&
                v->stats().find(", 0 shifted blocks reused") == std::string::npos);
+            ok("motion: count existing vertical reuse separately", v->timing().probe.existing > 0 &&
+               v->timing().probe.existing + v->timing().probe.extra <= v->timing().probe.changed);
             g->fail_flush = true;
             src[10000] ^= 128;
             v->offer(src.data(), r.now);
@@ -4905,6 +5003,7 @@ int main()
     video_basics();
     packed_motion();
     map_uploads();
+    motion_probe();
     map_log_window();
     fused_map();
     packed_cover();

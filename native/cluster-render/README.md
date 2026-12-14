@@ -345,6 +345,31 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   the remaining time through successful commit, including other layers
   on the same target. The line also counts searches and fresh updates
   over the staging target after the initial fill.
+  A `motion layer` line reports a read-only estimate for compact maps
+  with video statistics enabled (also requested by adaptive mode).
+  Sample at most twice a second on fresh writes after the initial fill.
+  Match high-contrast luma patches within 24 pixels of their previous
+  positions. Fit translation, rotation and uniform scale. Require at least
+  eight matches within three pixels of the model and 40% agreement.
+  No prediction is used to draw the map.
+
+  - `samples` counts attempts, `valid` counts accepted non-static estimates.
+    `last` describes the last valid estimate in the window. Ignore it when
+    `valid` is zero. From the current frame to the previous one, `dx` and
+    `dy` are pixels right and down at the centre, `deg` is clockwise,
+    and `inliers` counts agreeing points out of the matched points.
+  - `estimate` and `check` are mean microseconds per attempt for estimation
+    and verification. Multiply their sum by `samples` for window cost.
+    The staging budget excludes these measurements. End-to-end elapsed
+    time still includes the work.
+  - Sample up to 1,024 block positions per attempt. `changed` counts marked
+    4x4 blocks whose eight packed bytes changed, including attempts without
+    a reliable estimate. `existing` counts those already copied by the
+    vertical fast path. `extra` counts other changed blocks identical to
+    the old block nearest the predicted centre. Sum `extra` and `changed`
+    across windows before dividing, skipping a zero denominator. This
+    estimates exact block reuse potential, not savings in bytes or CPU.
+    No interpolation or rotation of the pixels within a block is tested.
 - **Bandwidth for a layer.** A layer sent with `others_fps` (PROTOCOL.md
   "Bandwidth for a layer"; only to a service whose hello has `others_fps`
   1) holds every other client's videos to at most that many writes a

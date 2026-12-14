@@ -63,6 +63,7 @@
 #include "layer.h"
 #include "block_pack.h"
 #include "map_upload.h"
+#include "map_motion.h"
 #include "occlusion.h"
 #include "palette.h"
 
@@ -197,7 +198,13 @@ public:
     WriteStats write_stats() const override;
     // Cumulative wall time in microseconds. Writes include deferred
     // refreshes, while offer-to-flush counts successful fresh frames.
+    struct MotionStats {
+        uint64_t samples = 0, valid = 0, estimate_us = 0, check_us = 0;
+        uint64_t changed = 0, existing = 0, extra = 0;
+        MapMotion last;
+    };
     struct Timing {
+        MotionStats probe;
         crk::PackStats blocks;
         uint64_t writes = 0, plan = 0, mark = 0, shift = 0, pack = 0, index = 0, upload = 0, flush = 0;
         uint64_t searches = 0, over = 0, work_us = 0;
@@ -314,6 +321,7 @@ private:
         Kind kind = Kind::None;
         bool fresh = false, whole = false, refine = false, was_shown = false, was_parked = false;
         bool packed = false;   /* an exact plan written as packed blocks (always_packed) */
+        uint64_t probe_us = 0;
         int next_bank = 0;
         int scrolled = 0;   /* scroll: rows the picture moved, shown_ rolled by them */
         size_t raw = 0, accepted = 0;
@@ -435,6 +443,17 @@ private:
     int64_t pressure_until_ = -1, offered_us_ = -1, stage_us_ = 0, staged_us_ = 0;
     uint64_t elapsed_us_ = 0;
     unsigned skip_shift_ = 0;
+
+    // Keep a bounded sample of the previous packed image across in-place writes.
+    struct MotionBlock {
+        size_t index;
+        uint64_t original, predicted;
+        bool reused;
+    };
+    std::vector<MotionBlock> motion_blocks_;
+    int64_t probe_due_ms_ = 0;
+    void begin_probe();
+    void end_probe();
     uint64_t deferred_ = 0, reused_ = 0, moved_ = 0, pack_us_ = 0;
     uint64_t sent_ = 0, same_ = 0, quiet_ = 0, superseded_ = 0, settled_ = 0, failed_ = 0, refused_ = 0,
              bytes_ = 0, whole_writes_ = 0, partial_writes_ = 0, rects_ = 0, packed_writes_ = 0, refines_ = 0,

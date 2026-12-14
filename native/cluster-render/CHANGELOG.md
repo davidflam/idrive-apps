@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Map statistics now report estimated motion, the cost of measuring it
+and how many more changed blocks could reuse previous map data. The
+renderer continues to draw the same image.
+
 Pack four compact map blocks at a time from constant chroma on SSE4.1
 and newer. Skip the RGB fit for flat fills and well-separated two-tone
 edges. Keep the scalar output byte for byte and report block counts

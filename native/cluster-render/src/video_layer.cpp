@@ -451,6 +451,7 @@ bool VideoLayer::attach(Graph *g, int64_t now_ms, std::string *err)
     blocks_shown_ = parked_ = false;
     first_ = true;
     elapsed_us_ = skip_shift_ = 0;
+    probe_due_ms_ = 0;
     pressure_until_ = -1;
     refine_due_ms_ = -1;
     drawn_ = false;
@@ -1024,6 +1025,65 @@ static size_t reuse_shift(const uint8_t *old, const uint8_t *cur, int w, int h,
     return reused;
 }
 
+// Predict the old block nearest each transformed centre. Compare actual
+// compact bytes after packing, so held tiles, chroma and quantisation are
+// accounted for. Never feed a prediction into the image or the planner.
+void VideoLayer::begin_probe()
+{
+    auto &p = timing_.probe;
+    const int64_t start = steady_us_now();
+    const auto m = estimate_map_motion(shown_.data(), front_.data(), p_.w, p_.h);
+    const int64_t estimated = steady_us_now();
+    p.estimate_us += estimated - start;
+    if (m.valid) {
+        ++p.valid;
+        p.last = m;
+    }
+    const int bw = p_.w / 4, bh = p_.h / 4;
+    const double c = m.scale * std::cos(m.radians), s = m.scale * std::sin(m.radians);
+    motion_blocks_.clear();
+    motion_blocks_.reserve(1024);
+    const size_t step = (block_mask_.size() + 1023) / 1024;
+    for (size_t i = p.samples % step; i < block_mask_.size(); i += step) {
+        if (!block_mask_[i])
+            continue;
+        const double x = (i % bw) + 0.5 - bw * 0.5, y = (i / bw) + 0.5 - bh * 0.5;
+        const int bx = int(std::floor(bw * 0.5 + m.dx / 4 + c*x - s*y));
+        const int by = int(std::floor(bh * 0.5 + m.dy / 4 + s*x + c*y));
+        size_t from = i;
+        if (m.valid && bx >= 0 && bx < bw && by >= 0 && by < bh)
+            from = size_t(by) * bw + bx;
+        MotionBlock b{i, 0, 0, false};
+        std::memcpy(&b.original, packed_.data() + i * 8, 8);
+        std::memcpy(&b.predicted, packed_.data() + from * 8, 8);
+        motion_blocks_.push_back(b);
+    }
+    ++p.samples;
+    const int64_t done = steady_us_now();
+    p.check_us += done - estimated;
+    staged_.probe_us = done - start;
+}
+
+void VideoLayer::end_probe()
+{
+    const int64_t start = steady_us_now();
+    auto &p = timing_.probe;
+    for (const auto &b : motion_blocks_) {
+        uint64_t actual;
+        std::memcpy(&actual, packed_.data() + b.index * 8, 8);
+        if (actual == b.original)
+            continue;
+        ++p.changed;
+        if (b.reused)
+            ++p.existing;
+        else if (actual == b.predicted)
+            ++p.extra;
+    }
+    const auto cost = steady_us_now() - start;
+    p.check_us += cost;
+    staged_.probe_us += cost;
+}
+
 size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole, bool fill, bool refit, int64_t now_ms,
                                  bool *written)
 {
@@ -1060,11 +1120,17 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
                 mark(2 * (std::max(r.x, cw) - cw), y0, 2 * (r.x + r.w - cw), y1);
         }
     }
+    const bool compact = p_.map_updates && p_.always_packed && !p_.palette && !fill;
+    const bool probe = p_.stats && compact && staged_.fresh && !first_ && marked && now_ms >= probe_due_ms_;
+    if (probe) {
+        probe_due_ms_ = now_ms + 500;
+        begin_probe();
+    }
     size_t moved = 0;
     int64_t pack_start = 0;
     if (p_.native_detail) {
         const int64_t shift_start = steady_us_now();
-        timing_.mark += shift_start - mark_start;
+        timing_.mark += shift_start - mark_start - staged_.probe_us;
         if (staged_.fresh && !fill && marked >= block_mask_.size() / 16) {
             // After a miss skip three ordinary updates. A large pan can
             // start at any time and is worth sampling immediately.
@@ -1116,7 +1182,6 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
     // Dense frames stay on the parallel full-frame path.
     bool prepared = false;
     size_t converted = 0;
-    const bool compact = p_.map_updates && p_.always_packed && !p_.palette && !fill;
     auto *stats = p_.stats ? &timing_.blocks : nullptr;
     const bool indexed = compact && cache_ && dictionary_ && map_.indexed(0);
     if (compact) {
@@ -1128,6 +1193,16 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
             prepared = true;
             converted = changed + moved;
             moved_ += moved;
+        }
+        // Before run merging or mask normalization hides the vertical copies.
+        if (probe && moved && prepared) {
+            const auto start = steady_us_now();
+            for (auto &b : motion_blocks_)
+                b.reused = block_mask_[b.index] == 2;
+            const auto cost = steady_us_now() - start;
+            timing_.probe.check_us += cost;
+            staged_.probe_us += cost;
+            pack_start += cost;
         }
         if (moved && !indexed)
             std::replace(block_mask_.begin(), block_mask_.end(), uint8_t(2), uint8_t(1));
@@ -1194,6 +1269,8 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
     }
     if (p_.native_detail)
         timing_.pack += steady_us_now() - pack_start;
+    if (probe)
+        end_probe();
     size_t bytes = 0;
     *written = true;
     if (p_.palette) {
@@ -1436,8 +1513,9 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
         if (p_.native_detail) {
             ++timing_.writes;
             timing_.plan += start - stage_us_;
-            pack_us_ += staged_us_ - start;
-            timing_.upload += (staged_us_ - start) + before -
+            const uint64_t render_us = staged_us_ - start - staged_.probe_us;
+            pack_us_ += render_us;
+            timing_.upload += render_us + before -
                               (timing_.mark + timing_.shift + timing_.pack + timing_.index);
         }
     } else {
@@ -1590,7 +1668,7 @@ void VideoLayer::committed(bool ok, int64_t now_ms)
     if (p_.native_detail) {
         timing_.flush += done - staged_us_;
         if (s.fresh && !first_ && clock_.fps()) {
-            const uint64_t work = staged_us_ - stage_us_;
+            const uint64_t work = staged_us_ - stage_us_ - s.probe_us;
             elapsed_us_ = elapsed_us_ ? (3 * elapsed_us_ + work) / 4 : work;
             if (work * clock_.fps() > 600000)
                 ++timing_.over;
@@ -1601,7 +1679,7 @@ void VideoLayer::committed(bool ok, int64_t now_ms)
     }
     if (s.fresh) {
         if (p_.stats && p_.map_updates && p_.always_packed)
-            timing_.work_us += staged_us_ - stage_us_;
+            timing_.work_us += staged_us_ - stage_us_ - s.probe_us;
         sent_++;
         // now_ms is the loop timestamp from before staging and flush.
         // Use the monotonic clock at both ends for compact map offers.
