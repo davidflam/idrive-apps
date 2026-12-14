@@ -1096,6 +1096,57 @@ void block_rgb_sharp(const uint8_t *packed, uint32_t w, uint32_t h, uint32_t x, 
     }
 }
 
+void RegionStats::sample(const uint8_t *packed, unsigned w, unsigned h, unsigned bx, unsigned by)
+{
+    // Grow the aligned square around the anchor. Each new ring only needs
+    // blocks outside the previous square. Equal blocks have the same range.
+    const unsigned bw = w / 4, bh = h / 4;
+    const auto *anchor = packed + (size_t(by) * bw + bx) * 8;
+    uint8_t lo[3] = {255, 255, 255}, hi[3] = {};
+    int spread = 0;
+    bool repeat = true;
+    unsigned side = 1;
+    for (auto &size : sizes) {
+        const unsigned x0 = bx / side * side, y0 = by / side * side;
+        if (x0 + side > bw || y0 + side > bh)
+            break;
+        for (unsigned y = y0; y < y0 + side; ++y) {
+            for (unsigned x = x0; x < x0 + side; ++x) {
+                if (side > 1 && (x ^ bx) < side / 2 && (y ^ by) < side / 2)
+                    continue;
+                const auto *block = packed + (size_t(y) * bw + x) * 8;
+                if (block != anchor) {
+                    if (!std::memcmp(block, anchor, 8))
+                        continue;
+                    repeat = false;
+                }
+                // A selector always decodes to the same RGB triple in this block.
+                unsigned seen = 0;
+                for (unsigned i = 0; i < 16 && spread <= 8; ++i) {
+                    const unsigned sel = (block[4 + i / 4] >> (2 * (i % 4))) & 3;
+                    if (seen & (1u << sel))
+                        continue;
+                    seen |= 1u << sel;
+                    uint8_t rgb[3];
+                    block_rgb(block, 4, i % 4, i / 4, rgb);
+                    for (int c = 0; c < 3; ++c) {
+                        lo[c] = std::min(lo[c], rgb[c]);
+                        hi[c] = std::max(hi[c], rgb[c]);
+                        spread = std::max(spread, hi[c] - lo[c]);
+                    }
+                }
+            }
+        }
+        ++size.samples;
+        size.flat += spread == 0;
+        size.within2 += spread <= 2;
+        size.within4 += spread <= 4;
+        size.within8 += spread <= 8;
+        size.repeat += side > 1 && repeat;
+        side *= 2;
+    }
+}
+
 void ChromaStats::sample(const uint8_t *atlas, unsigned w, unsigned h, unsigned bx, unsigned by,
                          const uint8_t *packed, const uint8_t *previous)
 {

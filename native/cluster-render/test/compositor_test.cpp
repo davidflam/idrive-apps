@@ -544,6 +544,10 @@ static void motion_probe()
         ok("chroma: opt-in bounded sample of neutral map blocks",
            stats ? chroma.sampled && chroma.sampled <= 64 && chroma.bins[0].identical == chroma.sampled
                  : !chroma.sampled);
+        const auto &regions = v->timing().regions;
+        ok("regions: share chroma anchors and opt-in",
+           regions.sizes[0].samples == chroma.sampled && regions.sizes[1].samples == chroma.sampled &&
+           regions.sizes[2].samples == chroma.sampled);
         std::vector<uint8_t> expected(w*h/2);
         crk::pack_blocks(cur.data(), w, h, expected.data(), 1);
         bool found = false;
@@ -631,15 +635,29 @@ static void map_log_window()
     t.chroma.bins[2].count = t.chroma.bins[2].over8 = 1;
     t.chroma.bins[2].abs_error = 48;
     t.chroma_us = 90;
+    t.region_us = 42;
+    t.regions.sizes[0] = {3, 1, 1, 2, 3, 0};
+    t.regions.sizes[1] = {2, 0, 1, 1, 2, 1};
     window.sample(77, p, 20, 21100, w, t);
     window.sample(77, p, 20, 26100, w, t);
     cld::log_lines_since(&seq, &lines);
     ok("motion: separate mean costs, no duplicate counters in the idle window",
-       lines.size() == 2 && lines[0].find("motion layer 77: 2 samples 1 valid, mean us estimate 150.0 check 30.0, "
+       lines.size() == 3 && lines[0].find("motion layer 77: 2 samples 1 valid, mean us estimate 150.0 check 30.0, "
                                           "blocks changed 150 existing 20 extra 45") != std::string::npos);
     ok("chroma: cumulative thresholds and mean cost, silent on idle",
-       lines.size() == 2 && lines[1].find("chroma layer 77: 3 blocks same 1 near2 0 near4 0, mean us 45.0") != std::string::npos &&
+       lines.size() == 3 && lines[1].find("chroma layer 77: 3 blocks same 1 near2 0 near4 0, mean us 45.0") != std::string::npos &&
        lines[1].find("t0=1/1/0.000/0 t1=1/1/0.000/0 t2=2/1/0.500/1 t4=2/1/0.500/1 t8=2/1/0.500/1") != std::string::npos);
+    ok("regions: per-size counters and mean cost, silent on idle",
+       lines.size() == 3 && lines[2].find("regions layer 77: mean us 21.0") != std::string::npos &&
+       lines[2].find("s4=3/1/1/2/3/0 s8=2/0/1/1/2/1 s16=0/0/0/0/0/0") != std::string::npos);
+    lines.clear();
+    ++t.probe.samples;
+    ++t.regions.sizes[0].samples;
+    t.region_us += 9;
+    window.sample(77, p, 20, 31100, w, t);
+    cld::log_lines_since(&seq, &lines);
+    ok("regions: next window only reports new samples", lines.size() == 2 &&
+       lines[1].find("mean us 9.0") != std::string::npos && lines[1].find("s4=1/0/0/0/0/0") != std::string::npos);
 }
 
 static void fused_map()

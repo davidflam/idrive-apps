@@ -391,6 +391,25 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
     sharpening. A zero eligible count means no error data. The thresholds
     are cumulative. Subtract `t0` counts to isolate newly eligible blocks
     beyond single-block constant chroma. The trial never changes the map.
+
+  The `regions layer` line uses the same anchors as the chroma trial.
+  For each sampled 4x4 block, inspect the aligned 4x4, 8x8 and 16x16
+  squares containing it in the current packed image. Skip incomplete
+  squares at the right and bottom edges. `mean us` is the extra time per
+  motion attempt, excluded from the staging budget.
+
+  - Each of `s4`, `s8` and `s16` gives six counts. `samples` is the
+    denominator for that size. `flat`, `le2`, `le4` and `le8` count
+    squares where the largest range in any decoded RGB channel before
+    sharpening is at most 0, 2, 4 or 8 levels. These counts overlap.
+  - `repeat` counts squares where every 4x4 block has the same eight
+    bytes. It is zero by convention for `s4`. A repeated pattern may have
+    high contrast. Flat colours can also have different encodings.
+  - Divide summed counts by summed samples for each size. Multiple
+    anchors may share a square, and neighbours can be unchanged. This
+    measures how often repacked anchors lie in uniform or repeating
+    areas. Actual CPU savings depend on how many neighbours need a fit
+    and the cost of finding such areas before packing.
 - **Bandwidth for a layer.** A layer sent with `others_fps` (PROTOCOL.md
   "Bandwidth for a layer"; only to a service whose hello has `others_fps`
   1) holds every other client's videos to at most that many writes a

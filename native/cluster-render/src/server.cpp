@@ -549,6 +549,20 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
                      (unsigned long long)(c.near4 - old.near4), double(t.chroma_us - timing.chroma_us) / samples,
                      ranges.c_str());
         }
+        if (samples && t.regions.sizes[0].samples != timing.regions.sizes[0].samples) {
+            std::string sizes;
+            for (unsigned i = 0; i < 3; ++i) {
+                const auto &a = t.regions.sizes[i], &b = timing.regions.sizes[i];
+                char buf[144];
+                std::snprintf(buf, sizeof buf, " s%u=%llu/%llu/%llu/%llu/%llu/%llu", 4u << i,
+                              (unsigned long long)(a.samples - b.samples), (unsigned long long)(a.flat - b.flat),
+                              (unsigned long long)(a.within2 - b.within2), (unsigned long long)(a.within4 - b.within4),
+                              (unsigned long long)(a.within8 - b.within8), (unsigned long long)(a.repeat - b.repeat));
+                sizes += buf;
+            }
+            log_info("regions layer %u: mean us %.1f, samples/flat/le2/le4/le8/repeat%s",
+                     id, double(t.region_us - timing.region_us) / samples, sizes.c_str());
+        }
         if (p.native_detail && writes) {
             const double divisor = 1000.0 * writes;
             log_info("native layer %u: %llu writes, mean ms plan %.2f mark %.2f shift %.2f "

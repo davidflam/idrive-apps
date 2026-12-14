@@ -207,6 +207,8 @@ public:
         MotionStats probe;
         crk::ChromaStats chroma;
         uint64_t chroma_us = 0;
+        crk::RegionStats regions;
+        uint64_t region_us = 0;
         crk::PackStats blocks;
         uint64_t writes = 0, plan = 0, mark = 0, shift = 0, pack = 0, index = 0, upload = 0, flush = 0;
         uint64_t searches = 0, over = 0, work_us = 0;

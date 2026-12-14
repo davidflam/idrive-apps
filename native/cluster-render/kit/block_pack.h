@@ -62,6 +62,15 @@ struct PackStats {
     }
 };
 
+// Aligned regions around a sampled 4x4 block in the current packed picture.
+struct RegionStats {
+    struct Size {
+        uint64_t samples = 0, flat = 0, within2 = 0, within4 = 0, within8 = 0, repeat = 0;
+    };
+    Size sizes[3]{};  // 4x4, 8x8, 16x16
+    void sample(const uint8_t *packed, unsigned w, unsigned h, unsigned bx, unsigned by);
+};
+
 // Diagnostic only. Store disjoint ranges so each block needs at most one fit.
 struct ChromaStats {
     struct Bin {

@@ -300,6 +300,59 @@ static void test_sharp()
     ok("sharp: the ground beside it no darker", side_s[0] >= side[0]);
 }
 
+static void test_regions()
+{
+    // A repeating pattern is byte-reusable even when it has high contrast.
+    std::vector<uint8_t> blocks(16 * 8);
+    for (unsigned i = 0; i < 16; ++i) {
+        blocks[i*8] = 255;
+        blocks[i*8+4] = 1;
+    }
+    RegionStats pattern;
+    pattern.sample(blocks.data(), 16, 16, 3, 3);
+    ok("regions: repeated texture differs from flat colour",
+       !pattern.sizes[0].within8 && !pattern.sizes[1].within8 && !pattern.sizes[2].within8 &&
+       pattern.sizes[1].repeat && pattern.sizes[2].repeat);
+    blocks[0] = 0;
+    RegionStats nested;
+    nested.sample(blocks.data(), 16, 16, 2, 3);
+    ok("regions: a different sibling only breaks the outer repeat",
+       nested.sizes[1].repeat && !nested.sizes[2].repeat);
+
+    // Green level 1 gives 4 at selector 0 and 1 at selector 3.
+    bool correct = true;
+    for (unsigned anchor = 0; anchor < 16; ++anchor) {
+        for (unsigned k = 0; k < 16; ++k) {
+            std::memset(blocks.data(), 0, blocks.size());
+            blocks[k*8] = 32;
+            RegionStats s;
+            s.sample(blocks.data(), 16, 16, anchor%4, anchor/4);
+            for (unsigned i = 0; i < 3; ++i) {
+                const unsigned side = 1u << i;
+                const bool inside = anchor%4/side == k%4/side && anchor/4/side == k/4/side;
+                const auto &a = s.sizes[i];
+                correct &= a.samples == 1 && a.flat == (!inside || !i) && a.within2 == a.flat &&
+                           a.within4 && a.within8 && a.repeat == (i && !inside);
+            }
+        }
+    }
+    ok("regions: every anchor and outlier position uses aligned squares", correct);
+    std::memset(blocks.data()+15*8+4, 0xff, 4);
+    RegionStats low;
+    low.sample(blocks.data(), 16, 16, 0, 0);
+    ok("regions: unused endpoint ignored and small differences retained",
+       !low.sizes[2].flat && low.sizes[2].within2);
+    blocks[15*8] = 0;
+    RegionStats flat;
+    flat.sample(blocks.data(), 16, 16, 0, 0);
+    ok("regions: same decoded colour can have different bytes", flat.sizes[2].flat && !flat.sizes[2].repeat);
+    RegionStats edge;
+    edge.sample(blocks.data(), 12, 12, 2, 2);
+    edge.sample(blocks.data(), 12, 12, 1, 1);
+    ok("regions: partial edge squares excluded from denominators",
+       edge.sizes[0].samples == 2 && edge.sizes[1].samples == 1 && !edge.sizes[2].samples);
+}
+
 static void test_chroma()
 {
     const unsigned w = 12, h = 12;
@@ -421,6 +474,7 @@ int main()
     test_rect_and_differs();
     test_rgb_matches_atlas_shader();
     test_simd_equals_scalar();
+    test_regions();
     test_chroma();
     test_hybrid();
     test_layout();

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Map statistics compare colour variation and exact block repetition in
+aligned 4x4, 8x8 and 16x16 regions without changing the packed picture.
+
 Reuse the initial selector counts when a compact map block retains both
 RGB565 endpoints after the SIMD refit. Packed bytes stay unchanged.
 
