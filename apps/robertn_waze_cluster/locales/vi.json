@@ -137,6 +137,7 @@
     "Only with adaptive resolution off": "Chỉ khi tắt độ phân giải thích ứng",
     "Only with adaptive resolution on": "Chỉ khi bật độ phân giải thích ứng",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; nhấn để đổi",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; nhấn để đổi",
     "Adaptive resolution": "Độ phân giải thích ứng",
     "Adjusts map detail to keep motion smooth": "Điều chỉnh chi tiết bản đồ để chuyển động mượt mà",
     "Reduce on the GPU (experimental)": "Thu nhỏ bằng GPU (thử nghiệm)",

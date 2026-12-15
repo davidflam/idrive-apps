@@ -137,6 +137,7 @@
     "Only with adaptive resolution off": "רק כשהרזולוציה המסתגלת כבויה",
     "Only with adaptive resolution on": "רק כשהרזולוציה המסתגלת פועלת",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; לחצו להחלפה",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; לחצו להחלפה",
     "Adaptive resolution": "רזולוציה מסתגלת",
     "Adjusts map detail to keep motion smooth": "התאמת רמת הפירוט במפה לתנועה חלקה",
     "Reduce on the GPU (experimental)": "הקטנה ב-GPU (ניסיוני)",

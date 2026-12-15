@@ -137,6 +137,7 @@
     "Only with adaptive resolution off": "Doar cu rezoluția adaptivă oprită",
     "Only with adaptive resolution on": "Doar cu rezoluția adaptivă pornită",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; apăsați pentru a schimba",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; apăsați pentru a schimba",
     "Adaptive resolution": "Rezoluție adaptivă",
     "Adjusts map detail to keep motion smooth": "Ajustează detaliile hărții pentru o mișcare fluidă",
     "Reduce on the GPU (experimental)": "Micșorare pe GPU (experimental)",

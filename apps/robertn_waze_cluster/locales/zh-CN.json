@@ -139,6 +139,7 @@
     "Only with adaptive resolution off": "仅在关闭自适应分辨率时",
     "Only with adaptive resolution on": "仅在开启自适应分辨率时",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}；按下切换",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}；按下切换",
     "Adaptive resolution": "自适应分辨率",
     "Adjusts map detail to keep motion smooth": "调整地图细节以保持画面流畅",
     "Reduce on the GPU (experimental)": "用 GPU 缩小（实验性）",

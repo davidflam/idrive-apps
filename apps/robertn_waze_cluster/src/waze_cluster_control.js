@@ -384,7 +384,7 @@ const PERF_KEYS = ['adaptive', 'stats', 'gpu'];
  * hundredths smaller, in the order a press goes through them. */
 const LEGACY_SCALES = [100, 125, 150, 200];
 const PERF_SCALES = [100, 110, 125, 150, 175, 200];
-const FIXED_RATES = [20, 25, 30];
+const FIXED_RATES = [20, 24, 25, 30];
 
 /* The cluster map's sizes patchd takes (clusterSize). */
 const CLUSTER_SIZES = ['center', 'full'];

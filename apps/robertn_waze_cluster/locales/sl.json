@@ -137,6 +137,7 @@
     "Only with adaptive resolution off": "Samo z izklopljeno prilagodljivo ločljivostjo",
     "Only with adaptive resolution on": "Samo z vklopljeno prilagodljivo ločljivostjo",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; pritisnite za menjavo",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; pritisnite za menjavo",
     "Adaptive resolution": "Prilagodljiva ločljivost",
     "Adjusts map detail to keep motion smooth": "Prilagodi podrobnosti zemljevida za tekoče premikanje",
     "Reduce on the GPU (experimental)": "Pomanjšaj na GPU (poskusno)",

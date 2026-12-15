@@ -250,7 +250,7 @@ class FakeRender extends LineServer {
                 if (k === 'profile') {
                     if (['0', '1', '2'].includes(msg.profile)) this.perf.profile = Number(msg.profile);
                 } else if (k === 'fixed_fps') {
-                    if (['20', '25', '30'].includes(msg.fixed_fps)) this.perf.fixed_fps = Number(msg.fixed_fps);
+                    if (['20', '24', '25', '30'].includes(msg.fixed_fps)) this.perf.fixed_fps = Number(msg.fixed_fps);
                 } else if (k === 'scale') {
                     if (['100', '110', '125', '150', '175', '200'].indexOf(msg.scale) >= 0) this.perf.scale = Number(msg.scale);
                 } else if (msg[k] === '0' || msg[k] === '1') {

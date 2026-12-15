@@ -137,6 +137,7 @@
     "Only with adaptive resolution off": "Μόνο με την προσαρμοστική ανάλυση ανενεργή",
     "Only with adaptive resolution on": "Μόνο με την προσαρμοστική ανάλυση ενεργή",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}· πατήστε για αλλαγή",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}· πατήστε για αλλαγή",
     "Adaptive resolution": "Προσαρμοστική ανάλυση",
     "Adjusts map detail to keep motion smooth": "Ρυθμίζει τη λεπτομέρεια του χάρτη για ομαλή κίνηση",
     "Reduce on the GPU (experimental)": "Σμίκρυνση στη GPU (πειραματική)",

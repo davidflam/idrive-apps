@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Allow 24 fps as a fixed map rate alongside 20, 25 and 30 fps. Existing
+settings and automatic profiles keep their rates.
+
 Keep the standalone GPU diagnostic off by default during the renderer's
 hybrid RGB trial. Share its compute shader with the renderer.
 

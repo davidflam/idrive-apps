@@ -137,6 +137,7 @@
     "Only with adaptive resolution off": "Hanya jika resolusi adaptif mati",
     "Only with adaptive resolution on": "Hanya jika resolusi adaptif aktif",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; tekan untuk mengganti",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; tekan untuk mengganti",
     "Adaptive resolution": "Resolusi adaptif",
     "Adjusts map detail to keep motion smooth": "Menyesuaikan detail peta agar gerakan tetap mulus",
     "Reduce on the GPU (experimental)": "Perkecil di GPU (eksperimental)",

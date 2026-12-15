@@ -2218,7 +2218,7 @@ static void perf_scale()
 
     for (unsigned scale : {100u, 110u, 125u, 150u, 175u, 200u}) {
         p.scale = scale;
-        p.fixed_fps = scale == 110 ? 25 : scale == 175 ? 30 : 20;
+        p.fixed_fps = scale == 100 ? 24 : scale == 110 ? 25 : scale == 175 ? 30 : 20;
         r.feed->set_perf(p);
         r.pump(800, &f);
         unsigned videos = 0;

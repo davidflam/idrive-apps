@@ -1033,8 +1033,9 @@ async function main() {
         assert.strictEqual(byName.wocPerfProfileHint.text, 'Only with adaptive resolution on');
         Object.assign(render.perf, { fixed_fps: 30, scale: 100 });
         render._broadcast(render._status());
-        await until('manual fps', () => byName.wocPerfProfile.enabled && byName.wocPerfProfile.text === 'Profile: 30 fps');
-        for (const rate of [20, 25, 30, 20]) {
+        await until('manual fps', () => byName.wocPerfProfile.enabled && byName.wocPerfProfile.text === 'Profile: 30 fps' &&
+            byName.wocPerfProfileHint.text === '20 fps · 24 fps · 25 fps · 30 fps; press to change');
+        for (const rate of [20, 24, 25, 30, 20]) {
             await sleep(450);
             byName.wocPerfProfile.emit('action');
             await until('manual rate', () => byName.wocPerfProfile.text === `Profile: ${rate} fps`);
@@ -1060,7 +1061,7 @@ async function main() {
         byName.wocPerfAdaptive.emit('action');
         await until('restore manual scale', () => byName.wocPerfProfile.text === 'Profile: 20 fps' && byName.wocPerfScale.enabled && byName.wocPerfScaleHint.visible &&
             byName.wocPerfScale.text === 'Fixed resolution: 1.25x · 1536×576' && byName.wocPerfScaleHint.text.includes('1.75x'));
-        console.log('ok   adaptive resolution: profile cycle and manual scale restored');
+        console.log('ok   adaptive resolution: adaptive profiles unchanged, fixed 20/24/25/30 fps cycle and manual scale restored');
 
         /* the display language: every row in its words, English for a word it lacks */
         assert.deepStrictEqual(hmiContexts, ['de.bmw.infotainment.hmi.hmicontext.HMIContext HMI_CID'], 'HMIContext HMI_CID followed');

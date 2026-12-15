@@ -43,9 +43,9 @@ int main()
             ok("accept every adaptive level as a fixed size",
                p.set({{"scale", scale}}, &bad) && !bad && std::to_string(p.perf().scale) == scale);
         ok("existing settings keep the default rate", p.perf().fixed_fps == 30);
-        for (const char *fps : {"20", "25", "30", "20"})
+        for (const char *fps : {"20", "24", "25", "30", "20"})
             ok("set independent fixed fps", p.set({{"fixed_fps", fps}}, &bad) && !bad &&
-               std::to_string(p.perf().fixed_fps) == fps);
+               std::to_string(p.perf().fixed_fps) == fps && PerfSetting(path).perf().fixed_fps == p.perf().fixed_fps);
         ok("reject unsupported rate", !p.set({{"fixed_fps", "21"}}, &bad) && bad && p.perf().fixed_fps == 20);
         ok("adaptive and performance, preserving the manual scale",
            p.set({{"adaptive", "1"}, {"profile", "2"}}, &bad) && !bad && p.perf().scale == 150);

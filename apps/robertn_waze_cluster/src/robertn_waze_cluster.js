@@ -770,9 +770,10 @@ class WazeClusterApp extends OnlineApp {
             `${profiles[profile]} · ${[20, 25, 30][profile]} fps · ≤ ${scaleLabel([125, 150, 200][profile], mark)}`;
         this._write(PERF_PROFILE_NAME, t('Profile: {0}', label));
         this._setEnabled(PERF_PROFILE_NAME, c.canSetPerfProfile());
-        this._write(PERF_PROFILE_HINT, adaptive || manual ?
-            t('{0} · {1} · {2}; press to change', ...(adaptive ? profiles : ['20 fps', '25 fps', '30 fps'])) :
-            t('Only with adaptive resolution on'));
+        this._write(PERF_PROFILE_HINT, adaptive ?
+            t('{0} · {1} · {2}; press to change', ...profiles) : manual ?
+                t('{0} · {1} · {2} · {3}; press to change', '20 fps', '24 fps', '25 fps', '30 fps') :
+                t('Only with adaptive resolution on'));
         // The service rounds the 1920 x 720 source down to multiples of eight.
         const pixels = (n) => Math.floor(n * 100 / (scale * 8)) * 8;
         const size = manual && scale ? ` · ${pixels(1920)}×${pixels(720)}` : '';

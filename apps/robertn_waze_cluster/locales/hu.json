@@ -137,6 +137,7 @@
     "Only with adaptive resolution off": "Csak kikapcsolt adaptív felbontással",
     "Only with adaptive resolution on": "Csak bekapcsolt adaptív felbontással",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; nyomja meg a váltáshoz",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; nyomja meg a váltáshoz",
     "Adaptive resolution": "Adaptív felbontás",
     "Adjusts map detail to keep motion smooth": "A térkép részletességét a folyamatos mozgáshoz igazítja",
     "Reduce on the GPU (experimental)": "Kicsinyítés a GPU-n (kísérleti)",

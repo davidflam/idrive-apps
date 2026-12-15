@@ -137,6 +137,7 @@
     "Only with adaptive resolution off": "Bare med adaptiv oppløsning av",
     "Only with adaptive resolution on": "Bare med adaptiv oppløsning på",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; trykk for å bytte",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; trykk for å bytte",
     "Adaptive resolution": "Adaptiv oppløsning",
     "Adjusts map detail to keep motion smooth": "Justerer kartdetaljene for jevn bevegelse",
     "Reduce on the GPU (experimental)": "Forminsk på GPU (eksperimentell)",

@@ -137,6 +137,7 @@
     "Only with adaptive resolution off": "Seulement avec la résolution adaptative désactivée",
     "Only with adaptive resolution on": "Seulement avec la résolution adaptative activée",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; appuyer pour changer",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; appuyer pour changer",
     "Adaptive resolution": "Résolution adaptative",
     "Adjusts map detail to keep motion smooth": "Ajuste les détails de la carte pour un mouvement fluide",
     "Reduce on the GPU (experimental)": "Réduire sur le GPU (expérimental)",

@@ -137,6 +137,7 @@
     "Only with adaptive resolution off": "Len s vypnutým adaptívnym rozlíšením",
     "Only with adaptive resolution on": "Len so zapnutým adaptívnym rozlíšením",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; stlačením zmeníte",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; stlačením zmeníte",
     "Adaptive resolution": "Adaptívne rozlíšenie",
     "Adjusts map detail to keep motion smooth": "Upravuje detaily mapy pre plynulý pohyb",
     "Reduce on the GPU (experimental)": "Zmenšovať na GPU (experimentálne)",

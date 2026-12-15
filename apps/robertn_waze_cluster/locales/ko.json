@@ -137,6 +137,7 @@
     "Only with adaptive resolution off": "적응형 해상도가 꺼져 있을 때만",
     "Only with adaptive resolution on": "적응형 해상도가 켜져 있을 때만",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; 눌러서 변경",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; 눌러서 변경",
     "Adaptive resolution": "적응형 해상도",
     "Adjusts map detail to keep motion smooth": "지도의 세부 수준을 조절해 움직임을 부드럽게 유지합니다",
     "Reduce on the GPU (experimental)": "GPU로 축소(실험적 기능)",

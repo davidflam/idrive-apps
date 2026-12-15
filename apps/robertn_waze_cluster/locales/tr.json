@@ -137,6 +137,7 @@
     "Only with adaptive resolution off": "Yalnızca uyarlanabilir çözünürlük kapalıyken",
     "Only with adaptive resolution on": "Yalnızca uyarlanabilir çözünürlük açıkken",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; değiştirmek için basın",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; değiştirmek için basın",
     "Adaptive resolution": "Uyarlanabilir çözünürlük",
     "Adjusts map detail to keep motion smooth": "Akıcı hareket için harita ayrıntılarını ayarlar",
     "Reduce on the GPU (experimental)": "GPU'da küçült (deneysel)",

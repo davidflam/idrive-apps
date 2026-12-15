@@ -137,6 +137,7 @@
     "Only with adaptive resolution off": "Лише з вимкненою адаптивною роздільною здатністю",
     "Only with adaptive resolution on": "Лише з увімкненою адаптивною роздільною здатністю",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; натисніть, щоб змінити",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; натисніть, щоб змінити",
     "Adaptive resolution": "Адаптивна роздільна здатність",
     "Adjusts map detail to keep motion smooth": "Регулює деталізацію карти для плавного руху",
     "Reduce on the GPU (experimental)": "Зменшувати на GPU (експериментально)",

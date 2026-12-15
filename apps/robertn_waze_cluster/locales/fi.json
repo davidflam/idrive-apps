@@ -137,6 +137,7 @@
     "Only with adaptive resolution off": "Vain kun mukautuva tarkkuus on pois päältä",
     "Only with adaptive resolution on": "Vain kun mukautuva tarkkuus on päällä",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; vaihda painamalla",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; vaihda painamalla",
     "Adaptive resolution": "Mukautuva tarkkuus",
     "Adjusts map detail to keep motion smooth": "Säätää kartan tarkkuutta liikkeen pitämiseksi tasaisena",
     "Reduce on the GPU (experimental)": "Pienennä GPU:lla (kokeellinen)",

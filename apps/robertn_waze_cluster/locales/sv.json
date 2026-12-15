@@ -137,6 +137,7 @@
     "Only with adaptive resolution off": "Bara med adaptiv upplösning av",
     "Only with adaptive resolution on": "Bara med adaptiv upplösning på",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; tryck för att byta",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; tryck för att byta",
     "Adaptive resolution": "Adaptiv upplösning",
     "Adjusts map detail to keep motion smooth": "Anpassar kartans detaljnivå för mjuka rörelser",
     "Reduce on the GPU (experimental)": "Förminska på GPU (experimentell)",
