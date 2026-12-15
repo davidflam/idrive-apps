@@ -131,6 +131,8 @@ MapUpload::~MapUpload()
 
 void MapUpload::probe_old(size_t first, size_t end, const Bytes &blocks, size_t start)
 {
+    // Triangular probe offsets spread collisions over the power-of-two
+    // table. Keep this sequence identical to the insertion loop in encode.
     constexpr uint16_t kMiss = 0xffff;
     for (size_t n = first; n < end; ++n) {
         const size_t i = positions_[n];
@@ -138,7 +140,7 @@ void MapUpload::probe_old(size_t first, size_t end, const Bytes &blocks, size_t 
         uint64_t key;
         std::memcpy(&key, blocks.data() + i * 8, 8);
         uint16_t pos = (uint16_t)(((key ^ (key >> 31)) * 11400714819323198485ull) >> 48);
-        for (unsigned probes = 0; probes < 32 && lookup_[pos]; ++probes, ++pos) {
+        for (unsigned probes = 0; probes < 32 && lookup_[pos]; ++probes, pos += probes) {
             const unsigned id = lookup_[pos] - 1;
             if (!std::memcmp(dictionary_.data() + start + id * 8, &key, 8)) {
                 old_ids_[i] = (uint16_t)id;
@@ -301,7 +303,7 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
                 std::swap(recent_id, previous_id);
             } else {
                 uint16_t pos = (uint16_t)(((key ^ (key >> 31)) * 11400714819323198485ull) >> 48);
-                for (unsigned probes = 0;; ++probes, ++pos) {
+                for (unsigned probes = 0;; ++probes, pos += probes) {
                     if (probes == 32)
                         return false;
                     const bool add = !lookup_[pos];
@@ -611,41 +613,52 @@ static bool persistent_changes(const MapUpload::Bytes &before, const MapUpload::
     return true;
 }
 
-// Each pair ID references one RGBA texel holding the two original IDs.
-// A 1920x720 panel needs 43,200 pair IDs (23 rows). The remaining 22
-// prefix rows fit 21,120 distinct pairs. The colour dictionary never moves.
-// Keep old pairs immutable between rebuilds, including across sparse patches.
-bool MapUpload::encode_pairs(bool reuse, const uint8_t *mask)
+// One selector names either a 2x2 square or a horizontal pair of blocks.
+// Each row in a group occupies one RGBA texel. Both tables fit before
+// the colour dictionary at row 45, without an extra texture fetch.
+template<unsigned Rows>
+bool MapUpload::encode_pairs(bool reuse, const uint8_t *mask, const Bank &dst)
 {
-    const size_t start = 23 * stride_;
-    const size_t capacity = (prefix_ * stride_ - start) / 4;
+    constexpr size_t bytes = 4 * Rows;
+    const size_t start = (Rows == 2 ? 12 : 23) * stride_;
+    const size_t capacity = (prefix_ * stride_ - start) / bytes;
     if (!reuse) {
         pair_lookup_.assign(kPairTable, 0);
         pair_count_ = 0;
     }
-    for (size_t i = 0; i < selectors_.size()/4; ++i) {
-        if (reuse && mask && !mask[2*i] && !mask[2*i+1])
+    for (size_t i = 0; i < selectors_.size() / bytes; ++i) {
+        const size_t j = Rows == 2 ? (i / 240) * 960 + (i % 240) * 2 : 2*i;
+        if (reuse && mask && !mask[j] && !mask[j+1] &&
+            (Rows == 1 || (!mask[j+480] && !mask[j+481])))
             continue;
-        const auto *key = selectors_.data() + 4*i;
-        uint32_t word;
-        std::memcpy(&word, key, 4);
-        unsigned slot = ((word ^ (word >> 16)) * 2654435769u) >> 17;
-        for (unsigned probes = 0;; ++probes, slot = (slot+1) & (kPairTable-1)) {
+        uint64_t word = 0;
+        std::memcpy(&word, selectors_.data() + 2*j, 4);
+        if (Rows == 2)
+            std::memcpy(reinterpret_cast<uint8_t *>(&word) + 4, selectors_.data() + 2*j + 960, 4);
+        unsigned slot = ((word ^ (word >> 31)) * 11400714819323198485ull) >> 49;
+        for (unsigned probes = 0;; ++probes, slot = (slot + probes) & (kPairTable-1)) {
             if (probes == 32)
                 return false;
             auto &entry = pair_lookup_[slot];
             if (!entry) {
                 if (pair_count_ == capacity)
                     return false;
-                std::memcpy(dictionary_.data() + start + 4*pair_count_, key, 4);
+                std::memcpy(dictionary_.data() + start + bytes*pair_count_, &word, bytes);
                 entry = uint16_t(++pair_count_);
-            } else if (std::memcmp(dictionary_.data() + start + 4*(entry-1), key, 4)) {
+            } else if (std::memcmp(dictionary_.data() + start + bytes*(entry-1), &word, bytes)) {
                 continue;
             }
             dictionary_[2*i] = uint8_t(entry-1);
             dictionary_[2*i+1] = uint8_t((entry-1) >> 8);
             break;
         }
+    }
+    if (!reuse && dst.indexed) {
+        // A failed append may have filled the old table before the retry.
+        // Keep the unused tail identical to the GPU mirror so the delta
+        // planner never sends abandoned entries as part of this rebuild.
+        const size_t end = start + bytes*pair_count_;
+        std::memcpy(dictionary_.data() + end, dst.bytes.data() + end, prefix_*stride_ - end);
     }
     return true;
 }
@@ -673,16 +686,27 @@ UploadPlan MapUpload::choose(const Bytes &blocks, unsigned bank, bool index,
     if (!n && reuse)
         n = encode(blocks, max, false);
     if (n) {
-        bool paired = false;
+        unsigned group_rows = 0;
         if (pair_ids_) {
-            const bool reuse_pairs = retained && dst.paired;
-            paired = persistent && encode_pairs(reuse_pairs, mask);
-            if (!paired && reuse_pairs) {
-                ++index_stats_.pair_rebuilds;
-                paired = encode_pairs(false, nullptr);
+            // Keep a working layout on sparse patches. On overflow rebuild
+            // from all current IDs, trying squares before single pairs.
+            if (persistent && retained && dst.group_rows) {
+                const bool ok = dst.group_rows == 2 ? encode_pairs<2>(true, mask, dst)
+                                                    : encode_pairs<1>(true, mask, dst);
+                if (ok)
+                    group_rows = dst.group_rows;
+                else
+                    ++index_stats_.pair_rebuilds;
             }
-            index_stats_.pair_fallbacks += persistent && !paired;
-            if (!paired)
+            if (persistent && !group_rows) {
+                if (encode_pairs<2>(false, nullptr, dst))
+                    group_rows = 2;
+                else if (encode_pairs<1>(false, nullptr, dst))
+                    group_rows = 1;
+                else
+                    ++index_stats_.pair_fallbacks;
+            }
+            if (!group_rows)
                 std::memcpy(dictionary_.data(), selectors_.data(), selectors_.size());
         }
         // Direct foveated planes leave unused columns uninitialised
@@ -698,8 +722,9 @@ UploadPlan MapUpload::choose(const Bytes &blocks, unsigned bank, bool index,
             ++index_stats_.indexed;
             index_stats_.indexed_bytes += delta.bytes;
             dst.indexed = true;
-            dst.paired = paired;
-            index_stats_.paired += paired;
+            dst.group_rows = group_rows;
+            index_stats_.paired += group_rows != 0;
+            index_stats_.squares += group_rows == 2;
             if (retained && delta.bytes < n / 2) {
                 dst.bytes.resize(n);
                 crk::copy_rects(dst.bytes.data(), dictionary_.data(), width(), bpp_, delta.rects);
@@ -711,7 +736,8 @@ UploadPlan MapUpload::choose(const Bytes &blocks, unsigned bank, bool index,
     }
     if (index)
         index_stats_.indexed_bytes += direct.bytes;
-    dst.indexed = dst.paired = false;
+    dst.indexed = false;
+    dst.group_rows = 0;
     dst.bytes = blocks;
     return direct;
 }
@@ -787,7 +813,8 @@ void MapUpload::commit(unsigned bank, bool ok)
 {
     if (!ok) {
         banks_[bank].bytes.clear();
-        banks_[bank].indexed = banks_[bank].paired = false;
+        banks_[bank].indexed = false;
+        banks_[bank].group_rows = 0;
     }
 }
 
@@ -796,7 +823,8 @@ void MapUpload::reset()
     raw_.clear();
     for (Bank &b : banks_) {
         b.bytes.clear();
-        b.indexed = b.paired = false;
+        b.indexed = false;
+        b.group_rows = 0;
     }
 }
 }  // namespace crs

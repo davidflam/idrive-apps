@@ -53,24 +53,38 @@ keeps the original on a tie. The 64-write limit and coarse fallback
 remain in effect. `rectangle DP layer` reports the reduction in planned
 writes and the extra clean bytes included in selected groups.
 
-### Paired block IDs on the native panel
+### Grouping block IDs on the native panel
 
 At a requested rate of 25 fps or higher, a fixed 1920×720 map with
-dictionary support can send one ID per horizontal pair of 4×4 blocks.
-Each pair names two original block IDs. Colours and selectors stay
-unchanged. The tradeoff is one more texture lookup on the cluster GPU
-and 232.75 KiB of additional CPU storage when the cache is enabled.
+dictionary support can send one ID per 2×2 square of 4×4 blocks. A
+square stores two horizontal pairs of original block IDs. The shader
+reads only the pair for the current row. Colours and selectors stay
+unchanged. Both grouped layouts cost one extra texture lookup compared
+with individual IDs and share 232.75 KiB of additional CPU storage
+when the cache is enabled.
 
-The 960×180 RGBA texture keeps its existing colour dictionary at row 45.
-Rows 0–22 hold 43,200 little-endian 16-bit pair IDs and rows 23–44 hold
-up to 21,120 pairs. Both ES 2 and ES 3 use `u_indexed` values of 0 for
-direct blocks, 1 for individual IDs and 2 for pairs. A full pair table
-gets one rebuild from current IDs before falling back to individual IDs.
-A full block dictionary can still fall back to direct pixels.
+The 960×180 RGBA texture keeps its colour dictionary at row 45. Both
+ES 2 and ES 3 use `u_indexed` to select a layout. Each group ID is a
+little-endian 16-bit value.
 
-In `dictionary layer`, `paired` counts paired plans within `indexed`,
+| Value | Layout | ID rows | Group table |
+|---|---|---|---|
+| 3 | 21,600 squares | 0–11 | Rows 12–44, up to 15,840 squares |
+| 2 | 43,200 horizontal pairs | 0–22 | Rows 23–44, up to 21,120 pairs |
+| 1 | 86,400 individual blocks | 0–44 | None |
+| 0 | Direct blocks | None | None |
+
+Sparse patches retain the current groups. If the table fills up, the
+encoder rebuilds it from all current IDs, trying squares first, then
+pairs and finally individual IDs. It restores unused bytes from the
+texture mirror so a failed append cannot force uploads of discarded
+entries. A full colour dictionary can still fall back to direct blocks.
+
+In `dictionary layer`, `paired` counts both grouped layouts within
+`indexed`, and `squares` counts the subset using two rows per group.
 `pair_rebuilds` counts retries after exhausting the table or probe limit,
 and `pair_fallbacks` counts attempts that still needed individual IDs.
+
 On entering noise filtering after a large direct upload, the renderer
 refreshes the filtered reference in one pass so the first frame's chroma
 noise cannot keep filling the dictionary until the settle deadline.
@@ -98,7 +112,9 @@ mean filtering time under `map filter layer`, included in planning time.
 From this directory run `make -j6 map-bench` on a host with a C++14
 compiler. Run `build/host/map_bench --soak` for a simulated minute of
 dense turns at 25 fps (1,500 measured frames) with noise and the
-decoder's default two-bit rounding.
+decoder's default two-bit rounding. Run `build/host/map_bench --extra`
+for three additional cases with reverse rotation and a dark map palette
+using a different noise seed. All use the same pacing and quality checks.
 The benchmark is separate from general tests because host speed matters.
 
 The test feeds synthetic 1920×720 YUV street maps to the real video layer,
@@ -108,7 +124,11 @@ offers at 40 ms intervals, followed by 1.2 seconds to settle. The pacer
 charges a constant 10% of 5500 KiB/s for other layers, leaving 198 KiB
 per map update. The test requires every offer to flush and the sum of mean
 host work and simulated transfer time to fit within 40 ms. It reports p95
-host work separately. Input generation and verification are outside timing.
+host work separately. For each offer, the benchmark also adds host work
+to that offer's simulated transfer time and reports the p95, p99 and
+number over 40 ms. These estimates expose bursts even when the pacer
+has enough credit to flush every frame. Input generation and verification
+are outside timing.
 
 Each flush must preserve the current marker's luma and match a scalar
 encode of every block in the admitted atlas. RGB sampled every 53rd block

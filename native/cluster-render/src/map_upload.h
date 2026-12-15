@@ -27,7 +27,7 @@ public:
         uint64_t decisions = 0, indexed = 0, probes = 0, parallel = 0;
         uint64_t candidates = 0, hits = 0, probe_us = 0, serial_us = 0, parallel_us = 0;
         uint64_t direct_bytes = 0, indexed_bytes = 0;
-        uint64_t paired = 0, pair_rebuilds = 0, pair_fallbacks = 0;
+        uint64_t paired = 0, pair_rebuilds = 0, pair_fallbacks = 0, squares = 0;
     };
     // Two alternating banks of transient blocks, or a single persistent
     // plane patched in physical (already rolled) row order.
@@ -38,8 +38,8 @@ public:
     uint32_t bpp() const { return bpp_; }
     void commit(unsigned bank, bool ok);
     bool indexed(unsigned bank) const { return banks_[bank].indexed; }
-    bool paired(unsigned bank) const { return banks_[bank].paired; }
-    float layout(unsigned bank) const { return paired(bank) ? 2.f : indexed(bank) ? 1.f : 0.f; }
+    bool paired(unsigned bank) const { return banks_[bank].group_rows != 0; }
+    float layout(unsigned bank) const { return indexed(bank) ? 1.f + banks_[bank].group_rows : 0.f; }
     void reset();
     const Bytes &pixels(unsigned bank) const { return banks_[bank].bytes; }
     const IndexStats &index_stats() const { return index_stats_; }
@@ -47,7 +47,8 @@ public:
 private:
     struct Bank {
         Bytes bytes;
-        bool indexed = false, paired = false;
+        bool indexed = false;
+        unsigned group_rows = 0;  // 0 individual, 1 horizontal pair, 2 square
     };
     Bank banks_[2];
     uint32_t cols_, rows_, stride_, bpp_, prefix_;
@@ -59,7 +60,8 @@ private:
     Bytes selectors_;
     std::vector<uint16_t> pair_lookup_;
     size_t pair_count_ = 0;
-    bool encode_pairs(bool reuse, const uint8_t *mask);
+    template<unsigned Rows>
+    bool encode_pairs(bool reuse, const uint8_t *mask, const Bank &dst);
     struct Span { uint32_t first, end; };
     std::vector<Span> dirty_;
     std::vector<uint16_t> lookup_, old_ids_;

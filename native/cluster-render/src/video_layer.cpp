@@ -1905,7 +1905,8 @@ std::string VideoLayer::stats() const
     }
     if (p_.map_updates) {
         s += ", map: ";
-        s += !cache_ ? "direct" : map_.paired(block_bank_) ? "paired" : map_.indexed(block_bank_) ? "indexed" : "sparse";
+        s += !cache_ ? "direct" : map_.layout(block_bank_) == 3 ? "squares" :
+             map_.paired(block_bank_) ? "paired" : map_.indexed(block_bank_) ? "indexed" : "sparse";
         if (p_.fovea && cache_)
             s += sides_.indexed(0) ? ", sides indexed" : ", sides sparse";
     }

@@ -548,6 +548,7 @@ static void map_log_window()
         t.dictionary.decisions += 2;
         ++t.dictionary.indexed;
         ++t.dictionary.paired;
+        ++t.dictionary.squares;
         t.dictionary.direct_bytes += 1200;
         t.dictionary.indexed_bytes += 1000;
         t.budget_target += 800;
@@ -587,7 +588,7 @@ static void map_log_window()
     ok("map log: prefetch, final byte budget and dictionary totals",
        logged("prefetch layer 77: started 8 used 4 ready_at_offer 4") &&
        logged("dictionary layer 77: decisions 8 indexed 4 direct_bytes 4800 chosen_bytes 4000") &&
-       logged("paired 4 pair_rebuilds 0 pair_fallbacks 0") &&
+       logged("paired 4 pair_rebuilds 0 pair_fallbacks 0 squares 4") &&
        logged("detail budget layer 77: target 3200 actual 3600 bytes, optional 20 sent 4 deferred"));
     lines.clear();
     window.sample(77, p, 20, 10100, w, t);

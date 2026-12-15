@@ -668,7 +668,13 @@ static void test_paired_dictionary()
         auto read = [&](unsigned pos) { return unsigned(gpu[pos]) + 256*gpu[pos+1]; };
         for (unsigned i = 0; i < n; ++i) {
             unsigned pos = 2*i;
-            if (layout == 2) {
+            if (layout == 3) {
+                const unsigned x = i%cols, y = i/cols;
+                const unsigned square = read((y/2 * (cols/2) + x/2) * 2);
+                if (square >= 33*480)
+                    return false;
+                pos = 12*stride + 8*square + 4*(y%2) + 2*(x%2);
+            } else if (layout == 2) {
                 const unsigned pair = read(i & ~1u);
                 if (pair >= 22*960)
                     return false;
@@ -682,15 +688,42 @@ static void test_paired_dictionary()
     };
     for (unsigned i = 0; i < n; ++i)
         put(i, i%4096);
-    ok("paired: two IDs in each texel and both halves of each tuple", apply(2, false));
+    ok("squares: two IDs per texel and all four members of each group", apply(3, false));
     std::fill(mask.begin(), mask.end(), 0);
-    for (unsigned i : {0u, 3u, 1919u, 1920u, n-1}) {
+    for (unsigned i : {0u, 3u, 480u, 483u, 1919u, 1920u, n-1}) {
         put(i, n+i);
         mask[i] = 1;
     }
-    ok("paired: sparse changes preserve the other member and unchanged tuples", apply(2, true));
+    ok("squares: sparse changes preserve unmarked members and groups", apply(3, true));
     ok("paired: an unchanged patch sends nothing",
        plane.patch(raw, {all}, 0, true, mask.data()).bytes == 0);
+    // Make the top pair depend on the column and the bottom pair on
+    // the row. Many different squares, but few horizontal pairs.
+    auto squares = [&](unsigned count, unsigned offset) {
+        for (unsigned i = 0; i < n/4; ++i) {
+            const unsigned j = i/240 * 960 + 2*(i%240);
+            const unsigned key = i%count + offset;
+            put(j, key % 240);
+            put(j+1, 241);
+            put(j+cols, key / 240);
+            put(j+cols+1, 242);
+        }
+    };
+    std::fill(mask.begin(), mask.end(), 1);
+    squares(12000, 0);
+    ok("squares: first large table fits", apply(3, true));
+    const auto old = gpu;
+    squares(12000, 12000);
+    ok("squares: exhausted append rebuilds without writing abandoned entries",
+       apply(3, true) && plane.index_stats().pair_rebuilds == 1 &&
+       std::equal(gpu.begin()+12*stride+8*12000, gpu.begin()+45*stride,
+                  old.begin()+12*stride+8*12000));
+    squares(n/4, 0);
+    ok("squares: overflow retains horizontal pairs", apply(2, true));
+    std::fill(mask.begin(), mask.end(), 0);
+    put(n-1, 333);
+    mask[n-1] = 1;
+    ok("paired: sparse patch retains the working pair layout", apply(2, true));
     // More unique pairs than the prefix can hold, but only 512 different
     // blocks. The ordinary dictionary can represent the frame losslessly.
     std::fill(mask.begin(), mask.end(), 1);
@@ -699,17 +732,22 @@ static void test_paired_dictionary()
         put(2*i+1, i/512);
     }
     ok("paired: overflow switches back to individual IDs", apply(1, true) &&
-       plane.index_stats().pair_rebuilds == 1 && plane.index_stats().pair_fallbacks == 1);
+       plane.index_stats().pair_rebuilds == 3 && plane.index_stats().pair_fallbacks == 1);
     for (unsigned i = 0; i < n; ++i)
         put(i, i%128);
-    ok("paired: repeated blocks allow a return to paired IDs", apply(2, true));
+    ok("paired: repeated blocks allow a return to squares", apply(3, true));
+    plane.commit(0, false);
+    std::fill(gpu.begin(), gpu.end(), 0xa5);
+    put(n-1, 999);
+    ok("squares: a failed flush invalidates the layout and retries the full texture",
+       !plane.paired(0) && plane.layout(0) == 0 && plane.pixels(0).empty() && apply(3, true));
     for (unsigned i = 0; i < n; ++i)
         put(i, i);
     ok("paired: block table overflow falls back to direct", apply(0, true));
     plane.reset();
     std::fill(gpu.begin(), gpu.end(), 0xa5);
     std::fill(raw.begin(), raw.end(), 0);
-    ok("paired: a new scene starts with a complete texture", apply(2, false));
+    ok("paired: a new scene starts with a complete texture", apply(3, false));
 }
 
 static void test_pacer()

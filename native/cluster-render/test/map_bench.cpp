@@ -22,6 +22,7 @@ struct Scene {
     int dx, dy;
     double radians;
     bool dense;
+    bool night = false;
 };
 
 // Fixed-point sampling of streets, parcels, label strokes and a route.
@@ -30,7 +31,7 @@ void synthesize(Bytes &a, const Scene &s, int t, int noise)
 {
     const int c = std::lround(256 * std::cos(t * s.radians));
     const int d = std::lround(256 * std::sin(t * s.radians));
-    unsigned seed = 12345u + t;
+    unsigned seed = (s.night ? 81231u : 12345u) + t;
     for (int y = 0; y < H; ++y) {
         int u = 256 * (2048 + t * s.dx) - W/2 * c - (y-H/2) * d;
         int v = 256 * (2048 + t * s.dy) - W/2 * d + (y-H/2) * c;
@@ -45,7 +46,8 @@ void synthesize(Bytes &a, const Scene &s, int t, int noise)
                                (bx % 7 < 2 || by % 5 == 1);
             const int dist = std::abs(2*i - 3*j + 2048);
             const bool route = dist < 22;
-            const int luma = route ? 105 : label ? 52 : road ? 246 : line ? 162 : park ? 188 : 218;
+            const int day = route ? 105 : label ? 52 : road ? 246 : line ? 162 : park ? 188 : 218;
+            const int luma = s.night ? (route ? 154 : label ? 224 : road ? 81 : line ? 112 : park ? 49 : 33) : day;
             seed = seed * 1664525 + 1013904223;
             a[y*W+x] = luma + (noise ? int(seed >> 29) - 4 : 0);
             if (!(x & 1) && !(y & 1)) {
@@ -96,7 +98,13 @@ bool matches(const FakeGraph &g, const Bytes &src, const uint8_t *shown, Quality
         const size_t count = ref.size()/8;
         for (size_t i = 0; i < count; ++i) {
             size_t pos = 2*i;
-            if (layout == 2) {
+            if (layout == 3) {
+                const size_t entry = (i/960 * 240 + i%480/2)*2;
+                const size_t square = buf[entry] + 256*buf[entry+1];
+                if (square >= 33*480)
+                    return false;
+                pos = 12*3840 + 8*square + 4*(i/480%2) + 2*(i%2);
+            } else if (layout == 2) {
                 const size_t entry = (i/2)*2;
                 const size_t pair = buf[entry] + 256*buf[entry+1];
                 if (pair >= 22*960)
@@ -152,7 +160,7 @@ bool run(const Scene &s, int noise = 0, int frames = 120)
     }
     layer.arrange(true, 0);
     Bytes atlas(W*H*3/2);
-    std::vector<double> work;
+    std::vector<double> work, total;
     VideoLayer::Timing start;
     uint64_t bytes = 0;
     int presented = 0;
@@ -180,6 +188,7 @@ bool run(const Scene &s, int noise = 0, int frames = 120)
         if (t >= warm && moving) {
             work.push_back(ms);
             bytes += graph.flushed_bytes - before;
+            total.push_back(ms + 1000.*(graph.flushed_bytes - before)/(rate-reserve));
             if (status == Stage::Wrote) {
                 ++presented;
                 if (!matches(graph, atlas, layer.taken(), &quality)) {
@@ -199,6 +208,9 @@ bool run(const Scene &s, int noise = 0, int frames = 120)
     std::printf("motion %s settled %s ", valid ? "ok" : "FAIL", settled ? "ok" : "FAIL");
     valid &= settled && quality.samples && quality.psnr() >= 32;
     std::sort(work.begin(), work.end());
+    std::sort(total.begin(), total.end());
+    std::printf("combined p95 %.2f p99 %.2f ms, over %d/%d, ", total[(frames*95+99)/100-1],
+                total[(frames*99+99)/100-1], int(total.end()-std::upper_bound(total.begin(), total.end(), tick)), frames);
     const double cpu = std::accumulate(work.begin(), work.end(), 0.)/frames;
     const double updates = std::max(1, presented);
     const double transfer = 1000.*bytes/updates/(rate-reserve);
@@ -217,8 +229,14 @@ int main(int argc, char **argv)
     const Scene dense{"city-turn", 3, 2, .018, true};
     if (argc == 2 && !std::strcmp(argv[1], "--soak"))
         return run({"rounded", 3, 2, .018, true}, 3, 60*fps) ? 0 : 1;
+    if (argc == 2 && !std::strcmp(argv[1], "--extra")) {
+        bool ok = run({"reverse", -3, 4, -.021, true}, 3);
+        ok &= run({"night", 4, -2, -.014, true, true}, 2);
+        ok &= run({"night-fast", -5, 3, .029, true, true}, 3);
+        return ok ? 0 : 1;
+    }
     if (argc != 1) {
-        std::fprintf(stderr, "usage: %s [--soak]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--soak|--extra]\n", argv[0]);
         return 2;
     }
     bool ok = run({"pan", 2, 1, 0, false});
