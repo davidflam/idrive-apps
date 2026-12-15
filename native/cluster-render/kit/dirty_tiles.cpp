@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Robert Nisipeanu */
 #include "dirty_tiles.h"
+#include "thread_name.h"
 
 #include <algorithm>
 #include <chrono>
@@ -352,6 +353,7 @@ private:
 
     void run()
     {
+        name_thread("map-scan");
         std::unique_lock<std::mutex> lock(mutex_);
         for (;;) {
             work_.wait(lock, [this] { return pending_ || stop_; });

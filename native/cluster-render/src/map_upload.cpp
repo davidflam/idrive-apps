@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 Robert Nisipeanu */
 #include "map_upload.h"
+#include "thread_name.h"
 
 #include <algorithm>
 #include <array>
@@ -165,6 +166,7 @@ void MapUpload::probe_chunks(const Bytes &blocks, size_t start, size_t end)
 
 void MapUpload::probe_loop()
 {
+    crk::name_thread("map-index");
     uint64_t seen = 0;
     std::unique_lock<std::mutex> lock(probe_mu_);
     for (;;) {

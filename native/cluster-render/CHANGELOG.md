@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Use CPU RGB packing by default with at most one packing helper. Group
+native map IDs at 20 fps as well as 24 fps. Report per-thread CPU time,
+run-queue delay and context switches with native map statistics.
+
 Adjust CPU parallelism to the renderer's run-queue delay and batch RGB
 conversion on dense rows when frames run late. Reduce tile planning and
 dictionary work. Support worker-side DMA-BUF mapping and smaller GPU

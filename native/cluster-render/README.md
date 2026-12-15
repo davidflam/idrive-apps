@@ -24,10 +24,18 @@ the other mode. Hidden regions use the serial path.
 For native shared slots, the compositor samples its own run-queue delay
 from `/proc/thread-self/schedstat` at most four times per second. Two
 samples above 50% of the interval select a serial scan, a single dictionary
-pass and at most two CPU packing threads. Early prefetch waits until flush.
+pass and a higher threshold for the packing helper (16,384 blocks instead
+of 8,192). Early prefetch waits until flush.
 Two samples below 35% restore normal scheduling. Unavailable or reset
 counters restore the normal policy. Missing counters are retried after 5 s.
 No process priority or system-wide scheduling setting changes.
+
+With native map statistics enabled, the renderer samples each thread under
+`/proc/self/task` every five seconds. After a baseline, `thread load`
+reports CPU time and run-queue delay in microseconds and voluntary and
+involuntary context switches over the interval. Look for the main thread
+and the helpers named `map-pack`, `map-scan`, `map-index` and `map-prefetch`.
+New threads and counters that move backwards need a fresh baseline.
 
 When smoothed processing time exceeds one frame interval, convert dense
 masked rows in one RGB span and fit only the marked blocks. This avoids
@@ -78,7 +86,7 @@ writes and the extra clean bytes included in selected groups.
 
 ### Grouping block IDs on the native panel
 
-At a requested rate of 24 fps or higher, a fixed 1920×720 map with
+At a requested rate of 20 fps or higher, a fixed 1920×720 map with
 dictionary support can send one ID per 2×2 square of 4×4 blocks. A
 square stores two horizontal pairs of original block IDs. The shader
 reads only the pair for the current row. Colours and selectors stay
@@ -368,8 +376,9 @@ latency and scanout. It measures the upload policy under real image changes.
 
 ## Experimental native panel RGB packing
 
-The test package enables `hybrid_rgb = 1` on iDrive 7. Set it to 0 in
-the renderer local configuration for CPU-only packing. The fixed native
+RGB packing uses the CPU by default on iDrive 7. Set `hybrid_rgb = 1`
+in the renderer local configuration to try the GPU worker. This switch
+does not change video decoding or scaling. In hybrid mode the fixed native
 1920x720 compact map uses one isolated worker per renderer. It compiles
 the compute shader and warms up while the CPU continues to draw.
 Other sizes, initial fills, palette pictures and refinements use the CPU.
@@ -421,7 +430,7 @@ checks half and the third tries a live 50/50 split. Every request is capped
 at 32,768 GPU blocks. The CPU handles the rest. The cost model then
 estimates microseconds for GPU shares of 0, 25, 50, 75 and 100 percent.
 It models the selected atlas rows, upload rate, recent prediction
-errors and CPU cost on either side of the three-thread threshold.
+errors and CPU cost below and above 32,768 changed blocks.
 It adds staging overhead to the slower of the concurrent CPU and GPU
 branches and requires a predicted 5% saving over CPU alone. After 47
 eligible CPU-only choices it retries a half split. The CPU works on
@@ -750,8 +759,8 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   support is unavailable. The switch also controls instanced meshes
   and text derivatives.
 - **Native packing.** Sparse updates use one thread below 8192 blocks
-  needing a fit, two below 32768 and up to three above that. Workers
-  own separate rows. Indexed updates reuse exact block masks, including
+  needing a fit (16384 under contention). Larger batches use the caller
+  and one persistent helper, each handling separate rows. Indexed updates reuse exact block masks, including
   vertically moved blocks. A dictionary rebuild always considers the
   full image. The upload budget and wire format stay the same.
   For a masked compact update on SSE2, a fully marked run of 16

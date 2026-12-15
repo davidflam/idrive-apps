@@ -2,6 +2,7 @@
 #pragma once
 #include "yuv_atlas.h"
 #include "map_denoise.h"
+#include "thread_name.h"
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -61,6 +62,7 @@ public:
 private:
     void loop()
     {
+        crk::name_thread("map-prefetch");
         std::unique_lock<std::mutex> lock(mu_);
         for (;;) {
             changed_.wait(lock, [this] { return stop_ || input_; });

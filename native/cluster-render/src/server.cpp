@@ -2507,6 +2507,7 @@ void Server::on_mesh(Client &c, const char *body, size_t n, int64_t now_ms)
 
 void Server::report(int64_t now_ms)
 {
+    bool native_stats = false;
     /* What each hosted target's event says now (PROTOCOL.md "host"), made
      * again only when the compositor's hosts may have changed (hosts_gen_);
      * a client is compared with it only then: nothing hosted, nothing
@@ -2678,6 +2679,8 @@ void Server::report(int64_t now_ms)
             const VideoLayer *v = comp_->video_layer(kv.second);
             if (!v || !v->video().stats)
                 continue;
+            native_stats = native_stats || (v->video().map_updates && v->video().always_packed &&
+                                             v->video().native_detail);
             Client::StatsSent &sent = c.stats_sent[kv.first];
             if (sent.ms >= 0 && now_ms - sent.ms < kVideoStatsMs)
                 continue;
@@ -2706,6 +2709,17 @@ void Server::report(int64_t now_ms)
             sent.holds = w.holds;
         }
     }
+    const ThreadStatsResult threads = thread_stats_.sample(now_ms, native_stats);
+    if (threads.warning == "sampling recovered")
+        log_info("thread load: %s", threads.warning.c_str());
+    else if (!threads.warning.empty())
+        log_warn("thread load: %s", threads.warning.c_str());
+    for (const ThreadDelta &thread : threads.threads)
+        log_info("thread load: %lld ms tid %d role %s name %s cpu_us %llu wait_us %llu voluntary %llu involuntary %llu",
+                 (long long)threads.interval_ms, thread.tid, thread.tid == getpid() ? "main" : "helper",
+                 thread.name.c_str(),
+                 (unsigned long long)thread.cpu_us, (unsigned long long)thread.wait_us,
+                 (unsigned long long)thread.voluntary, (unsigned long long)thread.involuntary);
     for (size_t i = clients_.size(); i-- > 0;)
         if (clients_[i].closing)
             drop_client(i);

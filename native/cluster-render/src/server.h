@@ -26,6 +26,7 @@
 #include "loss_guard.h"
 #include "recv_buffer.h"
 #include "slots.h"
+#include "thread_stats.h"
 
 namespace crs {
 
@@ -252,6 +253,7 @@ private:
     std::vector<Compositor::FpsRequest> fps_requests_last_;
     std::string fps_requests_;
     uint64_t status_gen_ = 0;
+    ThreadStats thread_stats_;
 
     LossGuard guard_;
     /* When the display service went away (the loop's clock and
