@@ -142,7 +142,9 @@ VideoLayer::VideoLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &
     : Layer(id, target, seq, pacer), p_(p), atlas_effect_(atlas_effect), block_effect_(block_effect),
       atlas_bytes_((size_t)p.w * crk::atlas_height(p.h)), atlas_h_(crk::atlas_height(p.h)),
       planner_(p.w, crk::atlas_height(p.h), 1, p.native_panel() ? 16 : crk::kTileSize,
-               p.native_panel() ? 16 : crk::kTileSize, p.dirty_threshold, p.dirty_settle_ms,
+               p.native_panel() ? 16 : crk::kTileSize,
+               // Admit a four-level chroma step before it accumulates on a moving edge.
+               p.pair_ids() && p.can_filter() && dictionary && cache ? 3 : p.dirty_threshold, p.dirty_settle_ms,
                p.native_panel() ? 0 : 1),
       motion_(p.w, crk::atlas_height(p.h), 1, crk::kTileSize, crk::kTileSize, p.dirty_threshold, 0),
       dictionary_(dictionary), cache_(cache), map_(p.w, p.h, p.palette, p.pair_ids()),
@@ -902,7 +904,19 @@ Stage VideoLayer::stage(int64_t now_ms)
         const auto start = steady_us_now();
         // block_src_ is otherwise unused for an always-packed panel.
         block_src_.resize(atlas_bytes_);
-        map_denoise::filter(front_.data(), block_src_.data(), p_.w, atlas_h_);
+        // A large direct upload can just be decoder noise. First let the
+        // narrow filter rebuild the dictionary. Escalate only if indexed
+        // traffic exceeds the budget, then keep the same grid until rest.
+        compact_filter_ = (detail_due_ms_ >= 0 && compact_filter_) ||
+                          (p_.pair_ids() && over_bytes_ && map_.indexed(0));
+        if (compact_filter_) {
+            const size_t y = size_t(p_.w)*p_.h;
+            auto *dst = block_src_.data();
+            map_denoise::average(front_.data(), dst, p_.w, p_.h, 40, 8);
+            map_denoise::average(front_.data()+y, dst+y, p_.w, p_.h/2, 28, 4);
+        } else {
+            map_denoise::filter(front_.data(), block_src_.data(), p_.w, atlas_h_);
+        }
         front_.swap(block_src_);
         // Rebase once on entering the filter after an expensive direct
         // picture. Otherwise quiet chroma retains decoder noise for up to

@@ -107,6 +107,68 @@ inline void filter(const uint8_t *in, uint8_t *out, unsigned w, unsigned h)
 #endif
 }
 
+// In a fast grouped map, a low-contrast 4x4 patch uses one mean value.
+// Round the remaining levels except for already constant patches.
+inline void average_scalar(const uint8_t *in, uint8_t *out, unsigned w, unsigned h, int limit, int step)
+{
+    for (unsigned y = 0; y < h; y += 4)
+        for (unsigned x = 0; x < w; x += 4) {
+            const unsigned at = y*w+x;
+            int lo = 255, hi = 0, sum = 0;
+            for (unsigned j = 0; j < 4; ++j)
+                for (unsigned i = 0; i < 4; ++i) {
+                    const int a = in[at+j*w+i];
+                    lo = std::min(lo, a);
+                    hi = std::max(hi, a);
+                    sum += a;
+                }
+            for (unsigned j = 0; j < 4; ++j)
+                for (unsigned i = 0; i < 4; ++i) {
+                    const int v = hi-lo <= limit ? (sum+8)/16 : in[at+j*w+i];
+                    out[at+j*w+i] = hi == lo ? lo : std::min(255, (v+step/2) & -step);
+                }
+        }
+}
+
+inline void average(const uint8_t *in, uint8_t *out, unsigned w, unsigned h, int limit, int step)
+{
+#if defined(__SSE2__)
+    const auto zero = _mm_setzero_si128();
+    const auto low = _mm_set1_epi16(255);
+    for (unsigned y = 0; y < h; y += 4)
+        for (unsigned x = 0; x < w; x += 16) {
+            const unsigned at = y*w+x;
+            __m128i a[4], pairs = zero;
+            for (unsigned j = 0; j < 4; ++j) {
+                a[j] = _mm_loadu_si128(reinterpret_cast<const __m128i *>(in+at+j*w));
+                pairs = _mm_add_epi16(pairs, _mm_add_epi16(_mm_and_si128(a[j], low), _mm_srli_epi16(a[j], 8)));
+            }
+            const auto lo = reduce<false>(a[0], a[1], a[2], a[3]);
+            const auto hi = reduce<true>(a[0], a[1], a[2], a[3]);
+            const auto span = _mm_sub_epi8(hi, lo);
+            const auto use = _mm_cmpeq_epi8(_mm_subs_epu8(span, _mm_set1_epi8(limit)), zero);
+            // Four independent sums of sixteen bytes. Broadcast each rounded
+            // mean within its own 32-bit lane, including at the U/V seam.
+            const auto sum = _mm_madd_epi16(pairs, _mm_set1_epi16(1));
+            auto mean = _mm_srli_epi32(_mm_add_epi32(sum, _mm_set1_epi32(8)), 4);
+            mean = _mm_or_si128(mean, _mm_slli_epi32(mean, 8));
+            mean = _mm_or_si128(mean, _mm_slli_epi32(mean, 16));
+            const auto flat = _mm_cmpeq_epi8(span, zero);
+            const auto top = _mm_set1_epi8(char(256-step/2));
+            for (unsigned j = 0; j < 4; ++j) {
+                const auto v = _mm_or_si128(_mm_and_si128(use, mean), _mm_andnot_si128(use, a[j]));
+                const auto over = _mm_cmpeq_epi8(_mm_max_epu8(v, top), v);
+                const auto rounded = _mm_or_si128(over, _mm_and_si128(_mm_add_epi8(v, _mm_set1_epi8(step/2)),
+                                                                      _mm_set1_epi8(-step)));
+                const auto result = _mm_or_si128(_mm_and_si128(flat, lo), _mm_andnot_si128(flat, rounded));
+                _mm_storeu_si128(reinterpret_cast<__m128i *>(out+at+j*w), result);
+            }
+        }
+#else
+    average_scalar(in, out, w, h, limit, step);
+#endif
+}
+
 } // namespace map_denoise
 } // namespace crs
 #endif

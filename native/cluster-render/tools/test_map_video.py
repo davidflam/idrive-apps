@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from check_google24 import check
+
 
 BENCH = Path(os.environ.get('BUILD', 'build')) / 'host/map_bench'
 PLANE = 1920*720
@@ -17,6 +19,15 @@ class VideoTest(unittest.TestCase):
     def replay(self, path, fps=25):
         return subprocess.run([str(BENCH), '--nv12', str(fps), str(path)],
                               stdout=subprocess.PIPE, universal_newlines=True)
+
+    def test_google24_requires_complete_delivery(self):
+        good = dict(target=24, ticks=487, changed=487, fresh=487, writes=487, holds=0,
+                    pixels=1, settled=1, gap_max_ms=42, kib_s=4950, psnr=32, fresh_fps=24)
+        check(good)
+        for key, value in [('changed', 486), ('fresh', 486), ('holds', 1), ('gap_max_ms', 43),
+                           ('kib_s', 4951), ('psnr', 31.99), ('pixels', 0), ('settled', 0)]:
+            with self.assertRaises(ValueError):
+                check(dict(good, **{key: value}))
 
     def test_missing_partial_and_short_input(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -41,13 +52,13 @@ class VideoTest(unittest.TestCase):
                         start = y*1920+920
                         a[start:start+80] = bytes([40 if i < 3 or i >= 8 else 192])*80
                     f.write(a)
-            for fps in (20, 25):
+            for fps in (20, 24, 25):
                 run = self.replay(path, fps)
                 self.assertEqual(run.returncode, 0, run.stdout)
                 row, = csv.DictReader(run.stdout.splitlines())
                 self.assertEqual((row['ticks'], row['changed'], row['fresh']), ('10', '3', '3'))
                 self.assertEqual(float(row['fresh_fps']), fps*3/10)
-                self.assertEqual(int(row['gap_max_ms']), 5*1000//fps)
+                self.assertEqual(int(row['gap_max_ms']), 20000//fps - 15000//fps)
                 self.assertEqual((row['pixels'], row['settled']), ('1', '1'))
 
 

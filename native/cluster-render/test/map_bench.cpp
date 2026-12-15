@@ -231,7 +231,7 @@ void texture(Bytes &a, const Profile &p, int t)
 bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
          const std::vector<Profile> &sequence = {}, std::istream *video = nullptr)
 {
-    const int tick = 1000/fps;
+    const double tick = 1000./fps;
     const bool profile = video || !sequence.empty();
     FakeGraph graph;
     crk::UploadPacer pacer(rate, 250);
@@ -271,11 +271,13 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
     quality.marker = !video;
     int changed = 0;
     uint64_t fresh = 0;
-    int last_fresh = -1;
+    int64_t last_fresh = -1;
     std::vector<int> gaps;
     bool valid = true;
     using Clock = std::chrono::steady_clock;
-    for (int t = 0; t < warm + frames + 1200 / tick; ++t, now += tick) {
+    for (int t = 0; t < warm + frames + (1200*fps+999)/1000; ++t) {
+        // Match FrameClock's absolute grid, including the 41/42 ms cadence at 24 fps.
+        now = 50000 + int64_t(t)*1000/fps;
         const bool moving = t < warm + frames;
         bool offer = moving;
         if (moving && video) {
@@ -302,7 +304,7 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
         const auto before = graph.flushed_bytes;
         const auto sent = video ? layer.write_stats().frames : 0;
         pacer.ready(now);
-        pacer.spend(reserve/fps);
+        pacer.spend(int64_t(t+1)*reserve/fps - int64_t(t)*reserve/fps);
         const auto begin = Clock::now();
         if (offer)
             layer.offer(atlas.data(), now);
@@ -320,8 +322,8 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
                 ++presented;
                 if (video && layer.write_stats().frames > sent) {
                     if (last_fresh >= 0)
-                        gaps.push_back((t-last_fresh)*tick);
-                    last_fresh = t;
+                        gaps.push_back(now-last_fresh);
+                    last_fresh = now;
                     ++fresh;
                 }
                 if (profile) {
@@ -401,7 +403,7 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
 int main(int argc, char **argv)
 {
     if (argc == 4 && !std::strcmp(argv[1], "--nv12") &&
-        (!std::strcmp(argv[2], "20") || !std::strcmp(argv[2], "25"))) {
+        (!std::strcmp(argv[2], "20") || !std::strcmp(argv[2], "24") || !std::strcmp(argv[2], "25"))) {
         const int fps = std::atoi(argv[2]);
         std::ifstream input(argv[3], std::ios::binary | std::ios::ate);
         const std::streamoff size = input.tellg(), stride = W*H*3/2;
@@ -414,7 +416,7 @@ int main(int argc, char **argv)
     const bool soak = argc == 4 && !std::strcmp(argv[3], "--soak");
     const bool trace = argc == 4 && !std::strcmp(argv[3], "--trace");
     if ((argc == 3 || soak || trace) && !std::strcmp(argv[1], "--car") &&
-        (!std::strcmp(argv[2], "20") || !std::strcmp(argv[2], "25"))) {
+        (!std::strcmp(argv[2], "20") || !std::strcmp(argv[2], "24") || !std::strcmp(argv[2], "25"))) {
         const int fps = std::atoi(argv[2]);
         // Fixed for all three renderers. See tools/map_trace.py for the
         // measured blocks/write bands and the legacy calibration errors.
@@ -459,7 +461,7 @@ int main(int argc, char **argv)
         return ok ? 0 : 1;
     }
     if (argc != 1) {
-        std::fprintf(stderr, "usage: %s [--soak|--extra|--nv12 {20|25} FILE|--car {20|25} [--soak|--trace]]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--soak|--extra|--nv12 {20|24|25} FILE|--car {20|24|25} [--soak|--trace]]\n", argv[0]);
         return 2;
     }
     bool ok = run({"pan", 2, 1, 0, false});

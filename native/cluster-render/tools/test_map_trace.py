@@ -77,12 +77,12 @@ class TraceTest(unittest.TestCase):
         data = ''.join(f'{s},25,125,100,200,10000,95,20,1,2,3,0,0,0,100,36,1,1,25,70,14,25\n'
                        for s in trace.SCENES)
         with tempfile.NamedTemporaryFile(mode='w') as f:
-            f.write(header + data)
+            f.write(header + data.replace("100,36,1,1", "100,inf,1,1", 1))
             f.flush()
             self.assertEqual(len(trace.load_bench(f.name, 25)), len(trace.SCENES))
             for bad in (data.split('peak')[0], data + data,
                         data.replace('36,1,1', '36,1,0'), data.replace('36,1,1', '31,1,1'),
-                        data.replace('200,10000', 'nan,10000')):
+                        data.replace('36,1,1', 'nan,1,1'), data.replace('200,10000', 'nan,10000')):
                 f.seek(0)
                 f.truncate()
                 f.write(header + bad)

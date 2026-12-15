@@ -138,7 +138,7 @@ def load_bench(path, fps):
         for line in csv.DictReader(f):
             scene = line.pop('scene')
             row = {k: float(v) for k, v in line.items()}
-            if (scene in result or not all(map(math.isfinite, row.values())) or
+            if (scene in result or any(not math.isfinite(v) for k, v in row.items() if k != "psnr") or
                     row['fps'] != fps or row['offers'] != fps*5 or
                     not 0 < row['writes'] <= row['offers'] or row['pixels'] != 1 or
                     row['settled'] != 1 or not row['psnr'] >= 32 or

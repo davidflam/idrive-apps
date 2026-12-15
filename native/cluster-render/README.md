@@ -55,7 +55,7 @@ writes and the extra clean bytes included in selected groups.
 
 ### Grouping block IDs on the native panel
 
-At a requested rate of 25 fps or higher, a fixed 1920×720 map with
+At a requested rate of 24 fps or higher, a fixed 1920×720 map with
 dictionary support can send one ID per 2×2 square of 4×4 blocks. A
 square stores two horizontal pairs of original block IDs. The shader
 reads only the pair for the current row. Colours and selectors stay
@@ -93,11 +93,22 @@ noise cannot keep filling the dictionary until the settle deadline.
 
 If a fresh update exceeds 90% of the current per-frame byte allowance,
 the native indexed map can smooth small variations before planning the
-next update. A 4×4 group in each Y, U or V plane with a range up to eight
+next update. For ungrouped maps a 4×4 group in each Y, U or V plane with a range up to eight
 levels uses its midpoint. With a range over sixteen, the two bands within
 eight levels of either extreme are treated separately. Other samples
 remain unchanged. A component moves by at most four levels before RGB
 packing. The final RGB error also depends on the codec and tile decisions.
+
+For grouped maps, a large direct upload first triggers the narrow
+filter above. If an indexed upload exceeds its budget, the renderer
+uses a stronger filter until rest. It averages each 4×4 patch when its
+range is at most 40 luma levels or 28 chroma levels. It preserves the
+individual samples in patches with greater contrast, then rounds luma
+to multiples of eight and chroma to multiples of four with saturation.
+Patches that were already constant retain their original value.
+This favours repeated colours at the cost of some low-contrast detail.
+When this filter is available the native planner uses a threshold of
+three to catch four-level changes on moving edges.
 
 The filter needs a dictionary, cache space for one additional atlas,
 a dirty threshold of at least eight and settling enabled. The renderer
@@ -106,6 +117,32 @@ retains the original frame. After 250 ms without another filtered write
 restores the original compact image, subject to the same pacer. A failed
 flush retries with the original. The log reports filtered frames and
 mean filtering time under `map filter layer`, included in planning time.
+
+### Primary benchmark — Google Maps CarPlay at 24 fps
+
+Use the full [Google Maps navigation demo](https://blog.google/products-and-platforms/products/maps/ask-maps-immersive-navigation/)
+at its original 1920×720 and 24 fps. From this directory run
+
+```sh
+bash tools/map_videos.sh --google24
+make image
+MAP_CPUS=0-3 bash tools/map_compare.sh --google24
+```
+
+Preparation uses curl, sha256sum and FFmpeg (or set `FFMPEG` to an
+absolute path). It verifies the source clip and writes about 1 GiB
+under `build/map-videos`. The evaluator verifies the decoded NV12 bytes
+as well. A different decoder or colour conversion may produce a different
+hash. The reference was decoded with FFmpeg n9.0.2-17-g2a571b6068.
+Choose four available CPUs or omit `MAP_CPUS` to leave scheduling to Docker.
+
+The first 12 of 499 frames warm up the renderer. All 487 measured ticks
+must produce fresh writes, with no holds, no gaps over 42 ms, at most
+4950 KiB/s mean map traffic, sampled PSNR of at least 32 dB and exact
+block and settling checks. The clock uses absolute deadlines so that
+24 ticks take 1000 ms. The 5500 KiB/s cap reserves 10% for other layers,
+leaving 206.25 KiB per map frame. This tests the simulated upload budget.
+It does not measure wall-clock throughput or the car's display latency.
 
 ### Reproducing the native map benchmark
 
@@ -156,10 +193,10 @@ The script builds the same generator against the logged renderer
 and the working tree at 25 fps. It saves three CSVs in a fresh
 `build/map-compare.*` directory. Set `MAP_CPUS=0-3` to pin the container
 to four available logical CPUs. The comparison requires the logged cap
-of 5500 KiB/s. To inspect a later session alone, use `--fps 25` with
+of 5500 KiB/s. To inspect a later session alone, use `--fps 24` or `--fps 25` with
 `map_trace.py` if the renderer reports that target.
 
-For a single build, run `build/host/map_bench --car 25` or use `20`.
+For a single build, run `build/host/map_bench --car 24` or use `20` or `25`.
 Each profile runs for five simulated seconds after warm-up. Append
 `--soak` for one minute of the heavy profile alone. These modes allow
 budget holds and report actual writes. A pass means the image and
@@ -212,9 +249,9 @@ runs directly for efficiency. The 20 fps run anchors the workload.
 From this directory, prepare the three public demos with Bash, curl,
 sha256sum and FFmpeg (`FFMPEG` can specify its absolute path). The
 preparation script downloads about 35 MiB, checks the source hashes
-and writes about 1.8 GiB of decoded data under `build/map-videos`.
+and writes about 2.8 GiB of decoded data under `build/map-videos`.
 The same Docker image and Git history as the log comparison are used
-for the two 25 fps runs. The renderer needs no video decoder dependency.
+for the two 25 fps regression runs. The renderer needs no video decoder dependency.
 
 ```sh
 bash tools/map_videos.sh
@@ -242,7 +279,7 @@ build/host/map_bench --nv12 25 build/map.nv12
 ```
 
 The input is tightly packed full-range BT.601 NV12 at 1920×720. Specify
-20 or 25 fps consistently in the conversion and benchmark. The first 12
+20, 24 or 25 fps consistently in the conversion and benchmark. The first 12
 frames warm up the renderer. The test converts each frame to the usual
 atlas with two-bit rounding and panel masking. It leaves the video free
 of synthetic markers. Identical visible frames advance the clock without

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Use the Google Maps CarPlay demo at its native 24 fps as the primary
+map benchmark. Check every fresh frame, upload cost, cadence and image
+quality. Allow grouped IDs from 24 fps and average low-contrast patches
+under bandwidth pressure.
+
 Replay decoded navigation videos in the native map benchmark. Compare
 pairs and squares on the same Waze, Apple Maps and Google Maps inputs,
 counting fresh updates separately from repeated samples and refinements.
@@ -10,7 +15,7 @@ Compare native map simulations against aggregate renderer logs, including
 covered areas, changing detail, peak loads and sustained upload pressure.
 
 Send repeated groups of four map blocks together on the native panel at
-25 fps and above. Keep the same compact colours, fall back to pairs or
+24 fps and above. Keep the same compact colours, fall back to pairs or
 individual blocks when needed and skip unused entries on rebuilds.
 Refresh noisy colours sooner after a large first frame.
 

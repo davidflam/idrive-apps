@@ -1000,6 +1000,20 @@ static void native_filter()
         bounded &= std::abs(int(src[i])-result[i]) <= 4;
     ok("native filter: scalar parity and four-level error bound", result == ref && bounded && ref != src);
 
+    for (int limit : {28, 40}) {
+        std::fill_n(src.data(), 4*w, 0);
+        const int step = limit == 28 ? 4 : 8;
+        for (int y = 0; y < 4; ++y) {
+            std::fill_n(&src[y*w], 2, limit);
+            std::fill_n(&src[y*w+8], 4, 242);
+        }
+        src[4] = limit+1;
+        map_denoise::average_scalar(src.data(), ref.data(), w, h*3/2, limit, step);
+        map_denoise::average(src.data(), result.data(), w, h*3/2, limit, step);
+        ok("grouped filter: mean up to the limit, preserve the next edge, SIMD parity",
+           ref == result && result[0] == (limit == 28 ? 16 : 24) && result[3] == result[0] &&
+           result[4] == (limit == 28 ? 28 : 40) && result[5] == 0 && result[8] == 242);
+    }
     FakeGraph graph;
     crk::UploadPacer pacer(5500*1024, 250);
     VideoParams vp;
@@ -1008,6 +1022,11 @@ static void native_filter()
     vp.fps = 20;
     vp.level_bits = 0;
     vp.native_detail = vp.map_updates = vp.always_packed = true;
+    vp.fps = 23;
+    const bool single = !vp.pair_ids();
+    vp.fps = 24;
+    ok("native map: grouped IDs start at 24 fps", single && vp.pair_ids());
+    vp.fps = 20;
     VideoLayer layer(1, 0, 1, pacer, 1, 2, vp, 0, true, true);
     std::string err;
     if (!layer.attach(&graph, 0, &err)) {

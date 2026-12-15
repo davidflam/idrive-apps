@@ -3,11 +3,13 @@
 # Compare identical frames across renderer revisions.
 set -euo pipefail
 if [[ $# != 1 ]]; then
-    echo "Usage: bash tools/map_compare.sh path/to/woc-logs.tar.gz | --videos" >&2
+    echo "Usage: bash tools/map_compare.sh --google24 | --videos | path/to/woc-logs.tar.gz" >&2
     exit 2
 fi
 mode=logs
-if [[ $1 == --videos ]]; then
+if [[ $1 == --google24 ]]; then
+    mode=google24
+elif [[ $1 == --videos ]]; then
     mode=videos
 else
     archive=$(realpath "$1")
@@ -15,6 +17,8 @@ fi
 cd "$(dirname "$0")/.."
 if [[ $mode == logs ]]; then
     python3 -B tools/map_trace.py "$archive" >/dev/null
+elif [[ $mode == google24 ]]; then
+    echo '5c850812005d5c90ff5a1b19e684a1a44cd0c5f0079b778f40f29206fec1ca46  build/map-videos/google24.nv12' | sha256sum -c -
 else
     for clip in waze apple google; do
         [[ -s build/map-videos/$clip.nv12 ]] || { echo 'Run bash tools/map_videos.sh first' >&2; exit 1; }
@@ -28,7 +32,9 @@ snapshot() {
     git -C ../.. archive "$2:native/cluster-render" | tar -xf - -C "$out/$1"
     cp test/map_bench.cpp "$out/$1/test/"
 }
-snapshot pairs 05325a040336893529bb02b2a97f676503e37ea6
+if [[ $mode != google24 ]]; then
+    snapshot pairs 05325a040336893529bb02b2a97f676503e37ea6
+fi
 if [[ $mode == logs ]]; then
     snapshot legacy cc73035f878e829219e7668a5ddb7b8a5d6b352e
     # The renderer in the calibration log predates the benchmark target.
@@ -50,9 +56,17 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
     if [ "$1" = logs ]; then
         build /results/legacy -f Makefile -f bench.mk build/host/map_bench
     fi
-    build /results/pairs build/host/map_bench
+    if [ "$1" != google24 ]; then
+        build /results/pairs build/host/map_bench
+    fi
     build . BUILD=/results/current /results/current/host/map_bench
     export LD_PRELOAD=/usr/local/lib/libunit_cv_monotonic.so
+    if [ "$1" = google24 ]; then
+        /results/current/host/map_bench --nv12 24 build/map-videos/google24.nv12 >/results/google24.csv
+        cat /results/google24.csv
+        BUILD=/results/current python3 -B tools/test_map_video.py
+        exit 0
+    fi
     if [ "$1" = videos ]; then
         for clip in waze apple google; do
             src="build/map-videos/$clip.nv12"
@@ -70,4 +84,6 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
 ' sh "$mode"
 if [[ $mode == logs ]]; then
     python3 -B tools/map_trace.py "$archive" --compare "$out"/{legacy,pairs,current}.csv
+elif [[ $mode == google24 ]]; then
+    python3 -B tools/check_google24.py "$out/google24.csv"
 fi

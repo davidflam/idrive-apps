@@ -126,7 +126,7 @@ struct VideoParams {
         return native_detail && map_updates && always_packed && pan_blocks &&
                !palette && w == 1920 && h == 720;
     }
-    bool pair_ids() const { return native_panel() && fps >= 25; }
+    bool pair_ids() const { return native_panel() && fps >= 24; }
     bool can_filter() const { return native_panel() && dirty_threshold >= 8 && dirty_settle_ms > 0; }
 };
 
@@ -468,7 +468,7 @@ private:
     // Temporary noise reduction during bandwidth-bound motion. front_
     // keeps the original frame for repeats, retries and the final refresh.
     int64_t detail_due_ms_ = -1;
-    bool over_bytes_ = false;
+    bool over_bytes_ = false, compact_filter_ = false;
     int64_t pressure_until_ = -1, offered_us_ = -1, stage_us_ = 0, staged_us_ = 0;
     uint64_t plan_slot_us_ = 0;
     uint64_t elapsed_us_ = 0;
