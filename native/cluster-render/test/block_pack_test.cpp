@@ -5,6 +5,7 @@
  * its CPU twin); that a flat block and a two-level block come back within
  * the RGB565 step; how close a busy synthetic map frame comes back; and how
  * long a 1088x480 frame takes to pack on this machine. */
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -259,6 +260,16 @@ static void test_rect_and_differs()
             exact = exact && out[i] == (mask[i / 8] == 1 ? scalar[i] : 77);
     }
     ok("parallel sparse rows match scalar and preserve retained and moved blocks", exact);
+    for (unsigned t : {1u, 2u, 3u}) {
+        std::vector<uint8_t> out(scalar.size(), 77);
+        PackStats stats;
+        pack_marked(a.data(), W, H, mask.data(), out.data(), t, &stats, true);
+        bool same = true;
+        for (size_t i = 0; i < out.size(); ++i)
+            same &= out[i] == (mask[i / 8] == 1 ? scalar[i] : 77);
+        ok("batched RGB rows preserve copied blocks and match the scalar encoder",
+           same && stats.batched && stats.rgb == (size_t)std::count(mask.begin(), mask.end(), 1));
+    }
     std::fill(mask.begin(), mask.end(), uint8_t(0));
     for (uint32_t by = 3; by < 19; ++by)
         for (uint32_t bx = 7; bx < bw - 9; ++bx)

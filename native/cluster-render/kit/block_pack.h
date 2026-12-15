@@ -52,13 +52,14 @@ inline size_t block_bytes(uint32_t w, uint32_t h) { return (size_t)w / 4 * (h / 
 
 // Accumulated per worker, merged once per slice under the pool lock.
 struct PackStats {
-    uint64_t flat = 0, two = 0, luma = 0, rgb = 0, tail = 0;
+    uint64_t flat = 0, two = 0, luma = 0, rgb = 0, tail = 0, batched = 0;
     void add(const PackStats &s) {
         flat += s.flat;
         two += s.two;
         luma += s.luma;
         rgb += s.rgb;
         tail += s.tail;
+        batched += s.batched;
     }
 };
 
@@ -92,7 +93,7 @@ void pack_blocks(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, uns
 void pack_blocks_scalar(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out);
 /* Fit mask entries equal to 1, keeping unchanged (0) and copied (2) blocks. */
 void pack_marked(const uint8_t *atlas, uint32_t w, uint32_t h, const uint8_t *mask,
-                 uint8_t *out, unsigned threads, PackStats *stats = nullptr);
+                 uint8_t *out, unsigned threads, PackStats *stats = nullptr, bool batch = false);
 /* Blocks bx0 .. bx1 - 1 x by0 .. by1 - 1 alone, row by row into out
  * ((bx1 - bx0) * (by1 - by0) * 8 bytes): the bytes pack_blocks gives them,
  * which is texel rect (2 bx0, by0, 2 (bx1 - bx0), by1 - by0) of the buffer. */

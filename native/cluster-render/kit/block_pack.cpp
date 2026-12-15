@@ -684,13 +684,15 @@ struct PackScratch {
 /* Blocks bx0 .. bx1 - 1 of block rows by0 .. by1 - 1, block (bx, by) at
  * out + ((by - by0) * stride + bx - bx0) * 8. Converts only the horizontal
  * column span [bx0 * 4, bx1 * 4) using reusable scratch. */
+template<bool Masked = false>
 void pack_rgb(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t bx0, uint32_t bx1, uint32_t by0, uint32_t by1,
-               uint8_t *out, size_t stride, bool simd, PackScratch *scratch)
+               uint8_t *out, size_t stride, bool simd, PackScratch *scratch, const uint8_t *mask = nullptr)
 {
     if (bx0 >= bx1 || by0 >= by1)
         return;
     const uint32_t span_w = (bx1 - bx0) * 4;
-    scratch->stats.rgb += (bx1-bx0)*(by1-by0);
+    if (!Masked)
+        scratch->stats.rgb += (bx1-bx0)*(by1-by0);
     scratch->ensure(span_w);
     const size_t plane = (size_t)span_w * 4;
     uint8_t *planes = scratch->planes.data();
@@ -706,6 +708,8 @@ void pack_rgb(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t bx0, uint32
         // Unaligned loads stay inside the span, including sparse runs.
         if (simd) {
             for (; bx + 4 <= bx1; bx += 4) {
+                if (Masked && mask[bx] != 1 && mask[bx+1] != 1 && mask[bx+2] != 1 && mask[bx+3] != 1)
+                    continue;
                 Block batch[4];
                 for (unsigned c = 0; c < 3; ++c) {
                     const auto *row = planes + c * plane + (bx - bx0) * 4;
@@ -725,11 +729,14 @@ void pack_rgb(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t bx0, uint32
                 }
                 uint8_t *dst = out + ((size_t)(by - by0) * stride + bx - bx0) * 8;
                 for (unsigned k = 0; k < 4; ++k)
-                    fit_block(batch[k], dst + k * 8, true);
+                    if (!Masked || mask[bx+k] == 1)
+                        fit_block(batch[k], dst + k * 8, true);
             }
         }
 #endif
         for (; bx < bx1; bx++) {
+            if (Masked && mask[bx] != 1)
+                continue;
             Block p;
             const size_t xoff = (size_t)(bx - bx0) * 4;
             for (int c = 0; c < 3; c++)
@@ -870,13 +877,26 @@ void pack_part(const uint8_t *a, uint32_t w, uint32_t h, uint32_t x0, uint32_t x
 
 /* Block rows by0 .. by1 - 1. */
 void pack_rows(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t by0, uint32_t by1, uint8_t *out, bool simd,
-               PackScratch *scratch, const uint8_t *mask = nullptr)
+               PackScratch *scratch, const uint8_t *mask = nullptr, bool batch = false)
 {
     const uint32_t bw = w / 4;
     if (mask) {
         for (uint32_t y = by0; y < by1; ++y) {
             const size_t offset = (size_t)y * bw;
             const uint8_t *row = mask + offset;
+            // Convert one contiguous span for a dense, fragmented row. Only
+            // fit marked blocks, leaving copied blocks and GPU ranges intact.
+            if (batch && bw >= 32) {
+                const unsigned count = std::count(row, row+bw, uint8_t(1));
+                if (!count)
+                    continue;
+                if (count * 3 >= bw && count < bw) {
+                    ++scratch->stats.batched;
+                    scratch->stats.rgb += count;
+                    pack_rgb<true>(atlas, w, h, 0, bw, y, y+1, out + offset*8, bw, simd, scratch, row);
+                    continue;
+                }
+            }
             for (uint32_t x = 0; x < bw;) {
                 while (x < bw && row[x] != 1)
                     ++x;
@@ -909,7 +929,7 @@ public:
     }
 
     void run(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, uint32_t n,
-             const uint8_t *mask, PackStats *stats)
+             const uint8_t *mask, PackStats *stats, bool batch)
     {
         std::lock_guard<std::mutex> call_lock(call_mu_);
         caller_scratch_.stats = {};
@@ -928,7 +948,7 @@ public:
         const uint32_t parts = active_workers + 1;
         const uint32_t rows = h / 4;
         if (active_workers == 0) {
-            pack_rows(atlas, w, h, 0, rows, out, true, &caller_scratch_, mask);
+            pack_rows(atlas, w, h, 0, rows, out, true, &caller_scratch_, mask, batch);
             if (stats)
                 stats->add(caller_scratch_.stats);
             return;
@@ -958,6 +978,7 @@ public:
             collect_ = stats != nullptr;
             atlas_ = atlas;
             mask_ = mask;
+            batch_ = batch;
             w_ = w;
             h_ = h;
             out_ = out;
@@ -967,7 +988,7 @@ public:
             gen_++;
         }
         cv_work_.notify_all();
-        pack_rows(atlas, w, h, bounds_[0], bounds_[1], out, true, &caller_scratch_, mask);
+        pack_rows(atlas, w, h, bounds_[0], bounds_[1], out, true, &caller_scratch_, mask, batch);
         std::unique_lock<std::mutex> lock(mu_);
         cv_done_.wait(lock, [this] { return remaining_ == 0; });
         if (stats) {
@@ -985,7 +1006,7 @@ private:
             const uint8_t *atlas = nullptr, *mask = nullptr;
             uint8_t *out = nullptr;
             uint32_t w = 0, h = 0, by0 = 0, by1 = 0;
-            bool run_slice = false;
+            bool run_slice = false, batch = false;
             {
                 std::unique_lock<std::mutex> lock(mu_);
                 cv_work_.wait(lock, [this, seen] { return stop_ || gen_ != seen; });
@@ -996,6 +1017,7 @@ private:
                     run_slice = true;
                     atlas = atlas_;
                     mask = mask_;
+                    batch = batch_;
                     w = w_;
                     h = h_;
                     out = out_;
@@ -1006,7 +1028,7 @@ private:
             }
             if (run_slice) {
                 scratch.stats = {};
-                pack_rows(atlas, w, h, by0, by1, out, true, &scratch, mask);
+                pack_rows(atlas, w, h, by0, by1, out, true, &scratch, mask, batch);
                 std::lock_guard<std::mutex> lock(mu_);
                 if (collect_)
                     totals_.add(scratch.stats);
@@ -1024,7 +1046,7 @@ private:
     std::vector<uint32_t> bounds_;
     PackScratch caller_scratch_;
     PackStats totals_;
-    bool collect_ = false;
+    bool collect_ = false, batch_ = false;
     const uint8_t *atlas_ = nullptr, *mask_ = nullptr;
     uint8_t *out_ = nullptr;
     uint32_t w_ = 0, h_ = 0, active_workers_ = 0, remaining_ = 0;
@@ -1077,17 +1099,17 @@ void pack_blocks(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, uns
 }
 
 void pack_marked(const uint8_t *atlas, uint32_t w, uint32_t h, const uint8_t *mask,
-                 uint8_t *out, unsigned threads, PackStats *stats)
+                 uint8_t *out, unsigned threads, PackStats *stats, bool batch)
 {
     const unsigned n = std::min(threads, h / 4);
     if (n <= 1) {
         auto &scratch = local_scratch();
         scratch.stats = {};
-        pack_rows(atlas, w, h, 0, h / 4, out, true, &scratch, mask);
+        pack_rows(atlas, w, h, 0, h / 4, out, true, &scratch, mask, batch);
         if (stats)
             stats->add(scratch.stats);
     } else {
-        pack_pool().run(atlas, w, h, out, n, mask, stats);
+        pack_pool().run(atlas, w, h, out, n, mask, stats, batch);
     }
 }
 
