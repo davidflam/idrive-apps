@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Native panel simulation. Only the decoded input and the RAMSES endpoint
-// are synthetic. No sleeping, dropped offers or extrapolation from a still.
+// Native panel simulation with generated maps or decoded NV12 video.
+// The RAMSES endpoint and frame clock are simulated.
 #include "video_layer.h"
 #include "fake_graph.h"
 #include "yuv_atlas.h"
@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <fstream>
 #include <numeric>
 #include <iostream>
 
@@ -78,7 +79,7 @@ void synthesize(Bytes &a, const Scene &s, int t, int noise)
 bool masked(size_t i);
 
 struct Quality {
-    bool visible_only = false;
+    bool visible_only = false, marker = true;
     uint64_t squared = 0, samples = 0;
     double psnr() const
     {
@@ -88,7 +89,7 @@ struct Quality {
 
 bool matches(const FakeGraph &g, const Bytes &src, const uint8_t *shown, Quality *motion)
 {
-    if (motion) {
+    if (motion && motion->marker) {
         for (int y = H/2; y < H/2 + 16; ++y)
             if (std::memcmp(shown+y*W+W/2, &src[y*W+W/2], 16))
                 return false;
@@ -163,6 +164,17 @@ bool masked(size_t i)
     return false;
 }
 
+void mask_panel(Bytes &a)
+{
+    for (auto r : cover) {
+        for (unsigned y = r.y; y < r.y+r.h; ++y)
+            std::fill_n(&a[y*W+r.x], r.w, 0);
+        for (unsigned y = r.y/2; y < (r.y+r.h)/2; ++y)
+            for (int x : {0, W/2})
+                std::fill_n(&a[(H+y)*W+x+r.x/2], r.w/2, 128);
+    }
+}
+
 struct Profile {
     // Spatial thresholds out of 256, patch side and active band in pixels.
     int active, size, height, wide, quiet, detail;
@@ -209,23 +221,18 @@ void texture(Bytes &a, const Profile &p, int t)
             }
         }
     crk::round_levels(a.data(), a.data(), a.size(), 2);
-    for (auto r : cover) {
-        for (unsigned y = r.y; y < r.y+r.h; ++y)
-            std::fill_n(&a[y*W+r.x], r.w, 0);
-        for (unsigned y = r.y/2; y < (r.y+r.h)/2; ++y)
-            for (int x : {0, W/2})
-                std::fill_n(&a[(H+y)*W+x+r.x/2], r.w/2, 128);
-    }
+    mask_panel(a);
     // Encode the offer number in the marker, including after budget holds.
     for (int y = H/2; y < H/2+16; ++y)
         for (int x = 0; x < 16; ++x)
             a[y*W+W/2+x] = (t >> ((y-H/2)/4*4+x/4)) & 1 ? 16 : 240;
 }
 
-bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25, const std::vector<Profile> &sequence = {})
+bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
+         const std::vector<Profile> &sequence = {}, std::istream *video = nullptr)
 {
     const int tick = 1000/fps;
-    const bool profile = !sequence.empty();
+    const bool profile = video || !sequence.empty();
     FakeGraph graph;
     crk::UploadPacer pacer(rate, 250);
     VideoParams p;
@@ -252,7 +259,7 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25, const st
         if (!layer.map_cover(hint))
             return false;
     }
-    Bytes atlas(W*H*3/2);
+    Bytes atlas(W*H*3/2), raw(video ? atlas.size() : 0), previous;
     std::vector<double> work, total;
     VideoLayer::Timing start;
     uint64_t bytes = 0;
@@ -261,23 +268,43 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25, const st
     uint64_t holds = 0;
     Quality quality;
     quality.visible_only = profile;
+    quality.marker = !video;
+    int changed = 0;
+    uint64_t fresh = 0;
+    int last_fresh = -1;
+    std::vector<int> gaps;
     bool valid = true;
     using Clock = std::chrono::steady_clock;
     for (int t = 0; t < warm + frames + 1200 / tick; ++t, now += tick) {
         const bool moving = t < warm + frames;
-        if (moving)
+        bool offer = moving;
+        if (moving && video) {
+            if (!video->read(reinterpret_cast<char *>(raw.data()), raw.size()))
+                return false;
+            crk::pack_nv12_atlas(raw.data(), W, raw.data()+W*H, W, W, H, atlas.data(), 2);
+            mask_panel(atlas);
+            // Repeated samples consume a tick. Avoid inventing motion with
+            // the synthetic marker or treating a refinement as a fresh frame.
+            offer = atlas != previous;
+            if (offer) {
+                previous = atlas;
+                changed += t >= warm;
+            }
+        } else if (moving) {
             synthesize(atlas, s, t, noise);
-        if (profile && moving)
-            texture(atlas, sequence.at(std::max(0, t-warm)), t);
+            if (profile)
+                texture(atlas, sequence.at(std::max(0, t-warm)), t);
+        }
         if (t == warm) {
             start = layer.timing();
             holds = layer.budget_holds();
         }
         const auto before = graph.flushed_bytes;
+        const auto sent = video ? layer.write_stats().frames : 0;
         pacer.ready(now);
         pacer.spend(reserve/fps);
         const auto begin = Clock::now();
-        if (moving)
+        if (offer)
             layer.offer(atlas.data(), now);
         const auto status = layer.stage(now);
         if (status == Stage::Failed)
@@ -291,6 +318,12 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25, const st
             total.push_back(ms + 1000.*(graph.flushed_bytes - before)/(rate-reserve));
             if (status == Stage::Wrote) {
                 ++presented;
+                if (video && layer.write_stats().frames > sent) {
+                    if (last_fresh >= 0)
+                        gaps.push_back((t-last_fresh)*tick);
+                    last_fresh = t;
+                    ++fresh;
+                }
                 if (profile) {
                     const auto layout = graph.shown.quads.begin()->second.uniforms.at("u_indexed")[0];
                     if (!(layout >= 0 && layout <= 3) || layout != int(layout))
@@ -309,6 +342,19 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25, const st
         }
     }
     const bool settled = matches(graph, atlas, atlas.data(), nullptr);
+    if (video) {
+        const double seconds = double(frames)/fps;
+        const double kib = bytes/1024.;
+        std::sort(gaps.begin(), gaps.end());
+        const int p95 = gaps.empty() ? 0 : gaps[(gaps.size()*95+99)/100-1];
+        std::puts("target,ticks,changed,fresh,writes,holds,fresh_fps,kib_s,kib_write,psnr,"
+                  "pixels,settled,single,pair,square,direct,gap_p95_ms,gap_max_ms");
+        std::printf("%d,%d,%d,%llu,%d,%llu,%.2f,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%d\n",
+                    fps, frames, changed, (unsigned long long)fresh, presented, (unsigned long long)holds,
+                    fresh/seconds, kib/seconds, kib/std::max(1,presented), quality.psnr(), valid, settled,
+                    layouts[1], layouts[2], layouts[3], layouts[0], p95, gaps.empty() ? 0 : gaps.back());
+        return valid && settled && fresh && quality.samples && quality.psnr() >= 32;
+    }
     if (profile) {
         const auto &a = last.blocks, &b = start.blocks;
         const double rgb = a.rgb-b.rgb;
@@ -354,6 +400,17 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25, const st
 
 int main(int argc, char **argv)
 {
+    if (argc == 4 && !std::strcmp(argv[1], "--nv12") &&
+        (!std::strcmp(argv[2], "20") || !std::strcmp(argv[2], "25"))) {
+        const int fps = std::atoi(argv[2]);
+        std::ifstream input(argv[3], std::ios::binary | std::ios::ate);
+        const std::streamoff size = input.tellg(), stride = W*H*3/2;
+        if (size <= warm*stride || size%stride || size/stride > 3600*fps || !input.seekg(0)) {
+            std::fprintf(stderr, "expected 13 frames to one hour of 1920x720 NV12 video\n");
+            return 2;
+        }
+        return run({"video", 0, 0, 0, true}, 0, size/stride-warm, fps, {}, &input) ? 0 : 1;
+    }
     const bool soak = argc == 4 && !std::strcmp(argv[3], "--soak");
     const bool trace = argc == 4 && !std::strcmp(argv[3], "--trace");
     if ((argc == 3 || soak || trace) && !std::strcmp(argv[1], "--car") &&
@@ -402,7 +459,7 @@ int main(int argc, char **argv)
         return ok ? 0 : 1;
     }
     if (argc != 1) {
-        std::fprintf(stderr, "usage: %s [--soak|--extra|--car {20|25} [--soak|--trace]]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--soak|--extra|--nv12 {20|25} FILE|--car {20|25} [--soak|--trace]]\n", argv[0]);
         return 2;
     }
     bool ok = run({"pan", 2, 1, 0, false});

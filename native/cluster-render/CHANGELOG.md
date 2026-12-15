@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Replay decoded navigation videos in the native map benchmark. Compare
+pairs and squares on the same Waze, Apple Maps and Google Maps inputs,
+counting fresh updates separately from repeated samples and refinements.
+
 Compare native map simulations against aggregate renderer logs, including
 covered areas, changing detail, peak loads and sustained upload pressure.
 

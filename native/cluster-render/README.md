@@ -207,6 +207,59 @@ The logs contain aggregates. They cannot replay actual pixels, frame
 spacing, CPU scheduling or display latency. Only compare the two 25 fps
 runs directly for efficiency. The 20 fps run anchors the workload.
 
+### Replaying navigation videos
+
+From this directory, prepare the three public demos with Bash, curl,
+sha256sum and FFmpeg (`FFMPEG` can specify its absolute path). The
+preparation script downloads about 35 MiB, checks the source hashes
+and writes about 1.8 GiB of decoded data under `build/map-videos`.
+The same Docker image and Git history as the log comparison are used
+for the two 25 fps runs. The renderer needs no video decoder dependency.
+
+```sh
+bash tools/map_videos.sh
+make image
+MAP_CPUS=0-3 bash tools/map_compare.sh --videos
+```
+
+| Public demo | How the 8:3 input is obtained |
+| --- | --- |
+| [Waze school zones](https://blog.google/waze/conversational-reporting-waze/) | From 6.6 seconds, enlarge a 384×144 map crop of the phone demo after the editorial zoom. |
+| [Apple Maps](https://www.apple.com/maps/) | Centre-crop the 2880×1800 3D showcase to 2880×1080, then downsample. Includes cuts and flyovers. |
+| [Google Maps immersive navigation](https://blog.google/products-and-platforms/products/maps/ask-maps-immersive-navigation/) | Keep the full 1920×720 CarPlay view, including its controls. The source runs at 24 fps. |
+
+Compare revisions **within** each clip. The crops, original pixel density,
+scene complexity and source frame rates differ. A native panel recording
+is preferable for predicting car behaviour. To test a local 8:3 clip on
+one host build, use the following commands. For other aspect ratios,
+crop to the active map at 8:3 before scaling.
+
+```sh
+make -j6 build/host/map_bench
+python3 -B tools/test_map_video.py
+ffmpeg -i map.mp4 -map 0:v:0 -vf 'fps=25,scale=1920:720:out_color_matrix=bt601:out_range=full,format=nv12' -f rawvideo build/map.nv12
+build/host/map_bench --nv12 25 build/map.nv12
+```
+
+The input is tightly packed full-range BT.601 NV12 at 1920×720. Specify
+20 or 25 fps consistently in the conversion and benchmark. The first 12
+frames warm up the renderer. The test converts each frame to the usual
+atlas with two-bit rounding and panel masking. It leaves the video free
+of synthetic markers. Identical visible frames advance the clock without
+another offer. The renderer can still spend that tick on pending work.
+
+The CSV reports measured `ticks`, changed inputs, fresh frames from the
+renderer counter, all writes including refinements, and budget holds.
+`fresh_fps` uses the full measured duration, including repeated samples.
+Gap metrics are simulated milliseconds between consecutive fresh writes,
+zero with fewer than two. The mean KiB/s can briefly exceed the map's
+4950 KiB/s share by spending accumulated credit. Each measured write is
+checked against the scalar encode of the admitted atlas. Visible sampled
+PSNR must reach 32 dB relative to compact encoding of the source. A run
+also requires a fresh update and exact settling after 1.2 seconds.
+The simulated clock excludes decoding, host processing delays, transport
+latency and scanout. It measures the upload policy under real image changes.
+
 ## Experimental native panel RGB packing
 
 The test package enables `hybrid_rgb = 1` on iDrive 7. Set it to 0 in
