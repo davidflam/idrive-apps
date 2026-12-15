@@ -16,8 +16,8 @@ STRIDE = PLANE*3//2
 
 
 class VideoTest(unittest.TestCase):
-    def replay(self, path, fps=25):
-        return subprocess.run([str(BENCH), '--nv12', str(fps), str(path)],
+    def replay(self, path, fps=25, *args):
+        return subprocess.run([str(BENCH), '--nv12', str(fps), str(path), *args],
                               stdout=subprocess.PIPE, universal_newlines=True)
 
     def test_google24_requires_complete_delivery(self):
@@ -52,6 +52,11 @@ class VideoTest(unittest.TestCase):
                         start = y*1920+920
                         a[start:start+80] = bytes([40 if i < 3 or i >= 8 else 192])*80
                     f.write(a)
+            run = self.replay(path, 24, '--heavy')
+            self.assertEqual(run.returncode, 0, run.stdout)
+            row, = csv.DictReader(run.stdout.splitlines())
+            self.assertGreater(int(row['contended']), 0)
+            self.assertEqual(row['settled'], '1')
             for fps in (20, 24, 25):
                 run = self.replay(path, fps)
                 self.assertEqual(run.returncode, 0, run.stdout)

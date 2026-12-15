@@ -228,8 +228,21 @@ void texture(Bytes &a, const Profile &p, int t)
             a[y*W+W/2+x] = (t >> ((y-H/2)/4*4+x/4)) & 1 ? 16 : 240;
 }
 
+// Replay the observed heavy-window controls separately from normal host
+// measurements. Do not sleep, change the frame clock or count the injected
+// 0.7.199 costs as measurements of this build.
+struct ReplayLayer : VideoLayer {
+    using VideoLayer::VideoLayer;
+    void heavy(int64_t now, unsigned fps)
+    {
+        if (load_.due(now))
+            load_.sample(now, now * 660);
+        load_.frame(76800, fps);
+    }
+};
+
 bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
-         const std::vector<Profile> &sequence = {}, std::istream *video = nullptr)
+         const std::vector<Profile> &sequence = {}, std::istream *video = nullptr, bool heavy = false)
 {
     const double tick = 1000./fps;
     const bool profile = video || !sequence.empty();
@@ -242,7 +255,7 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
     p.level_bits = 0;
     p.always_packed = p.map_updates = p.native_detail = p.stats = true;
     int64_t now = 50000;
-    VideoLayer layer(1, 0, 1, pacer, 1, 2, p, now, true, true);
+    ReplayLayer layer(1, 0, 1, pacer, 1, 2, p, now, true, true);
     std::string error;
     if (!layer.attach(&graph, now, &error)) {
         std::fprintf(stderr, "%s\n", error.c_str());
@@ -306,6 +319,8 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
         const auto sent = video ? layer.write_stats().frames : 0;
         pacer.ready(now);
         pacer.spend(int64_t(t+1)*reserve/fps - int64_t(t)*reserve/fps);
+        if (heavy && moving)
+            layer.heavy(now, fps);
         const auto begin = Clock::now();
         if (offer)
             layer.offer(atlas.data(), now);
@@ -363,14 +378,16 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
         std::sort(work.begin(), work.end());
         std::puts("target,ticks,changed,fresh,writes,holds,fresh_fps,kib_s,kib_write,psnr,"
                   "pixels,settled,single,pair,square,direct,gap_p95_ms,gap_max_ms,"
-                  "blocks,plan,pack,index,stage_mean,stage_p95");
+                  "blocks,plan,pack,index,stage_mean,stage_p95,rgb_pct,contended,batched_rows");
         std::printf("%d,%d,%d,%llu,%d,%llu,%.2f,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%d,"
-                    "%.2f,%.4f,%.4f,%.4f,%.4f,%.4f\n",
+                    "%.2f,%.4f,%.4f,%.4f,%.4f,%.4f,%.2f,%llu,%llu\n",
                     fps, frames, changed, (unsigned long long)fresh, presented, (unsigned long long)holds,
                     fresh/seconds, kib/seconds, kib/std::max(1,presented), quality.psnr(), valid, settled,
                     layouts[1], layouts[2], layouts[3], layouts[0], p95, gaps.empty() ? 0 : gaps.back(),
                     blocks/n, ((last.plan-start.plan)/1000.0 + offer_ms)/n, (last.pack-start.pack)/(1000*n),
-                    (last.index-start.index)/(1000*n), mean, work[(work.size()*95+99)/100-1]);
+                    (last.index-start.index)/(1000*n), mean, work[(work.size()*95+99)/100-1],
+                    100*rgb/std::max(1., blocks), (unsigned long long)(last.contended-start.contended),
+                    (unsigned long long)(last.blocks.batched-start.blocks.batched));
         return valid && settled && fresh && quality.samples && quality.psnr() >= 32;
     }
     if (profile) {
@@ -414,7 +431,8 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
 
 int main(int argc, char **argv)
 {
-    if (argc == 4 && !std::strcmp(argv[1], "--nv12") &&
+    const bool heavy = argc == 5 && !std::strcmp(argv[4], "--heavy");
+    if ((argc == 4 || heavy) && !std::strcmp(argv[1], "--nv12") &&
         (!std::strcmp(argv[2], "20") || !std::strcmp(argv[2], "24") || !std::strcmp(argv[2], "25"))) {
         const int fps = std::atoi(argv[2]);
         std::ifstream input(argv[3], std::ios::binary | std::ios::ate);
@@ -423,7 +441,7 @@ int main(int argc, char **argv)
             std::fprintf(stderr, "expected 13 frames to one hour of 1920x720 NV12 video\n");
             return 2;
         }
-        return run({"video", 0, 0, 0, true}, 0, size/stride-warm, fps, {}, &input) ? 0 : 1;
+        return run({"video", 0, 0, 0, true}, 0, size/stride-warm, fps, {}, &input, heavy) ? 0 : 1;
     }
     const bool soak = argc == 4 && !std::strcmp(argv[3], "--soak");
     const bool trace = argc == 4 && !std::strcmp(argv[3], "--trace");
@@ -473,7 +491,7 @@ int main(int argc, char **argv)
         return ok ? 0 : 1;
     }
     if (argc != 1) {
-        std::fprintf(stderr, "usage: %s [--soak|--extra|--nv12 {20|24|25} FILE|--car {20|24|25} [--soak|--trace]]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--soak|--extra|--nv12 {20|24|25} FILE [--heavy]|--car {20|24|25} [--soak|--trace]]\n", argv[0]);
         return 2;
     }
     bool ok = run({"pan", 2, 1, 0, false});

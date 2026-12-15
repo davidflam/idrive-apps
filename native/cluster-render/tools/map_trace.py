@@ -8,7 +8,7 @@ import re
 import statistics
 import tarfile
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from check_google24 import check as check_google24
@@ -48,6 +48,12 @@ class Window:
     uv8: int = 0
     flat: int = 0
     le8: int = 0
+    ended: float = 0
+    layer: int = 0
+    pid: int = 0
+    cpu_ms: float = 0
+    queue_ms: float = 0
+    sample_ms: float = 0
 
     @property
     def scene(self):
@@ -56,7 +62,7 @@ class Window:
 
 def session(lines, fps):
     """The clock can reset at boot. Use rotation order and the last start marker."""
-    pending, rows, version = {}, [], None
+    pending, rows, version, pid = {}, [], None, 0
     chroma, regions = {}, {}
     prior = []
     for line in lines:
@@ -64,6 +70,8 @@ def session(lines, fps):
             next_version = line.split(' I start: cluster-render ')[1].split(',')[0]
             prior = rows if version == next_version else []
             version = next_version
+            process = re.search(r', pid (\d+)', line)
+            pid = int(process[1]) if process else 0
             pending.clear()
             chroma.clear()
             regions.clear()
@@ -76,8 +84,9 @@ def session(lines, fps):
             regions.pop(layer, None)
             if int(target) == fps and int(ms):
                 flat, two, luma, rgb, tail = map(int, counts)
-                pending[layer] = (datetime.fromisoformat(line[:23]), int(frames), int(payload),
-                                  int(holds), int(ms), float(age), flat+two+luma+rgb, rgb, tail)
+                ended = datetime.fromisoformat(line[:23]).replace(tzinfo=timezone.utc).timestamp()
+                pending[layer] = (ended, int(frames), int(payload), int(holds), int(ms),
+                                  float(age), flat+two+luma+rgb, rgb, tail, int(layer), pid)
         c = CHROMA.search(line)
         if c and c[1] in pending:
             chroma[c[1]] = (int(c[2]), int(c[3]))
@@ -89,10 +98,11 @@ def session(lines, fps):
             layer, writes, *times = n.groups()
             pair = pending.pop(layer, None)
             if pair and int(writes):
-                delay = (datetime.fromisoformat(line[:23]) - pair[0]).total_seconds()
+                delay = datetime.fromisoformat(line[:23]).replace(tzinfo=timezone.utc).timestamp() - pair[0]
                 if 0 <= delay <= 1:
                     stages = tuple(map(float, times))
-                    window = Window(*pair[1:], int(writes), sum(stages), *stages)
+                    window = Window(*pair[1:9], int(writes), sum(stages), *stages,
+                                    ended=pair[0], layer=pair[9], pid=pair[10])
                     if layer in chroma and layer in regions and chroma[layer][0] == regions[layer][0]:
                         window.samples, window.uv8 = chroma[layer]
                         _, window.flat, window.le8 = regions[layer]
@@ -102,9 +112,39 @@ def session(lines, fps):
     return version, rows, prior
 
 
+def _samples(lines):
+    """Read main-thread run-queue data from the journal keeper samples."""
+    result = []
+    for line in lines:
+        stamp = re.match(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)', line)
+        elapsed = re.search(r'\bdt=(\d+)', line)
+        process = re.search(r'\bcluster-render/(\d+):[\d.]+/[\d.]+\[([^]]*)\]', line)
+        if not (stamp and elapsed and process):
+            continue
+        main = re.search(r'(?:^| )' + re.escape(process[1]) + r':([\d.]+)/([\d.]+)(?: |$)',
+                         process[2])
+        if main:
+            result.append((datetime.fromisoformat(stamp[1]).replace(tzinfo=timezone.utc).timestamp(), int(elapsed[1]),
+                           int(process[1]), float(main[1]), float(main[2])))
+    return result
+
+
+def _scheduler(rows, samples):
+    """Associate each approximately five-second renderer window with samples."""
+    previous = {}
+    for row in rows:
+        prior = previous.get((row.pid, row.layer), 0)
+        start = prior if 0 < row.ended-prior < 7 else row.ended-row.ms/1000
+        matched = [s for s in samples if s[2] == row.pid and start < s[0] <= row.ended]
+        row.sample_ms = sum(s[1] for s in matched)
+        row.cpu_ms = sum(s[3] for s in matched)
+        row.queue_ms = sum(s[4] for s in matched)
+        previous[row.pid, row.layer] = row.ended
+
+
 def read_archive(path, fps):
     with tarfile.open(path, 'r:gz') as archive:
-        files = {}
+        files, sample_files = {}, {}
         cap = None
         for member in archive:
             if not member.isfile():
@@ -113,15 +153,24 @@ def read_archive(path, fps):
             match = re.fullmatch(r'cluster-render\.log(?:\.(\d+))?', name)
             if match:
                 files[int(match[1] or 0)] = member
+            sample = re.fullmatch(r'samples\.log(?:\.(\d+))?', name)
+            if sample:
+                sample_files[int(sample[1] or 0)] = member
             if name == 'run-cluster-render-status.txt':
                 first = archive.extractfile(member).read(256)
                 cap_match = re.search(rb'upload: cap (\d+) KB/s', first)
                 if cap_match:
                     cap = int(cap_match[1])
-        # Read only the renderer logs. Never extract or copy private logs to the tree.
+        # Read renderer and scheduler samples in memory. Keep private logs out of the tree.
         lines = (line.decode('utf-8', errors='replace') for i in sorted(files, reverse=True)
                  for line in archive.extractfile(files[i]))
         version, rows, prior = session(lines, fps)
+        sample_lines = (line.decode('utf-8', errors='replace')
+                        for i in sorted(sample_files, reverse=True)
+                        for line in archive.extractfile(sample_files[i]))
+        samples = _samples(sample_lines)
+        _scheduler(prior, samples)
+        _scheduler(rows, samples)
         return version, cap, rows, prior
 
 
@@ -185,7 +234,8 @@ def load_google24(path):
                 row['holds'] < 0 or not 0 < row['fresh_fps'] <= 24 or
                 not 0 < row['kib_write'] <= 675 or row['kib_s'] <= 0 or
                 row['psnr'] < 32 or row['pixels'] != 1 or row['settled'] != 1 or
-                not 0 < row['blocks'] <= 86400):
+                not 0 < row['blocks'] <= 86400 or
+                ('rgb_pct' in row and not 0 <= row['rgb_pct'] <= 100)):
             raise ValueError
     except (TypeError, ValueError, KeyError):
         raise ValueError(f'{path}: invalid Google24 result') from None
@@ -225,35 +275,149 @@ def hardware_cost(rows, blocks):
     return costs
 
 
+STAGES = ('plan', 'mark', 'shift', 'pack', 'index', 'upload', 'flush')
+
+
+def _features(row):
+    """Describe work and scheduler pressure without tying it to a scene band."""
+    blocks = row.blocks/row.writes
+    return (math.log1p(blocks), row.rgb/max(1, row.blocks),
+            max(0, row.writes/max(1, row.frames)-1),
+            row.queue_ms/max(1, row.sample_ms))
+
+
+def _weighted_neighbours(rows, target, fields=(0, 1, 2, 3)):
+    """Find nearby measured windows using robustly scaled workload dimensions."""
+    vectors = [_features(row) for row in rows]
+    scales = []
+    for field in range(4):
+        values = [v[field] for v in vectors]
+        middle = statistics.median(values)
+        spread = statistics.median(abs(v-middle) for v in values)
+        scale = max(spread*1.4826, .08 if field == 0 else .02)
+        # Load remains the primary axis. A session often contains long
+        # stationary stretches whose log-block spread would otherwise let
+        # unlike light windows dominate a dense-map prediction.
+        scales.append(min(scale, .35) if field == 0 else scale)
+    ranked = []
+    for row, vector in zip(rows, vectors):
+        distance = math.sqrt(sum(((vector[field]-target[field])/scales[field])**2
+                                 for field in fields))
+        ranked.append((distance, row))
+    local = [pair for pair, vector in zip(ranked, vectors)
+             if abs(vector[0]-target[0]) <= math.log(1.25)]
+    if len(local) >= 8:
+        ranked = local
+    count = min(len(ranked), max(8, round(math.sqrt(len(ranked))*.8)))
+    ranked.sort(key=lambda pair: pair[0])
+    selected = ranked[:count]
+    weights = [1/(.15+distance)**2 for distance, _ in selected]
+    return selected, weights
+
+
+def _neighbour_mean(selected, weights, field):
+    return sum(getattr(row, field)*row.writes*weight
+               for (_, row), weight in zip(selected, weights))/sum(
+                   row.writes*weight for (_, row), weight in zip(selected, weights))
+
+
+def workload_context(rows, bench):
+    """Infer fields absent from the host replay from like-load car windows."""
+    refinements = max(0, bench.get('writes', 1)/max(1, bench.get('fresh', 1))-1)
+    seed = (math.log1p(bench['blocks']), 0, refinements, 0)
+    sampled = [r for r in rows if r.sample_ms > 0]
+    selected, weights = _weighted_neighbours(sampled or rows, seed, fields=(0, 2))
+    rgb = sum((row.rgb/max(1, row.blocks))*weight
+              for (_, row), weight in zip(selected, weights))/sum(weights)
+    queue = sum((row.queue_ms/max(1, row.sample_ms))*weight
+                for (_, row), weight in zip(selected, weights))/sum(weights)
+    if 'rgb_pct' in bench:
+        rgb = bench['rgb_pct']/100
+    return (seed[0], rgb, refinements, queue)
+
+
+def calibrated_cost(rows, target):
+    """Predict car stage cost from load, RGB mix, refinements and run-queue wait."""
+    usable = [row for row in rows if row.sample_ms > 0]
+    if len(usable) < 8:
+        legacy = hardware_cost(rows, math.expm1(target[0]))
+        return ({field: legacy[field] for field in STAGES}, rows)
+    selected, weights = _weighted_neighbours(usable, target)
+    return ({field: _neighbour_mean(selected, weights, field) for field in STAGES},
+            [row for _, row in selected])
+
+
+def calibration_validation(rows):
+    """Validate on the newest chronological 30%, never used to fit the model."""
+    usable = [row for row in rows if row.sample_ms > 0]
+    split = max(8, int(len(usable)*.7))
+    train, held = usable[:split], usable[split:]
+    if len(held) < 4:
+        return None
+    errors, forecast_errors, legacy_errors, weighted = [], [], [], 0
+    for row in held:
+        predicted, _ = calibrated_cost(train, _features(row))
+        total = sum(predicted.values())
+        inferred = workload_context(train, dict(blocks=row.blocks/row.writes,
+                                                writes=row.writes, fresh=row.frames))
+        forecast, _ = calibrated_cost(train, inferred)
+        legacy = hardware_cost(train, row.blocks/row.writes)
+        old_total = sum(legacy[field] for field in STAGES)
+        errors.append((abs(total-row.work), row.writes))
+        forecast_errors.append((abs(sum(forecast.values())-row.work), row.writes))
+        legacy_errors.append((abs(old_total-row.work), row.writes))
+        weighted += row.work*row.writes
+    def wape(values):
+        return 100*sum(error*writes for error, writes in values)/weighted
+    def mae(values):
+        return sum(error*writes for error, writes in values)/sum(writes for _, writes in values)
+    return dict(train=len(train), held=len(held), mae=mae(errors), wape=wape(errors),
+                forecast_mae=mae(forecast_errors), forecast_wape=wape(forecast_errors),
+                legacy_mae=mae(legacy_errors), legacy_wape=wape(legacy_errors))
+
+
 def google24_projection(rows, bench, cap, baseline=None):
     # The car session is the baseline build. When comparing builds, anchor
     # its measured costs at the baseline workload and apply the like-for-like
     # host ratios once, avoiding a second adjustment for changed block count.
-    cost = hardware_cost(rows, baseline['blocks'] if baseline else bench['blocks'])
+    anchor = baseline if baseline else bench
+    context = workload_context(rows, anchor)
+    observed_loads = [row.blocks/row.writes for row in rows]
+    extrapolated = not min(observed_loads) <= anchor['blocks'] <= max(observed_loads)
+    if extrapolated:
+        legacy = hardware_cost(rows, anchor['blocks'])
+        cost = {field: legacy[field] for field in STAGES}
+        neighbours = [row for row in rows
+                      if row.scene in (legacy['low_scene'], legacy['high_scene'])]
+    else:
+        cost, neighbours = calibrated_cost(rows, context)
     scales = {k: 1 for k in ('plan', 'pack', 'index')}
     if baseline:
         for key in scales:
             scales[key] = bench[key]/baseline[key]
-    projected = {k: cost[k]*scales.get(k, 1) for k in
-                 ('plan', 'mark', 'shift', 'pack', 'index', 'upload', 'flush')}
+    projected = {k: cost[k]*scales.get(k, 1) for k in STAGES}
     projected['other'] = sum(projected[k] for k in ('mark', 'shift', 'upload', 'flush'))
     projected['total'] = sum(projected[k] for k in ('plan', 'pack', 'index', 'other'))
     deadline = 1000/bench['target']
     map_budget = cap*.9/bench['target']
-    band = sorted(r.work for r in rows if r.scene in (cost['low_scene'], cost['high_scene']))
+    band = sorted(r.work for r in neighbours)
     p50 = statistics.median(band)
     p95 = band[min(len(band)-1, math.ceil(.95*len(band))-1)]
-    bracket = cost['low_scene'] if cost['low_scene'] == cost['high_scene'] else \
-              f"{cost['low_scene']}–{cost['high_scene']}"
-    observed = (f"{cost['low_blocks']:.0f}" if cost['low_blocks'] == cost['high_blocks'] else
-                f"{cost['low_blocks']:.0f}–{cost['high_blocks']:.0f}")
+    observed = sorted(r.blocks/r.writes for r in neighbours)
     print('Google24 hardware-cost sensitivity from the latest car session')
     print(f"benchmark: {bench['blocks']:.0f} blocks/write, {bench['kib_write']:.1f} KiB/write, "
           f"host replay {bench['fresh_fps']:.2f} fresh updates/s")
     if baseline:
         print(f"baseline benchmark workload: {baseline['blocks']:.0f} blocks/write")
-    suffix = ', clamped outside observed centroids' if cost['clamped'] else ''
-    print(f'observed workload bracket: {bracket} ({observed} blocks/write centroids{suffix})')
+    print(f"calibrated car context: RGB {100*context[1]:.1f}%, refinements "
+          f"{100*context[2]:.1f}%, main-thread run-queue wait {100*context[3]:.1f}%")
+    if sum(row.sample_ms > 0 for row in rows) < 8:
+        print('Insufficient scheduler coverage. Using the block curve without queue adjustment.')
+    if extrapolated:
+        print('calibration mode: blocks-only boundary because the benchmark exceeds the '
+              'observed car workload')
+    print(f'observed neighbours: {len(neighbours)} windows, '
+          f'{observed[0]:.0f}–{observed[-1]:.0f} blocks/write')
     if baseline:
         print('host relative stage cost: ' + ', '.join(
             f'{k} {100*(scales[k]-1):+.1f}%' for k in ('plan', 'pack', 'index')))
@@ -265,10 +429,20 @@ def google24_projection(rows, bench, cap, baseline=None):
     print(f"24 fps deadline: {deadline:.2f} ms, stage headroom {deadline-projected['total']:+.2f} ms, "
           f"stage-only capacity {1000/projected['total']:.2f} updates/s")
     print(f'car-window stage spread in bracket ({len(band)} windows): median {p50:.2f} ms, p95 {p95:.2f} ms')
+    validation = calibration_validation(rows)
+    if validation:
+        print(f"time-held-out validation: first {validation['train']} windows trained, newest "
+              f"{validation['held']} held out; observed-context MAE {validation['mae']:.2f} ms "
+              f"(WAPE {validation['wape']:.1f}%), inferred-context MAE "
+              f"{validation['forecast_mae']:.2f} ms (WAPE {validation['forecast_wape']:.1f}%), "
+              f"blocks-only MAE "
+              f"{validation['legacy_mae']:.2f} ms (WAPE {validation['legacy_wape']:.1f}%)")
     print(f"map bandwidth: {bench['kib_write']:.1f}/{map_budget:.1f} KiB per target frame, "
           f"margin {100*(1-bench['kib_write']/map_budget):+.1f}%")
-    print('Sensitivity projection only: host replay cadence and car aggregate stage costs. '
-          'It does not predict displayed FPS, scheduling, scanout or per-frame latency.')
+    source = 'host CSV' if 'rgb_pct' in anchor else 'nearby car windows'
+    print(f'Sensitivity projection only. RGB source: {source}. Scheduler pressure is inferred '
+          'from car samples when available. The model does not predict scanout, '
+          'per-frame latency and does not predict displayed FPS.')
 
 
 def estimate(window, baseline, run):

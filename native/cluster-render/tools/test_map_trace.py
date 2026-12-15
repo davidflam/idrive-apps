@@ -8,7 +8,7 @@ import unittest
 import map_trace as trace
 
 
-START = '2026-12-14 23:10:01.112 I start: cluster-render 0.9.132, test'
+START = '2026-12-14 23:10:01.112 I start: cluster-render 0.9.132, pid 77'
 MAP = ('2026-12-14 10:10:10.987 I map layer 7: 1920x720 at 20 fps, 3 frames, '
        '8192 bytes, 2 holds in 5000 ms, 42.5 ms mean offer to flush, '
        'blocks flat 1 two 2 luma 3 rgb 94 tail 17')
@@ -22,6 +22,9 @@ class TraceTest(unittest.TestCase):
             'data/cluster-render.log': [NATIVE, START, NATIVE, MAP,
                                         NATIVE.replace('layer 7', 'layer 8'), NATIVE],
             'data/cluster-render.log.1': [START, MAP, NATIVE, MAP],
+            'data/samples.log': [
+                ('2026-12-14T10:10:10.500Z dt=1000 cpu=cluster-render/77:12.0/34.0'
+                 '[77:5.0/30.0 78:7.0/4.0]')],
             'run-cluster-render-status.txt': ['upload: cap 5500 KB/s'],
         }
         stream = io.BytesIO()
@@ -38,6 +41,8 @@ class TraceTest(unittest.TestCase):
         self.assertEqual((version, cap, len(rows), len(prior)), ('0.9.132', 5500, 1, 2))
         self.assertEqual(rows[0].blocks, 100)  # tail is part of RGB
         self.assertEqual(rows[0].work, 30)
+        self.assertEqual((rows[0].pid, rows[0].cpu_ms, rows[0].queue_ms, rows[0].sample_ms),
+                         (77, 5, 30, 1000))
 
     def test_no_stale_pairs_or_substitution_of_old_sessions(self):
         for lines in ([MAP, NATIVE.replace('11.001', '12.001')],
@@ -117,6 +122,30 @@ class TraceTest(unittest.TestCase):
         self.assertIn('host relative stage cost: plan -25.0%, pack -50.0%, index +0.0%', said)
         self.assertIn('stage-only capacity', said)
         self.assertIn('does not predict displayed FPS', said)
+
+    def test_context_ignores_missing_wait_and_accepts_measured_rgb(self):
+        _, rows, _ = trace.session([START, MAP, NATIVE, MAP, NATIVE], 20)
+        rows[0].sample_ms, rows[0].queue_ms = 5000, 3000
+        c = trace.workload_context(rows, dict(blocks=25, writes=4, fresh=3, rgb_pct=89))
+        self.assertAlmostEqual(c[1], .89)
+        self.assertAlmostEqual(c[2], 1/3)
+        self.assertAlmostEqual(c[3], .6)
+
+    def test_scheduler_aware_time_holdout(self):
+        rows = []
+        for i in range(40):
+            pressure = (i % 5)/5
+            cost = 10 + 50*pressure
+            rows.append(trace.Window(
+                frames=100, payload=1024, holds=0, ms=5000, age=cost,
+                blocks=200000, rgb=180000, tail=0, writes=100, work=cost,
+                plan=cost, sample_ms=5000, queue_ms=5000*pressure))
+        validation = trace.calibration_validation(rows)
+        self.assertEqual((validation['train'], validation['held']), (28, 12))
+        self.assertLess(validation['wape'], validation['legacy_wape'])
+        target = trace.workload_context(rows, dict(blocks=2000, writes=100, fresh=100))
+        self.assertAlmostEqual(target[1], .9)
+        self.assertGreater(target[3], .2)
 
     def test_google24_csv_validation(self):
         header = ('target,ticks,changed,fresh,writes,holds,fresh_fps,kib_s,kib_write,psnr,'

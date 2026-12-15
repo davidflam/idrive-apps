@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Adjust CPU parallelism to the renderer's run-queue delay and batch RGB
+conversion on dense rows when frames run late. Reduce tile planning and
+dictionary work. Support worker-side DMA-BUF mapping and smaller GPU
+batches. Retry timed-out jobs on the CPU and back off GPU restarts.
+Validate the replay model against later windows of the car session.
+
 Reuse filtered map regions and group IDs on the native panel. Prepare
 the next picture earlier and balance dictionary lookups across CPU
 threads. Retry a failed GPU warm-up once while the CPU keeps drawing.

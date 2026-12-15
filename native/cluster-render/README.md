@@ -21,6 +21,22 @@ discards the first pair for warm-up and uses two threads when their
 smoothed total planning time is at least 5% lower. Every 32nd call tries
 the other mode. Hidden regions use the serial path.
 
+For native shared slots, the compositor samples its own run-queue delay
+from `/proc/thread-self/schedstat` at most four times per second. Two
+samples above 50% of the interval select a serial scan, a single dictionary
+pass and at most two CPU packing threads. Early prefetch waits until flush.
+Two samples below 35% restore normal scheduling. Unavailable or reset
+counters restore the normal policy. Missing counters are retried after 5 s.
+No process priority or system-wide scheduling setting changes.
+
+When smoothed processing time exceeds one frame interval, convert dense
+masked rows in one RGB span and fit only the marked blocks. This avoids
+small conversion tails. A row needs at least one third of its blocks marked.
+Fully marked rows keep the constant-chroma shortcuts. Stop batching below
+80% of the interval. Both paths preserve the same packed pixels.
+`load layer` reports successful scheduler samples, plans under contention,
+single-pass indexing requests and CPU rows converted in batches.
+
 In the renderer log, `planner layer` counts all plans including empty
 ones. Times are in milliseconds. `slot` covers acquiring the frame,
 `sample` the initial density estimate, `scan` the separate parallel scan,
@@ -177,10 +193,22 @@ python3 tools/map_trace.py logs.tar.gz --fps 24 --google24 current.csv \
 
 The video CSV reports compact blocks per write, plan (including local
 input copy), pack and index milliseconds per write, plus mean and p95
-milliseconds per measured tick on the host. The estimator interpolates
-stage costs by blocks per write, clamps outside observed loads and
-scales only the three named stages by their host ratios. Without the
-baseline it reports the measured car cost curve at the new workload.
+milliseconds per measured tick on the host. The estimator matches
+windows by blocks per write, RGB share, refinements and main-thread
+run-queue delay. It uses the baseline CSV's RGB share if available and
+infers missing context from nearby loads. It falls back to a bounded
+block curve for sparse scheduler data or out-of-range workloads. Only
+the three named stages are scaled by their respective host ratios.
+With enough scheduler data, a chronological 70/30 split compares errors
+on the last windows with the legacy block curve. This validation covers
+the recorded build and cannot establish a speedup on a different build.
+
+Run `build/host/map_bench --nv12 24 build/map-videos/google24.nv12 --heavy`
+to exercise the control decisions associated with the heavy windows of
+0.7.199 (660 ms/s runnable delay and 76.8 ms processing time). The host
+does not sleep or charge these inputs as measurements. Compare the
+`contended` and `batched_rows` counters with the ordinary replay.
+
 This is a sensitivity analysis. A single heavily loaded car window
 cannot establish the tail latency of an entire route. The replay runs
 CPU packing and omits GPU startup, driver contention and scanout.
@@ -361,8 +389,10 @@ can export a linear 480×1080 texture with four atlas bytes per texel.
 The parent maps that DMA-BUF, synchronises CPU access and copies the
 selected rows directly into it. The GPU reads them in the packing shader.
 Block IDs and results still travel through the shared control mapping.
-If DMA-BUF setup or synchronisation fails, the worker can use the memfd
-and an SSBO for input. The CPU still verifies the output.
+When parent mapping or synchronisation fails, the worker can map the
+owning GBM buffer, copy the selected shared rows and unmap before dispatch.
+This adds a CPU copy. If that mapping also fails, the same job can read
+the shared memfd through an SSBO. The CPU still verifies the output.
 
 The worker uploads the IDs of selected 4x4 blocks and only the atlas rows
 between the first and last selected block, including the chroma filter halo.
@@ -378,14 +408,17 @@ up to 32 distributed blocks before copying the output. This sampling
 cannot catch every possible mismatch. A mismatch or worker error
 disables the GPU until the next service start. A job timeout discards
 the worker and its mapping. The CPU completes any missing blocks.
-The first timeout allows one retry after a second, including warm-up
-and verification. A second timeout selects CPU packing until service
-restart (`cpu_only 1`). The adaptive 12–32 ms worker budget includes
+Timeouts delay the next eligible restart by 1, 2, 4, 8, 16, 32 and then
+60 seconds. The CPU continues drawing while the worker warms up. Each
+restart after a timeout retains the cost model and requires a full CPU
+audit before using GPU output. Eight successful jobs reset the delay.
+The adaptive 12–32 ms worker budget includes
 parallel CPU time. When the budget expires, poll once without waiting.
 
 Below 8,192 changed blocks the CPU handles the whole update. The first
-eligible job sends all changed blocks to the GPU for comparison. The second
-checks half and the third tries a live 50/50 split. The cost model then
+eligible job requests all changed blocks for comparison. The second
+checks half and the third tries a live 50/50 split. Every request is capped
+at 32,768 GPU blocks. The CPU handles the rest. The cost model then
 estimates microseconds for GPU shares of 0, 25, 50, 75 and 100 percent.
 It models the selected atlas rows, upload rate, recent prediction
 errors and CPU cost on either side of the three-thread threshold.
@@ -395,10 +428,11 @@ eligible CPU-only choices it retries a half split. The CPU works on
 the outer ranges of changed block IDs while the GPU takes the middle.
 
 In `cluster-render.log`, look for `hybrid RGB:` and `rgb GPU worker disabled`.
-Check `dma_buf_input` for texture support and `dma 1` on packing jobs
-for actual DMA-BUF reads. The decoder still produces a CPU atlas.
-With `async_pipeline`, large jobs alternate two sets of buffers within
-one update. Each slot waits on its own fence before reuse.
+Check `dma_buf_input` for texture support and `dma_source` on jobs for
+the effective input path (`parent-map`, `worker-map` or `memfd`). The
+decoder still produces a CPU atlas. With `async_pipeline`, up to four
+chunks of 8,192 blocks alternate between two buffer sets within one
+update. Each slot waits on its own fence before reuse.
 
 `worker_us` includes upload, dispatch and synchronized readback.
 `dispatch_us` measures submission. `read_wait_us` includes fence wait
