@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Compare native map simulations against aggregate renderer logs, including
+covered areas, changing detail, peak loads and sustained upload pressure.
+
 Send repeated groups of four map blocks together on the native panel at
 25 fps and above. Keep the same compact colours, fall back to pairs or
 individual blocks when needed and skip unused entries on rebuilds.

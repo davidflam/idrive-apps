@@ -10,12 +10,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <numeric>
+#include <iostream>
 
 namespace {
 using namespace crs;
 using Bytes = std::vector<uint8_t>;
-constexpr int W = 1920, H = 720, fps = 25, tick = 1000 / fps;
+constexpr int W = 1920, H = 720;
 constexpr int rate = 5500 * 1024, reserve = rate / 10, warm = 12;
 struct Scene {
     const char *name;
@@ -73,7 +75,10 @@ void synthesize(Bytes &a, const Scene &s, int t, int noise)
 // admitted by the planner. Low-contrast chroma can settle separately from
 // luma. Check the moving marker's luma independently and measure sampled
 // RGB against the original input. At rest require the entire original.
+bool masked(size_t i);
+
 struct Quality {
+    bool visible_only = false;
     uint64_t squared = 0, samples = 0;
     double psnr() const
     {
@@ -118,7 +123,7 @@ bool matches(const FakeGraph &g, const Bytes &src, const uint8_t *shown, Quality
                 std::fprintf(stderr, "mismatched block %zu (%s)\n", i, indexed ? "indexed" : "direct");
                 return false;
             }
-            if (motion && !(i % 53)) {
+            if (motion && !(i % 53) && (!motion->visible_only || !masked(i))) {
                 const unsigned x = i % (W/4), y = i / (W/4);
                 uint8_t original[8];
                 crk::pack_block_rect(src.data(), W, H, x, y, x+1, y+1, original);
@@ -141,8 +146,86 @@ bool matches(const FakeGraph &g, const Bytes &src, const uint8_t *shown, Quality
     return false;
 }
 
-bool run(const Scene &s, int noise = 0, int frames = 120)
+// dashboard.js COVER after panel_cover's native inset. The 39 separate
+// spans in the producer coalesce to these 11 rectangles (387344 pixels).
+const crk::PixelRect cover[] = {
+    {0,0,88,112}, {104,0,112,52}, {232,0,124,20}, {784,0,28,64}, {828,0,288,92},
+    {1612,0,140,28}, {1768,0,76,72}, {1860,0,60,124}, {208,140,308,364},
+    {1404,140,308,364}, {0,668,1920,52}
+};
+
+bool masked(size_t i)
 {
+    const unsigned x = i % (W/4) * 4, y = i / (W/4) * 4;
+    for (auto r : cover)
+        if (x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h)
+            return true;
+    return false;
+}
+
+struct Profile {
+    // Spatial thresholds out of 256, patch side and active band in pixels.
+    int active, size, height, wide, quiet, detail;
+};
+
+void texture(Bytes &a, const Profile &p, int t)
+{
+    // Decoder residuals on a subset of the map. Use a
+    // fixed spatial seed and vary the residual independently per frame.
+    static const Bytes background = [] {
+        Bytes base(W*H*3/2);
+        synthesize(base, {"static", 0, 0, 0, true}, 0, 0);
+        return base;
+    }();
+    unsigned seed = 8191u*t;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            seed = seed*1664525u + 1013904223u;
+            unsigned tile = (y/p.size * (W/p.size) + x/p.size) * 2654435769u;
+            tile ^= tile >> 16;
+            tile *= 0x85ebca6bu;
+            const bool active = int(tile >> 24) < p.active && std::abs(y-H/2) <= p.height/2;
+            const int band = (tile >> 8) & 255;
+            const int spread = band < p.wide ? 15 : band >= 256-p.quiet ? 3 : 7;
+            if (!active)
+                a[y*W+x] = background[y*W+x];
+            else {
+                // Fine, low-contrast strokes remain after rounding. Vary the
+                // amount separately from the temporal decoder residuals.
+                int luma = a[y*W+x] + int((seed >> 28) & spread) - (spread+1)/2;
+                if (int(tile & 255) < p.detail)
+                    luma += ((x*3+y*5+t) & 15) - 8;
+                a[y*W+x] = std::min(255, luma);
+            }
+            if (!(x%2 || y%2)) {
+                int uv = (H+y/2)*W + x/2;
+                if (!active) {
+                    a[uv] = background[uv];
+                    a[uv+W/2] = background[uv+W/2];
+                } else {
+                    a[uv] += int((seed >> 18) & spread) - spread/2;
+                    a[uv+W/2] += int((seed >> 12) & spread) - spread/2;
+                }
+            }
+        }
+    crk::round_levels(a.data(), a.data(), a.size(), 2);
+    for (auto r : cover) {
+        for (unsigned y = r.y; y < r.y+r.h; ++y)
+            std::fill_n(&a[y*W+r.x], r.w, 0);
+        for (unsigned y = r.y/2; y < (r.y+r.h)/2; ++y)
+            for (int x : {0, W/2})
+                std::fill_n(&a[(H+y)*W+x+r.x/2], r.w/2, 128);
+    }
+    // Encode the offer number in the marker, including after budget holds.
+    for (int y = H/2; y < H/2+16; ++y)
+        for (int x = 0; x < 16; ++x)
+            a[y*W+W/2+x] = (t >> ((y-H/2)/4*4+x/4)) & 1 ? 16 : 240;
+}
+
+bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25, const std::vector<Profile> &sequence = {})
+{
+    const int tick = 1000/fps;
+    const bool profile = !sequence.empty();
     FakeGraph graph;
     crk::UploadPacer pacer(rate, 250);
     VideoParams p;
@@ -159,20 +242,37 @@ bool run(const Scene &s, int noise = 0, int frames = 120)
         return false;
     }
     layer.arrange(true, 0);
+    if (profile) {
+        std::string hint;
+        for (auto r : cover) {
+            if (!hint.empty())
+                hint += ';';
+            hint += std::to_string(r.x)+","+std::to_string(r.y)+","+std::to_string(r.w)+","+std::to_string(r.h);
+        }
+        if (!layer.map_cover(hint))
+            return false;
+    }
     Bytes atlas(W*H*3/2);
     std::vector<double> work, total;
     VideoLayer::Timing start;
     uint64_t bytes = 0;
-    int presented = 0;
+    int presented = 0, layouts[4] = {};
+    VideoLayer::Timing last;
+    uint64_t holds = 0;
     Quality quality;
+    quality.visible_only = profile;
     bool valid = true;
     using Clock = std::chrono::steady_clock;
     for (int t = 0; t < warm + frames + 1200 / tick; ++t, now += tick) {
         const bool moving = t < warm + frames;
         if (moving)
             synthesize(atlas, s, t, noise);
-        if (t == warm)
+        if (profile && moving)
+            texture(atlas, sequence.at(std::max(0, t-warm)), t);
+        if (t == warm) {
             start = layer.timing();
+            holds = layer.budget_holds();
+        }
         const auto before = graph.flushed_bytes;
         pacer.ready(now);
         pacer.spend(reserve/fps);
@@ -191,6 +291,12 @@ bool run(const Scene &s, int noise = 0, int frames = 120)
             total.push_back(ms + 1000.*(graph.flushed_bytes - before)/(rate-reserve));
             if (status == Stage::Wrote) {
                 ++presented;
+                if (profile) {
+                    const auto layout = graph.shown.quads.begin()->second.uniforms.at("u_indexed")[0];
+                    if (!(layout >= 0 && layout <= 3) || layout != int(layout))
+                        return false;
+                    ++layouts[int(layout)];
+                }
                 if (!matches(graph, atlas, layer.taken(), &quality)) {
                     std::fprintf(stderr, "%s frame %d failed\n", s.name, t);
                     valid = false;
@@ -198,13 +304,35 @@ bool run(const Scene &s, int noise = 0, int frames = 120)
             }
         }
         if (t == warm + frames - 1) {
-            const auto &end = layer.timing();
-            std::printf("%-12s plan %.2f pack %.2f index %.2f ms ", s.name,
-                        (end.plan-start.plan)/(1000.*frames), (end.pack-start.pack)/(1000.*frames),
-                        (end.index-start.index)/(1000.*frames));
+            last = layer.timing();
+            holds = layer.budget_holds() - holds;
         }
     }
     const bool settled = matches(graph, atlas, atlas.data(), nullptr);
+    if (profile) {
+        const auto &a = last.blocks, &b = start.blocks;
+        const double rgb = a.rgb-b.rgb;
+        const double blocks = rgb + (a.flat-b.flat) + (a.two-b.two) + (a.luma-b.luma);
+        const double n = std::max(1, presented);
+        const auto &r = last.regions.sizes[0], &r0 = start.regions.sizes[0];
+        uint64_t eligible = 0;
+        for (unsigned i = 0; i < 5; ++i)
+            eligible += last.chroma.bins[i].count - start.chroma.bins[i].count;
+        const double samples = r.samples - r0.samples;
+        if (!samples)
+            return false;
+        std::printf("%s,%d,%d,%d,%.2f,%.1f,%.2f,%.2f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%.2f,%d,%d,%llu,%.1f,%.1f,%.1f\n",
+                    s.name, fps, frames, presented, bytes/1024./n, blocks/n, 100*rgb/std::max(1.,blocks),
+                    100*(a.tail-b.tail)/std::max(1.,blocks), (last.plan-start.plan)/(1000*n),
+                    (last.pack-start.pack)/(1000*n), (last.index-start.index)/(1000*n),
+                    layouts[0], layouts[1], layouts[2], layouts[3], quality.psnr(), valid, settled, (unsigned long long)holds,
+                    100.*eligible/samples, 100.*(r.flat-r0.flat)/samples, 100.*(r.within8-r0.within8)/samples);
+        std::fflush(stdout);
+        return presented && settled && valid && quality.samples && quality.psnr() >= 32;
+    }
+    std::printf("%-12s plan %.2f pack %.2f index %.2f ms ", s.name,
+                (last.plan-start.plan)/(1000.*frames), (last.pack-start.pack)/(1000.*frames),
+                (last.index-start.index)/(1000.*frames));
     std::printf("motion %s settled %s ", valid ? "ok" : "FAIL", settled ? "ok" : "FAIL");
     valid &= settled && quality.samples && quality.psnr() >= 32;
     std::sort(work.begin(), work.end());
@@ -226,9 +354,47 @@ bool run(const Scene &s, int noise = 0, int frames = 120)
 
 int main(int argc, char **argv)
 {
+    const bool soak = argc == 4 && !std::strcmp(argv[3], "--soak");
+    const bool trace = argc == 4 && !std::strcmp(argv[3], "--trace");
+    if ((argc == 3 || soak || trace) && !std::strcmp(argv[1], "--car") &&
+        (!std::strcmp(argv[2], "20") || !std::strcmp(argv[2], "25"))) {
+        const int fps = std::atoi(argv[2]);
+        // Fixed for all three renderers. See tools/map_trace.py for the
+        // measured blocks/write bands and the legacy calibration errors.
+        const Profile profiles[] = {
+            {16, 12, 392, 70, 35, 190}, {34, 24, 660, 40, 45, 170},
+            {74, 24, 660, 26, 45, 150}, {138, 20, 660, 25, 154, 88},
+            {174, 20, 660, 25, 165, 64}
+        };
+        const char *names[] = {"light", "medium", "busy", "heavy", "peak"};
+        std::puts("scene,fps,offers,writes,kib,blocks,rgb,tail,plan,pack,index,direct,single,pair,square,psnr,pixels,settled,holds,uv8,flat,le8");
+        if (trace) {
+            // Round cumulative elapsed time so short windows do not drift.
+            std::vector<Profile> sequence;
+            std::string name;
+            int elapsed = 0, ms;
+            while (std::cin >> name) {
+                int i = 0;
+                while (i < 5 && name != names[i])
+                    ++i;
+                if (i == 5 || !(std::cin >> ms) || ms <= 0 || ms > 3600000-elapsed)
+                    return 2;
+                elapsed += ms;
+                sequence.resize((elapsed*fps+500)/1000, profiles[i]);
+            }
+            if (!std::cin.eof() || sequence.empty())
+                return 2;
+            return run({"trace", 3, 2, .018, true}, 0, sequence.size(), fps, sequence) ? 0 : 1;
+        }
+        bool ok = true;
+        const int count = (soak ? 60 : 5)*fps;
+        for (int i = soak ? 3 : 0; i < (soak ? 4 : 5); ++i)
+            ok &= run({names[i], 3, 2, .018, true}, 0, count, fps, std::vector<Profile>(count, profiles[i]));
+        return ok ? 0 : 1;
+    }
     const Scene dense{"city-turn", 3, 2, .018, true};
     if (argc == 2 && !std::strcmp(argv[1], "--soak"))
-        return run({"rounded", 3, 2, .018, true}, 3, 60*fps) ? 0 : 1;
+        return run({"rounded", 3, 2, .018, true}, 3, 60*25) ? 0 : 1;
     if (argc == 2 && !std::strcmp(argv[1], "--extra")) {
         bool ok = run({"reverse", -3, 4, -.021, true}, 3);
         ok &= run({"night", 4, -2, -.014, true, true}, 2);
@@ -236,7 +402,7 @@ int main(int argc, char **argv)
         return ok ? 0 : 1;
     }
     if (argc != 1) {
-        std::fprintf(stderr, "usage: %s [--soak|--extra]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--soak|--extra|--car {20|25} [--soak|--trace]]\n", argv[0]);
         return 2;
     }
     bool ok = run({"pan", 2, 1, 0, false});

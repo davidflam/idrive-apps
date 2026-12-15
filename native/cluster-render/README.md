@@ -138,6 +138,75 @@ The simulation excludes phone capture, decoding, hardware GPU work,
 RAMSES transport, panel scanout and competition from other car processes.
 Use logs from the car to assess those costs and real map content.
 
+### Comparing native map traffic with car logs
+
+Run these commands from `native/cluster-render` with Python 3.8+ on the
+host. The comparison also needs the local Git history and the x86 Docker
+image built by `make image`. Only the host script reads the private archive.
+
+```sh
+python3 -B tools/test_map_trace.py
+python3 -B tools/map_trace.py /path/to/woc-logs.tar.gz
+make image
+bash tools/map_compare.sh /path/to/woc-logs.tar.gz
+```
+
+The script builds the same generator against the logged renderer
+(`cc73035`, 0.9.132 at 20 fps), horizontal pairs (`05325a0` at 25 fps)
+and the working tree at 25 fps. It saves three CSVs in a fresh
+`build/map-compare.*` directory. Set `MAP_CPUS=0-3` to pin the container
+to four available logical CPUs. The comparison requires the logged cap
+of 5500 KiB/s. To inspect a later session alone, use `--fps 25` with
+`map_trace.py` if the renderer reports that target.
+
+For a single build, run `build/host/map_bench --car 25` or use `20`.
+Each profile runs for five simulated seconds after warm-up. Append
+`--soak` for one minute of the heavy profile alone. These modes allow
+budget holds and report actual writes. A pass means the image and
+settling checks succeeded, even if some offers were held. The pacer's
+initial credit can hide a small deficit in a short run.
+
+To replay the order and duration of load bands without resetting the
+dictionary or pacer, export zero-based matched windows. This example
+uses the eleven consecutive heavy or peak windows starting at index 157
+in `woc-logs-20261215T005059Z.tar.gz`. Use the same input at either
+target. The benchmark rounds cumulative duration to the nearest offer.
+
+```sh
+python3 -B tools/map_trace.py /path/to/woc-logs.tar.gz --sequence 157 11 >build/load.txt
+build/host/map_bench --car 25 --trace <build/load.txt
+```
+
+Only profile names and milliseconds are exported. Check for gaps or
+overlapping layers before treating a selection as a continuous drive.
+The benchmark concatenates the selected windows and limits each run
+to one hour of simulated input.
+
+The synthetic input uses the dashboard's inset cover (387344 pixels),
+static and moving patches, fine strokes, decoder residuals and two-bit
+rounding. The central marker identifies the offer across holds. PSNR
+excludes covered pixels. The five profiles approximate the December 15
+UTC archive's blocks per write, payload, RGB and tail fractions, chroma
+range and 4×4 detail. Bands start at 0, 5000, 14000, 26000 and 40000
+blocks per write. The last band captures peaks that a single heavy
+average would hide.
+
+The analyzer pairs map and native records for the same layer within
+one second, following log rotation and process starts. It counts fresh
+frames for FPS and all native writes for bytes and mean stage times.
+It interpolates payload on the legacy block-count axis, clamping at the
+ends. WAPE is the sum of absolute window byte errors divided by total
+observed bytes. The last session was used for calibration. A preceding
+session with the same version is reported separately when available.
+
+For sensitivity analysis, each logged window's bytes are multiplied by
+the simulated variant-to-legacy payload ratio at that load. Both variants
+use the original write counts and stage times. The reported time shares
+test window means against 198 KiB and 40 ms independently and jointly.
+The logs contain aggregates. They cannot replay actual pixels, frame
+spacing, CPU scheduling or display latency. Only compare the two 25 fps
+runs directly for efficiency. The 20 fps run anchors the workload.
+
 ## Experimental native panel RGB packing
 
 The test package enables `hybrid_rgb = 1` on iDrive 7. Set it to 0 in

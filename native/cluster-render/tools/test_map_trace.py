@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import io
+import tarfile
+import tempfile
+import unittest
+
+import map_trace as trace
+
+
+START = '2026-12-14 23:10:01.112 I start: cluster-render 0.9.132, test'
+MAP = ('2026-12-14 10:10:10.987 I map layer 7: 1920x720 at 20 fps, 3 frames, '
+       '8192 bytes, 2 holds in 5000 ms, 42.5 ms mean offer to flush, '
+       'blocks flat 1 two 2 luma 3 rgb 94 tail 17')
+NATIVE = ('2026-12-14 10:10:11.001 I native layer 7: 4 writes, mean ms plan 3.00 '
+          'mark 1.00 shift 0.00 pack 5.00 index 6.00 upload 7.00 flush 8.00')
+
+
+class TraceTest(unittest.TestCase):
+    def test_rotation_boot_boundary_and_clock_reset(self):
+        files = {
+            'data/cluster-render.log': [NATIVE, START, NATIVE, MAP,
+                                        NATIVE.replace('layer 7', 'layer 8'), NATIVE],
+            'data/cluster-render.log.1': [START, MAP, NATIVE, MAP],
+            'run-cluster-render-status.txt': ['upload: cap 5500 KB/s'],
+        }
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode='w:gz') as archive:
+            for path, lines in files.items():
+                data = '\n'.join(lines).encode()
+                member = tarfile.TarInfo(path)
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(stream.getvalue())
+            f.flush()
+            version, cap, rows, prior = trace.read_archive(f.name, 20)
+        self.assertEqual((version, cap, len(rows), len(prior)), ('0.9.132', 5500, 1, 2))
+        self.assertEqual(rows[0].blocks, 100)  # tail is part of RGB
+        self.assertEqual(rows[0].work, 30)
+
+    def test_no_stale_pairs_or_substitution_of_old_sessions(self):
+        for lines in ([MAP, NATIVE.replace('11.001', '12.001')],
+                      [MAP, START, NATIVE], [MAP, NATIVE, START],
+                      [MAP, MAP.replace('20 fps', '25 fps'), NATIVE]):
+            with self.assertRaises(ValueError):
+                trace.session(lines, 20)
+        _, rows, prior = trace.session([START, MAP, NATIVE, START.replace('132', '133'),
+                                        MAP, NATIVE], 20)
+        self.assertEqual((len(rows), len(prior)), (1, 0))
+
+    def test_weighting_and_diagnostic_samples(self):
+        _, rows, _ = trace.session([MAP, 'chroma layer 7: 50 blocks same 3 t8=40/30',
+                                    'regions layer 7: sampled s4=50/2/3/4/5/1', NATIVE,
+                                    MAP.replace('3 frames', '2 frames').replace('42.5', '10.0'),
+                                    NATIVE.replace('4 writes', '6 writes')], 20)
+        stats = trace.summary(rows)
+        self.assertEqual((stats['frames'], stats['writes'], stats['holds']), (5, 10, 4))
+        self.assertEqual((stats['fps'], stats['kib'], stats['age']), (.5, 1.6, 29.5))
+        self.assertEqual((stats['uv8'], stats['flat'], stats['le8']), (80, 4, 10))
+
+    def test_common_load_axis_and_absolute_errors(self):
+        base = {s: dict(blocks=100*i, kib=10*i) for i, s in enumerate(trace.SCENES, 1)}
+        new = {s: dict(blocks=10*i, kib=5*i) for i, s in enumerate(trace.SCENES, 1)}
+        _, rows, _ = trace.session([MAP, NATIVE, MAP, NATIVE], 20)
+        a, b = rows
+        self.assertEqual(trace.estimate(a, base, new), 5)
+        a.blocks = 600
+        b.blocks = 2400
+        self.assertEqual(trace.estimate(a, base, new), 7.5)
+        self.assertEqual(trace.estimate(b, base, new), 25)
+        a.payload, b.payload = 80*1024, 180*1024
+        self.assertAlmostEqual(trace.error(rows, base), 100*40/260)
+
+    def test_require_complete_checked_profiles(self):
+        header = ('scene,fps,offers,writes,kib,blocks,rgb,tail,plan,pack,index,direct,single,'
+                  'pair,square,psnr,pixels,settled,holds,uv8,flat,le8\n')
+        data = ''.join(f'{s},25,125,100,200,10000,95,20,1,2,3,0,0,0,100,36,1,1,25,70,14,25\n'
+                       for s in trace.SCENES)
+        with tempfile.NamedTemporaryFile(mode='w') as f:
+            f.write(header + data)
+            f.flush()
+            self.assertEqual(len(trace.load_bench(f.name, 25)), len(trace.SCENES))
+            for bad in (data.split('peak')[0], data + data,
+                        data.replace('36,1,1', '36,1,0'), data.replace('36,1,1', '31,1,1'),
+                        data.replace('200,10000', 'nan,10000')):
+                f.seek(0)
+                f.truncate()
+                f.write(header + bad)
+                f.flush()
+                with self.assertRaises(ValueError):
+                    trace.load_bench(f.name, 25)
+
+    def test_reject_swapped_benchmarks(self):
+        old, pairs, squares = ({s: dict(pair=p, square=q) for s in trace.SCENES}
+                               for p, q in ((0, 0), (125, 0), (0, 125)))
+        with self.assertRaisesRegex(ValueError, 'in order'):
+            trace.compare([], [], old, squares, pairs)
+
+
+if __name__ == '__main__':
+    unittest.main()
