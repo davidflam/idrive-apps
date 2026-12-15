@@ -65,6 +65,7 @@
 #include "map_upload.h"
 #include "occlusion.h"
 #include "palette.h"
+#include "slot_prefetch.h"
 
 namespace crs {
 
@@ -174,7 +175,8 @@ public:
     /* A frame's atlas, frame_bytes() long; its levels are rounded on the
      * way in. With a shared slot the mapping stays live until the frame
      * is copied for use or superseded. */
-    void offer(const uint8_t *atlas, int64_t now_ms, std::shared_ptr<uint32_t> slot = {});
+    void offer(const uint8_t *atlas, int64_t now_ms, std::shared_ptr<uint32_t> slot = {},
+               const std::shared_ptr<uint8_t> &mapping = {}, unsigned published_slots = 0);
     ~VideoLayer() override { release_slot(); }
     /* A frame that is the last one offered again, byte for byte: staged,
      * counted and kept live as that frame would be, with nothing to copy and
@@ -201,6 +203,8 @@ public:
     // refreshes, while offer-to-flush counts successful fresh frames.
     struct Timing {
         uint64_t grouped_writes = 0, grouped_extra_bytes = 0;
+        MapUpload::IndexStats dictionary;
+        uint64_t prefetched = 0, prefetch_used = 0, prefetch_ready = 0;
         uint64_t diagnostic_samples = 0;
         crk::ChromaStats chroma;
         uint64_t chroma_us = 0;
@@ -211,6 +215,7 @@ public:
         uint64_t plan_total[2] = {};
         uint64_t plan_calls = 0, plan_idle = 0, plan_parallel = 0;
         uint64_t plan_slot = 0, plan_sample = 0, plan_scan = 0, plan_policy = 0, plan_merge = 0;
+        uint64_t budget_target = 0, budget_actual = 0, budget_tiles = 0, budget_deferred = 0;
         uint64_t searches = 0, over = 0, work_us = 0;
     };
     bool map_cover(const std::string &rects);
@@ -329,6 +334,9 @@ private:
         int next_bank = 0;
         int scrolled = 0;   /* scroll: rows the picture moved, shown_ rolled by them */
         size_t raw = 0, accepted = 0;
+        uint32_t planned_tiles = 0;
+        size_t budget_target = 0;
+        uint32_t budget_tiles = 0, budget_deferred = 0;
         int64_t offered_ms = 0;   /* when its frame was offered */
         std::vector<crk::PixelRect> rects;
     };
@@ -370,6 +378,10 @@ private:
     std::vector<uint8_t> front_, shown_, rect_scratch_;
     std::shared_ptr<uint32_t> slot_;
     const uint8_t *shared_frame_ = nullptr;
+    std::weak_ptr<uint8_t> mapping_;
+    unsigned published_slots_ = 0;
+    std::unique_ptr<SlotPrefetch> prefetch_;
+    void prefetch_next();
     void release_slot();
     void take_slot();
     bool front_pending_ = false;
@@ -447,6 +459,9 @@ private:
     int64_t pressure_until_ = -1, offered_us_ = -1, stage_us_ = 0, staged_us_ = 0;
     uint64_t plan_slot_us_ = 0;
     uint64_t elapsed_us_ = 0;
+    // Recent final encoded bytes per admitted planner tile, times 256.
+    static constexpr uint64_t kInitialTileBytesQ8 = 16 * 16 * 256 / 3;
+    uint64_t encoded_tile_bytes_q8_ = kInitialTileBytesQ8;
     unsigned skip_shift_ = 0;
 
     struct DiagnosticBlock {

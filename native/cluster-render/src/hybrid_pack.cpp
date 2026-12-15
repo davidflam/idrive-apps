@@ -69,12 +69,14 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
     RgbChannel *job = process_.ready();
     if (job && report_caps_) {
         report_caps_ = false;
-        cld::log('I', "hybrid RGB: dma_buf_import %d modifiers %d async_pipeline %d gpu_timer %d fused_detection 0 dma_buf_verified %d source memfd",
+        cld::log('I', "hybrid RGB: dma_buf_import %d modifiers %d async_pipeline %d gpu_timer %d fused_detection 0 dma_buf_verified %d dma_buf_input %d source %s",
                  !!(job->capabilities & RgbChannel::DmaBufImport),
                  !!(job->capabilities & RgbChannel::DmaBufModifiers),
                  !!(job->capabilities & RgbChannel::AsyncPipeline),
                  !!(job->capabilities & RgbChannel::GpuTimer),
-                 !!(job->capabilities & RgbChannel::DmaBufVerified));
+                 !!(job->capabilities & RgbChannel::DmaBufVerified),
+                 !!(job->capabilities & RgbChannel::DmaBufInput),
+                 job->dma_active ? "dma-buf" : "memfd");
     }
     if (!job || changed < 8192) {
         ++cpu_;
@@ -125,8 +127,11 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
     job->measure_gpu = report;
     job->count = count;
     std::memcpy(job->ids, ids, count*sizeof(uint32_t));
-    std::memcpy(job->atlas + rows.y_offset, atlas + rows.y_offset, rows.y_bytes);
-    std::memcpy(job->atlas + rows.uv_offset, atlas + rows.uv_offset, rows.uv_bytes);
+    const bool dma = process_.stage(atlas, rows);
+    if (!dma) {
+        std::memcpy(job->atlas + rows.y_offset, atlas + rows.y_offset, rows.y_bytes);
+        std::memcpy(job->atlas + rows.uv_offset, atlas + rows.uv_offset, rows.uv_bytes);
+    }
     if (!process_.submit())
         return false;
 
@@ -231,7 +236,9 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
     ++trials_;
     const long elapsed = us(Clock::now()-begin);
     const long cpu_us = cpu_blocks ? us(cpu_end-cpu_start) : 0;
-    cost_.complete(changed, count, audit, cpu_us, job->worker_us, elapsed, transfer_bytes, job->upload_us);
+    const long stage_us = us(cpu_start-begin);
+    cost_.complete(changed, count, audit, cpu_us, job->worker_us, elapsed, transfer_bytes,
+                   job->upload_us + (dma ? stage_us : 0));
     if (detect)
         cld::log('I', "GPU detection: %s candidates %u changed %u skipped %u reference_bytes %zu "
                  "snapshot_us %ld verify_us %ld total_us %ld",
@@ -241,11 +248,12 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
         cld::log('I', "hybrid RGB: %s probe %d CPU %u GPU %u split %u cpu_blocks %u gpu_blocks %u "
                  "checked %u ok atlas_bytes %zu cpu_est_us %.0f predicted_us %.0f wall_us %ld "
                  "cpu_us %ld worker_us %u upload_us %u dispatch_us %u read_wait_us %u "
-                 "sync_us %u copy_us %u gpu_ns %llu chunks %u stage_us %ld parent_wait_us %ld merge_us %ld wait_ms %d",
+                 "sync_us %u copy_us %u gpu_ns %llu chunks %u dma %d stage_us %ld parent_wait_us %ld merge_us %ld wait_ms %d",
                  audit ? "audit" : cpu_blocks ? "split" : "live", choice.probe, cpu_, gpu_, split_,
                  cpu_blocks, count, checked, rows.y_bytes + rows.uv_bytes, choice.cpu_us, choice.predicted_us,
                  elapsed, cpu_us, job->worker_us, job->upload_us, job->compute_us, job->read_us,
-                 job->sync_us, job->copy_us, (unsigned long long)job->gpu_ns, job->chunks, us(cpu_start-begin), us(received-cpu_end),
+                 job->sync_us, job->copy_us, (unsigned long long)job->gpu_ns, job->chunks, job->dma_used,
+                 stage_us, us(received-cpu_end),
                  elapsed-us(received-begin), wait_ms);
     return true;
 }

@@ -8,9 +8,46 @@
 #include <cstring>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
+#include <linux/memfd.h>
+
 using namespace crs;
+
+static bool fake_ready(RgbChannel *job)
+{
+    constexpr uint32_t stride = 2048, rows = 1080;
+#ifdef SYS_memfd_create
+    const int fd = (int)syscall(SYS_memfd_create, "test-rgb-dma", MFD_CLOEXEC);
+#else
+    const int fd = -1;
+#endif
+    if (fd < 0 || ftruncate(fd, (off_t)stride * rows) != 0) {
+        if (fd >= 0)
+            close(fd);
+        return send(1, "R", 1, MSG_NOSIGNAL) == 1;
+    }
+    job->capabilities |= RgbChannel::DmaBufInput;
+    job->dma_stride = stride;
+    job->dma_size = stride * rows;
+    char byte = 'R';
+    iovec payload{&byte, 1};
+    char control[CMSG_SPACE(sizeof(int))]{};
+    msghdr message{};
+    message.msg_iov = &payload;
+    message.msg_iovlen = 1;
+    message.msg_control = control;
+    message.msg_controllen = sizeof control;
+    cmsghdr *header = CMSG_FIRSTHDR(&message);
+    header->cmsg_level = SOL_SOCKET;
+    header->cmsg_type = SCM_RIGHTS;
+    header->cmsg_len = CMSG_LEN(sizeof(int));
+    std::memcpy(CMSG_DATA(header), &fd, sizeof fd);
+    const bool sent = sendmsg(1, &message, MSG_NOSIGNAL) == 1;
+    close(fd);
+    return sent;
+}
 
 // The test binary doubles as a worker that corrupts its third result.
 static int fake_worker()
@@ -19,7 +56,7 @@ static int fake_worker()
     if (job == MAP_FAILED)
         return 1;
     job->capabilities |= RgbChannel::FusedDetection;
-    if (send(1, "R", 1, MSG_NOSIGNAL) != 1)
+    if (!fake_ready(job))
         return 1;
     char c;
     for (unsigned i = 0; recv(1, &c, 1, 0) == 1 && c == 'P'; ++i) {
@@ -104,6 +141,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < 500 && !(job = slow.ready()); ++i)
         usleep(10000);
     assert(job);
+    assert((job->capabilities & RgbChannel::DmaBufInput) && job->dma_active);
     job->count = 1;
     assert(slow.submit() && !slow.finish(10) && slow.failed() && slow.timed_out() && !slow.ready());
 
@@ -125,15 +163,21 @@ int main(int argc, char **argv)
         // Tail chunks, slot reuse, and stale telemetry on unmeasured jobs.
         for (unsigned n : {16384u, 16385u, 32769u, 86400u}) {
             channel->count = n;
+            // The test worker backs the DMA sampler with a regular RGBA
+            // texture, exercising byteAt() without requiring a DRM device.
+            const bool synthetic = !(channel->capabilities & RgbChannel::DmaBufInput) && n == 16385;
+            channel->dma_active = synthetic ? 2 : 0;
             channel->measure_gpu = n % 2;
             channel->gpu_ns = 123;
             std::memset(channel->output, 0xa5, n*8);
-            assert(worker.submit() && worker.finish(2000));
+            assert(worker.submit() && worker.finish(channel->dma_active == 2 ? 10000 : 2000));
             const bool async = channel->capabilities & RgbChannel::AsyncPipeline;
             assert(channel->chunks == (async ? (n+16383)/16384 : 1));
             assert(channel->measure_gpu || !channel->gpu_ns);
+            assert(channel->dma_used == unsigned(synthetic));
             assert(!std::memcmp(channel->output, expected.data(), n*8));
         }
+        channel->dma_active = 0;
         // Include both image boundaries and the filter taps shared with
         // adjacent 4x4 blocks, in both halves of the UV plane.
         std::memcpy(channel->reference, channel->atlas, sizeof channel->atlas);

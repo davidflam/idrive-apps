@@ -5,12 +5,14 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <system_error>
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 #include "block_pack.h"
+#include "cluster_render/protocol.h"
 #include "hybrid_pack.h"
 #include "yuv_atlas.h"
 
@@ -214,7 +216,40 @@ void VideoLayer::take_slot()
     }
 }
 
-void VideoLayer::offer(const uint8_t *atlas, int64_t now_ms, std::shared_ptr<uint32_t> slot)
+void VideoLayer::prefetch_next()
+{
+    if (!published_slots_)
+        return;
+    auto map = mapping_.lock();
+    if (!map)
+        return;
+    auto *busy = reinterpret_cast<uint32_t *>(map.get());
+    // The producer publishes only after copying. If several slots are
+    // ready we cannot infer their order, so let the socket decide.
+    unsigned next = published_slots_;
+    for (unsigned k = 0; k < published_slots_; ++k) {
+        if (__atomic_load_n(busy + k, __ATOMIC_ACQUIRE) != 1)
+            continue;
+        if (next != published_slots_)
+            return;
+        next = k;
+    }
+    if (next == published_slots_)
+        return;
+    if (!prefetch_) {
+        try {
+            prefetch_.reset(new SlotPrefetch(atlas_bytes_, p_.level_bits));
+        } catch (const std::system_error &) {
+            return; // No spare thread. take_slot still has the normal path.
+        }
+    }
+    if (prefetch_->start(std::shared_ptr<uint32_t>(map, busy + next),
+                         map.get() + cr::kShmHeader + next * atlas_bytes_))
+        ++timing_.prefetched;
+}
+
+void VideoLayer::offer(const uint8_t *atlas, int64_t now_ms, std::shared_ptr<uint32_t> slot,
+                       const std::shared_ptr<uint8_t> &mapping, unsigned published_slots)
 {
     if (front_pending_)
         superseded_++;
@@ -227,7 +262,14 @@ void VideoLayer::offer(const uint8_t *atlas, int64_t now_ms, std::shared_ptr<uin
         packed_front_ = false;
     }
     repeated_ = front_stale_ = false;
-    if (slot) {
+    mapping_ = mapping;
+    published_slots_ = p_.native_detail && slot && published_slots <= cr::kShmMaxSlots ? published_slots : 0;
+    bool ready = false;
+    if (prefetch_ && prefetch_->take(slot.get(), atlas, front_, ready)) {
+        ++timing_.prefetch_used;
+        timing_.prefetch_ready += ready;
+        __atomic_store_n(slot.get(), 0u, __ATOMIC_RELEASE);
+    } else if (slot) {
         slot_ = std::move(slot);
         shared_frame_ = atlas;
     } else {
@@ -453,6 +495,7 @@ bool VideoLayer::attach(Graph *g, int64_t now_ms, std::string *err)
     blocks_shown_ = parked_ = false;
     first_ = true;
     elapsed_us_ = skip_shift_ = 0;
+    encoded_tile_bytes_q8_ = kInitialTileBytesQ8;
     diagnostic_due_ms_ = 0;
     pressure_until_ = -1;
     refine_due_ms_ = -1;
@@ -937,6 +980,7 @@ bool VideoLayer::patch_map(MapUpload &plane, int buffer, const std::vector<Pixel
     const auto plan = plane.patch(source, blocks, roll, dictionary_, mask);
     if (p_.native_detail) {
         timing_.index += steady_us_now() - start;
+        timing_.dictionary = plane.index_stats();
         timing_.grouped_writes += plan.grouped_writes;
         timing_.grouped_extra_bytes += plan.grouped_extra_bytes;
     }
@@ -1429,7 +1473,8 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
         p = planner_.plan(shown_.data(), front_.data(), now_ms, hidden, hidden ? held_plan_.data() : nullptr,
                           false, pressure ? p_.h : 0, budget,
                           p_.map_updates && p_.always_packed && !p_.palette ? p_.h : 0,
-                          p_.map_updates && p_.always_packed && !p_.palette ? &block_mask_ : nullptr);
+                          p_.map_updates && p_.always_packed && !p_.palette ? &block_mask_ : nullptr,
+                          p_.palette ? 0 : encoded_tile_bytes_q8_);
         if (p_.native_detail) {
             ++timing_.plan_calls;
             timing_.plan_slot += plan_slot_us_;
@@ -1479,6 +1524,12 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
     staged_.whole = whole;
     staged_.refine = refine;
     staged_.raw = raw;
+    staged_.planned_tiles = p.dirty_tiles;
+    if (pressure) {
+        staged_.budget_target = budget;
+        staged_.budget_tiles = p.optional_admitted;
+        staged_.budget_deferred = p.deferred;
+    }
     staged_.rects = whole ? all : p.rects;
     staged_.scrolled = scrolled;
     // A whole refine can exceed even a full burst. Keep showing the packed
@@ -1557,6 +1608,8 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
     }
     parked_ = false;
     show_blocks(p_.always_packed || (refine ? false : blocks_shown_));
+    if (fresh && p_.native_detail)
+        prefetch_next();
     return Stage::Wrote;
 }
 
@@ -1674,6 +1727,17 @@ void VideoLayer::committed(bool ok, int64_t now_ms)
             if (elapsed_us_ * clock_.fps() > 600000 ||
                 (pacer_.limited() && s.raw * clock_.fps() > (uint64_t)pacer_.bytes_per_second() * 9 / 10))
                 pressure_until_ = now_ms + 250;
+        }
+        if (s.fresh && s.packed && !p_.palette && s.planned_tiles) {
+            const uint64_t observed = s.raw * 256 / s.planned_tiles;
+            const uint64_t bounded = std::max<uint64_t>(16 * 256, std::min<uint64_t>(1024 * 256, observed));
+            encoded_tile_bytes_q8_ = (3 * encoded_tile_bytes_q8_ + bounded) / 4;
+            if (s.budget_target) {
+                timing_.budget_target += s.budget_target;
+                timing_.budget_actual += s.raw;
+                timing_.budget_tiles += s.budget_tiles;
+                timing_.budget_deferred += s.budget_deferred;
+            }
         }
     }
     if (s.fresh) {

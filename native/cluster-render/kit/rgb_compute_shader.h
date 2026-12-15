@@ -9,19 +9,29 @@ namespace crk {
 // output uvec2 is the eight bytes of one block in row-major block order.
 static const char *const kRgbShader = R"(#version 310 es
 precision highp int;
+precision highp float;
 layout(local_size_x=64) in;
 layout(std430,binding=0) readonly buffer Input { uint words[]; };
 layout(std430,binding=1) writeonly buffer Output { uvec2 blocks[]; };
 // The high bit is free for every valid ID. Return the exact-change result in
 // it so fused detection keeps the ES 3.1 minimum of three SSBO bindings.
 layout(std430,binding=2) buffer Ids { uint ids[]; };
+uniform highp sampler2D dmaAtlas;
 uniform uint width;
 uniform uint height;
 uniform uint count;
 uniform uint sparse;
 uniform uint detectChanges;
+uniform uint dmaInput;
 
 uint byteAt(uint offset) {
+    if (dmaInput!=0u) {
+        uint pixel=offset>>2u;
+        vec4 rgba=texelFetch(dmaAtlas,ivec2(int(pixel%480u),int(pixel/480u)),0);
+        uint component=offset&3u;
+        float value=component==0u ? rgba.r : component==1u ? rgba.g : component==2u ? rgba.b : rgba.a;
+        return uint(value*255.0+0.5);
+    }
     return (words[offset >> 2u] >> ((offset & 3u) * 8u)) & 255u;
 }
 

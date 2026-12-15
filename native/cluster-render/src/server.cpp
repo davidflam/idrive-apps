@@ -554,9 +554,35 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
         }
         if (p.native_detail && writes) {
             const double divisor = 1000.0 * writes;
+            const uint64_t budget_target = t.budget_target - timing.budget_target;
+            const uint64_t budget_actual = t.budget_actual - timing.budget_actual;
+            const uint64_t budget_tiles = t.budget_tiles - timing.budget_tiles;
+            const uint64_t budget_deferred = t.budget_deferred - timing.budget_deferred;
+            if (budget_target || budget_actual || budget_tiles || budget_deferred)
+                log_info("detail budget layer %u: target %llu actual %llu bytes, optional %llu sent %llu deferred",
+                         id, (unsigned long long)budget_target, (unsigned long long)budget_actual,
+                         (unsigned long long)budget_tiles, (unsigned long long)budget_deferred);
             log_info("rectangle DP layer %u: %llu fewer writes, %llu extra bytes",
                      id, (unsigned long long)(t.grouped_writes - timing.grouped_writes),
                      (unsigned long long)(t.grouped_extra_bytes - timing.grouped_extra_bytes));
+            const auto &idx = t.dictionary;
+            const auto &old = timing.dictionary;
+            log_info("dictionary layer %u: decisions %llu indexed %llu direct_bytes %llu chosen_bytes %llu "
+                     "probes %llu parallel %llu candidates %llu hits %llu serial_us %llu parallel_us %llu",
+                     id, (unsigned long long)(idx.decisions - old.decisions),
+                     (unsigned long long)(idx.indexed - old.indexed),
+                     (unsigned long long)(idx.direct_bytes - old.direct_bytes),
+                     (unsigned long long)(idx.indexed_bytes - old.indexed_bytes),
+                     (unsigned long long)(idx.probes - old.probes),
+                     (unsigned long long)(idx.parallel - old.parallel),
+                     (unsigned long long)(idx.candidates - old.candidates),
+                     (unsigned long long)(idx.hits - old.hits),
+                     (unsigned long long)(idx.serial_us - old.serial_us),
+                     (unsigned long long)(idx.parallel_us - old.parallel_us));
+            log_info("prefetch layer %u: started %llu used %llu ready_at_offer %llu", id,
+                     (unsigned long long)(t.prefetched - timing.prefetched),
+                     (unsigned long long)(t.prefetch_used - timing.prefetch_used),
+                     (unsigned long long)(t.prefetch_ready - timing.prefetch_ready));
             log_info("native layer %u: %llu writes, mean ms plan %.2f mark %.2f shift %.2f "
                      "pack %.2f index %.2f upload %.2f flush %.2f, %llu searches, %llu over target",
                      id, (unsigned long long)writes, (t.plan - timing.plan) / divisor,
@@ -1665,6 +1691,7 @@ void Server::op_shm(Client &c, uint32_t ref, Layer *l, const cr::Json &j)
             m.map.reset(static_cast<uint8_t *>(p), [size](uint8_t *base) { munmap(base, size); });
             m.slot_bytes = slot_bytes;
             m.slots = slots;
+            m.publish_after_copy = str(j, "publish_after_copy") == "1";
         }
     }
     if (fd >= 0)
@@ -1696,7 +1723,8 @@ void Server::handle_slot(Client &c, uint32_t ref, Layer *l, unsigned k, int64_t 
         if (buf.slots > 1 && video->video().map_updates && !video->source() &&
             __atomic_load_n(busy, __ATOMIC_ACQUIRE)) {
             // The mapping can be replaced while its last frame is waiting.
-            video->offer(px, now_ms, std::shared_ptr<uint32_t>(buf.map, busy));
+            video->offer(px, now_ms, std::shared_ptr<uint32_t>(buf.map, busy),
+                         buf.map, buf.publish_after_copy ? buf.slots : 0);
         } else {
             video->offer(px, now_ms);
             __atomic_store_n(busy, 0u, __ATOMIC_RELEASE);

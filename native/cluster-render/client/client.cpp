@@ -1560,7 +1560,8 @@ bool Client::next_shm()
         }
         m.map = static_cast<uint8_t *>(p);
         shm_[ref] = m;
-        cur_ = encode(kJson, json_object({{"op", json_quote("shm")}, {"ref", num(ref)}, {"slots", num(m.slots)}}));
+        cur_ = encode(kJson, json_object({{"op", json_quote("shm")}, {"ref", num(ref)}, {"slots", num(m.slots)},
+                                         {"publish_after_copy", "1"}}));
         cur_fd_ = fd;
         return true;
 #endif

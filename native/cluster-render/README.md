@@ -31,7 +31,22 @@ slot acquisition. Zero calls in a mode produce a zero mean. Compare
 similar scenes. The older `native layer` plan time covers only writes
 and includes preparation outside the planner.
 
-On encoded texture rows, dynamic programming compares contiguous groups
+On C++ clients that publish shared frames after copying, the renderer
+can prepare one waiting atlas while it flushes the previous frame.
+Only the slot message makes it eligible to display. Read `prefetch layer`
+for copies started, matching pictures used and copies ready at arrival.
+A copy started in one reporting window may be used in the next.
+
+On large masked updates the renderer probes immutable dictionary entries
+with one or two threads. It reuses a helper and compares time per block.
+Misses are inserted on the compositor thread in a stable order.
+`dictionary layer` compares the direct fallback plan with the selected
+plan in bytes. Switching out of an indexed texture may require a full
+direct upload. The two byte counts describe those alternatives before
+the flush. Probe times are totals in microseconds and form part of
+`native layer` index time.
+
+On encoded rows up to 25% dirty, dynamic programming compares contiguous groups
 of changed spans. The cost is bytes plus 64 equivalent bytes per write.
 The renderer compares complete plans after vertical coalescing and
 keeps the original on a tie. The 64-write limit and coarse fallback
@@ -48,7 +63,13 @@ Other sizes, initial fills, palette pictures and refinements use the CPU.
 
 At startup, `dma_buf_verified 1` means a synthetic 16×16 RGBA pattern
 survived GBM mapping, DMA-BUF export, EGL import and GLES readback.
-Zero means unavailable or failed. The map still uses memfd and SSBOs.
+Zero means unavailable or failed. After a successful test the worker
+can export a linear 480×1080 texture with four atlas bytes per texel.
+The parent maps that DMA-BUF, synchronises CPU access and copies the
+selected rows directly into it. The GPU reads them in the packing shader.
+Block IDs and results still travel through the shared control mapping.
+If DMA-BUF setup or synchronisation fails, the worker can use the memfd
+and an SSBO for input. The CPU still verifies the output.
 
 The worker uploads the IDs of selected 4x4 blocks and only the atlas rows
 between the first and last selected block, including the chroma filter halo.
@@ -81,9 +102,8 @@ eligible CPU-only choices it retries a half split. The CPU works on
 the outer ranges of changed block IDs while the GPU takes the middle.
 
 In `cluster-render.log`, look for `hybrid RGB:` and `rgb GPU worker disabled`.
-The worker checks EGL image import support and reports
-`dma_buf_import` and `modifiers`. Actual input remains a memfd.
-The probe cannot establish decoder export or format compatibility.
+Check `dma_buf_input` for texture support and `dma 1` on packing jobs
+for actual DMA-BUF reads. The decoder still produces a CPU atlas.
 With `async_pipeline`, large jobs alternate two sets of buffers within
 one update. Each slot waits on its own fence before reuse.
 
@@ -430,8 +450,12 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   The middle half of each plane keeps its usual threshold. With the
   default threshold of 8, side differences of 9–16 can wait and 17–32
   use the remaining estimated space after the centre, stronger changes
-  and due tiles. Overruns reduce this space by up to half. Extra delayed
-  tiles are due within 150 ms even without another picture. The pacer
+  and due tiles. The renderer estimates bytes per tile from committed
+  encoded writes. It prioritises changes of 25–32 before 17–24 and
+  rotates the starting tile. Slow writes can reduce the soft target to
+  one quarter. `detail budget layer` compares target and final bytes
+  for pressured writes. Extra delayed tiles are due within 150 ms even
+  without another picture. The pacer
   charges actual uploads and can delay the write further.
 - **Map diagnostics.** With statistics enabled, the log groups samples
   into five-second windows, skipping completely idle windows. A short

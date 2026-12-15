@@ -34,6 +34,26 @@ bool message(char byte)
     return send(STDOUT_FILENO, &byte, 1, MSG_NOSIGNAL) == 1;
 }
 
+bool ready_message(int dma_fd)
+{
+    if (dma_fd < 0)
+        return message('R');
+    char byte = 'R';
+    iovec payload{&byte, 1};
+    char control[CMSG_SPACE(sizeof(int))]{};
+    msghdr message{};
+    message.msg_iov = &payload;
+    message.msg_iovlen = 1;
+    message.msg_control = control;
+    message.msg_controllen = sizeof control;
+    cmsghdr *header = CMSG_FIRSTHDR(&message);
+    header->cmsg_level = SOL_SOCKET;
+    header->cmsg_type = SCM_RIGHTS;
+    header->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(header), &dma_fd, sizeof dma_fd);
+    return sendmsg(STDOUT_FILENO, &message, MSG_NOSIGNAL) == 1;
+}
+
 int fail(const char *why)
 {
     fprintf(stderr, "cluster-rgb-worker: %s\n", why);
@@ -94,6 +114,15 @@ struct Context {
     using EndQuery = void (*)(GLenum);
     using GetQueryObject = void (*)(GLuint, GLenum, GLuint *);
     using GetQueryObject64 = void (*)(GLuint, GLenum, GLuint64 *);
+    using GenTextures = void (*)(GLsizei, GLuint *);
+    using DeleteTextures = void (*)(GLsizei, const GLuint *);
+    using BindTexture = void (*)(GLenum, GLuint);
+    using TexParameter = void (*)(GLenum, GLenum, GLint);
+    using ImageTexture = void (*)(GLenum, EGLImage);
+    using Uniform1i = void (*)(GLint, GLint);
+    using TexImage = void (*)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
+    using TexSubImage = void (*)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *);
+    using DestroyBo = void (*)(void *);
     static constexpr GLenum sync_gpu_commands_complete = 0x9117;
     static constexpr GLbitfield sync_flush_commands_bit = 0x1;
     static constexpr GLenum already_signaled = 0x911a;
@@ -102,6 +131,10 @@ struct Context {
     static constexpr GLenum query_result = 0x8866;
     static constexpr GLenum query_result_available = 0x8867;
     static constexpr GLenum gpu_disjoint = 0x8fbb;
+    static constexpr GLenum texture_2d = 0x0de1;
+    static constexpr GLenum texture_min_filter = 0x2801;
+    static constexpr GLenum texture_mag_filter = 0x2800;
+    static constexpr GLenum nearest = 0x2600;
     static constexpr unsigned chunk_blocks = 16384;
 
     EGL egl;
@@ -123,9 +156,24 @@ struct Context {
     EndQuery end_query = nullptr;
     GetQueryObject get_query_object = nullptr;
     GetQueryObject64 get_query_object64 = nullptr;
+    GenTextures gen_textures = nullptr;
+    DeleteTextures delete_textures = nullptr;
+    BindTexture bind_texture = nullptr;
+    TexParameter tex_parameter = nullptr;
+    ImageTexture image_texture = nullptr;
+    Uniform1i uniform_1i = nullptr;
+    TexImage tex_image = nullptr;
+    TexSubImage tex_sub_image = nullptr;
+    DestroyBo destroy_bo = nullptr;
     GLuint queries[2]{};
+    GLuint dma_texture = 0;
+    EGLImage dma_image = nullptr;
+    void *dma_bo = nullptr;
+    int dma_fd = -1;
+    uint32_t dma_stride = 0, dma_size = 0;
     uint32_t capabilities = 0;
     GLint width = -1, height = -1, count = -1, sparse = -1, detect_changes = -1;
+    GLint dma_input = -1, dma_atlas = -1;
 
     // One isolated CPU -> GBM -> EGL -> GLES round trip before warm-up.
     // No map data or production SSBOs are involved. A driver advertising
@@ -203,8 +251,80 @@ struct Context {
         return no_error(gl, "DMA-BUF probe") && !memcmp(pattern, pixels, sizeof pixels);
     }
 
+    bool setup_dma_input(const char *extensions)
+    {
+        if (!(capabilities & crs::RgbChannel::DmaBufVerified) ||
+            !has_word(extensions, "GL_OES_EGL_image"))
+            return false;
+        auto create = symbol<void *(*)(void *, uint32_t, uint32_t, uint32_t, uint32_t)>(owner.gbm_lib, "gbm_bo_create");
+        auto export_fd = symbol<int (*)(void *)>(owner.gbm_lib, "gbm_bo_get_fd");
+        auto pitch = symbol<uint32_t (*)(void *)>(owner.gbm_lib, "gbm_bo_get_stride");
+        destroy_bo = symbol<DestroyBo>(owner.gbm_lib, "gbm_bo_destroy");
+        gen_textures = gl.load<GenTextures>(egl, "glGenTextures");
+        delete_textures = gl.load<DeleteTextures>(egl, "glDeleteTextures");
+        bind_texture = gl.load<BindTexture>(egl, "glBindTexture");
+        tex_parameter = gl.load<TexParameter>(egl, "glTexParameteri");
+        image_texture = gl.load<ImageTexture>(egl, "glEGLImageTargetTexture2DOES");
+        if (!create || !export_fd || !pitch || !destroy_bo || !gen_textures || !delete_textures ||
+            !bind_texture || !tex_parameter || !image_texture)
+            return false;
+        constexpr EGLint abgr8888 = 0x34324241; // four atlas bytes per texel
+        constexpr uint32_t texture_width = 1920 / 4, texture_height = 720 * 3 / 2;
+        dma_bo = create(owner.gbm, texture_width, texture_height, abgr8888, (1u << 2) | (1u << 4));
+        if (!dma_bo)
+            return false;
+        dma_stride = pitch(dma_bo);
+        dma_size = dma_stride * texture_height;
+        dma_fd = export_fd(dma_bo);
+        const EGLint attrs[] = {EGL_WIDTH, EGLint(texture_width), EGL_HEIGHT, EGLint(texture_height),
+                                0x3271, abgr8888, 0x3272, dma_fd, 0x3273, 0,
+                                0x3274, EGLint(dma_stride), EGL_NONE};
+        dma_image = dma_fd < 0 ? nullptr : create_image(display, EGL_NO_CONTEXT, 0x3270, nullptr, attrs);
+        if (!dma_image)
+            return false;
+        gen_textures(1, &dma_texture);
+        bind_texture(texture_2d, dma_texture);
+        tex_parameter(texture_2d, texture_min_filter, nearest);
+        tex_parameter(texture_2d, texture_mag_filter, nearest);
+        image_texture(texture_2d, dma_image);
+        bind_texture(texture_2d, 0);
+        if (!no_error(gl, "DMA-BUF texture"))
+            return false;
+        capabilities |= crs::RgbChannel::DmaBufInput;
+        return true;
+    }
+
+#ifdef RGB_WORKER_TEST
+    bool setup_test_texture()
+    {
+        gen_textures = gl.load<GenTextures>(egl, "glGenTextures");
+        delete_textures = gl.load<DeleteTextures>(egl, "glDeleteTextures");
+        bind_texture = gl.load<BindTexture>(egl, "glBindTexture");
+        tex_parameter = gl.load<TexParameter>(egl, "glTexParameteri");
+        tex_image = gl.load<TexImage>(egl, "glTexImage2D");
+        tex_sub_image = gl.load<TexSubImage>(egl, "glTexSubImage2D");
+        if (!gen_textures || !delete_textures || !bind_texture || !tex_parameter || !tex_image || !tex_sub_image)
+            return false;
+        gen_textures(1, &dma_texture);
+        bind_texture(texture_2d, dma_texture);
+        tex_parameter(texture_2d, texture_min_filter, nearest);
+        tex_parameter(texture_2d, texture_mag_filter, nearest);
+        tex_image(texture_2d, 0, 0x8058, 480, 1080, 0, 0x1908, 0x1401, nullptr);
+        bind_texture(texture_2d, 0);
+        return no_error(gl, "test atlas texture");
+    }
+#endif
+
     ~Context()
     {
+        if (dma_texture && delete_textures)
+            delete_textures(1, &dma_texture);
+        if (dma_image && destroy_image)
+            destroy_image(display, dma_image);
+        if (dma_fd >= 0)
+            close(dma_fd);
+        if (dma_bo && destroy_bo)
+            destroy_bo(dma_bo);
         if (program)
             gl.delete_program(program);
         for (auto &slot : buffers)
@@ -237,9 +357,8 @@ struct Context {
             return false;
         }
         const char *extensions = egl.query_string(display, EGL_EXTENSIONS);
-        // The input mapping is a memfd today. Report DMA-BUF only when both
-        // the import extension and the EGLImage entry points exist, so car
-        // logs can establish whether a future zero-copy transport is viable.
+        // Import support is first proved with a tiny round trip, then the
+        // production atlas gets its own exported texture when allocation works.
         create_image = reinterpret_cast<CreateImage>(egl.get_proc("eglCreateImageKHR"));
         destroy_image = reinterpret_cast<DestroyImage>(egl.get_proc("eglDestroyImageKHR"));
         if (create_image && destroy_image && has_word(extensions, "EGL_EXT_image_dma_buf_import")) {
@@ -308,6 +427,13 @@ struct Context {
         }
         if (probe_dma_buf(gl_extensions))
             capabilities |= crs::RgbChannel::DmaBufVerified;
+#ifdef RGB_WORKER_TEST
+        const bool dma_ready = setup_dma_input(gl_extensions);
+        if (!dma_ready)
+            setup_test_texture();
+#else
+        setup_dma_input(gl_extensions);
+#endif
         program = compile(gl, crk::kRgbShader, why);
         if (!program)
             return false;
@@ -317,13 +443,18 @@ struct Context {
         count = gl.get_uniform(program, "count");
         sparse = gl.get_uniform(program, "sparse");
         detect_changes = gl.get_uniform(program, "detectChanges");
-        if (width < 0 || height < 0 || count < 0 || sparse < 0 || detect_changes < 0) {
+        dma_input = gl.get_uniform(program, "dmaInput");
+        dma_atlas = gl.get_uniform(program, "dmaAtlas");
+        uniform_1i = gl.load<Uniform1i>(egl, "glUniform1i");
+        if (width < 0 || height < 0 || count < 0 || sparse < 0 || detect_changes < 0 || dma_input < 0 ||
+            dma_atlas < 0 || !uniform_1i) {
             *why = "shader uniforms unavailable";
             return false;
         }
         gl.uniform_1ui(width, 1920);
         gl.uniform_1ui(height, 720);
         gl.uniform_1ui(sparse, 1);
+        uniform_1i(dma_atlas, 0);
         capabilities |= crs::RgbChannel::FusedDetection;
         const size_t sizes[] = {
             sizeof(crs::RgbChannel::atlas) + sizeof(crs::RgbChannel::reference),
@@ -347,6 +478,11 @@ struct Context {
         const uint64_t start = now_us();
         uint64_t upload_us = 0, dispatch_us = 0, sync_us = 0, copy_us = 0, gpu_ns = 0;
         const bool measure_gpu = channel->measure_gpu && queries[0];
+        bool dma = channel->dma_active && (capabilities & crs::RgbChannel::DmaBufInput);
+#ifdef RGB_WORKER_TEST
+        const bool synthetic_dma = channel->dma_active == 2 && dma_texture && tex_sub_image;
+        dma = dma || synthetic_dma;
+#endif
         bool gpu_timer_valid = measure_gpu;
         const bool pipelined = capabilities & crs::RgbChannel::AsyncPipeline;
         const unsigned chunk_size = pipelined ? chunk_blocks : n;
@@ -407,11 +543,19 @@ struct Context {
             counts[slot] = amount;
             const crs::RgbRows rows(channel->ids[offset], channel->ids[offset+amount-1]);
             const uint64_t upload_start = now_us();
+#ifdef RGB_WORKER_TEST
+            if (synthetic_dma && chunk == 0) {
+                bind_texture(texture_2d, dma_texture);
+                tex_sub_image(texture_2d, 0, 0, 0, 480, 1080, 0x1908, 0x1401, channel->atlas);
+            }
+#endif
             gl.bind_buffer(GL_SHADER_STORAGE_BUFFER, buffers[slot][0]);
-            gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, rows.y_offset, rows.y_bytes,
-                               channel->atlas + rows.y_offset);
-            gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, rows.uv_offset, rows.uv_bytes,
-                               channel->atlas + rows.uv_offset);
+            if (!dma) {
+                gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, rows.y_offset, rows.y_bytes,
+                                   channel->atlas + rows.y_offset);
+                gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, rows.uv_offset, rows.uv_bytes,
+                                   channel->atlas + rows.uv_offset);
+            }
             if (channel->detect_changes) {
                 const size_t reference = sizeof(channel->atlas);
                 gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, reference + rows.y_offset, rows.y_bytes,
@@ -429,6 +573,9 @@ struct Context {
                 gl.bind_buffer_base(GL_SHADER_STORAGE_BUFFER, binding, buffers[slot][binding]);
             gl.uniform_1ui(count, amount);
             gl.uniform_1ui(detect_changes, channel->detect_changes != 0);
+            gl.uniform_1ui(dma_input, dma);
+            if (dma)
+                bind_texture(texture_2d, dma_texture);
             const uint64_t dispatch_start = now_us();
             if (measure_gpu)
                 begin_query(time_elapsed, queries[slot]);
@@ -460,6 +607,7 @@ struct Context {
         channel->worker_us = done-start;
         channel->capabilities = capabilities;
         channel->chunks = chunks;
+        channel->dma_used = dma;
         channel->gpu_ns = gpu_timer_valid ? gpu_ns : 0;
         channel->changed_count = 0;
         if (channel->detect_changes)
@@ -489,13 +637,17 @@ int main()
         return fail(why.c_str());
     }
     channel->capabilities = context.capabilities;
+    channel->dma_stride = context.capabilities & crs::RgbChannel::DmaBufInput ? context.dma_stride : 0;
+    channel->dma_size = context.capabilities & crs::RgbChannel::DmaBufInput ? context.dma_size : 0;
     fprintf(stderr, "cluster-rgb-worker: dma_buf_import=%d modifiers=%d async_pipeline=%d gpu_timer=%d "
-                    "fused_detection=%d source=memfd\n",
+                    "fused_detection=%d dma_buf_input=%d source=%s\n",
             !!(context.capabilities & crs::RgbChannel::DmaBufImport),
             !!(context.capabilities & crs::RgbChannel::DmaBufModifiers),
             !!(context.capabilities & crs::RgbChannel::AsyncPipeline),
             !!(context.capabilities & crs::RgbChannel::GpuTimer),
-            !!(context.capabilities & crs::RgbChannel::FusedDetection));
+            !!(context.capabilities & crs::RgbChannel::FusedDetection),
+            !!(context.capabilities & crs::RgbChannel::DmaBufInput),
+            context.capabilities & crs::RgbChannel::DmaBufInput ? "dma-buf" : "memfd");
     // Compile lazily inside drivers and prove one sparse block before ready.
     memset(channel->atlas, 128, sizeof channel->atlas);
     channel->detect_changes = 0;
@@ -505,9 +657,13 @@ int main()
         return fail("warm-up failed");
     }
     alarm(0);
-    if (!message('R')) {
+    if (!ready_message(context.capabilities & crs::RgbChannel::DmaBufInput ? context.dma_fd : -1)) {
         munmap(mapping, sizeof *channel);
         return 0;
+    }
+    if (context.dma_fd >= 0) {
+        close(context.dma_fd);
+        context.dma_fd = -1;
     }
     for (;;) {
         char command = 0;

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Use measured upload sizes to spread peripheral map detail over successive
+updates. Prepare a published frame during the previous flush and reuse
+a worker for adaptive dictionary lookups. On supported hardware, read
+map rows from a shared DMA-BUF texture during RGB packing. Report
+transfer mode, dictionary costs and upload budget in the renderer log.
+
 Balance CPU packing by changed blocks and search existing dictionary
 entries in parallel on large updates. Limit rectangle grouping to sparse
 rows and defer more peripheral detail after slow updates. Keep change

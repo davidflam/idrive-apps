@@ -15,6 +15,7 @@ struct RgbChannel {
         GpuTimer = 1u << 3,
         FusedDetection = 1u << 4,
         DmaBufVerified = 1u << 5,
+        DmaBufInput = 1u << 6,
     };
     uint32_t count, upload_us, compute_us, read_us, worker_us;
     uint32_t sync_us, copy_us, capabilities, chunks, measure_gpu;
@@ -22,6 +23,9 @@ struct RgbChannel {
     // with reference. changed[] is positional (like output), and output for
     // a zero flag is intentionally left unspecified.
     uint32_t detect_changes, changed_count;
+    // The worker exports a 480x1080 ABGR8888 DMA-BUF. The parent maps it,
+    // writes logical 1920-byte atlas rows and enables the texture path.
+    uint32_t dma_stride, dma_size, dma_active, dma_used;
     uint64_t gpu_ns;
     uint8_t atlas[1920*720*3/2];
     uint8_t reference[1920*720*3/2];
@@ -29,6 +33,7 @@ struct RgbChannel {
     uint32_t changed[blocks];
     uint8_t output[blocks*8];
 };
+static_assert(sizeof(RgbChannel) == 5529672, "shared RGB channel layout changed");
 
 /* Contiguous atlas rows needed by a sorted range of 4x4 block IDs. Y has
  * four rows per block row. Chroma has two, plus one filtered row on either

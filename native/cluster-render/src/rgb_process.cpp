@@ -8,6 +8,7 @@
 #include <spawn.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -15,6 +16,7 @@
 #include <unistd.h>
 
 #include <thread>
+#include <cstring>
 
 #include <linux/memfd.h>
 
@@ -23,6 +25,11 @@
 
 namespace crs {
 namespace {
+
+struct DmaBufSync { uint64_t flags; };
+constexpr uint64_t kDmaBufSyncWrite = 2;
+constexpr uint64_t kDmaBufSyncEnd = 4;
+#define CRS_DMA_BUF_IOCTL_SYNC _IOW('b', 0, DmaBufSync)
 
 void reap_child(pid_t pid)
 {
@@ -182,13 +189,104 @@ RgbChannel *RgbProcess::ready()
         return channel_;
     if (state_ != Starting)
         return nullptr;
-    if (receive('R', 0)) {
+    if (receive_ready()) {
         state_ = Ready;
         return channel_;
     }
     if (state_ == Starting && cld::now_ms() - started_ms_ > 20000)
         fail("startup timed out");
     return nullptr;
+}
+
+bool RgbProcess::receive_ready()
+{
+    pollfd descriptor{socket_, POLLIN | POLLHUP | POLLERR, 0};
+    int result;
+    do {
+        result = poll(&descriptor, 1, 0);
+    } while (result < 0 && errno == EINTR);
+    if (result == 0)
+        return false;
+    if (result < 0) {
+        fail("control poll failed");
+        return false;
+    }
+    char answer = 0;
+    iovec payload{&answer, 1};
+    char control[CMSG_SPACE(sizeof(int))]{};
+    msghdr message{};
+    message.msg_iov = &payload;
+    message.msg_iovlen = 1;
+    message.msg_control = control;
+    message.msg_controllen = sizeof control;
+    const ssize_t bytes = recvmsg(socket_, &message, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+    if (bytes == 1 && answer == 'R') {
+        cmsghdr *header = CMSG_FIRSTHDR(&message);
+        if (header && header->cmsg_level == SOL_SOCKET && header->cmsg_type == SCM_RIGHTS &&
+            header->cmsg_len >= CMSG_LEN(sizeof(int))) {
+            std::memcpy(&dma_fd_, CMSG_DATA(header), sizeof dma_fd_);
+            dma_size_ = channel_->dma_size;
+            const bool metadata = (channel_->capabilities & RgbChannel::DmaBufInput) &&
+                                  channel_->dma_stride >= RgbRows::width && channel_->dma_stride <= 16384 &&
+                                  dma_size_ == size_t(channel_->dma_stride) * RgbRows::height * 3 / 2;
+            const off_t fd_size = dma_fd_ >= 0 ? lseek(dma_fd_, 0, SEEK_END) : -1;
+            const bool bounds = fd_size < 0 || uint64_t(fd_size) >= dma_size_;
+            if (dma_fd_ >= 0 && metadata && bounds) {
+                void *mapping = mmap(nullptr, dma_size_, PROT_READ | PROT_WRITE, MAP_SHARED, dma_fd_, 0);
+                if (mapping != MAP_FAILED) {
+                    dma_ = static_cast<uint8_t *>(mapping);
+                    channel_->dma_active = 1;
+                } else {
+                    log_warn("rgb GPU DMA-BUF input unavailable: mapping failed: %s", strerror(errno));
+                    close(dma_fd_);
+                    dma_fd_ = -1;
+                }
+            } else if (dma_fd_ >= 0) {
+                log_warn("rgb GPU DMA-BUF input unavailable: invalid worker metadata or size");
+                close(dma_fd_);
+                dma_fd_ = -1;
+            }
+        }
+        return true;
+    }
+    if (bytes == 1 && answer == 'E')
+        fail("worker reported an error");
+    else if (bytes == 0)
+        fail("worker closed its control socket");
+    else if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        if (child_exited())
+            fail("worker exited");
+    } else
+        fail(bytes == 1 ? "unexpected worker response" : "control receive failed");
+    return false;
+}
+
+bool RgbProcess::stage(const uint8_t *atlas, const RgbRows &rows)
+{
+    if (!dma_ || !channel_ || !channel_->dma_active || channel_->dma_stride < RgbRows::width)
+        return false;
+    DmaBufSync sync{kDmaBufSyncWrite};
+    if (ioctl(dma_fd_, CRS_DMA_BUF_IOCTL_SYNC, &sync) != 0) {
+        log_warn("rgb GPU DMA-BUF input disabled: start sync failed: %s", strerror(errno));
+        channel_->dma_active = 0;
+        return false;
+    }
+    const auto copy = [&](size_t offset, size_t bytes) {
+        const size_t first = offset / RgbRows::width;
+        const size_t rows_count = bytes / RgbRows::width;
+        for (size_t row = 0; row < rows_count; ++row)
+            std::memcpy(dma_ + (first + row) * channel_->dma_stride,
+                        atlas + offset + row * RgbRows::width, RgbRows::width);
+    };
+    copy(rows.y_offset, rows.y_bytes);
+    copy(rows.uv_offset, rows.uv_bytes);
+    sync.flags = kDmaBufSyncWrite | kDmaBufSyncEnd;
+    if (ioctl(dma_fd_, CRS_DMA_BUF_IOCTL_SYNC, &sync) != 0) {
+        log_warn("rgb GPU DMA-BUF input disabled: end sync failed: %s", strerror(errno));
+        channel_->dma_active = 0;
+        return false;
+    }
+    return true;
 }
 
 bool RgbProcess::submit()
@@ -294,6 +392,15 @@ void RgbProcess::release(bool terminate)
     if (channel_) {
         munmap(channel_, sizeof(RgbChannel));
         channel_ = nullptr;
+    }
+    if (dma_) {
+        munmap(dma_, dma_size_);
+        dma_ = nullptr;
+        dma_size_ = 0;
+    }
+    if (dma_fd_ >= 0) {
+        close(dma_fd_);
+        dma_fd_ = -1;
     }
 }
 

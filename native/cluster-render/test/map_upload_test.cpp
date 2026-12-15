@@ -619,25 +619,36 @@ static void test_parallel_dictionary_lookup()
     // Leave unrelated dirty spans before a masked update.
     parallel.patch(raw, {{0, rows - 1, 1, 1}}, 0, true);
 
-    // More than 4096 selected blocks takes the parallel lookup path. Runs
-    // of sixteen also cover the SIMD shortcut; the rest of the frame stays
-    // masked out. Apply the same selectors to the reference in serial-size
-    // batches and require an identical persistent texture.
+    // More than 4096 selected blocks trains and then takes the parallel
+    // lookup path. Runs of sixteen also cover the SIMD shortcut; the rest
+    // of the frame stays masked out. Apply the same selectors to the
+    // reference in serial-size batches and require identical output after
+    // every update.
     constexpr unsigned changed = 6144, batch = 2048;
     std::vector<uint8_t> mask(n);
-    for (unsigned i = 0; i < changed; ++i) {
-        mask[i] = 1;
-        put(i, (i / 16 + 17) % 128);
+    bool same = true;
+    for (unsigned pass = 0; pass < 6; ++pass) {
+        for (unsigned i = 0; i < changed; ++i) {
+            mask[i] = 1;
+            put(i, (i / 16 + 17 + pass) % 128);
+        }
+        parallel.patch(raw, {all}, 0, true, mask.data());
+        std::fill(mask.begin(), mask.end(), 0);
+        for (unsigned first = 0; first < changed; first += batch) {
+            std::fill(mask.begin() + first, mask.begin() + first + batch, 1);
+            serial.patch(raw, {all}, 0, true, mask.data());
+            std::fill(mask.begin() + first, mask.begin() + first + batch, 0);
+        }
+        same = same && parallel.pixels(0) == serial.pixels(0);
     }
-    parallel.patch(raw, {all}, 0, true, mask.data());
-    std::fill(mask.begin(), mask.end(), 0);
-    for (unsigned first = 0; first < changed; first += batch) {
-        std::fill(mask.begin() + first, mask.begin() + first + batch, 1);
-        serial.patch(raw, {all}, 0, true, mask.data());
-        std::fill(mask.begin() + first, mask.begin() + first + batch, 0);
-    }
+    const auto &stats = parallel.index_stats();
     ok("persistent dictionary: parallel old-ID lookup exactly matches serial batches",
-       parallel.indexed(0) && serial.indexed(0) && parallel.pixels(0) == serial.pixels(0));
+       parallel.indexed(0) && serial.indexed(0) && same);
+    ok("persistent dictionary: adaptive lookup reuses one parallel worker and reports savings",
+       stats.probes == 6 && stats.parallel >= 2 && stats.parallel < stats.probes &&
+       stats.candidates == (uint64_t)changed * stats.probes && stats.hits == stats.candidates &&
+       stats.probe_us && stats.decisions == 8 && stats.indexed == stats.decisions &&
+       stats.indexed_bytes < stats.direct_bytes);
 }
 
 static void test_pacer()

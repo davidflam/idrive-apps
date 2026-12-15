@@ -155,6 +155,7 @@ private:
             std::shared_ptr<uint8_t> map;
             size_t slot_bytes = 0;
             unsigned slots = 0;
+            bool publish_after_copy = false;
             uint64_t frames = 0;   /* taken from it */
         };
         std::map<uint32_t, Shm> shm;

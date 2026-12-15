@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #if defined(__SSE2__)
 #include <emmintrin.h>
 #endif
@@ -116,6 +117,81 @@ MapUpload::MapUpload(uint32_t w, uint32_t h, bool palette)
 {
 }
 
+MapUpload::~MapUpload()
+{
+    {
+        std::lock_guard<std::mutex> lock(probe_mu_);
+        probe_stop_ = true;
+    }
+    probe_work_.notify_one();
+    if (probe_worker_.joinable())
+        probe_worker_.join();
+}
+
+void MapUpload::probe_old(size_t first, size_t end, const Bytes &blocks, size_t start)
+{
+    constexpr uint16_t kMiss = 0xffff;
+    for (size_t n = first; n < end; ++n) {
+        const size_t i = positions_[n];
+        old_ids_[i] = kMiss;
+        uint64_t key;
+        std::memcpy(&key, blocks.data() + i * 8, 8);
+        uint16_t pos = (uint16_t)(((key ^ (key >> 31)) * 11400714819323198485ull) >> 48);
+        for (unsigned probes = 0; probes < 32 && lookup_[pos]; ++probes, ++pos) {
+            const unsigned id = lookup_[pos] - 1;
+            if (!std::memcmp(dictionary_.data() + start + id * 8, &key, 8)) {
+                old_ids_[i] = (uint16_t)id;
+                break;
+            }
+        }
+    }
+}
+
+void MapUpload::probe_loop()
+{
+    uint64_t seen = 0;
+    std::unique_lock<std::mutex> lock(probe_mu_);
+    for (;;) {
+        probe_work_.wait(lock, [&] { return probe_stop_ || probe_generation_ != seen; });
+        if (probe_stop_)
+            return;
+        seen = probe_generation_;
+        const Bytes *blocks = probe_blocks_;
+        const size_t first = probe_start_, end = probe_end_, start = probe_prefix_;
+        lock.unlock();
+        probe_old(first, end, *blocks, start);
+        lock.lock();
+        probe_finished_ = true;
+        probe_done_.notify_one();
+    }
+}
+
+bool MapUpload::parallel_probe(const Bytes &blocks, size_t start)
+{
+    if (!probe_worker_.joinable()) {
+        try {
+            probe_worker_ = std::thread([this] { probe_loop(); });
+        } catch (const std::system_error &) {
+            return false;
+        }
+    }
+    const size_t middle = positions_.size() / 2;
+    {
+        std::lock_guard<std::mutex> lock(probe_mu_);
+        probe_blocks_ = &blocks;
+        probe_start_ = 0;
+        probe_end_ = middle;
+        probe_prefix_ = start;
+        probe_finished_ = false;
+        ++probe_generation_;
+    }
+    probe_work_.notify_one();
+    probe_old(middle, positions_.size(), blocks, start);
+    std::unique_lock<std::mutex> lock(probe_mu_);
+    probe_done_.wait(lock, [&] { return probe_finished_; });
+    return true;
+}
+
 // The prefix has one 16-bit id per 4x4 tile. In R8, six ids fit
 // in a 3x4 tile (three columns of two byte pairs); each dictionary
 // entry has the same physical layout as the original tile. Keep ids
@@ -138,7 +214,7 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
     // Resolve dense old-entry lookups in parallel, then add genuine misses
     // below in row-major order so stable IDs and encoded bytes stay exact.
     constexpr uint16_t kMiss = 0xffff;
-    old_ids_.clear();
+    bool probed = false;
     // Masked patches bypass dirty_ entirely. Scan the current mask, never
     // the spans of a previous unmasked patch. Skip near-full tables.
     if (reuse && mask && !palette && count_ + 4096 < capacity) {
@@ -146,35 +222,45 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
         for (uint32_t i = 0; i < rows_ * cols_; ++i)
             if (mask[i])
                 positions_.push_back(i);
-        if (positions_.size() >= 4096) {
+        // A low-hit prepass only duplicates work. Re-evaluate it once every
+        // 32 eligible calls so a later, more repetitive map can turn it on.
+        const bool retry = positions_.size() >= 4096 && !(probe_eligible_++ & 31);
+        const bool useful = probe_trials_ < 4 || probe_hit_q16_ >= (1u << 14);
+        if (positions_.size() >= 4096 && (useful || retry)) {
+            // Each selected entry is overwritten below, including misses.
+            // Keep the scratch array allocated without clearing the full map.
             old_ids_.resize((size_t)rows_ * cols_);
-            const auto find_old = [&](size_t first, size_t end) {
-                for (size_t n = first; n < end; ++n) {
-                    old_ids_[positions_[n]] = kMiss;
-                    uint64_t key;
-                    std::memcpy(&key, blocks.data() + positions_[n] * 8, 8);
-                    uint16_t pos = (uint16_t)(((key ^ (key >> 31)) * 11400714819323198485ull) >> 48);
-                    for (unsigned probes = 0; probes < 32 && lookup_[pos]; ++probes, ++pos) {
-                        const unsigned id = lookup_[pos] - 1;
-                        if (!std::memcmp(dictionary_.data() + start + id * 8, &key, 8)) {
-                            old_ids_[positions_[n]] = (uint16_t)id;
-                            break;
-                        }
-                    }
-                }
-            };
-            const size_t middle = positions_.size() / 2;
-            std::thread upper;
-            try {
-                upper = std::thread(find_old, 0, middle);
-            } catch (const std::system_error &) {
-                // Resource pressure must only select the serial path.
-                old_ids_.clear();
+            probed = true;
+            const uint32_t trial = probe_trials_++;
+            bool parallel;
+            if (probe_samples_[0] < 2 || probe_samples_[1] < 2)
+                parallel = trial & 1;
+            else {
+                const bool faster = probe_cost_q16_[1] * 100 < probe_cost_q16_[0] * 95;
+                parallel = (trial & 31) ? faster : !faster;
             }
-            if (upper.joinable()) {
-                find_old(middle, positions_.size());
-                upper.join();
+            const auto before = std::chrono::steady_clock::now();
+            if (!parallel || !parallel_probe(blocks, start)) {
+                parallel = false;
+                probe_old(0, positions_.size(), blocks, start);
             }
+            const uint64_t elapsed = (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - before).count();
+            const uint64_t cost_q16 = (elapsed << 16) / positions_.size();
+            probe_cost_q16_[parallel] = probe_samples_[parallel]
+                ? (probe_cost_q16_[parallel] * 7 + cost_q16) / 8 : cost_q16;
+            ++probe_samples_[parallel];
+            ++index_stats_.probes;
+            index_stats_.parallel += parallel;
+            index_stats_.probe_us += elapsed;
+            (parallel ? index_stats_.parallel_us : index_stats_.serial_us) += elapsed;
+            index_stats_.candidates += positions_.size();
+            uint64_t hits = 0;
+            for (uint32_t i : positions_)
+                hits += old_ids_[i] != kMiss;
+            index_stats_.hits += hits;
+            const uint64_t hit_q16 = (hits << 16) / positions_.size();
+            probe_hit_q16_ = trial ? (probe_hit_q16_ * 7 + hit_q16) / 8 : hit_q16;
         }
     }
     uint64_t recent_key = 0;
@@ -200,7 +286,7 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
                 std::memcpy(&key, src, 8);
             }
             unsigned id;
-            const uint16_t old_id = old_ids_.empty() ? kMiss : old_ids_[i];
+            const uint16_t old_id = probed ? old_ids_[i] : kMiss;
             if (old_id != kMiss) {
                 id = old_id;
             } else if (!is_palette && recent_valid && key == recent_key) {
@@ -528,6 +614,10 @@ UploadPlan MapUpload::choose(const Bytes &blocks, unsigned bank, bool index,
     const size_t total = blocks.size();
     const size_t max = total - total / 16;
     const size_t limit = dst.indexed ? max : std::min(max, cost(direct) - cost(direct) / 16);
+    if (index) {
+        ++index_stats_.decisions;
+        index_stats_.direct_bytes += direct.bytes;
+    }
     const bool reuse = persistent && dst.indexed;
     const size_t old_count = count_;
     size_t n = index ? encode(blocks, limit, reuse, reuse ? mask : nullptr) : 0;
@@ -550,6 +640,8 @@ UploadPlan MapUpload::choose(const Bytes &blocks, unsigned bank, bool index,
             delta = persistent && !dst.indexed ? changes({}, dictionary_, n, stride_, bpp_)
                 : changes(dst.bytes, dictionary_, n, stride_, bpp_, prefix_, stable_end);
         if (cost(delta) < cost(direct)) {
+            ++index_stats_.indexed;
+            index_stats_.indexed_bytes += delta.bytes;
             dst.indexed = true;
             if (retained && delta.bytes < n / 2) {
                 dst.bytes.resize(n);
@@ -560,6 +652,8 @@ UploadPlan MapUpload::choose(const Bytes &blocks, unsigned bank, bool index,
             return delta;
         }
     }
+    if (index)
+        index_stats_.indexed_bytes += direct.bytes;
     dst.indexed = false;
     dst.bytes = blocks;
     return direct;

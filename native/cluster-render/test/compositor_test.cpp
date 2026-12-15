@@ -60,6 +60,7 @@
 #include <string>
 #include <vector>
 
+#include "cluster_render/protocol.h"
 #include "../kit/block_pack.h"
 #include "../kit/yuv_atlas.h"
 #include "../src/compositor.h"
@@ -540,6 +541,17 @@ static void map_log_window()
         w.age_ms += i * 15;
         w.bytes += 1000;
         t.writes += 2;
+        t.prefetched += 2;
+        ++t.prefetch_used;
+        ++t.prefetch_ready;
+        t.dictionary.decisions += 2;
+        ++t.dictionary.indexed;
+        t.dictionary.direct_bytes += 1200;
+        t.dictionary.indexed_bytes += 1000;
+        t.budget_target += 800;
+        t.budget_actual += 900;
+        t.budget_tiles += 5;
+        ++t.budget_deferred;
         t.grouped_writes += 1;
         t.grouped_extra_bytes += 4;
         t.plan_calls += 3;
@@ -561,14 +573,19 @@ static void map_log_window()
     cld::log_lines_since(&seq, &lines);
     ok("map log: aggregate codec paths in the same window", !lines.empty() &&
        lines[0].find("blocks flat 40 two 16 luma 20 rgb 32") != std::string::npos);
-    ok("map log: real interval and weighted means", lines.size() == 4 &&
-       lines[0].find("10 frames, 4000 bytes, 0 holds in 5100 ms, 15.0 ms") != std::string::npos &&
-       lines[2].find("8 writes") != std::string::npos && lines[2].find("pack 2.50") != std::string::npos);
-    ok("map log: grouping and planner phase denominators", lines.size() == 4 &&
-       lines[1].find("4 fewer writes, 16 extra bytes") != std::string::npos &&
-       lines[3].find("12 plans 4 idle 8 parallel") != std::string::npos &&
-       lines[3].find("scan 0.30") != std::string::npos &&
-       lines[3].find("serial_total 1.50 parallel_total 1.00") != std::string::npos);
+    const auto logged = [&](const char *text) {
+        return std::any_of(lines.begin(), lines.end(), [text](const std::string &line) {
+            return line.find(text) != std::string::npos;
+        });
+    };
+    ok("map log: real interval and weighted means", lines.size() == 7 &&
+       logged("10 frames, 4000 bytes, 0 holds in 5100 ms, 15.0 ms") && logged("8 writes") && logged("pack 2.50"));
+    ok("map log: grouping and planner phase denominators", logged("4 fewer writes, 16 extra bytes") &&
+       logged("12 plans 4 idle 8 parallel") && logged("scan 0.30") && logged("serial_total 1.50 parallel_total 1.00"));
+    ok("map log: prefetch, final byte budget and dictionary totals",
+       logged("prefetch layer 77: started 8 used 4 ready_at_offer 4") &&
+       logged("dictionary layer 77: decisions 8 indexed 4 direct_bytes 4800 chosen_bytes 4000") &&
+       logged("detail budget layer 77: target 3200 actual 3600 bytes, optional 20 sent 4 deferred"));
     lines.clear();
     window.sample(77, p, 20, 10100, w, t);
     cld::log_lines_since(&seq, &lines);
@@ -799,6 +816,25 @@ static void native_detail()
     crk::copy_rects(base.data(), next.data(), w, 1, p.rects);
     ok("native: deadline overrides even an exhausted budget", base == next && !planner.quiet());
 
+    // Final encoded feedback may be more expensive than the geometric
+    // estimate. Admit the sharper peripheral tile first and leave the weaker
+    // one for the progressive refresh.
+    std::vector<uint8_t> feedback_base(w * h * 3 / 2, 100), feedback_next = feedback_base, feedback_mask;
+    feedback_next[16] += 20;
+    feedback_next[96] += 30;
+    crk::UploadPlanner feedback(w, h * 3 / 2, 1, 16, 16, 8, 1000);
+    p = feedback.plan(feedback_base.data(), feedback_next.data(), 900, nullptr, nullptr, false,
+                      h, 170, h, &feedback_mask, 170 * 256);
+    crk::copy_rects(feedback_base.data(), feedback_next.data(), w, 1, p.rects);
+    ok("native: final-byte feedback admits stronger peripheral detail first",
+       p.optional_tiles == 2 && p.optional_admitted == 1 && p.deferred == 1 &&
+       feedback_base[96] == feedback_next[96] && feedback_base[16] != feedback_next[16]);
+    p = feedback.plan(feedback_base.data(), feedback_next.data(), 1050, nullptr, nullptr, false,
+                      h, 1, h, &feedback_mask, 170 * 256);
+    crk::copy_rects(feedback_base.data(), feedback_next.data(), w, 1, p.rects);
+    ok("native: progressive peripheral detail still converges at its deadline",
+       feedback_base == feedback_next && p.dirty_tiles == 1 && !feedback.quiet());
+
     for (bool detail : {false, true}) {
         Rig r(5500 * 1024, CompositorLimits(), false, true);
         VideoParams vp;
@@ -934,6 +970,76 @@ static void native_indexed()
         ok("native: indexed panel matches scalar colours and selectors", match);
     }
     ok("native: index planning recorded separately", v->timing().index && v->timing().writes >= 3);
+}
+
+static void native_prefetch()
+{
+    const uint32_t w = 1920, h = 720;
+    const size_t bytes = w*h*3/2;
+    Rig r(5500 * 1024, CompositorLimits(), false, true);
+    VideoParams vp;
+    vp.w = w;
+    vp.h = h;
+    vp.fps = 20;
+    vp.level_bits = 2;
+    vp.native_detail = vp.map_updates = vp.always_packed = true;
+    std::string err;
+    const auto id = r.comp->add_video(1, r.panel, params(Klass::Content, R(0, 0, w, h)), vp, r.now, &err);
+    auto *v = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
+    ok("prefetch: native layer admitted", v != nullptr);
+    if (!v)
+        return;
+    auto make_map = [&] {
+        return std::shared_ptr<uint8_t>(new uint8_t[cr::kShmHeader + 2*bytes](), std::default_delete<uint8_t[]>());
+    };
+    // Reuse the helper after swapping into an initially empty destination.
+    {
+        auto flag = std::make_shared<uint32_t>(1);
+        SlotPrefetch copy(256, 2);
+        std::vector<uint8_t> src(256), expected(256), result;
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            for (unsigned i = 0; i < src.size(); ++i)
+                src[i] = uint8_t(i + pass);
+            crk::round_levels(expected.data(), src.data(), src.size(), 2);
+            bool ready = false;
+            ok("prefetch: single pending copy matches serial rounding byte for byte",
+               copy.start(flag, src.data()) && !copy.start(flag, src.data()) &&
+               copy.take(flag.get(), src.data(), result, ready) && result == expected && *flag == 1);
+        }
+    }
+    auto map = make_map();
+    auto *busy = reinterpret_cast<uint32_t *>(map.get());
+    auto *px = map.get() + cr::kShmHeader;
+    auto offer = [&](unsigned k, unsigned published) {
+        v->offer(px + k*bytes, r.now, std::shared_ptr<uint32_t>(map, busy + k), map, published);
+    };
+    std::memset(px, 100, bytes);
+    std::memset(px + bytes, 201, bytes);
+    busy[0] = busy[1] = 1;
+    offer(0, 2);
+    r.run(200);
+    ok("prefetch: only the announced slot is released before the next message",
+       !busy[0] && busy[1] && v->timing().prefetched == 1 && !v->timing().prefetch_used);
+    offer(1, 2);
+    ok("prefetch: matching message consumes the prepared atlas and releases its slot",
+       !busy[1] && v->timing().prefetch_used == 1);
+    r.run(150);
+    ok("prefetch: the next picture was written", v->write_stats().frames == 2);
+    busy[0] = busy[1] = 1;
+    offer(0, 0);
+    r.run(150);
+    ok("prefetch: legacy slot flags never trigger a speculative read",
+       !busy[0] && busy[1] && v->timing().prefetched == 1);
+    busy[0] = 1;
+    offer(1, 2);
+    r.run(150);
+    auto replacement = make_map();
+    auto *other = reinterpret_cast<uint32_t *>(replacement.get());
+    *other = 1;
+    v->offer(replacement.get() + cr::kShmHeader, r.now, std::shared_ptr<uint32_t>(replacement, other), replacement, 2);
+    r.run(150);
+    ok("prefetch: a replacement mapping cannot consume a stale copy or release the old slot",
+       v->timing().prefetched == 2 && v->timing().prefetch_used == 1 && busy[0] && !*other);
 }
 
 static void compact_runs()
@@ -5129,6 +5235,7 @@ int main()
     faint_map_changes();
     packed_cover();
     native_detail();
+    native_prefetch();
     native_indexed();
     compact_runs();
     compact_updates();

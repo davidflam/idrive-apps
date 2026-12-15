@@ -444,7 +444,7 @@ void UploadPlanner::reset()
 
 UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t now_ms, const uint8_t *hidden,
                                uint8_t *held, bool want_delta, uint32_t side_height, size_t soft_bytes, uint32_t packed_height,
-                               std::vector<uint8_t> *blocks)
+                               std::vector<uint8_t> *blocks, size_t tile_bytes_q8)
 {
     using Clock = std::chrono::steady_clock;
     UploadPlan p;
@@ -563,7 +563,8 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
                 } else if (side && d > limit && d <= 32 && (since < 0 || now_ms - since < delay)) {
                     // Decide after counting the centre, strong changes and
                     // deadlines in all three planes, independent of row order.
-                    priority_[i] = 2;
+                    priority_[i] = d >= 25 ? 2 : 3;
+                    ++p.optional_tiles;
                 } else if (!shown || d > limit) {
                     write = true;
                 } else if (d > 0) {
@@ -603,70 +604,68 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
     const auto merge_start = Clock::now();
     open_runs_.clear();
     if (budget) {
-        // 24 input bytes per 8 packed bytes. Rounding partial tiles up
-        // is conservative. The upload pacer still charges actual bytes.
-        const size_t capacity = soft_bytes * 3 / ((size_t)tile_w_ * tile_h_);
-        for (uint32_t ty = 0; ty < rows_; ++ty) {
-            next_runs_.clear();
-            const uint32_t y = ty * tile_h_;
-            uint32_t start = w_;
-            for (uint32_t tx = 0; tx <= cols_; ++tx) {
-                const size_t i = (size_t)ty * cols_ + tx;
-                const uint32_t x = std::min(w_, tx * tile_w_);
-                bool write = tx < cols_ && priority_[i];
-                if (write && priority_[i] == 2) {
-                    int64_t &since = quiet_since_[i];
-                    if (p.dirty_tiles < capacity) {
-                        // Only a deferred candidate subsequently admitted
-                        // by the side budget needs its scratch rebuilt.
-                        if (fused) {
-                            const PixelRect tile{x, y, std::min(tile_w_, w_-x), std::min(tile_h_, h_-y)};
-                            if (parallel_scan)
-                                parallel_->mark(i, blocks->data(), w_, packed_height, tile);
-                            else {
-                                changes.scan(shown, cur, w_, tile);
-                                changes.mark(blocks->data(), w_, packed_height, tile);
-                            }
+        // Convert the target final bytes into tiles using recent encoded
+        // output. Before feedback exists, retain the conservative 24:8
+        // geometric estimate used by earlier releases.
+        const size_t q8 = tile_bytes_q8 ? tile_bytes_q8 : (size_t)tile_w_ * tile_h_ * 256 / 3;
+        const size_t capacity = q8 ? soft_bytes * 256 / q8 : 0;
+        size_t spare = capacity > p.dirty_tiles ? capacity - p.dirty_tiles : 0;
+        const size_t begin = p.tiles ? side_cursor_ % p.tiles : 0;
+        for (uint8_t level : {uint8_t(2), uint8_t(3)}) {
+            for (size_t n = 0; n < p.tiles; ++n) {
+                const size_t i = (begin + n) % p.tiles;
+                if (priority_[i] != level)
+                    continue;
+                int64_t &since = quiet_since_[i];
+                if (spare) {
+                    const uint32_t ty = (uint32_t)(i / cols_), tx = (uint32_t)(i % cols_);
+                    const uint32_t y = ty * tile_h_, x = tx * tile_w_;
+                    if (fused) {
+                        const PixelRect tile{x, y, std::min(tile_w_, w_-x), std::min(tile_h_, h_-y)};
+                        if (parallel_scan)
+                            parallel_->mark(i, blocks->data(), w_, packed_height, tile);
+                        else {
+                            changes.scan(shown, cur, w_, tile);
+                            changes.mark(blocks->data(), w_, packed_height, tile);
                         }
-                        ++p.dirty_tiles;
-                        since = -1;
-                    } else {
-                        write = false;
-                        ++p.quiet_tiles;
-                        ++p.deferred;
-                        if (since < 0)
-                            since = now_ms;
-                        if (revisit < 0 || since + delay < revisit)
-                            revisit = since + delay;
                     }
-                }
-                if (write && start == w_)
-                    start = x;
-                if (!write && start != w_) {
-                    add_run(&p, PixelRect{start, y, x - start, std::min(tile_h_, h_ - y)}, open_runs_, &next_runs_);
-                    start = w_;
-                }
-            }
-            open_runs_.swap(next_runs_);
-        }
-    } else {
-        for (uint32_t ty = 0; ty < rows_; ++ty) {
-            next_runs_.clear();
-            const uint32_t y = ty * tile_h_;
-            uint32_t start = w_;
-            for (uint32_t tx = 0; tx <= cols_; ++tx) {
-                const bool write = tx < cols_ && priority_[(size_t)ty * cols_ + tx];
-                const uint32_t x = std::min(w_, tx * tile_w_);
-                if (write && start == w_)
-                    start = x;
-                if (!write && start != w_) {
-                    add_run(&p, PixelRect{start, y, x - start, std::min(tile_h_, h_ - y)},
-                            open_runs_, &next_runs_);
-                    start = w_;
+                    priority_[i] = 1;
+                    ++p.dirty_tiles;
+                    ++p.optional_admitted;
+                    --spare;
+                    since = -1;
+                } else {
+                    priority_[i] = 0;
+                    ++p.quiet_tiles;
+                    ++p.deferred;
+                    if (since < 0)
+                        since = now_ms;
+                    if (revisit < 0 || since + delay < revisit)
+                        revisit = since + delay;
                 }
             }
-            open_runs_.swap(next_runs_);
         }
+        // Rotate even when no optional tile fit, so sustained pressure
+        // progresses around both edges over successive frames.
+        if (p.tiles)
+            side_cursor_ = (begin + std::max<size_t>(1, p.optional_admitted) * 97) % p.tiles;
+    }
+    for (uint32_t ty = 0; ty < rows_; ++ty) {
+        next_runs_.clear();
+        const uint32_t y = ty * tile_h_;
+        uint32_t start = w_;
+        for (uint32_t tx = 0; tx <= cols_; ++tx) {
+            const bool write = tx < cols_ && priority_[(size_t)ty * cols_ + tx];
+            const uint32_t x = std::min(w_, tx * tile_w_);
+            if (write && start == w_)
+                start = x;
+            if (!write && start != w_) {
+                add_run(&p, PixelRect{start, y, x - start, std::min(tile_h_, h_ - y)},
+                        open_runs_, &next_runs_);
+                start = w_;
+            }
+        }
+        open_runs_.swap(next_runs_);
     }
     // Preserve clean regions on a busy packed map. Expanding to the
     // whole atlas would compare every covered block a second time.

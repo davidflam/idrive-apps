@@ -217,6 +217,14 @@ hint and at least two slots it can hold the newest slot until upload is due. Wit
 frame goes whole as an `F` frame. A `shm` for a layer that has one replaces
 it; dropping the layer ends it.
 
+With optional `publish_after_copy: 1` in `shm`, the producer writes the
+atlas first, then publishes the busy word with a release store. It keeps
+the bytes immutable until the service clears that word. This lets the
+native map prepare one pending atlas while the previous frame flushes.
+The service still waits for the matching slot message before accepting
+the picture or clearing its word. Older producers retain the original
+message-driven copy path.
+
 ### Choosing a pixel format
 
 | Format | Bytes a pixel | Alpha | Changed after it is sent |

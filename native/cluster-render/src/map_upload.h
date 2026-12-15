@@ -5,6 +5,10 @@
 
 #include "dirty_tiles.h"
 
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+
 namespace crs {
 
 /* Split only the exact planner's writes. Hidden tiles and the noise
@@ -16,6 +20,12 @@ public:
     using Bytes = std::vector<uint8_t>;
     static constexpr size_t kTable = 65536;
     MapUpload(uint32_t w, uint32_t h, bool palette = false);
+    ~MapUpload();
+    struct IndexStats {
+        uint64_t decisions = 0, indexed = 0, probes = 0, parallel = 0;
+        uint64_t candidates = 0, hits = 0, probe_us = 0, serial_us = 0, parallel_us = 0;
+        uint64_t direct_bytes = 0, indexed_bytes = 0;
+    };
     // Two alternating banks of transient blocks, or a single persistent
     // plane patched in physical (already rolled) row order.
     crk::UploadPlan plan(const Bytes &blocks, unsigned bank, bool index);
@@ -27,6 +37,7 @@ public:
     bool indexed(unsigned bank) const { return banks_[bank].indexed; }
     void reset();
     const Bytes &pixels(unsigned bank) const { return banks_[bank].bytes; }
+    const IndexStats &index_stats() const { return index_stats_; }
 
 private:
     struct Bank {
@@ -41,6 +52,21 @@ private:
     std::vector<Span> dirty_;
     std::vector<uint16_t> lookup_, old_ids_;
     std::vector<uint32_t> positions_;
+    IndexStats index_stats_;
+    uint64_t probe_cost_q16_[2] = {};
+    uint64_t probe_hit_q16_ = 0;
+    uint32_t probe_samples_[2] = {};
+    uint32_t probe_trials_ = 0, probe_eligible_ = 0;
+    std::thread probe_worker_;
+    std::mutex probe_mu_;
+    std::condition_variable probe_work_, probe_done_;
+    const Bytes *probe_blocks_ = nullptr;
+    size_t probe_start_ = 0, probe_end_ = 0, probe_prefix_ = 0;
+    uint64_t probe_generation_ = 0;
+    bool probe_finished_ = false, probe_stop_ = false;
+    void probe_old(size_t first, size_t end, const Bytes &blocks, size_t start);
+    bool parallel_probe(const Bytes &blocks, size_t start);
+    void probe_loop();
     size_t encode(const Bytes &blocks, size_t limit, bool reuse, const uint8_t *mask = nullptr);
     crk::UploadPlan choose(const Bytes &blocks, unsigned bank, bool index,
                            crk::UploadPlan direct, bool persistent, const uint8_t *mask = nullptr);
