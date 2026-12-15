@@ -67,6 +67,20 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
         }
     }
     RgbChannel *job = process_.ready();
+    if (!job && process_.failed()) {
+        if (!startup_retried_) {
+            startup_retried_ = true;
+            retry_at_ = cld::now_ms() + 1000;
+            cld::log('W', "hybrid RGB: startup failed (%s), retrying worker in 1000 ms",
+                     process_.failure().c_str());
+        } else {
+            disabled_ = true;
+            cld::log('W', "hybrid RGB: startup failed again (%s), CPU only",
+                     process_.failure().c_str());
+        }
+        ++cpu_;
+        return false;
+    }
     if (job && report_caps_) {
         report_caps_ = false;
         cld::log('I', "hybrid RGB: dma_buf_import %d modifiers %d async_pipeline %d gpu_timer %d fused_detection 0 dma_buf_verified %d dma_buf_input %d source %s",

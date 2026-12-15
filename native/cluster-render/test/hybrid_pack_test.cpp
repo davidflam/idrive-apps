@@ -8,6 +8,7 @@
 #include <cstring>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -52,6 +53,10 @@ static bool fake_ready(RgbChannel *job)
 // The test binary doubles as a worker that corrupts its third result.
 static int fake_worker()
 {
+    const char *home = std::getenv("HOME"), *cache = std::getenv("XDG_CACHE_HOME");
+    if (!!home != !!cache || (home && (std::strcmp(home, "/run/cluster-render/gpu-cache") ||
+                                      std::strcmp(cache, "/run/cluster-render/gpu-cache"))))
+        return 19;
     auto *job = static_cast<RgbChannel *>(mmap(nullptr, sizeof(RgbChannel), PROT_READ|PROT_WRITE, MAP_SHARED, 0, 0));
     if (job == MAP_FAILED)
         return 1;
@@ -83,6 +88,39 @@ static int fake_worker()
             break;
     }
     return 0;
+}
+
+static std::string startup_worker(bool fail_once, std::string *folder)
+{
+    char name[] = "/tmp/cluster-rgb-test.XXXXXX";
+    const char *dir = mkdtemp(name);
+    assert(dir);
+    *folder = dir;
+    char self[4096];
+    const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+    assert(n > 0 && size_t(n) < sizeof self);
+    self[n] = 0;
+    const std::string script = *folder + "/worker";
+    FILE *file = std::fopen(script.c_str(), "w");
+    assert(file);
+    std::fprintf(file, "#!/bin/sh\n");
+    if (fail_once) {
+        std::fprintf(file, "if (set -C; : > '%s/started') 2>/dev/null; then exit 23; fi\n", folder->c_str());
+        std::fprintf(file, "export CRS_FAKE_RGB_WORKER=1\nexec '%s'\n", self);
+    } else {
+        std::fprintf(file, "printf x >> '%s/starts'\n", folder->c_str());
+        std::fprintf(file, "exit 23\n");
+    }
+    assert(std::fclose(file) == 0 && chmod(script.c_str(), 0700) == 0);
+    return script;
+}
+
+static void remove_startup_worker(const std::string &script, const std::string &folder)
+{
+    unlink(script.c_str());
+    unlink((folder + "/started").c_str());
+    unlink((folder + "/starts").c_str());
+    rmdir(folder.c_str());
 }
 
 static void policy_test()
@@ -130,11 +168,21 @@ static void policy_test()
 
 int main(int argc, char **argv)
 {
-    if (argc == 1 && std::string(argv[0]) == "/proc/self/exe")
+    if (argc == 1 && (std::string(argv[0]) == "/proc/self/exe" || std::getenv("CRS_FAKE_RGB_WORKER")))
         return fake_worker();
     policy_test();
     RgbProcess bad;
     assert(!bad.start("/nonexistent/cluster-rgb-worker") && bad.failed());
+    std::string exit_folder;
+    const std::string exit_worker = startup_worker(false, &exit_folder);
+    RgbProcess exited;
+    assert(exited.start(exit_worker));
+    for (int i = 0; i < 500 && !exited.failed(); ++i) {
+        assert(!exited.ready());
+        usleep(10000);
+    }
+    assert(exited.failed() && exited.failure().find("status 23") != std::string::npos);
+    remove_startup_worker(exit_worker, exit_folder);
     RgbProcess slow;
     assert(slow.start("/proc/self/exe"));
     RgbChannel *job = nullptr;
@@ -201,6 +249,34 @@ int main(int argc, char **argv)
     std::vector<uint8_t> atlas(1920*720*3/2), mask(RgbChannel::blocks);
     std::vector<uint8_t> out(mask.size()*8, 77), ref(out);
     if (!mesa) {
+        // A startup failure gets one retry. A second failure leaves the
+        // worker off even when more large updates arrive.
+        std::string bounded_folder;
+        const std::string bounded_path = startup_worker(false, &bounded_folder);
+        HybridPack bounded_retry(bounded_path, 2000);
+        std::fill_n(mask.begin(), 16384, 1);
+        for (unsigned retry = 0; retry < 250; ++retry) {
+            assert(!bounded_retry.pack(atlas.data(), mask, 16384, out, nullptr));
+            usleep(10000);
+        }
+        struct stat starts{};
+        assert(stat((bounded_folder + "/starts").c_str(), &starts) == 0 && starts.st_size == 2);
+        remove_startup_worker(bounded_path, bounded_folder);
+
+        std::string startup_folder;
+        const std::string startup_path = startup_worker(true, &startup_folder);
+        HybridPack startup_retry(startup_path, 2000);
+        std::fill_n(mask.begin(), 16384, 1);
+        crk::pack_marked(atlas.data(), 1920, 720, mask.data(), ref.data(), 3);
+        bool started = false;
+        for (unsigned retry = 0; retry < 400 && !started; ++retry) {
+            started = startup_retry.pack(atlas.data(), mask, 16384, out, nullptr);
+            if (!started)
+                usleep(10000);
+        }
+        assert(started && out == ref);
+        remove_startup_worker(startup_path, startup_folder);
+
         HybridPack restart("/proc/self/exe", 250);
         std::fill_n(mask.begin(), 16384, 1);
         crk::pack_marked(atlas.data(), 1920, 720, mask.data(), ref.data(), 3);

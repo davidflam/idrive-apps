@@ -26,6 +26,9 @@
 namespace crs {
 namespace {
 
+constexpr int64_t kStartupTimeoutMs = 50000;
+constexpr char kCacheDirectory[] = "/run/cluster-render/gpu-cache";
+
 struct DmaBufSync { uint64_t flags; };
 constexpr uint64_t kDmaBufSyncWrite = 2;
 constexpr uint64_t kDmaBufSyncEnd = 4;
@@ -75,6 +78,7 @@ bool RgbProcess::start(const std::string &path)
 {
     release(true);
     failed_ = timed_out_ = false;
+    failure_.clear();
     state_ = Stopped;
     if (path.empty() || path[0] != '/') {
         fail("path is not absolute");
@@ -158,7 +162,20 @@ bool RgbProcess::start(const std::string &path)
     if (!setup)
         setup = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK);
     char *const argv[] = {const_cast<char *>(path.c_str()), nullptr};
-    char *const environment[] = {nullptr};
+    // RuntimeDirectory=cluster-render makes this a service-private, bounded
+    // cache that is removed with /run. If the runtime directory is absent
+    // (host tests or an older unit), retain the previous empty environment
+    // and let the driver run without a cache.
+    const bool made_cache = mkdir(kCacheDirectory, 0700) == 0 || errno == EEXIST;
+    struct stat cache_status{};
+    const bool private_cache = made_cache && stat(kCacheDirectory, &cache_status) == 0 &&
+                               S_ISDIR(cache_status.st_mode) && cache_status.st_uid == geteuid() &&
+                               !(cache_status.st_mode & 0077) && access(kCacheDirectory, W_OK | X_OK) == 0;
+    char home[] = "HOME=/run/cluster-render/gpu-cache";
+    char cache[] = "XDG_CACHE_HOME=/run/cluster-render/gpu-cache";
+    char *cache_environment[] = {home, cache, nullptr};
+    char *empty_environment[] = {nullptr};
+    char **environment = private_cache ? cache_environment : empty_environment;
     pid_t pid = -1;
     const int result = setup ? setup : posix_spawn(&pid, path.c_str(), &actions, &attributes, argv, environment);
     if (actions_ready)
@@ -180,6 +197,8 @@ bool RgbProcess::start(const std::string &path)
     channel_ = static_cast<RgbChannel *>(mapping);
     started_ms_ = cld::now_ms();
     state_ = Starting;
+    log_info("rgb GPU worker %d starting: cache %s, deadline %lld ms", (int)pid_,
+             private_cache ? kCacheDirectory : "disabled", (long long)kStartupTimeoutMs);
     return true;
 }
 
@@ -193,7 +212,7 @@ RgbChannel *RgbProcess::ready()
         state_ = Ready;
         return channel_;
     }
-    if (state_ == Starting && cld::now_ms() - started_ms_ > 20000)
+    if (state_ == Starting && cld::now_ms() - started_ms_ > kStartupTimeoutMs)
         fail("startup timed out");
     return nullptr;
 }
@@ -251,8 +270,10 @@ bool RgbProcess::receive_ready()
     }
     if (bytes == 1 && answer == 'E')
         fail("worker reported an error");
-    else if (bytes == 0)
-        fail("worker closed its control socket");
+    else if (bytes == 0) {
+        const auto why = child_failure("worker closed its control socket before ready");
+        fail(why.c_str());
+    }
     else if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
         if (child_exited())
             fail("worker exited");
@@ -345,8 +366,10 @@ bool RgbProcess::receive(char expected, int timeout_ms)
         return true;
     if (bytes == 1 && answer == 'E')
         fail("worker reported an error");
-    else if (bytes == 0)
-        fail("worker closed its control socket");
+    else if (bytes == 0) {
+        const auto why = child_failure("worker closed its control socket during work");
+        fail(why.c_str());
+    }
     else if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
         if (child_exited())
             fail("worker exited");
@@ -368,10 +391,38 @@ bool RgbProcess::child_exited()
     return result < 0 && errno == ECHILD;
 }
 
+std::string RgbProcess::child_failure(const char *fallback)
+{
+    if (pid_ <= 0)
+        return fallback;
+    int status = 0;
+    pid_t result = 0;
+    for (unsigned attempt = 0; attempt < 3 && result == 0; ++attempt) {
+        do {
+            result = waitpid(pid_, &status, WNOHANG);
+        } while (result < 0 && errno == EINTR);
+        // EOF normally precedes the child becoming waitable by only a
+        // scheduler turn. Spend at most 2 ms here to preserve its exit cause
+        // in the diagnostic instead of killing it from release().
+        if (result == 0 && attempt < 2)
+            poll(nullptr, 0, 1);
+    }
+    if (result != pid_)
+        return fallback;
+    pid_ = -1;
+    if (WIFSIGNALED(status))
+        return "worker exited on signal " + std::to_string(WTERMSIG(status));
+    if (WIFEXITED(status))
+        return "worker exited with status " + std::to_string(WEXITSTATUS(status));
+    return fallback;
+}
+
 void RgbProcess::fail(const char *why)
 {
-    if (!failed_)
+    if (!failed_) {
+        failure_ = why;
         log_warn("rgb GPU worker disabled: %s", why);
+    }
     failed_ = true;
     state_ = Failed;
     release(true);

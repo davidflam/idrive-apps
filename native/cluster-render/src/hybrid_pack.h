@@ -28,6 +28,7 @@ private:
     std::string path_;
     int64_t retry_at_ = 0;
     bool retried_ = false;
+    bool startup_retried_ = false;
     long snapshot_us_ = 0;
     unsigned capture_delay_ = 0, detections_ = 0;
     bool report_caps_ = true;

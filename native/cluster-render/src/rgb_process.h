@@ -34,6 +34,7 @@ public:
     void stop();
     bool timed_out() const { return timed_out_; }
     bool failed() const { return failed_; }
+    const std::string &failure() const { return failure_; }
 
 private:
     enum State { Stopped, Starting, Ready, InFlight, Failed };
@@ -41,6 +42,7 @@ private:
     bool receive(char expected, int timeout_ms);
     bool receive_ready();
     bool child_exited();
+    std::string child_failure(const char *fallback);
     void fail(const char *why);
     void release(bool terminate);
 
@@ -51,6 +53,7 @@ private:
     uint8_t *dma_ = nullptr;
     size_t dma_size_ = 0;
     int64_t started_ms_ = 0;
+    std::string failure_;
     State state_ = Stopped;
     bool failed_ = false, timed_out_ = false;
 };

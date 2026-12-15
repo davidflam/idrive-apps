@@ -7,6 +7,7 @@
 #include "rgb_compute_shader.h"
 
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -19,6 +20,19 @@
 #include <string>
 
 namespace {
+
+constexpr unsigned kStartupAlarmSeconds = 45;
+constexpr char kStartupAlarmMessage[] = "cluster-rgb-worker: startup timed out\n";
+
+void startup_alarm(int)
+{
+    // Only async-signal-safe operations are permitted here. This message is
+    // captured by the service journal and distinguishes shader warm-up from
+    // a protocol or shared-memory failure.
+    const ssize_t ignored = write(STDERR_FILENO, kStartupAlarmMessage, sizeof kStartupAlarmMessage - 1);
+    (void)ignored;
+    _exit(124);
+}
 
 using namespace crk::gpu;
 
@@ -621,7 +635,11 @@ struct Context {
 
 int main()
 {
-    alarm(18);
+    struct sigaction alarm_action{};
+    alarm_action.sa_handler = startup_alarm;
+    sigemptyset(&alarm_action.sa_mask);
+    sigaction(SIGALRM, &alarm_action, nullptr);
+    alarm(kStartupAlarmSeconds);
     struct stat status{};
     if (fstat(STDIN_FILENO, &status) != 0 || status.st_size != (off_t)sizeof(crs::RgbChannel))
         return fail("invalid shared memory");
@@ -630,12 +648,14 @@ int main()
         return fail("shared memory mapping failed");
     auto *channel = static_cast<crs::RgbChannel *>(mapping);
 
+    fprintf(stderr, "cluster-rgb-worker: startup context\n");
     Context context;
     std::string why;
     if (!context.start(&why)) {
         munmap(mapping, sizeof *channel);
         return fail(why.c_str());
     }
+    fprintf(stderr, "cluster-rgb-worker: startup warm-up\n");
     channel->capabilities = context.capabilities;
     channel->dma_stride = context.capabilities & crs::RgbChannel::DmaBufInput ? context.dma_stride : 0;
     channel->dma_size = context.capabilities & crs::RgbChannel::DmaBufInput ? context.dma_size : 0;
@@ -657,6 +677,7 @@ int main()
         return fail("warm-up failed");
     }
     alarm(0);
+    fprintf(stderr, "cluster-rgb-worker: startup ready\n");
     if (!ready_message(context.capabilities & crs::RgbChannel::DmaBufInput ? context.dma_fd : -1)) {
         munmap(mapping, sizeof *channel);
         return 0;
