@@ -421,7 +421,13 @@ void counts(const Block &p, uint16_t q0, uint16_t q1, int16_t cnt[16], bool simd
         const __m128i zero = _mm_setzero_si128();
         const __m128i drg = _mm_set1_epi32((int)((uint32_t)(d0 & 0xffff) | (uint32_t)d1 << 16));
         const __m128i db = _mm_set1_epi32(d2 & 0xffff);
-        const __m128i vk = _mm_set1_epi32(k), vdd = _mm_set1_epi32(dd), vdd5 = _mm_set1_epi32(5 * dd);
+        /* All operands are integers, so a strict comparison against a
+         * fraction is exactly a comparison against its floored threshold.
+         * Keeping dot unscaled saves three vector additions per four pixels. */
+        const int sixth = dd / 6;
+        const __m128i vk = _mm_set1_epi32(k);
+        const __m128i t1 = _mm_set1_epi32(sixth), t2 = _mm_set1_epi32(dd / 2),
+                      t3 = _mm_set1_epi32(dd - sixth - (dd != sixth * 6));
         for (int half = 0; half < 2; half++) {
             auto load = [&](int c) {
                 return _mm_unpacklo_epi8(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(p.c[c] + 8 * half)), zero);
@@ -432,11 +438,10 @@ void counts(const Block &p, uint16_t q0, uint16_t q1, int16_t cnt[16], bool simd
                 const __m128i rg = q ? _mm_unpackhi_epi16(r, g) : _mm_unpacklo_epi16(r, g);
                 const __m128i b0 = q ? _mm_unpackhi_epi16(b, zero) : _mm_unpacklo_epi16(b, zero);
                 const __m128i dot = _mm_sub_epi32(_mm_add_epi32(_mm_madd_epi16(rg, drg), _mm_madd_epi16(b0, db)), vk);
-                const __m128i dot2 = _mm_add_epi32(dot, dot), dot6 = _mm_add_epi32(dot2, _mm_add_epi32(dot2, dot2));
                 /* each threshold passed is a -1 mask */
-                n[q] = _mm_sub_epi32(_mm_sub_epi32(_mm_sub_epi32(zero, _mm_cmpgt_epi32(dot6, vdd)),
-                                                   _mm_cmpgt_epi32(dot2, vdd)),
-                                     _mm_cmpgt_epi32(dot6, vdd5));
+                n[q] = _mm_sub_epi32(_mm_sub_epi32(_mm_sub_epi32(zero, _mm_cmpgt_epi32(dot, t1)),
+                                                   _mm_cmpgt_epi32(dot, t2)),
+                                     _mm_cmpgt_epi32(dot, t3));
             }
             _mm_storeu_si128(reinterpret_cast<__m128i *>(cnt + 8 * half), _mm_packs_epi32(n[0], n[1]));
         }

@@ -14,6 +14,7 @@
 #include "block_pack.h"
 #include "cluster_render/protocol.h"
 #include "hybrid_pack.h"
+#include "map_denoise.h"
 #include "yuv_atlas.h"
 
 namespace crs {
@@ -136,23 +137,17 @@ void main() {
 })";
 }
 
-static bool native_panel(const VideoParams &p)
-{
-    return p.native_detail && p.map_updates && p.always_packed && p.pan_blocks &&
-           !p.palette && p.w == 1920 && p.h == 720;
-}
-
 VideoLayer::VideoLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &pacer, int atlas_effect,
                        int block_effect, const VideoParams &p, int64_t now_ms, bool dictionary, bool cache)
     : Layer(id, target, seq, pacer), p_(p), atlas_effect_(atlas_effect), block_effect_(block_effect),
       atlas_bytes_((size_t)p.w * crk::atlas_height(p.h)), atlas_h_(crk::atlas_height(p.h)),
-      planner_(p.w, crk::atlas_height(p.h), 1, native_panel(p) ? 16 : crk::kTileSize,
-               native_panel(p) ? 16 : crk::kTileSize, p.dirty_threshold, p.dirty_settle_ms,
-               native_panel(p) ? 0 : 1),
+      planner_(p.w, crk::atlas_height(p.h), 1, p.native_panel() ? 16 : crk::kTileSize,
+               p.native_panel() ? 16 : crk::kTileSize, p.dirty_threshold, p.dirty_settle_ms,
+               p.native_panel() ? 0 : 1),
       motion_(p.w, crk::atlas_height(p.h), 1, crk::kTileSize, crk::kTileSize, p.dirty_threshold, 0),
       dictionary_(dictionary), cache_(cache), map_(p.w, p.h, p.palette), sides_(p.w / 2, p.h / 2, true)
 {
-    p_.native_detail = native_panel(p);
+    p_.native_detail = p.native_panel();
     if (p_.h % 4)
         p_.pan_blocks = p_.palette = false;
     if (p_.w % 4)
@@ -313,7 +308,7 @@ void VideoLayer::to_source()
     take_slot();
     source_ = true;
     /* The newest frame into front_, as attach() finds it. */
-    if (!front_pending_ && !planner_.quiet() && !held_n_ && shown_.size() == atlas_bytes_) {
+    if (detail_due_ms_ < 0 && !front_pending_ && !planner_.quiet() && !held_n_ && shown_.size() == atlas_bytes_) {
         front_.swap(shown_);
         front_ms_ = shown_ms_;
     }
@@ -477,7 +472,7 @@ bool VideoLayer::attach(Graph *g, int64_t now_ms, std::string *err)
      * newest partly written (quiet or held tiles), or what the last scene's
      * buffer held. The first stage() writes it whole, checked like any other
      * write; a layer whose frames have stopped is not ready, so not drawn. */
-    if (!front_pending_ && !planner_.quiet() && !held_n_ && shown_.size() == atlas_bytes_) {
+    if (detail_due_ms_ < 0 && !front_pending_ && !planner_.quiet() && !held_n_ && shown_.size() == atlas_bytes_) {
         front_.swap(shown_);
         front_ms_ = shown_ms_;
     }
@@ -497,7 +492,8 @@ bool VideoLayer::attach(Graph *g, int64_t now_ms, std::string *err)
     elapsed_us_ = skip_shift_ = 0;
     encoded_tile_bytes_q8_ = kInitialTileBytesQ8;
     diagnostic_due_ms_ = 0;
-    pressure_until_ = -1;
+    pressure_until_ = detail_due_ms_ = -1;
+    over_bytes_ = false;
     refine_due_ms_ = -1;
     drawn_ = false;
 
@@ -857,7 +853,8 @@ Stage VideoLayer::stage(int64_t now_ms)
      * frame, when no newer one waits; the packed quad gives way to the exact
      * atlas when no newer frame needed it for kRefineMs. */
     const int64_t settle_ms = planner_.settle_due_ms();
-    const bool settle = !front_pending_ && settle_ms >= 0 && now_ms >= settle_ms;
+    const bool restore = detail_due_ms_ >= 0 && now_ms >= detail_due_ms_;
+    const bool settle = restore || (!front_pending_ && settle_ms >= 0 && now_ms >= settle_ms);
     const bool refine = !p_.always_packed && blocks_shown_ && !front_pending_ && now_ms >= refine_due_ms_;
     /* Held tiles no longer hidden go now, whatever the frame clock. */
     const bool uncover = uncovering();
@@ -891,6 +888,31 @@ Stage VideoLayer::stage(int64_t now_ms)
         hiding_ = false;
         if (p_.pan_blocks && !first_ && !p_.always_packed)
             return stage_blocks(now_ms, front_pending_);
+    }
+    if (restore) {
+        // A deadline also applies if the producer only sends repeats.
+        buffer_stale_ = true;
+        repeated_ = false;
+        detail_due_ms_ = -1;
+        over_bytes_ = false;
+    }
+    if (p_.can_filter() && dictionary_ && cache_ && front_pending_ && !repeated_ && !first_ && !buffer_stale_ &&
+        (over_bytes_ || detail_due_ms_ >= 0)) {
+        const auto start = steady_us_now();
+        // block_src_ is otherwise unused for an always-packed panel.
+        block_src_.resize(atlas_bytes_);
+        map_denoise::filter(front_.data(), block_src_.data(), p_.w, atlas_h_);
+        front_.swap(block_src_);
+        timing_.filter_us += steady_us_now() - start;
+        ++timing_.filtered;
+        const auto status = stage_exact(now_ms, true);
+        front_.swap(block_src_);
+        staged_.filtered = true;
+        // Even when filtering made a new frame identical, its original
+        // may still differ. Repeated idle offers must not move the deadline.
+        if (status == Stage::Wrote || detail_due_ms_ < 0)
+            detail_due_ms_ = now_ms + std::min(250, p_.dirty_settle_ms);
+        return status;
     }
     return stage_exact(now_ms, front_pending_);
 }
@@ -1687,6 +1709,7 @@ void VideoLayer::committed(bool ok, int64_t now_ms)
         map_.commit(s.next_bank, ok);
     if (!ok) {
         failed_++;
+        detail_due_ms_ = -1;
         refined_rows_ = 0;
         pacer_.spend(s.accepted);
         if (s.kind == Kind::Blocks) {
@@ -1724,8 +1747,8 @@ void VideoLayer::committed(bool ok, int64_t now_ms)
             elapsed_us_ = elapsed_us_ ? (3 * elapsed_us_ + work) / 4 : work;
             if (work * clock_.fps() > 600000)
                 ++timing_.over;
-            if (elapsed_us_ * clock_.fps() > 600000 ||
-                (pacer_.limited() && s.raw * clock_.fps() > (uint64_t)pacer_.bytes_per_second() * 9 / 10))
+            over_bytes_ = pacer_.limited() && s.raw * clock_.fps() > (uint64_t)pacer_.bytes_per_second() * 9 / 10;
+            if (elapsed_us_ * clock_.fps() > 600000 || over_bytes_)
                 pressure_until_ = now_ms + 250;
         }
         if (s.fresh && s.packed && !p_.palette && s.planned_tiles) {
@@ -1776,8 +1799,10 @@ void VideoLayer::committed(bool ok, int64_t now_ms)
      * written rectangles; front_ stays the newest frame while quiet tiles
      * are left (planner_.quiet()). */
     if (s.whole) {
-        shown_.swap(front_);
-        front_stale_ = true;
+        shown_.swap(s.filtered ? block_src_ : front_);
+        front_stale_ = !s.filtered;
+        if (!s.filtered)
+            detail_due_ms_ = -1;
         planner_.reset();
     } else if (!s.packed) {   /* a packed write copied its rects into shown_ (write_packed) */
         crk::copy_rects(shown_.data(), front_.data(), p_.w, 1, s.rects);
@@ -1813,6 +1838,8 @@ int64_t VideoLayer::wake_in_ms(int64_t now_ms) const
         at(cw);
     }
     const int64_t settle_ms = planner_.settle_due_ms();
+    if (detail_due_ms_ >= 0)
+        at(std::max(detail_due_ms_ - now_ms, cw));
     if (!front_pending_ && settle_ms >= 0)
         at(std::max(settle_ms - now_ms, cw));
     if (!p_.always_packed && blocks_shown_ && !front_pending_ && refine_due_ms_ >= 0)

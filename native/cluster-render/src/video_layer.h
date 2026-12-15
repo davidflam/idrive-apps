@@ -120,6 +120,13 @@ struct VideoParams {
     bool map_updates = false;
     std::shared_ptr<HybridPack> hybrid;
     bool native_detail = false;   // budget-aware detail for the native compact panel
+
+    bool native_panel() const
+    {
+        return native_detail && map_updates && always_packed && pan_blocks &&
+               !palette && w == 1920 && h == 720;
+    }
+    bool can_filter() const { return native_panel() && dirty_threshold >= 8 && dirty_settle_ms > 0; }
 };
 
 /* A host's edge (PROTOCOL.md "host"): the picture's rows kEdgeInset in
@@ -205,7 +212,7 @@ public:
         uint64_t grouped_writes = 0, grouped_extra_bytes = 0;
         MapUpload::IndexStats dictionary;
         uint64_t prefetched = 0, prefetch_used = 0, prefetch_ready = 0;
-        uint64_t diagnostic_samples = 0;
+        uint64_t diagnostic_samples = 0, filtered = 0, filter_us = 0;
         crk::ChromaStats chroma;
         uint64_t chroma_us = 0;
         crk::RegionStats regions;
@@ -329,6 +336,7 @@ private:
     struct Staged {
         Kind kind = Kind::None;
         bool fresh = false, whole = false, refine = false, was_shown = false, was_parked = false;
+        bool filtered = false;
         bool packed = false;   /* an exact plan written as packed blocks (always_packed) */
         uint64_t diagnostic_us = 0;
         int next_bank = 0;
@@ -456,6 +464,10 @@ private:
 
     uint64_t age_ms_ = 0;   /* the sent frames' ages at their flush, summed */
     Timing timing_;
+    // Temporary noise reduction during bandwidth-bound motion. front_
+    // keeps the original frame for repeats, retries and the final refresh.
+    int64_t detail_due_ms_ = -1;
+    bool over_bytes_ = false;
     int64_t pressure_until_ = -1, offered_us_ = -1, stage_us_ = 0, staged_us_ = 0;
     uint64_t plan_slot_us_ = 0;
     uint64_t elapsed_us_ = 0;

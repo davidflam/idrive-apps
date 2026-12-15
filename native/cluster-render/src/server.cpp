@@ -554,6 +554,10 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
         }
         if (p.native_detail && writes) {
             const double divisor = 1000.0 * writes;
+            if (t.filtered != timing.filtered)
+                log_info("map filter layer %u: %llu frames, mean ms %.2f (included in plan)", id,
+                         (unsigned long long)(t.filtered - timing.filtered),
+                         (t.filter_us - timing.filter_us) / (1000.0 * (t.filtered - timing.filtered)));
             const uint64_t budget_target = t.budget_target - timing.budget_target;
             const uint64_t budget_actual = t.budget_actual - timing.budget_actual;
             const uint64_t budget_tiles = t.budget_tiles - timing.budget_tiles;

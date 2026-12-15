@@ -64,6 +64,7 @@
 #include "../kit/block_pack.h"
 #include "../kit/yuv_atlas.h"
 #include "../src/compositor.h"
+#include "../src/map_denoise.h"
 #include "../src/curves.h"
 #include "../src/server.h"
 #include "../src/log.h"
@@ -970,6 +971,77 @@ static void native_indexed()
         ok("native: indexed panel matches scalar colours and selectors", match);
     }
     ok("native: index planning recorded separately", v->timing().index && v->timing().writes >= 3);
+}
+
+static void native_filter()
+{
+    constexpr unsigned w = 1920, h = 720;
+    std::vector<uint8_t> src(w*h*3/2), ref(src.size()), result(src.size());
+    uint32_t rng = 42;
+    auto random_byte = [&]() {
+        rng = rng * 1664525 + 1013904223;
+        return uint8_t(rng >> 24);
+    };
+    for (unsigned i = 0; i < src.size(); ++i) {
+        // Include saturated samples, flat areas, two narrow bands and
+        // spans at both thresholds, in adjacent groups of four lanes.
+        const unsigned group = (i/4) % 6;
+        const int a = random_byte();
+        src[i] = group == 0 ? a : group == 1 ? a%9 : group == 2 ? 255-a%9 :
+                 group == 3 ? (a & 1 ? 200 : 40) + a%9 : a%(group == 4 ? 17 : 18);
+    }
+    map_denoise::scalar(src.data(), ref.data(), w, h*3/2);
+    map_denoise::filter(src.data(), result.data(), w, h*3/2);
+    bool bounded = true;
+    for (size_t i = 0; i < src.size(); ++i)
+        bounded &= std::abs(int(src[i])-result[i]) <= 4;
+    ok("native filter: scalar parity and four-level error bound", result == ref && bounded && ref != src);
+
+    FakeGraph graph;
+    crk::UploadPacer pacer(5500*1024, 250);
+    VideoParams vp;
+    vp.w = w;
+    vp.h = h;
+    vp.fps = 20;
+    vp.level_bits = 0;
+    vp.native_detail = vp.map_updates = vp.always_packed = true;
+    VideoLayer layer(1, 0, 1, pacer, 1, 2, vp, 0, true, true);
+    std::string err;
+    if (!layer.attach(&graph, 0, &err)) {
+        ok("native filter: attach", false);
+        return;
+    }
+    layer.arrange(true, 0);
+    auto step = [&](int now, bool fail = false) {
+        const auto stage = layer.stage(now);
+        if (stage == Stage::Wrote)
+            layer.committed(!fail && graph.flush(now), now);
+        return stage == Stage::Wrote;
+    };
+    auto exact = [&]() {
+        std::vector<uint8_t> expected(w*h/2);
+        crk::pack_blocks_scalar(src.data(), w, h, expected.data());
+        return graph.shown.buffers.begin()->second.px == expected;
+    };
+    for (int t = 0; t < 3; ++t) {
+        for (auto &v : src)
+            v = random_byte();
+        layer.offer(src.data(), t*150);
+        ok("native filter: dense write", step(t*150));
+    }
+    ok("native filter: activated after excess bytes only", layer.timing().filtered == 1 &&
+       layer.wake_in_ms(300) == 250 && !exact());
+    layer.repeat(450);
+    ok("native filter: repeat leaves original available", !step(450));
+    ok("native filter: full reference restored without another offer", step(550) && exact());
+    for (int t : {700, 850}) {
+        for (auto &v : src)
+            v = random_byte();
+        layer.offer(src.data(), t);
+        step(t, t == 850);
+    }
+    ok("native filter: failed flush retries original and leaves no stale deadline",
+       layer.timing().filtered == 2 && step(1000) && exact() && !step(1200));
 }
 
 static void native_prefetch()
@@ -5237,6 +5309,7 @@ int main()
     native_detail();
     native_prefetch();
     native_indexed();
+    native_filter();
     compact_runs();
     compact_updates();
     panel_updates();

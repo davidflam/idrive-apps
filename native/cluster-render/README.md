@@ -53,6 +53,48 @@ keeps the original on a tie. The 64-write limit and coarse fallback
 remain in effect. `rectangle DP layer` reports the reduction in planned
 writes and the extra clean bytes included in selected groups.
 
+### Reducing map noise under upload pressure
+
+If a fresh update exceeds 90% of the current per-frame byte allowance,
+the native indexed map can smooth small variations before planning the
+next update. A 4×4 group in each Y, U or V plane with a range up to eight
+levels uses its midpoint. With a range over sixteen, the two bands within
+eight levels of either extreme are treated separately. Other samples
+remain unchanged. A component moves by at most four levels before RGB
+packing. The final RGB error also depends on the codec and tile decisions.
+
+The filter needs a dictionary, cache space for one additional atlas,
+a dirty threshold of at least eight and settling enabled. The renderer
+retains the original frame. After 250 ms without another filtered write
+(or the configured settle time, if shorter), the next eligible update
+restores the original compact image, subject to the same pacer. A failed
+flush retries with the original. The log reports filtered frames and
+mean filtering time under `map filter layer`, included in planning time.
+
+### Reproducing the native map benchmark
+
+From this directory run `make -j6 map-bench` on a host with a C++14
+compiler. Run `build/host/map_bench --soak` for a simulated minute of
+dense turns with noise and the decoder's default two-bit rounding.
+The benchmark is separate from general tests because host speed matters.
+
+The test feeds synthetic 1920×720 YUV street maps to the real video layer,
+planner, CPU packer, dictionary and upload pacer. A fake graph applies writes
+and flushes. Each of the six cases has 12 warm-up frames and 120 measured
+offers at 50 ms intervals, followed by 1.2 seconds to settle. The pacer
+charges a constant 10% of 5500 KiB/s for other layers, leaving 247.5 KiB
+per map update. The test requires every offer to flush and the sum of mean
+host work and simulated transfer time to fit within 50 ms. It reports p95
+host work separately. Input generation and verification are outside timing.
+
+Each flush must preserve the current marker's luma and match a scalar
+encode of every block in the admitted atlas. RGB sampled every 53rd block
+must reach 32 dB PSNR relative to an unfiltered compact encode over the run.
+Once stopped, every block must match that unfiltered reference exactly.
+The simulation excludes phone capture, decoding, hardware GPU work,
+RAMSES transport, panel scanout and competition from other car processes.
+Use logs from the car to assess those costs and real map content.
+
 ## Experimental native panel RGB packing
 
 The test package enables `hybrid_rgb = 1` on iDrive 7. Set it to 0 in

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Reduce small colour variations on native maps that exceed the upload
+budget. Keep the original for a full refresh when motion stops. Simplify
+SIMD selector comparisons and add a reproducible map benchmark with
+rotation, decoder noise, bandwidth accounting and image checks.
+
 Use measured upload sizes to spread peripheral map detail over successive
 updates. Prepare a published frame during the previous flush and reuse
 a worker for adaptive dictionary lookups. On supported hardware, read

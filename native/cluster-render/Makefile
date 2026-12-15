@@ -15,6 +15,7 @@
 #                             drop-ins, the service over its socket
 #                             with the C++ client, its memory over a day of
 #                             idling on a simulated clock, and the Node client
+#   make map-bench            simulate native 20 fps map updates on the host
 #   make test-kit             the kit's tests alone (for producers that link it)
 #   make test-x86             the C++ tests built and run with the unit's
 #                             toolchain in Docker (x86-64: the SSE2 paths)
@@ -199,6 +200,13 @@ $(H)/governor_test: $(O)/test/governor_test.o $(O)/src/governor.o $(O)/src/log.o
 
 $(H)/ceiling_test: $(O)/test/ceiling_test.o $(O)/src/ceiling_memory.o $(O)/src/link_trace.o $(O)/src/governor.o \
 		$(O)/src/log.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
+
+.PHONY: map-bench
+map-bench: $(H)/map_bench
+	$(H)/map_bench
+
+$(H)/map_bench: $(O)/test/map_bench.o $(CORE_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
 
 $(H)/compositor_test: $(O)/test/compositor_test.o $(CORE_OBJ)

@@ -652,7 +652,10 @@ uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp
     // Two destination banks and scratch, or physical rows, the previous
     // upload and scratch for each persistent plane. Leave room for the HUD.
     const size_t plane = vp.palette ? base - crk::kPaletteTextureBytes : crk::block_bytes(vp.w, vp.h);
-    const size_t extra = map ? 3 * plane + (vp.fovea ? 2 : 1) * MapUpload::kTable * sizeof(uint16_t) : 0;
+    // The native filter holds a fourth atlas alongside front, shown and
+    // prefetch. Reserve it only with the optional map cache that uses it.
+    const size_t filtered = vp.can_filter() ? size_t(vp.w) * crk::atlas_height(vp.h) : 0;
+    const size_t extra = map ? 3 * plane + filtered + (vp.fovea ? 2 : 1) * MapUpload::kTable * sizeof(uint16_t) : 0;
     const int64_t delta = (int64_t)composites - (int64_t)now_composites;
     const bool cache = map && (int64_t)(memory() + base + extra) + delta <= (int64_t)limits_.pixel_bytes;
     const size_t bytes = base + (cache ? extra : 0);
