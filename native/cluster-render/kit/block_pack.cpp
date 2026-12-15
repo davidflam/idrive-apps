@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Robert Nisipeanu */
 #include "block_pack.h"
+#include "thread_name.h"
 
 #include <algorithm>
 #include <cmath>
@@ -912,8 +913,9 @@ void pack_rows(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t by0, uint3
     pack_part(atlas, w, h, 0, bw, by0, by1, out + (size_t)by0 * bw * 8, bw, simd, scratch);
 }
 
-/* Persistent worker pool for multi-threaded pack_blocks(): lazily grows up to
- * the requested helper count and joins cleanly at process exit. */
+/* One persistent helper avoids repeatedly creating a thread without waking
+ * idle participants that have no slice. The caller always owns the first
+ * half, so the entire packer has at most two runnable participants. */
 class PackPool {
 public:
     ~PackPool()
@@ -922,40 +924,31 @@ public:
             std::lock_guard<std::mutex> lock(mu_);
             stop_ = true;
         }
-        cv_work_.notify_all();
-        for (std::thread &t : workers_)
-            if (t.joinable())
-                t.join();
+        cv_work_.notify_one();
+        if (worker_.joinable())
+            worker_.join();
     }
 
-    void run(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, uint32_t n,
+    void run(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out,
              const uint8_t *mask, PackStats *stats, bool batch)
     {
         std::lock_guard<std::mutex> call_lock(call_mu_);
         caller_scratch_.stats = {};
-        const uint32_t want = n - 1;
-        if (workers_.size() < want) {
+        if (!worker_.joinable()) {
             try {
-                while (workers_.size() < want) {
-                    const uint32_t idx = (uint32_t)workers_.size();
-                    workers_.emplace_back([this, idx] { worker(idx); });
-                }
+                worker_ = std::thread([this] { worker(); });
             } catch (const std::system_error &) {
-                /* No thread to spare: pack with the workers already running. */
+                /* No helper available: the caller still packs every row. */
             }
         }
-        const uint32_t active_workers = std::min<uint32_t>(want, (uint32_t)workers_.size());
-        const uint32_t parts = active_workers + 1;
         const uint32_t rows = h / 4;
-        if (active_workers == 0) {
+        if (!worker_.joinable()) {
             pack_rows(atlas, w, h, 0, rows, out, true, &caller_scratch_, mask, batch);
             if (stats)
                 stats->add(caller_scratch_.stats);
             return;
         }
-        std::vector<uint32_t> bounds(parts + 1);
-        for (uint32_t t = 0; t <= parts; ++t)
-            bounds[t] = rows * t / parts;
+        uint32_t split = rows / 2;
         if (mask) {
             const uint32_t bw = w / 4;
             std::vector<uint32_t> prefix(rows + 1);
@@ -963,13 +956,10 @@ public:
                 prefix[y + 1] = prefix[y] + (uint32_t)std::count(mask + (size_t)y * bw,
                                                                  mask + (size_t)(y + 1) * bw, uint8_t(1));
             const uint32_t marked = prefix.back();
-            if (marked >= parts) {
-                for (uint32_t t = 1; t < parts; ++t) {
-                    const uint32_t target = (marked * t + parts - 1) / parts;
-                    uint32_t y = (uint32_t)(std::lower_bound(prefix.begin(), prefix.end(), target) - prefix.begin());
-                    y = std::max(y, bounds[t - 1] + 1);
-                    bounds[t] = std::min(y, rows - (parts - t));
-                }
+            if (marked >= 2) {
+                const uint32_t target = (marked + 1) / 2;
+                split = (uint32_t)(std::lower_bound(prefix.begin(), prefix.end(), target) - prefix.begin());
+                split = std::max(1u, std::min(split, rows - 1));
             }
         }
         {
@@ -982,15 +972,14 @@ public:
             w_ = w;
             h_ = h;
             out_ = out;
-            bounds_ = std::move(bounds);
-            active_workers_ = active_workers;
-            remaining_ = active_workers;
+            split_ = split;
+            remaining_ = true;
             gen_++;
         }
-        cv_work_.notify_all();
-        pack_rows(atlas, w, h, bounds_[0], bounds_[1], out, true, &caller_scratch_, mask, batch);
+        cv_work_.notify_one();
+        pack_rows(atlas, w, h, 0, split, out, true, &caller_scratch_, mask, batch);
         std::unique_lock<std::mutex> lock(mu_);
-        cv_done_.wait(lock, [this] { return remaining_ == 0; });
+        cv_done_.wait(lock, [this] { return !remaining_; });
         if (stats) {
             stats->add(totals_);
             stats->add(caller_scratch_.stats);
@@ -998,43 +987,38 @@ public:
     }
 
 private:
-    void worker(uint32_t idx)
+    void worker()
     {
+        name_thread("map-pack");
         PackScratch scratch;
         uint64_t seen = 0;
         for (;;) {
             const uint8_t *atlas = nullptr, *mask = nullptr;
             uint8_t *out = nullptr;
             uint32_t w = 0, h = 0, by0 = 0, by1 = 0;
-            bool run_slice = false, batch = false;
+            bool batch = false;
             {
                 std::unique_lock<std::mutex> lock(mu_);
                 cv_work_.wait(lock, [this, seen] { return stop_ || gen_ != seen; });
                 if (stop_)
                     return;
                 seen = gen_;
-                if (idx < active_workers_) {
-                    run_slice = true;
-                    atlas = atlas_;
-                    mask = mask_;
-                    batch = batch_;
-                    w = w_;
-                    h = h_;
-                    out = out_;
-                    const uint32_t t = idx + 1;
-                    by0 = bounds_[t];
-                    by1 = bounds_[t + 1];
-                }
+                atlas = atlas_;
+                mask = mask_;
+                batch = batch_;
+                w = w_;
+                h = h_;
+                out = out_;
+                by0 = split_;
+                by1 = h / 4;
             }
-            if (run_slice) {
-                scratch.stats = {};
-                pack_rows(atlas, w, h, by0, by1, out, true, &scratch, mask, batch);
-                std::lock_guard<std::mutex> lock(mu_);
-                if (collect_)
-                    totals_.add(scratch.stats);
-                if (--remaining_ == 0)
-                    cv_done_.notify_one();
-            }
+            scratch.stats = {};
+            pack_rows(atlas, w, h, by0, by1, out, true, &scratch, mask, batch);
+            std::lock_guard<std::mutex> lock(mu_);
+            if (collect_)
+                totals_.add(scratch.stats);
+            remaining_ = false;
+            cv_done_.notify_one();
         }
     }
 
@@ -1042,16 +1026,15 @@ private:
     std::mutex mu_;
     std::condition_variable cv_work_;
     std::condition_variable cv_done_;
-    std::vector<std::thread> workers_;
-    std::vector<uint32_t> bounds_;
+    std::thread worker_;
     PackScratch caller_scratch_;
     PackStats totals_;
     bool collect_ = false, batch_ = false;
     const uint8_t *atlas_ = nullptr, *mask_ = nullptr;
     uint8_t *out_ = nullptr;
-    uint32_t w_ = 0, h_ = 0, active_workers_ = 0, remaining_ = 0;
+    uint32_t w_ = 0, h_ = 0, split_ = 0;
     uint64_t gen_ = 0;
-    bool stop_ = false;
+    bool stop_ = false, remaining_ = false;
 };
 
 PackPool &pack_pool()
@@ -1101,7 +1084,7 @@ void pack_blocks(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, uns
 void pack_marked(const uint8_t *atlas, uint32_t w, uint32_t h, const uint8_t *mask,
                  uint8_t *out, unsigned threads, PackStats *stats, bool batch)
 {
-    const unsigned n = std::min(threads, h / 4);
+    const unsigned n = std::min({threads, h / 4, kMaxPackThreads});
     if (n <= 1) {
         auto &scratch = local_scratch();
         scratch.stats = {};
@@ -1109,7 +1092,7 @@ void pack_marked(const uint8_t *atlas, uint32_t w, uint32_t h, const uint8_t *ma
         if (stats)
             stats->add(scratch.stats);
     } else {
-        pack_pool().run(atlas, w, h, out, n, mask, stats, batch);
+        pack_pool().run(atlas, w, h, out, mask, stats, batch);
     }
 }
 

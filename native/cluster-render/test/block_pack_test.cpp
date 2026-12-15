@@ -133,7 +133,7 @@ static void roundtrip(const std::vector<uint8_t> &a, int *worst, double *psnr)
     atlas_to_rgb(a.data(), W, H, rgb.data());
     pack_blocks(a.data(), W, H, packed.data(), 1);
     pack_blocks(a.data(), W, H, split.data(), 3);
-    ok("three threads pack the same bytes as one", split == packed);
+    ok("a larger request capped at two threads packs the same bytes as one", split == packed);
     double se = 0;
     *worst = 0;
     for (uint32_t y = 0; y < H; y++)
@@ -197,7 +197,7 @@ static void bench()
 {
     const std::vector<uint8_t> a = busy_frame();
     std::vector<uint8_t> packed(block_bytes(W, H));
-    for (unsigned threads : {1u, 3u}) {
+    for (unsigned threads : {1u, kMaxPackThreads}) {
         pack_blocks(a.data(), W, H, packed.data(), threads);
         const int n = 30;
         const auto t0 = std::chrono::steady_clock::now();
@@ -243,12 +243,13 @@ static void test_rect_and_differs()
     }
     ok("pack_block_rect matches scalar on narrow, edge and right-boundary spans", edges_same);
     bool pool_same = true;
+    static_assert(kMaxPackThreads == 2, "the native packer uses one persistent helper");
     for (unsigned t : {1u, 2u, 3u, 4u, 2u, 3u}) {
         std::vector<uint8_t> out(block_bytes(W, H));
         pack_blocks(a.data(), W, H, out.data(), t);
         pool_same = pool_same && out == scalar;
     }
-    ok("persistent worker pool matches scalar across varying thread counts", pool_same);
+    ok("two-participant worker pool caps larger requests and matches scalar", pool_same);
     std::vector<uint8_t> mask(scalar.size() / 8);
     bool exact = true;
     for (unsigned t : {3u, 1u, 2u, 3u}) {
@@ -281,7 +282,7 @@ static void test_rect_and_differs()
     bool skewed_exact = skewed_stats.flat + skewed_stats.two + skewed_stats.luma + skewed_stats.rgb == skewed_blocks;
     for (size_t i = 0; i < skewed.size(); ++i)
         skewed_exact = skewed_exact && skewed[i] == (mask[i / 8] ? scalar[i] : 91);
-    ok("parallel packing balances a concentrated band and keeps exact bytes and statistics", skewed_exact);
+    ok("two-participant packing balances a concentrated band and keeps exact bytes and statistics", skewed_exact);
     std::vector<uint8_t> b = a;
     b[(size_t)41 * W + 101] ^= 1;   /* a luma pixel of block (25, 10) */
     ok("block_differs: the block of a changed luma pixel, not its neighbour",

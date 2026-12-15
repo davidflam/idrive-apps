@@ -1357,7 +1357,7 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
             covered += (size_t)b.w * b.h;
         reused_ += covered - converted;
     } else if (out.size() == 1 && out[0].w == bw && out[0].h == bh) {
-        crk::pack_blocks(src, p_.w, p_.h, packed_.data(), load_.contended() ? 2 : kPackThreads, stats);
+        crk::pack_blocks(src, p_.w, p_.h, packed_.data(), kPackThreads, stats);
     } else {
         // Two distant changes on a row need not convert or fit the
         // unchanged blocks between them. Use the final merged write runs.

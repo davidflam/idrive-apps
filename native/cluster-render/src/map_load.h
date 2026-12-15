@@ -17,7 +17,7 @@ public:
     {
         if (limited_)
             return blocks < 16384 ? 1 : 2;
-        return blocks < 8192 ? 1 : blocks < 32768 ? 2 : 3;
+        return blocks < 8192 ? 1 : 2;
     }
 
     // Cumulative schedstat wait in microseconds. A missing or reset counter

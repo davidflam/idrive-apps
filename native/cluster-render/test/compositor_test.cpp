@@ -789,6 +789,9 @@ static void packed_cover()
 static void native_detail()
 {
     MapLoad load;
+    ok("load: at most two packing threads from the first frame",
+       VideoLayer::kPackThreads == 2 && load.threads(8191) == 1 &&
+       load.threads(8192) == 2 && load.threads(86400) == 2);
     load.sample(0, 0);
     load.sample(250, 150000);
     ok("load: transient queue spikes do not disable workers", !load.contended() && !load.due(499));
@@ -798,7 +801,8 @@ static void native_detail()
        load.threads(12000) == 1 && load.threads(50000) == 2);
     load.sample(1000, 450000);
     load.sample(1250, 500000);
-    ok("load: return to parallel after two low waits", !load.contended());
+    ok("load: return to parallel after two low waits without a third thread",
+       !load.contended() && load.threads(12000) == 2 && load.threads(50000) == 2);
     load.sample(1500, 700000);
     load.sample(1750, 900000);
     load.sample(2000, -1);
@@ -961,14 +965,14 @@ static void native_detail()
 
 // Exercise the indexed path used on the panel, including the late
 // side refresh. Compare the GPU dictionary lookup with scalar packing.
-static void native_indexed()
+static void native_indexed(unsigned fps, unsigned layout)
 {
     Rig r(5500 * 1024, CompositorLimits(), false, true);
     const uint32_t w = 1920, h = 720;
     VideoParams vp;
     vp.w = w;
     vp.h = h;
-    vp.fps = 20;
+    vp.fps = fps;
     vp.level_bits = 0;
     vp.native_detail = vp.map_updates = vp.always_packed = true;
     std::string err;
@@ -990,13 +994,25 @@ static void native_indexed()
         bool match = false;
         for (const auto &q : g->shown.quads) {
             const auto it = q.second.uniforms.find("u_indexed");
-            if (it == q.second.uniforms.end() || it->second[0] != 1)
+            if (it == q.second.uniforms.end() || it->second[0] != layout)
                 continue;
             const auto &buf = g->shown.buffers.at(q.second.textures.at("u_image")).px;
             const size_t prefix = ((h / 4 + 3) / 4) * (w / 4) * 8;
             match = buf.size() == expected.size();
             for (size_t i = 0; match && i < expected.size() / 8; ++i) {
-                const size_t off = prefix + 8 * (buf[2 * i] + 256 * buf[2 * i + 1]);
+                size_t pos = 2 * i;
+                if (layout == 3) {
+                    // The first 12 rows address 2x2 squares. Rows 12..44
+                    // hold four little-endian colour IDs for each square.
+                    const size_t entry = 2 * (i / 960 * 240 + i % 480 / 2);
+                    const size_t square = buf[entry] + 256 * buf[entry + 1];
+                    if (square >= 33 * 480) {
+                        match = false;
+                        break;
+                    }
+                    pos = 12 * 3840 + 8 * square + 4 * (i / 480 % 2) + 2 * (i % 2);
+                }
+                const size_t off = prefix + 8 * (buf[pos] + 256 * buf[pos + 1]);
                 match = off + 8 <= buf.size() && !std::memcmp(buf.data() + off, expected.data() + 8 * i, 8);
             }
         }
@@ -1091,14 +1107,47 @@ static void native_filter()
     VideoParams vp;
     vp.w = w;
     vp.h = h;
-    vp.fps = 20;
     vp.level_bits = 0;
     vp.native_detail = vp.map_updates = vp.always_packed = true;
-    vp.fps = 23;
-    const bool single = !vp.pair_ids();
-    vp.fps = 24;
-    ok("native map: grouped IDs start at 24 fps", single && vp.pair_ids());
-    vp.fps = 20;
+    for (unsigned fps : {20u, 24u}) {
+        struct BusyLayer : VideoLayer {
+            using VideoLayer::VideoLayer;
+            void contend()
+            {
+                load_.sample(0, 0);
+                load_.sample(250, 150000);
+                load_.sample(500, 300000);
+            }
+        };
+        vp.fps = fps;
+        FakeGraph display;
+        crk::UploadPacer budget(5500*1024, 250);
+        BusyLayer busy(1, 0, 1, budget, 1, 2, vp, 0, true, true);
+        std::string why;
+        if (!busy.attach(&display, 0, &why)) {
+            ok("native grouped map: attach", false);
+            return;
+        }
+        busy.arrange(true, 0);
+        busy.contend();
+        std::vector<uint8_t> frame(w*h*3/2, 128);
+        for (int now : {500, 600, 700}) {
+            std::fill_n(frame.begin(), w*180, uint8_t(now / 5));
+            busy.offer(frame.data(), now);
+            const bool wrote = busy.stage(now) == Stage::Wrote;
+            if (wrote)
+                busy.committed(display.flush(now), now);
+            ok("native grouped map: fresh frame", wrote);
+        }
+        const auto &t = busy.timing();
+        ok("native 20/24 fps: grouped IDs survive dense updates under contention",
+           vp.pair_ids() && t.dictionary.squares == 3 && busy.write_stats().frames == 3);
+        ok("native 20/24 fps: serial scan and single-pass dictionary under contention",
+           t.contended && !t.plan_parallel && t.single_pass == 2 && !t.dictionary.probes);
+    }
+    // Keep exercising the individual-ID filter and recovery path at a lower rate.
+    vp.fps = 19;
+    ok("native map: individual IDs below 20 fps", !vp.pair_ids());
     VideoLayer layer(1, 0, 1, pacer, 1, 2, vp, 0, true, true);
     std::string err;
     if (!layer.attach(&graph, 0, &err)) {
@@ -5415,7 +5464,9 @@ int main()
     packed_cover();
     native_detail();
     native_prefetch();
-    native_indexed();
+    native_indexed(19, 1);
+    native_indexed(20, 3);
+    native_indexed(24, 3);
     native_filter();
     compact_runs();
     compact_updates();

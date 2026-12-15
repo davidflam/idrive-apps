@@ -80,7 +80,7 @@ private:
     {
         return fixed_ + gpu_rate_ * gpu + upload_rate_ * bytes;
     }
-    // The CPU changes its worker count at 32768 blocks.
+    // Keep separate CPU cost histories for small and large batches.
     double &rate(unsigned n) { return cpu_rate_[n >= 32768]; }
     double rate(unsigned n) const { return cpu_rate_[n >= 32768]; }
     static void update(double &mean, double sample)

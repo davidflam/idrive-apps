@@ -127,7 +127,7 @@ struct VideoParams {
         return native_detail && map_updates && always_packed && pan_blocks &&
                !palette && w == 1920 && h == 720;
     }
-    bool pair_ids() const { return native_panel() && fps >= 24; }
+    bool pair_ids() const { return native_panel() && fps >= 20; }
     bool can_filter() const { return native_panel() && dirty_threshold >= 8 && dirty_settle_ms > 0; }
 };
 
@@ -154,9 +154,9 @@ class VideoLayer : public Layer {
 public:
     /* The packed quad gives way to the exact atlas once no update has needed
      * it for this long, and the packing runs on this many threads (the
-     * caller's and two more; MGU has four cores). */
+     * caller and at most one helper). */
     static const int64_t kRefineMs = 250;
-    static const unsigned kPackThreads = 3;
+    static const unsigned kPackThreads = crk::kMaxPackThreads;
     /* always_packed: rects a write at most, fewer than an exact write can
      * take (1088x480: 204 tiles, up to 152 before it goes whole). */
     static const size_t kPackedRects = 64;

@@ -83,10 +83,13 @@ struct ChromaStats {
                 const uint8_t *packed, const uint8_t *previous);
 };
 
+/* The packer deliberately uses at most the caller and one persistent helper.
+ * More runnable workers increased run-queue delay on the four-core head unit. */
+constexpr unsigned kMaxPackThreads = 2;
+
 /* Packs the w x h picture of a w x atlas_height(h) atlas into out
- * (block_bytes(w, h)), its block rows split between `threads` threads (the
- * caller's and threads - 1 started for the call; the caller's packs the
- * rows of any that cannot start). */
+ * (block_bytes(w, h)), its block rows split between at most `threads`
+ * participants, capped by kMaxPackThreads. */
 void pack_blocks(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, unsigned threads, PackStats *stats = nullptr);
 /* The same on one thread without SSE2, which pack_blocks equals byte for
  * byte. */
