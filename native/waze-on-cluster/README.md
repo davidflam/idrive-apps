@@ -544,7 +544,7 @@ in the app tests RAMSES effects separately.
   import and fence flags, GPU renderer, GLES version and compute limits.
   On ES 3.1 hardware each `rgb:` pass fits RGB565 endpoints and selectors
   for all 4x4 blocks of one sampled atlas. It compares all eight bytes per
-  block with the three-thread CPU packer. This excludes dirty-region
+  block with the two-thread CPU packer. This excludes dirty-region
   selection, dictionary updates and display transfer. With no valid input
   the synthetic grayscale and histogram test runs instead. Known software
   renderers skip both trials in the shipped helper.

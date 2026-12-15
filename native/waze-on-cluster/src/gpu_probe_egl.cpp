@@ -160,7 +160,7 @@ bool rgb_trial(GL &gl)
         }
         gl.finish();
         const auto cpu = now_us();
-        crk::pack_blocks(atlas.data(), w, h, expected.data(), 3);
+        crk::pack_blocks(atlas.data(), w, h, expected.data(), crk::kMaxPackThreads);
         const auto start = now_us();
         gl.bind_buffer(GL_SHADER_STORAGE_BUFFER, buffers[0]);
         gl.buffer_sub_data(GL_SHADER_STORAGE_BUFFER, 0, atlas.size(), atlas.data());

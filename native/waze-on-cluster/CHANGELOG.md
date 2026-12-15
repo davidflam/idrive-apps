@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Report only the one- and two-thread packing modes supported by the shared
+renderer in the CPU benchmark. Use two threads for the GPU comparison.
+
 Allow 24 fps as a fixed map rate alongside 20, 25 and 30 fps. Existing
 settings and automatic profiles keep their rates.
 

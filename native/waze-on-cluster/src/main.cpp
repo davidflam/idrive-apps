@@ -939,7 +939,7 @@ void usage()
 }
 
 /* Times pan_blocks' packing (4:2:0 to RGB and the block fit) of each
- * tex_size I420 frame in the file on 1 to 4 threads, ten rounds each. */
+ * tex_size I420 frame in the file on each supported thread count, ten rounds each. */
 int bench_pack(const Config &cfg, const char *path)
 {
     uint32_t w = 0, h = 0;
@@ -966,7 +966,7 @@ int bench_pack(const Config &cfg, const char *path)
     if (atlases.empty()) { std::fprintf(stderr, "bench-pack: no whole %ux%u frame in %s\n", w, h, path); return 2; }
     std::vector<uint8_t> out(block_bytes(w, h));
     std::printf("bench-pack: %zu frames of %ux%u, %zu B packed each\n", atlases.size(), w, h, out.size());
-    for (unsigned threads = 1; threads <= 4; threads++) {
+    for (unsigned threads = 1; threads <= crk::kMaxPackThreads; threads++) {
         double sum = 0, worst = 0;
         int n = 0;
         for (int round = 0; round < 10; round++)
