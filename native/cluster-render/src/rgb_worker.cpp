@@ -137,6 +137,8 @@ struct Context {
     using TexImage = void (*)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
     using TexSubImage = void (*)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *);
     using DestroyBo = void (*)(void *);
+    using MapBo = void *(*)(void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t *, void **);
+    using UnmapBo = void (*)(void *, void *);
     static constexpr GLenum sync_gpu_commands_complete = 0x9117;
     static constexpr GLbitfield sync_flush_commands_bit = 0x1;
     static constexpr GLenum already_signaled = 0x911a;
@@ -149,7 +151,7 @@ struct Context {
     static constexpr GLenum texture_min_filter = 0x2801;
     static constexpr GLenum texture_mag_filter = 0x2800;
     static constexpr GLenum nearest = 0x2600;
-    static constexpr unsigned chunk_blocks = 16384;
+    static constexpr unsigned chunk_blocks = 8192;
 
     EGL egl;
     Display owner;
@@ -179,6 +181,8 @@ struct Context {
     TexImage tex_image = nullptr;
     TexSubImage tex_sub_image = nullptr;
     DestroyBo destroy_bo = nullptr;
+    MapBo map_bo = nullptr;
+    UnmapBo unmap_bo = nullptr;
     GLuint queries[2]{};
     GLuint dma_texture = 0;
     EGLImage dma_image = nullptr;
@@ -273,6 +277,8 @@ struct Context {
         auto create = symbol<void *(*)(void *, uint32_t, uint32_t, uint32_t, uint32_t)>(owner.gbm_lib, "gbm_bo_create");
         auto export_fd = symbol<int (*)(void *)>(owner.gbm_lib, "gbm_bo_get_fd");
         auto pitch = symbol<uint32_t (*)(void *)>(owner.gbm_lib, "gbm_bo_get_stride");
+        map_bo = symbol<MapBo>(owner.gbm_lib, "gbm_bo_map");
+        unmap_bo = symbol<UnmapBo>(owner.gbm_lib, "gbm_bo_unmap");
         destroy_bo = symbol<DestroyBo>(owner.gbm_lib, "gbm_bo_destroy");
         gen_textures = gl.load<GenTextures>(egl, "glGenTextures");
         delete_textures = gl.load<DeleteTextures>(egl, "glDeleteTextures");
@@ -290,6 +296,19 @@ struct Context {
         dma_stride = pitch(dma_bo);
         dma_size = dma_stride * texture_height;
         dma_fd = export_fd(dma_bo);
+        bool worker_mappable = false;
+        if (map_bo && unmap_bo) {
+            uint32_t mapped_stride = 0;
+            void *token = nullptr;
+            void *mapped = map_bo(dma_bo, 0, 0, texture_width, texture_height, 2,
+                                  &mapped_stride, &token); // write
+            if (mapped && mapped != MAP_FAILED && mapped_stride >= crs::RgbRows::width) {
+                worker_mappable = true;
+                unmap_bo(dma_bo, token);
+            } else if (mapped && mapped != MAP_FAILED) {
+                unmap_bo(dma_bo, token);
+            }
+        }
         const EGLint attrs[] = {EGL_WIDTH, EGLint(texture_width), EGL_HEIGHT, EGLint(texture_height),
                                 0x3271, abgr8888, 0x3272, dma_fd, 0x3273, 0,
                                 0x3274, EGLint(dma_stride), EGL_NONE};
@@ -305,6 +324,8 @@ struct Context {
         if (!no_error(gl, "DMA-BUF texture"))
             return false;
         capabilities |= crs::RgbChannel::DmaBufInput;
+        if (worker_mappable)
+            capabilities |= crs::RgbChannel::DmaBufWorkerMap;
         return true;
     }
 
@@ -504,6 +525,55 @@ struct Context {
         GLsync fences[2]{};
         unsigned offsets[2]{}, counts[2]{};
 
+        // A DMA-BUF export may be usable by EGL while its file descriptor
+        // rejects mmap() in the parent. GBM still owns the allocation and
+        // can provide a coherent CPU mapping here. Copy the same bounded
+        // rows staged through the shared channel, then unmap before GLES
+        // samples the image.
+        if (channel->dma_active == crs::RgbChannel::DmaWorkerMap) {
+            if (!(capabilities & crs::RgbChannel::DmaBufWorkerMap) || !map_bo || !unmap_bo) {
+                channel->dma_active = crs::RgbChannel::DmaDisabled;
+                dma = false;
+            }
+            const crs::RgbRows rows(channel->ids[0], channel->ids[n-1]);
+            uint32_t stride = 0;
+            void *token = nullptr;
+            const uint64_t copy_start = now_us();
+            const bool attempted = dma;
+            auto *mapping = dma ? static_cast<uint8_t *>(map_bo(dma_bo, 0, 0, 480, 1080, 2,
+                                                                 &stride, &token)) // write
+                                : nullptr;
+            const bool source_bounds = rows.y_offset + rows.y_bytes <= sizeof channel->atlas &&
+                                       rows.uv_offset + rows.uv_bytes <= sizeof channel->atlas;
+            const bool destination_bounds = stride >= crs::RgbRows::width &&
+                                            size_t(stride) * 1080 <= dma_size;
+            if (!mapping || mapping == MAP_FAILED || !source_bounds || !destination_bounds) {
+                const int error = errno;
+                if (mapping && mapping != MAP_FAILED)
+                    unmap_bo(dma_bo, token);
+                fprintf(stderr, "cluster-rgb-worker: DMA-BUF worker mapping disabled: %s stride=%u size=%u\n",
+                        !attempted ? "capability unavailable" :
+                        (!mapping || mapping == MAP_FAILED ? strerror(error) : "invalid bounds"),
+                        stride, dma_size);
+                capabilities &= ~uint32_t(crs::RgbChannel::DmaBufWorkerMap);
+                channel->dma_active = crs::RgbChannel::DmaDisabled;
+                dma = false;
+            } else {
+                const auto copy = [&](size_t offset, size_t bytes) {
+                    const size_t first = offset / crs::RgbRows::width;
+                    const size_t rows_count = bytes / crs::RgbRows::width;
+                    for (size_t row = 0; row < rows_count; ++row)
+                        memcpy(mapping + (first + row) * stride,
+                               channel->atlas + offset + row * crs::RgbRows::width,
+                               crs::RgbRows::width);
+                };
+                copy(rows.y_offset, rows.y_bytes);
+                copy(rows.uv_offset, rows.uv_bytes);
+                unmap_bo(dma_bo, token);
+                upload_us += now_us() - copy_start;
+            }
+        }
+
         const auto collect = [&](unsigned slot) {
             const uint64_t sync_start = now_us();
             if (fences[slot]) {
@@ -621,7 +691,7 @@ struct Context {
         channel->worker_us = done-start;
         channel->capabilities = capabilities;
         channel->chunks = chunks;
-        channel->dma_used = dma;
+        channel->dma_used = dma ? channel->dma_active : crs::RgbChannel::DmaDisabled;
         channel->gpu_ns = gpu_timer_valid ? gpu_ns : 0;
         channel->changed_count = 0;
         if (channel->detect_changes)
@@ -660,13 +730,14 @@ int main()
     channel->dma_stride = context.capabilities & crs::RgbChannel::DmaBufInput ? context.dma_stride : 0;
     channel->dma_size = context.capabilities & crs::RgbChannel::DmaBufInput ? context.dma_size : 0;
     fprintf(stderr, "cluster-rgb-worker: dma_buf_import=%d modifiers=%d async_pipeline=%d gpu_timer=%d "
-                    "fused_detection=%d dma_buf_input=%d source=%s\n",
+                    "fused_detection=%d dma_buf_input=%d worker_map=%d source=%s\n",
             !!(context.capabilities & crs::RgbChannel::DmaBufImport),
             !!(context.capabilities & crs::RgbChannel::DmaBufModifiers),
             !!(context.capabilities & crs::RgbChannel::AsyncPipeline),
             !!(context.capabilities & crs::RgbChannel::GpuTimer),
             !!(context.capabilities & crs::RgbChannel::FusedDetection),
             !!(context.capabilities & crs::RgbChannel::DmaBufInput),
+            !!(context.capabilities & crs::RgbChannel::DmaBufWorkerMap),
             context.capabilities & crs::RgbChannel::DmaBufInput ? "dma-buf" : "memfd");
     // Compile lazily inside drivers and prove one sparse block before ready.
     memset(channel->atlas, 128, sizeof channel->atlas);

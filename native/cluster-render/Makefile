@@ -76,7 +76,7 @@ CLIENT_SRC = client/client.cpp client/protocol.cpp client/text.cpp
 	test-ramses test-ramses27 test-dlt clean
 
 KIT_TESTS = $(H)/map_upload_test $(H)/yuv_atlas_test $(H)/frame_clock_test $(H)/block_pack_test $(H)/palette_test
-CPP_TESTS = $(H)/hybrid_pack_test $(H)/log_test $(H)/slots_test $(H)/governor_test $(H)/ceiling_test $(H)/compositor_test $(H)/video_composite_test \
+CPP_TESTS = $(H)/hybrid_pack_test $(H)/rgb_process_test $(H)/log_test $(H)/slots_test $(H)/governor_test $(H)/ceiling_test $(H)/compositor_test $(H)/video_composite_test \
 	$(H)/occlusion_test \
 	$(H)/service_test $(H)/idle_memory_test \
 	$(H)/dcsm2_port_test $(H)/ramses_console_test $(H)/ramses_dlt_test $(H)/dcsm27_port_test $(H)/generation_test $(H)/holds_test \
@@ -173,6 +173,9 @@ $(KO)/%.o: %.cpp
 -include $(wildcard $(O)/*/*.d $(KO)/*/*.d)
 
 $(H)/hybrid_pack_test: $(O)/test/hybrid_pack_test.o $(O)/src/hybrid_pack.o $(O)/src/rgb_process.o $(O)/kit/block_pack.o $(O)/src/log.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
+
+$(H)/rgb_process_test: $(O)/test/rgb_process_test.o $(O)/src/rgb_process.o $(O)/src/log.o
 	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
 
 .PHONY: test-hybrid-gl

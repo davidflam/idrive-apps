@@ -9,6 +9,28 @@
 
 namespace crs {
 
+namespace {
+const char *dma_source(uint32_t source)
+{
+    switch (source) {
+    case RgbChannel::DmaParentMap: return "parent-map";
+    case RgbChannel::DmaWorkerMap: return "worker-map";
+    case RgbChannel::DmaSynthetic: return "synthetic";
+    default: return "memfd";
+    }
+}
+}
+
+unsigned HybridPack::retry_delay_ms() const
+{
+    // Tests use a short deterministic circuit-breaker delay. Production
+    // backs off to at most one probe a minute when the driver remains slow.
+    if (timeout_ms_)
+        return 25;
+    const unsigned shift = std::min(timeout_strikes_ ? timeout_strikes_ - 1 : 0u, 6u);
+    return std::min(60000u, 1000u << shift);
+}
+
 HybridPack::HybridPack(const std::string &worker, int timeout_ms) : timeout_ms_(timeout_ms)
 {
     path_ = worker;
@@ -47,7 +69,7 @@ bool HybridPack::capture_reference(const uint8_t *shown)
 }
 
 bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, size_t changed,
-                      std::vector<uint8_t> &packed, crk::PackStats *stats, bool detect)
+                      std::vector<uint8_t> &packed, crk::PackStats *stats, bool detect, const MapLoad &load)
 {
     if (disabled_ || mask.size() != RgbChannel::blocks || packed.size() != mask.size()*8)
         return false;
@@ -57,18 +79,39 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
             return false;
         }
         retry_at_ = 0;
-        trials_ = detections_ = capture_delay_ = 0;
-        cost_ = PackCost{};
+        if (timeout_restart_) {
+            // Preserve the measured CPU/GPU cost model. A fresh worker gets
+            // one complete CPU audit before its output becomes authoritative.
+            verify_next_ = true;
+        } else {
+            trials_ = detections_ = capture_delay_ = 0;
+            cost_ = PackCost{};
+        }
+        timeout_restart_ = false;
         report_caps_ = true;
         cld::log('I', "hybrid RGB: restarting worker, CPU until verified");
         if (!process_.start(path_)) {
-            disabled_ = true;
+            if (timeout_strikes_) {
+                timeout_restart_ = true;
+                const unsigned retry_ms = retry_delay_ms();
+                retry_at_ = cld::now_ms() + retry_ms;
+                cld::log('W', "hybrid RGB: restart failed (%s), retrying in %u ms",
+                         process_.failure().c_str(), retry_ms);
+            } else
+                disabled_ = true;
             return false;
         }
     }
     RgbChannel *job = process_.ready();
     if (!job && process_.failed()) {
-        if (!startup_retried_) {
+        if (timeout_strikes_) {
+            ++timeout_strikes_;
+            timeout_restart_ = true;
+            const unsigned retry_ms = retry_delay_ms();
+            retry_at_ = cld::now_ms() + retry_ms;
+            cld::log('W', "hybrid RGB: recovery startup failed (%s), retrying in %u ms (strike %u)",
+                     process_.failure().c_str(), retry_ms, timeout_strikes_);
+        } else if (!startup_retried_) {
             startup_retried_ = true;
             retry_at_ = cld::now_ms() + 1000;
             cld::log('W', "hybrid RGB: startup failed (%s), retrying worker in 1000 ms",
@@ -83,14 +126,15 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
     }
     if (job && report_caps_) {
         report_caps_ = false;
-        cld::log('I', "hybrid RGB: dma_buf_import %d modifiers %d async_pipeline %d gpu_timer %d fused_detection 0 dma_buf_verified %d dma_buf_input %d source %s",
+        cld::log('I', "hybrid RGB: dma_buf_import %d modifiers %d async_pipeline %d gpu_timer %d fused_detection 0 dma_buf_verified %d dma_buf_input %d worker_map %d source %s",
                  !!(job->capabilities & RgbChannel::DmaBufImport),
                  !!(job->capabilities & RgbChannel::DmaBufModifiers),
                  !!(job->capabilities & RgbChannel::AsyncPipeline),
                  !!(job->capabilities & RgbChannel::GpuTimer),
                  !!(job->capabilities & RgbChannel::DmaBufVerified),
                  !!(job->capabilities & RgbChannel::DmaBufInput),
-                 job->dma_active ? "dma-buf" : "memfd");
+                 !!(job->capabilities & RgbChannel::DmaBufWorkerMap),
+                 dma_source(job->dma_active));
     }
     if (!job || changed < 8192) {
         ++cpu_;
@@ -104,8 +148,7 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
     const auto us = [](Clock::duration d) { return long(std::chrono::duration_cast<std::chrono::microseconds>(d).count()); };
     const auto begin = Clock::now();
     auto cpu_pack = [&](const uint8_t *selected, unsigned n) {
-        crk::pack_marked(atlas, 1920, 720, selected, packed.data(),
-                         n < 8192 ? 1 : n < 32768 ? 2 : 3, stats);
+        crk::pack_marked(atlas, 1920, 720, selected, packed.data(), load.threads(n), stats, load.batch());
     };
     ids_.clear();
     ids_.reserve(RgbChannel::blocks);
@@ -130,7 +173,7 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
     // the GPU. The CPU's top and bottom row workers can run in parallel.
     const unsigned skip = (changed - count) / 2;
     detect = detect && (job->capabilities & RgbChannel::FusedDetection);
-    const bool audit = trials_ < 2 || trials_ % 60 == 0 || (detect && detections_ < 2);
+    const bool audit = verify_next_ || trials_ < 2 || trials_ % 60 == 0 || (detect && detections_ < 2);
     const unsigned cpu_blocks = audit ? changed : changed - count;
     const auto ids = ids_.data() + skip;
     const RgbRows rows(ids[0], ids[count-1]);
@@ -172,14 +215,15 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
     const int wait_ms = timeout_ms_ ? timeout_ms_ : cost_.wait_ms(count, transfer_bytes, us(cpu_end-cpu_start));
     if (!process_.finish(wait_ms)) {
         if (process_.timed_out()) {
-            // A fresh process repeats shader warm-up and full audits.
-            // Allow one recovery per service, even across layer changes.
-            disabled_ = retried_;
-            retried_ = true;
-            if (!disabled_)
-                retry_at_ = cld::now_ms() + 1000;
-            cld::log('W', "hybrid RGB: timeout wait_ms %d retry_ms %u trials %u gpu_blocks %u cpu_only %d",
-                     wait_ms, disabled_ ? 0u : 1000u, trials_, count, disabled_);
+            // A timeout is operational evidence, not a permanent capability
+            // failure. Use a bounded circuit breaker and keep drawing on CPU.
+            ++timeout_strikes_;
+            recovery_jobs_ = 0;
+            timeout_restart_ = true;
+            const unsigned retry_ms = retry_delay_ms();
+            retry_at_ = cld::now_ms() + retry_ms;
+            cld::log('W', "hybrid RGB: timeout wait_ms %d retry_ms %u strike %u trials %u gpu_blocks %u cpu_only 0",
+                     wait_ms, retry_ms, timeout_strikes_, trials_, count);
         } else {
             disabled_ = true;
             cld::log('W', "hybrid RGB: worker failed, CPU only after %u trials", trials_);
@@ -187,6 +231,12 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
         return recover();
     }
     const auto received = Clock::now();
+    verify_next_ = false;
+    if (timeout_strikes_ && ++recovery_jobs_ >= 8) {
+        cld::log('I', "hybrid RGB: recovered after %u successful jobs, clearing %u timeout strikes",
+                 recovery_jobs_, timeout_strikes_);
+        timeout_strikes_ = recovery_jobs_ = 0;
+    }
 
     capture_delay_ = 0;
     unsigned detected = 0;
@@ -262,12 +312,12 @@ bool HybridPack::pack(const uint8_t *atlas, const std::vector<uint8_t> &mask, si
         cld::log('I', "hybrid RGB: %s probe %d CPU %u GPU %u split %u cpu_blocks %u gpu_blocks %u "
                  "checked %u ok atlas_bytes %zu cpu_est_us %.0f predicted_us %.0f wall_us %ld "
                  "cpu_us %ld worker_us %u upload_us %u dispatch_us %u read_wait_us %u "
-                 "sync_us %u copy_us %u gpu_ns %llu chunks %u dma %d stage_us %ld parent_wait_us %ld merge_us %ld wait_ms %d",
+                 "sync_us %u copy_us %u gpu_ns %llu chunks %u dma %d dma_source %s stage_us %ld parent_wait_us %ld merge_us %ld wait_ms %d",
                  audit ? "audit" : cpu_blocks ? "split" : "live", choice.probe, cpu_, gpu_, split_,
                  cpu_blocks, count, checked, rows.y_bytes + rows.uv_bytes, choice.cpu_us, choice.predicted_us,
                  elapsed, cpu_us, job->worker_us, job->upload_us, job->compute_us, job->read_us,
                  job->sync_us, job->copy_us, (unsigned long long)job->gpu_ns, job->chunks, job->dma_used,
-                 stage_us, us(received-cpu_end),
+                 dma_source(job->dma_used), stage_us, us(received-cpu_end),
                  elapsed-us(received-begin), wait_ms);
     return true;
 }

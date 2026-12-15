@@ -10,6 +10,10 @@ namespace crs {
 // depends on the distribution of changes, even for equal block counts.
 class PackCost {
 public:
+    // The worker alternates two SSBO sets in 8,192-block chunks. Bound a job
+    // to four chunks so readback overlaps the following dispatch without an
+    // unbounded queue growing while the compositor is already waiting.
+    static constexpr unsigned max_gpu_blocks = 32768;
     struct Choice {
         unsigned gpu;
         double cpu_us, predicted_us;
@@ -25,7 +29,7 @@ public:
         const bool probe = jobs_ < 3 || skipped_ >= 47;
         const unsigned trial_part = jobs_ == 0 ? 4 : 2;
         for (unsigned part = 1; part <= 4; ++part) {
-            const unsigned n = blocks * part / 4;
+            const unsigned n = std::min(max_gpu_blocks, blocks * part / 4);
             const unsigned first = (blocks - n) / 2;
             const RgbRows rows(ids ? ids[first] : 0, ids ? ids[first+n-1] : RgbChannel::blocks-1);
             const double gpu = worker(n, rows.y_bytes + rows.uv_bytes) + jitter_ * .5;

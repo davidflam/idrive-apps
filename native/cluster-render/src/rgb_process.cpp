@@ -251,12 +251,23 @@ bool RgbProcess::receive_ready()
             const off_t fd_size = dma_fd_ >= 0 ? lseek(dma_fd_, 0, SEEK_END) : -1;
             const bool bounds = fd_size < 0 || uint64_t(fd_size) >= dma_size_;
             if (dma_fd_ >= 0 && metadata && bounds) {
-                void *mapping = mmap(nullptr, dma_size_, PROT_READ | PROT_WRITE, MAP_SHARED, dma_fd_, 0);
+                // The renderer only writes this allocation. Some DRM
+                // exporters reject a read/write mapping while permitting a
+                // write-only one, so request exactly the access we need.
+                void *mapping = mmap(nullptr, dma_size_, PROT_WRITE, MAP_SHARED, dma_fd_, 0);
                 if (mapping != MAP_FAILED) {
                     dma_ = static_cast<uint8_t *>(mapping);
-                    channel_->dma_active = 1;
+                    channel_->dma_active = RgbChannel::DmaParentMap;
+                } else if (channel_->capabilities & RgbChannel::DmaBufWorkerMap) {
+                    const int error = errno;
+                    const int flags = fcntl(dma_fd_, F_GETFL);
+                    log_info("rgb GPU DMA-BUF parent mapping unavailable: %s (fd flags 0x%x), using worker mapping",
+                             strerror(error), flags);
+                    channel_->dma_active = RgbChannel::DmaWorkerMap;
+                    close(dma_fd_);
+                    dma_fd_ = -1;
                 } else {
-                    log_warn("rgb GPU DMA-BUF input unavailable: mapping failed: %s", strerror(errno));
+                    log_warn("rgb GPU DMA-BUF input unavailable: parent mapping failed: %s", strerror(errno));
                     close(dma_fd_);
                     dma_fd_ = -1;
                 }
@@ -284,12 +295,12 @@ bool RgbProcess::receive_ready()
 
 bool RgbProcess::stage(const uint8_t *atlas, const RgbRows &rows)
 {
-    if (!dma_ || !channel_ || !channel_->dma_active || channel_->dma_stride < RgbRows::width)
+    if (!channel_ || channel_->dma_active != RgbChannel::DmaParentMap || !dma_ ||
+        channel_->dma_stride < RgbRows::width)
         return false;
     DmaBufSync sync{kDmaBufSyncWrite};
     if (ioctl(dma_fd_, CRS_DMA_BUF_IOCTL_SYNC, &sync) != 0) {
-        log_warn("rgb GPU DMA-BUF input disabled: start sync failed: %s", strerror(errno));
-        channel_->dma_active = 0;
+        disable_parent_dma("start sync", errno);
         return false;
     }
     const auto copy = [&](size_t offset, size_t bytes) {
@@ -303,11 +314,30 @@ bool RgbProcess::stage(const uint8_t *atlas, const RgbRows &rows)
     copy(rows.uv_offset, rows.uv_bytes);
     sync.flags = kDmaBufSyncWrite | kDmaBufSyncEnd;
     if (ioctl(dma_fd_, CRS_DMA_BUF_IOCTL_SYNC, &sync) != 0) {
-        log_warn("rgb GPU DMA-BUF input disabled: end sync failed: %s", strerror(errno));
-        channel_->dma_active = 0;
+        disable_parent_dma("end sync", errno);
         return false;
     }
     return true;
+}
+
+void RgbProcess::disable_parent_dma(const char *stage, int error)
+{
+    if (dma_) {
+        munmap(dma_, dma_size_);
+        dma_ = nullptr;
+        dma_size_ = 0;
+    }
+    if (dma_fd_ >= 0) {
+        close(dma_fd_);
+        dma_fd_ = -1;
+    }
+    const bool worker = channel_ && (channel_->capabilities & RgbChannel::DmaBufWorkerMap);
+    if (channel_)
+        channel_->dma_active = worker ? RgbChannel::DmaWorkerMap : RgbChannel::DmaDisabled;
+    if (worker)
+        log_info("rgb GPU DMA-BUF parent %s unavailable: %s, using worker mapping", stage, strerror(error));
+    else
+        log_warn("rgb GPU DMA-BUF input disabled: %s failed: %s", stage, strerror(error));
 }
 
 bool RgbProcess::submit()

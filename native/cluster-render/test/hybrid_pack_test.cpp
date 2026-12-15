@@ -115,6 +115,25 @@ static std::string startup_worker(bool fail_once, std::string *folder)
     return script;
 }
 
+static std::string counted_worker(std::string *folder)
+{
+    char name[] = "/tmp/cluster-rgb-test.XXXXXX";
+    const char *dir = mkdtemp(name);
+    assert(dir);
+    *folder = dir;
+    char self[4096];
+    const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+    assert(n > 0 && size_t(n) < sizeof self);
+    self[n] = 0;
+    const std::string script = *folder + "/worker";
+    FILE *file = std::fopen(script.c_str(), "w");
+    assert(file);
+    std::fprintf(file, "#!/bin/sh\nprintf x >> '%s/starts'\n", folder->c_str());
+    std::fprintf(file, "export CRS_FAKE_RGB_WORKER=1\nexec '%s'\n", self);
+    assert(std::fclose(file) == 0 && chmod(script.c_str(), 0700) == 0);
+    return script;
+}
+
 static void remove_startup_worker(const std::string &script, const std::string &folder)
 {
     unlink(script.c_str());
@@ -155,10 +174,12 @@ static void policy_test()
         fast.complete(40000, 20000, j < 2, j < 2 ? 22000 : 13000, 5400, j < 2 ? 23000 : 14500);
     const auto best = fast.choose(40000);
     assert(!best.probe && best.gpu > 0 && best.gpu < 40000 && best.predicted_us < best.cpu_us);
-    // A consistently fast GPU may take every changed block.
+    // A consistently fast GPU fills both alternating worker slots, while a
+    // larger frame leaves useful CPU work to overlap with the GPU.
     for (unsigned j = 0; j < 12; ++j)
         fast.complete(40000, 20000, false, 22000, 1500, 22500);
-    assert(fast.choose(40000).gpu == 40000);
+    assert(fast.choose(40000).gpu == PackCost::max_gpu_blocks);
+    assert(fast.choose(86400).gpu <= PackCost::max_gpu_blocks);
     const RgbRows all(0, 86399), top(0, 479), bottom(85920, 86399), middle(480, 959);
     assert(all.y_bytes + all.uv_bytes == 2073600);
     assert(top.y_offset == 0 && top.uv_bytes == 3*1920);
@@ -214,18 +235,33 @@ int main(int argc, char **argv)
             // The test worker backs the DMA sampler with a regular RGBA
             // texture, exercising byteAt() without requiring a DRM device.
             const bool synthetic = !(channel->capabilities & RgbChannel::DmaBufInput) && n == 16385;
-            channel->dma_active = synthetic ? 2 : 0;
+            channel->dma_active = synthetic ? RgbChannel::DmaSynthetic : RgbChannel::DmaDisabled;
             channel->measure_gpu = n % 2;
             channel->gpu_ns = 123;
             std::memset(channel->output, 0xa5, n*8);
-            assert(worker.submit() && worker.finish(channel->dma_active == 2 ? 10000 : 2000));
+            assert(worker.submit() && worker.finish(channel->dma_active == RgbChannel::DmaSynthetic ? 10000 : 2000));
             const bool async = channel->capabilities & RgbChannel::AsyncPipeline;
-            assert(channel->chunks == (async ? (n+16383)/16384 : 1));
+            assert(channel->chunks == (async ? (n+8191)/8192 : 1));
             assert(channel->measure_gpu || !channel->gpu_ns);
-            assert(channel->dma_used == unsigned(synthetic));
+            assert(channel->dma_used == unsigned(synthetic ? RgbChannel::DmaSynthetic
+                                                           : RgbChannel::DmaDisabled));
             assert(!std::memcmp(channel->output, expected.data(), n*8));
         }
-        channel->dma_active = 0;
+        if (!(channel->capabilities & RgbChannel::DmaBufWorkerMap)) {
+            // A driver can lose worker-side mapping at runtime. The same job
+            // falls back to staged shared memory and the process stays usable.
+            channel->count = 16384;
+            channel->dma_active = RgbChannel::DmaWorkerMap;
+            std::memset(channel->output, 0xa5, channel->count*8);
+            assert(worker.submit() && worker.finish(2000));
+            assert(channel->dma_active == RgbChannel::DmaDisabled);
+            assert(channel->dma_used == RgbChannel::DmaDisabled);
+            assert(!std::memcmp(channel->output, expected.data(), channel->count*8));
+            std::memset(channel->output, 0xa5, channel->count*8);
+            assert(worker.submit() && worker.finish(2000));
+            assert(!std::memcmp(channel->output, expected.data(), channel->count*8));
+        }
+        channel->dma_active = RgbChannel::DmaDisabled;
         // Include both image boundaries and the filter taps shared with
         // adjacent 4x4 blocks, in both halves of the UV plane.
         std::memcpy(channel->reference, channel->atlas, sizeof channel->atlas);
@@ -277,30 +313,27 @@ int main(int argc, char **argv)
         assert(started && out == ref);
         remove_startup_worker(startup_path, startup_folder);
 
-        HybridPack restart("/proc/self/exe", 250);
+        std::string restart_folder;
+        const std::string restart_path = counted_worker(&restart_folder);
+        HybridPack restart(restart_path, 250);
         std::fill_n(mask.begin(), 16384, 1);
         crk::pack_marked(atlas.data(), 1920, 720, mask.data(), ref.data(), 3);
-        // Two audits, then an 8192-block split hangs. Poison each output
-        // so that stale data cannot conceal a missing CPU repair.
-        for (unsigned j = 0; j < 6; ++j) {
+        // Each fake worker hangs on its third result. The circuit breaker
+        // repairs that interval on CPU and restarts repeatedly after a short
+        // test delay, without ever trusting stale shared output.
+        unsigned restart_count = 0;
+        for (unsigned j = 0; j < 400 && restart_count < 4; ++j) {
             std::fill(out.begin(), out.end(), 77);
-            bool done = false;
-            for (int retry = 0; retry < 400 && !done; ++retry) {
-                done = restart.pack(atlas.data(), mask, 16384, out, nullptr);
-                if (!done)
-                    usleep(10000);
-            }
-            assert(done && out == ref);
-            if (j == 2)
-                assert(!restart.pack(atlas.data(), mask, 16384, out, nullptr));
-        }
-        // The second timed-out split was repaired, but the worker must
-        // stay off even beyond the former two-second backoff.
-        usleep(2100000);
-        for (unsigned i = 0; i < 20; ++i) {
-            assert(!restart.pack(atlas.data(), mask, 16384, out, nullptr));
+            if (!restart.pack(atlas.data(), mask, 16384, out, nullptr))
+                crk::pack_marked(atlas.data(), 1920, 720, mask.data(), out.data(), 3);
+            assert(out == ref);
+            struct stat state{};
+            if (stat((restart_folder + "/starts").c_str(), &state) == 0)
+                restart_count = state.st_size;
             usleep(10000);
         }
+        assert(restart_count >= 4);
+        remove_startup_worker(restart_path, restart_folder);
     }
     {
         HybridPack detector(mesa ? argv[1] : "/proc/self/exe", 2000);

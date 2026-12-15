@@ -41,6 +41,7 @@ private:
 
     bool receive(char expected, int timeout_ms);
     bool receive_ready();
+    void disable_parent_dma(const char *stage, int error);
     bool child_exited();
     std::string child_failure(const char *fallback);
     void fail(const char *why);

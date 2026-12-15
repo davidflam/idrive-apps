@@ -16,6 +16,16 @@ struct RgbChannel {
         FusedDetection = 1u << 4,
         DmaBufVerified = 1u << 5,
         DmaBufInput = 1u << 6,
+        // The exported file descriptor cannot be mmap()ed by every GBM
+        // driver. In that case the worker can map its owning BO and copy
+        // the staged shared-memory rows before dispatch.
+        DmaBufWorkerMap = 1u << 7,
+    };
+    enum DmaSource : uint32_t {
+        DmaDisabled = 0,
+        DmaParentMap = 1,
+        DmaSynthetic = 2,
+        DmaWorkerMap = 3,
     };
     uint32_t count, upload_us, compute_us, read_us, worker_us;
     uint32_t sync_us, copy_us, capabilities, chunks, measure_gpu;
