@@ -611,6 +611,11 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
             const double divisor = 1000.0 * plans;
             const uint64_t parallel = t.plan_parallel - timing.plan_parallel;
             const uint64_t serial = plans - parallel;
+            log_info("load layer %u: sched_samples %llu contended_plans %llu single_pass %llu batched_rows %llu",
+                     id, (unsigned long long)(t.sampled - timing.sampled),
+                     (unsigned long long)(t.contended - timing.contended),
+                     (unsigned long long)(t.single_pass - timing.single_pass),
+                     (unsigned long long)(t.blocks.batched - timing.blocks.batched));
             log_info("planner layer %u: %llu plans %llu idle %llu parallel, mean ms slot %.2f sample %.2f "
                      "scan %.2f policy %.2f merge %.2f serial_total %.2f parallel_total %.2f",
                      id, (unsigned long long)plans,

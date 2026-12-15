@@ -63,6 +63,7 @@
 #include "layer.h"
 #include "block_pack.h"
 #include "map_upload.h"
+#include "map_load.h"
 #include "occlusion.h"
 #include "palette.h"
 #include "slot_prefetch.h"
@@ -225,6 +226,7 @@ public:
         uint64_t plan_slot = 0, plan_sample = 0, plan_scan = 0, plan_policy = 0, plan_merge = 0;
         uint64_t budget_target = 0, budget_actual = 0, budget_tiles = 0, budget_deferred = 0;
         uint64_t searches = 0, over = 0, work_us = 0;
+        uint64_t sampled = 0, contended = 0, single_pass = 0;
     };
     bool map_cover(const std::string &rects);
     const Timing &timing() const { return timing_; }
@@ -324,6 +326,7 @@ protected:
     /* Milliseconds until the frame clock is due; 0 or less: it is. */
     int64_t clock_wait_ms(int64_t now_ms) const { return clock_.ms_until_due(now_ms); }
 
+    MapLoad load_;
     VideoParams p_;
     int atlas_effect_, block_effect_;
     int atlas_buf_ = 0;

@@ -37,7 +37,7 @@ public:
     // plane patched in physical (already rolled) row order.
     crk::UploadPlan plan(const Bytes &blocks, unsigned bank, bool index);
     crk::UploadPlan patch(const Bytes &src, const std::vector<crk::PixelRect> &blocks,
-                          uint32_t roll, bool index, const uint8_t *mask = nullptr);
+                          uint32_t roll, bool index, const uint8_t *mask = nullptr, bool single_pass = false);
     uint32_t width() const { return stride_ / bpp_; }
     uint32_t bpp() const { return bpp_; }
     void commit(unsigned bank, bool ok);
@@ -91,9 +91,9 @@ private:
     void probe_chunks(const Bytes &blocks, size_t start, size_t end);
     bool parallel_probe(const Bytes &blocks, size_t start);
     void probe_loop();
-    size_t encode(const Bytes &blocks, size_t limit, bool reuse, const uint8_t *mask = nullptr);
+    size_t encode(const Bytes &blocks, size_t limit, bool reuse, const uint8_t *mask = nullptr, bool single_pass = false);
     crk::UploadPlan choose(const Bytes &blocks, unsigned bank, bool index,
-                           crk::UploadPlan direct, bool persistent, const uint8_t *mask = nullptr);
+                           crk::UploadPlan direct, bool persistent, const uint8_t *mask = nullptr, bool single_pass = false);
 };
 
 }  // namespace crs

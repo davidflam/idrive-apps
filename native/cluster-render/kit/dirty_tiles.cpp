@@ -444,7 +444,7 @@ void UploadPlanner::reset()
 
 UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t now_ms, const uint8_t *hidden,
                                uint8_t *held, bool want_delta, uint32_t side_height, size_t soft_bytes, uint32_t packed_height,
-                               std::vector<uint8_t> *blocks, size_t tile_bytes_q8)
+                               std::vector<uint8_t> *blocks, size_t tile_bytes_q8, bool serial)
 {
     using Clock = std::chrono::steady_clock;
     UploadPlan p;
@@ -492,7 +492,7 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
         return limit;
     };
     auto &cost = scan_cost_[fused];
-    const bool eligible = shown && !hidden && !want_delta && packed_height &&
+    const bool eligible = !serial && shown && !hidden && !want_delta && packed_height &&
                          tile_w_ == 16 && tile_h_ == 16 && bpp_ == 1 && p.tiles >= 256;
     bool parallel_scan = eligible && (scan_threads_ == 2 || (!scan_threads_ && cost.parallel()));
     if (parallel_scan) {
@@ -603,7 +603,7 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
     p.policy_us = elapsed_us(policy_start);
     const auto merge_start = Clock::now();
     open_runs_.clear();
-    if (budget) {
+    if (budget && p.optional_tiles) {
         // Convert the target final bytes into tiles using recent encoded
         // output. Before feedback exists, retain the conservative 24:8
         // geometric estimate used by earlier releases.
@@ -611,10 +611,15 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
         const size_t capacity = q8 ? soft_bytes * 256 / q8 : 0;
         size_t spare = capacity > p.dirty_tiles ? capacity - p.dirty_tiles : 0;
         const size_t begin = p.tiles ? side_cursor_ % p.tiles : 0;
+        // Once mandatory tiles fill the budget, one linear pass is
+        // sufficient to defer both priority classes, with no modulo.
         for (uint8_t level : {uint8_t(2), uint8_t(3)}) {
-            for (size_t n = 0; n < p.tiles; ++n) {
-                const size_t i = (begin + n) % p.tiles;
-                if (priority_[i] != level)
+            const bool defer_all = !spare && level == 2;
+            size_t i = defer_all ? 0 : begin;
+            for (size_t n = 0; n < p.tiles; ++n, ++i) {
+                if (i == p.tiles)
+                    i = 0;
+                if (defer_all ? priority_[i] < 2 : priority_[i] != level)
                     continue;
                 int64_t &since = quiet_since_[i];
                 if (spare) {
@@ -644,12 +649,13 @@ UploadPlan UploadPlanner::plan(const uint8_t *shown, const uint8_t *cur, int64_t
                         revisit = since + delay;
                 }
             }
+            if (defer_all)
+                break;
         }
-        // Rotate even when no optional tile fit, so sustained pressure
-        // progresses around both edges over successive frames.
-        if (p.tiles)
-            side_cursor_ = (begin + std::max<size_t>(1, p.optional_admitted) * 97) % p.tiles;
     }
+    // Keep the rotation phase even on frames without optional candidates.
+    if (budget && p.tiles)
+        side_cursor_ = (side_cursor_ + std::max<size_t>(1, p.optional_admitted) * 97) % p.tiles;
     for (uint32_t ty = 0; ty < rows_; ++ty) {
         next_runs_.clear();
         const uint32_t y = ty * tile_h_;

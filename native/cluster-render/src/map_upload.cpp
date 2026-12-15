@@ -216,7 +216,7 @@ bool MapUpload::parallel_probe(const Bytes &blocks, size_t start)
 // in a 3x4 tile (three columns of two byte pairs); each dictionary
 // entry has the same physical layout as the original tile. Keep ids
 // stable across sparse updates to avoid renumbering a scrolling map.
-size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const uint8_t *mask)
+size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const uint8_t *mask, bool single_pass)
 {
     const bool palette = bpp_ == 1;
     const size_t start = (size_t)prefix_ * stride_;
@@ -241,9 +241,22 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
     bool probed = false;
     // Masked patches bypass dirty_ entirely. Scan the current mask, never
     // the spans of a previous unmasked patch. Skip near-full tables.
-    if (reuse && mask && !palette && count_ + 4096 < capacity) {
+    // Under CPU contention the encoder below already probes the same
+    // keys. Skip the position list, worker wake-up and second pass.
+    if (!single_pass && reuse && mask && !palette && count_ + 4096 < capacity) {
         positions_.clear();
-        for (uint32_t i = 0; i < rows_ * cols_; ++i)
+        uint32_t i = 0;
+#if defined(__SSE2__)
+        for (; i + 16 <= rows_ * cols_; i += 16) {
+            const auto v = _mm_loadu_si128(reinterpret_cast<const __m128i *>(mask + i));
+            unsigned bits = 0xffffu ^ _mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_setzero_si128()));
+            while (bits) {
+                positions_.push_back(i + __builtin_ctz(bits));
+                bits &= bits - 1;
+            }
+        }
+#endif
+        for (; i < rows_ * cols_; ++i)
             if (mask[i])
                 positions_.push_back(i);
         // A low-hit prepass only duplicates work. Re-evaluate it once every
@@ -783,7 +796,7 @@ bool MapUpload::encode_pairs(bool reuse, const uint8_t *mask, const Bank &dst)
 }
 
 UploadPlan MapUpload::choose(const Bytes &blocks, unsigned bank, bool index,
-                             UploadPlan direct, bool persistent, const uint8_t *mask)
+                             UploadPlan direct, bool persistent, const uint8_t *mask, bool single_pass)
 {
     Bank &dst = banks_[bank];
     const size_t total = blocks.size();
@@ -795,7 +808,7 @@ UploadPlan MapUpload::choose(const Bytes &blocks, unsigned bank, bool index,
     }
     const bool reuse = persistent && dst.indexed;
     const size_t old_count = count_;
-    size_t n = index ? encode(blocks, limit, reuse, reuse ? mask : nullptr) : 0;
+    size_t n = index ? encode(blocks, limit, reuse, reuse ? mask : nullptr, single_pass) : 0;
     const bool retained = reuse && n;
     // A partial last row can acquire new entries. A rebuild can
     // replace any ID and must compare every row.
@@ -867,7 +880,7 @@ UploadPlan MapUpload::plan(const Bytes &blocks, unsigned bank, bool index)
 }
 
 UploadPlan MapUpload::patch(const Bytes &src, const std::vector<PixelRect> &blocks, uint32_t roll, bool index,
-                            const uint8_t *mask)
+                            const uint8_t *mask, bool single_pass)
 {
     if (mask && index && banks_[0].indexed && bpp_ == 4 && !roll) {
         // The native unrolled plane is complete. If the table overflows,
@@ -875,7 +888,7 @@ UploadPlan MapUpload::patch(const Bytes &src, const std::vector<PixelRect> &bloc
         UploadPlan full;
         full.bytes = src.size();
         full.rects.push_back({0, 0, width(), rows_});
-        auto plan = choose(src, 0, true, std::move(full), true, mask);
+        auto plan = choose(src, 0, true, std::move(full), true, mask, single_pass);
         // The indexed plane already owns the pixels needed for upload.
         // Only a fallback to direct patches needs a persistent raw copy.
         if (!banks_[0].indexed)

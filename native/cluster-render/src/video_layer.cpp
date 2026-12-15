@@ -505,6 +505,7 @@ bool VideoLayer::attach(Graph *g, int64_t now_ms, std::string *err)
     blocks_shown_ = parked_ = false;
     first_ = true;
     elapsed_us_ = skip_shift_ = 0;
+    load_ = MapLoad{};
     encoded_tile_bytes_q8_ = kInitialTileBytesQ8;
     diagnostic_due_ms_ = 0;
     pressure_until_ = detail_due_ms_ = -1;
@@ -889,6 +890,18 @@ Stage VideoLayer::stage(int64_t now_ms)
      * ones with it. */
     if (p_.native_detail || (p_.stats && p_.map_updates && p_.always_packed))
         stage_us_ = steady_us_now();
+    if (p_.native_detail && published_slots_ && load_.due(now_ms)) {
+        int64_t wait_us = -1;
+        if (FILE *f = std::fopen("/proc/thread-self/schedstat", "re")) {
+            unsigned long long run, wait;
+            if (std::fscanf(f, "%llu %llu", &run, &wait) == 2) {
+                wait_us = wait / 1000;
+                ++timing_.sampled;
+            }
+            std::fclose(f);
+        }
+        load_.sample(now_ms, wait_us);
+    }
     take_slot();
     if (p_.native_detail)
         plan_slot_us_ = steady_us_now() - stage_us_;
@@ -1026,7 +1039,9 @@ bool VideoLayer::patch_map(MapUpload &plane, int buffer, const std::vector<Pixel
     if (blocks.empty())
         return true;
     const int64_t start = p_.native_detail ? steady_us_now() : 0;
-    const auto plan = plane.patch(source, blocks, roll, dictionary_, mask);
+    const bool single = mask && load_.contended();
+    timing_.single_pass += single;
+    const auto plan = plane.patch(source, blocks, roll, dictionary_, mask, single);
     if (p_.native_detail) {
         timing_.index += steady_us_now() - start;
         timing_.dictionary = plane.index_stats();
@@ -1272,18 +1287,18 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
     if (compact) {
         // A published successor can already be rounded during the current
         // fit and index pass. Retry at flush if the producer is still busy.
-        if (staged_.fresh && p_.native_detail && marked >= 8192)
+        if (staged_.fresh && p_.native_detail && marked >= 8192 && !load_.contended())
             prefetch_next(true);
         const size_t changed = marked - moved;
         if (p_.hybrid && p_.w == 1920 && p_.h == 720 && staged_.fresh &&
-            p_.hybrid->pack(src, block_mask_, changed, packed_, stats)) {
+            p_.hybrid->pack(src, block_mask_, changed, packed_, stats, false, load_)) {
             prepared = true;
             converted = changed + moved;
             moved_ += moved;
         } else if (changed * 4 < block_mask_.size() * 3) {
             // Split large sparse fits across disjoint rows with the existing pool.
-            const unsigned threads = changed < 8192 ? 1 : changed < 32768 ? 2 : kPackThreads;
-            crk::pack_marked(src, p_.w, p_.h, block_mask_.data(), packed_.data(), threads, stats);
+            crk::pack_marked(src, p_.w, p_.h, block_mask_.data(), packed_.data(),
+                             load_.threads(changed), stats, load_.batch());
             prepared = true;
             converted = changed + moved;
             moved_ += moved;
@@ -1342,7 +1357,7 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
             covered += (size_t)b.w * b.h;
         reused_ += covered - converted;
     } else if (out.size() == 1 && out[0].w == bw && out[0].h == bh) {
-        crk::pack_blocks(src, p_.w, p_.h, packed_.data(), kPackThreads, stats);
+        crk::pack_blocks(src, p_.w, p_.h, packed_.data(), load_.contended() ? 2 : kPackThreads, stats);
     } else {
         // Two distant changes on a row need not convert or fit the
         // unchanged blocks between them. Use the final merged write runs.
@@ -1351,7 +1366,7 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
                 crk::pack_block_rect(src, p_.w, p_.h, b.x, by, b.x + b.w, by + 1,
                                      packed_.data() + ((size_t)by * bw + b.x) * 8, stats);
     }
-    if (p_.native_detail && staged_.fresh && marked >= 8192)
+    if (p_.native_detail && staged_.fresh && marked >= 8192 && !load_.contended())
         prefetch_next(true);
     if (p_.native_detail)
         timing_.pack += steady_us_now() - pack_start;
@@ -1533,9 +1548,10 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
                           false, pressure ? p_.h : 0, budget,
                           p_.map_updates && p_.always_packed && !p_.palette ? p_.h : 0,
                           p_.map_updates && p_.always_packed && !p_.palette ? &block_mask_ : nullptr,
-                          p_.palette ? 0 : encoded_tile_bytes_q8_);
+                          p_.palette ? 0 : encoded_tile_bytes_q8_, load_.contended());
         if (p_.native_detail) {
             ++timing_.plan_calls;
+            timing_.contended += load_.contended();
             timing_.plan_slot += plan_slot_us_;
             timing_.plan_idle += p.rects.empty();
             timing_.plan_parallel += p.parallel_scan;
@@ -1784,6 +1800,7 @@ void VideoLayer::committed(bool ok, int64_t now_ms)
         if (s.fresh && !first_ && clock_.fps()) {
             const uint64_t work = staged_us_ - stage_us_ - s.diagnostic_us;
             elapsed_us_ = elapsed_us_ ? (3 * elapsed_us_ + work) / 4 : work;
+            load_.frame(elapsed_us_, clock_.fps());
             if (work * clock_.fps() > 600000)
                 ++timing_.over;
             if (elapsed_us_ * clock_.fps() > 600000 || over_bytes_)

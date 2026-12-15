@@ -560,6 +560,10 @@ static void map_log_window()
         t.grouped_writes += 1;
         t.grouped_extra_bytes += 4;
         t.plan_calls += 3;
+        ++t.sampled;
+        t.contended += 2;
+        ++t.single_pass;
+        ++t.blocks.batched;
         t.plan_idle += 1;
         t.plan_parallel += 2;
         t.plan_total[0] += 1500;
@@ -583,7 +587,8 @@ static void map_log_window()
             return line.find(text) != std::string::npos;
         });
     };
-    ok("map log: real interval and weighted means", lines.size() == 7 &&
+    ok("map log: real interval and weighted means", lines.size() == 8 &&
+       logged("sched_samples 4 contended_plans 8 single_pass 4 batched_rows 4") &&
        logged("10 frames, 4000 bytes, 0 holds in 5100 ms, 15.0 ms") && logged("8 writes") && logged("pack 2.50"));
     ok("map log: grouping and planner phase denominators", logged("4 fewer writes, 16 extra bytes") &&
        logged("12 plans 4 idle 8 parallel") && logged("scan 0.30") && logged("serial_total 1.50 parallel_total 1.00"));
@@ -711,6 +716,8 @@ static void parallel_native_planner()
     }
     ok("native planner: persistent two-thread scan is byte-for-byte equivalent", exact);
     ok("native planner: sparse, pressured, covered and dense scans use two threads", used);
+    auto serial_only = parallel.plan(shown.data(), shown.data(), 500, nullptr, nullptr, false, 0, 0, h, &b, 0, true);
+    ok("contended scan: suppress worker for this frame", !serial_only.parallel_scan && serial_only.rects.empty());
     crk::UploadPlanner adaptive(w, h*3/2, 1, 16, 16, 8, 150, 0);
     bool schedule = true;
     for (unsigned i = 0; i < 8; ++i) {
@@ -781,6 +788,26 @@ static void packed_cover()
 
 static void native_detail()
 {
+    MapLoad load;
+    load.sample(0, 0);
+    load.sample(250, 150000);
+    ok("load: transient queue spikes do not disable workers", !load.contended() && !load.due(499));
+    load.sample(500, 300000);
+    load.sample(750, 400000);
+    ok("load: sustained contention and hysteresis", load.contended() &&
+       load.threads(12000) == 1 && load.threads(50000) == 2);
+    load.sample(1000, 450000);
+    load.sample(1250, 500000);
+    ok("load: return to parallel after two low waits", !load.contended());
+    load.sample(1500, 700000);
+    load.sample(1750, 900000);
+    load.sample(2000, -1);
+    ok("load: unavailable schedstat restores normal decisions", !load.contended() && !load.due(2250));
+    load.frame(42000, 24);
+    load.frame(39000, 24);
+    ok("load: batched packing persists near the deadline", load.batch());
+    load.frame(32000, 24);
+    ok("load: resume normal packing with headroom", !load.batch());
     const uint32_t w = 1920, h = 720;
     std::vector<uint8_t> base(w * h * 3 / 2, 100), next = base;
     crk::UploadPlanner planner(w, h * 3 / 2, 1, 16, 16, 8, 1000);

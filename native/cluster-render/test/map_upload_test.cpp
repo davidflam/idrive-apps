@@ -649,6 +649,14 @@ static void test_parallel_dictionary_lookup()
        stats.candidates == (uint64_t)changed * stats.probes && stats.hits == stats.candidates &&
        stats.probe_us && stats.decisions == 8 && stats.indexed == stats.decisions &&
        stats.indexed_bytes < stats.direct_bytes);
+    for (unsigned i = 0; i < changed; ++i) {
+        mask[i] = i % 3 ? 1 : 2;
+        put(i, (i * 47) % 256);
+    }
+    parallel.patch(raw, {all}, 0, true, mask.data(), true);
+    serial.patch(raw, {all}, 0, true, mask.data());
+    ok("contended dictionary: skip prepass and retain exact IDs on hits and misses",
+       stats.probes == 6 && parallel.pixels(0) == serial.pixels(0) && parallel.indexed(0));
 }
 
 static void test_paired_dictionary()

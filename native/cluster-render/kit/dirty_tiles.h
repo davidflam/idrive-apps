@@ -118,7 +118,7 @@ public:
     UploadPlan plan(const uint8_t *shown, const uint8_t *cur, int64_t now_ms, const uint8_t *hidden = nullptr,
                     uint8_t *held = nullptr, bool want_delta = true, uint32_t side_height = 0,
                     size_t soft_bytes = 0, uint32_t packed_height = 0,
-                    std::vector<uint8_t> *blocks = nullptr, size_t tile_bytes_q8 = 0);
+                    std::vector<uint8_t> *blocks = nullptr, size_t tile_bytes_q8 = 0, bool serial = false);
     // Complete atlas tiles only. The caller still supplies masked pixels.
     void set_cover(const std::vector<PixelRect> &rects, uint32_t picture_h);
     size_t tiles() const { return (size_t)cols_ * rows_; }
