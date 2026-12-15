@@ -60,6 +60,9 @@ class VideoTest(unittest.TestCase):
                 self.assertEqual(float(row['fresh_fps']), fps*3/10)
                 self.assertEqual(int(row['gap_max_ms']), 20000//fps - 15000//fps)
                 self.assertEqual((row['pixels'], row['settled']), ('1', '1'))
+                self.assertGreater(float(row['blocks']), 0)
+                for key in ('plan', 'pack', 'index', 'stage_mean', 'stage_p95'):
+                    self.assertGreaterEqual(float(row[key]), 0)
 
 
 if __name__ == '__main__':

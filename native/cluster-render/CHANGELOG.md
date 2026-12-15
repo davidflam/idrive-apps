@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Reuse filtered map regions and group IDs on the native panel. Prepare
+the next picture earlier and balance dictionary lookups across CPU
+threads. Retry a failed GPU warm-up once while the CPU keeps drawing.
+Compare the 24 fps replay against stage times from the car.
+
 Use the Google Maps CarPlay demo at its native 24 fps as the primary
 map benchmark. Check every fresh frame, upload cost, cadence and image
 quality. Allow grouped IDs from 24 fps and average low-contrast patches

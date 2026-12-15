@@ -263,6 +263,7 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
     std::vector<double> work, total;
     VideoLayer::Timing start;
     uint64_t bytes = 0;
+    double offer_ms = 0;
     int presented = 0, layouts[4] = {};
     VideoLayer::Timing last;
     uint64_t holds = 0;
@@ -308,6 +309,11 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
         const auto begin = Clock::now();
         if (offer)
             layer.offer(atlas.data(), now);
+        // The replay supplies local pictures, so copying and comparing
+        // the new input happens in offer(). The service normally takes
+        // its shared slot inside stage(). Charge both paths to planning.
+        if (video && offer && t >= warm && moving)
+            offer_ms += std::chrono::duration<double, std::milli>(Clock::now()-begin).count();
         const auto status = layer.stage(now);
         if (status == Stage::Failed)
             return false;
@@ -344,24 +350,30 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
         }
     }
     const bool settled = matches(graph, atlas, atlas.data(), nullptr);
+    const auto &a = last.blocks, &b = start.blocks;
+    const double rgb = a.rgb-b.rgb;
+    const double blocks = rgb + (a.flat-b.flat) + (a.two-b.two) + (a.luma-b.luma);
+    const double n = std::max(1, presented);
     if (video) {
         const double seconds = double(frames)/fps;
         const double kib = bytes/1024.;
         std::sort(gaps.begin(), gaps.end());
         const int p95 = gaps.empty() ? 0 : gaps[(gaps.size()*95+99)/100-1];
+        const double mean = std::accumulate(work.begin(), work.end(), 0.0)/work.size();
+        std::sort(work.begin(), work.end());
         std::puts("target,ticks,changed,fresh,writes,holds,fresh_fps,kib_s,kib_write,psnr,"
-                  "pixels,settled,single,pair,square,direct,gap_p95_ms,gap_max_ms");
-        std::printf("%d,%d,%d,%llu,%d,%llu,%.2f,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%d\n",
+                  "pixels,settled,single,pair,square,direct,gap_p95_ms,gap_max_ms,"
+                  "blocks,plan,pack,index,stage_mean,stage_p95");
+        std::printf("%d,%d,%d,%llu,%d,%llu,%.2f,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%d,"
+                    "%.2f,%.4f,%.4f,%.4f,%.4f,%.4f\n",
                     fps, frames, changed, (unsigned long long)fresh, presented, (unsigned long long)holds,
                     fresh/seconds, kib/seconds, kib/std::max(1,presented), quality.psnr(), valid, settled,
-                    layouts[1], layouts[2], layouts[3], layouts[0], p95, gaps.empty() ? 0 : gaps.back());
+                    layouts[1], layouts[2], layouts[3], layouts[0], p95, gaps.empty() ? 0 : gaps.back(),
+                    blocks/n, ((last.plan-start.plan)/1000.0 + offer_ms)/n, (last.pack-start.pack)/(1000*n),
+                    (last.index-start.index)/(1000*n), mean, work[(work.size()*95+99)/100-1]);
         return valid && settled && fresh && quality.samples && quality.psnr() >= 32;
     }
     if (profile) {
-        const auto &a = last.blocks, &b = start.blocks;
-        const double rgb = a.rgb-b.rgb;
-        const double blocks = rgb + (a.flat-b.flat) + (a.two-b.two) + (a.luma-b.luma);
-        const double n = std::max(1, presented);
         const auto &r = last.regions.sizes[0], &r0 = start.regions.sizes[0];
         uint64_t eligible = 0;
         for (unsigned i = 0; i < 5; ++i)

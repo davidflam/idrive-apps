@@ -33,13 +33,20 @@ and includes preparation outside the planner.
 
 On C++ clients that publish shared frames after copying, the renderer
 can prepare one waiting atlas while it flushes the previous frame.
+On fresh patches with at least 8,192 marked blocks it also looks for a
+published successor before RGB packing and again before indexing.
+The `early` count records copies started before the flush pass. The
+helper never releases a slot or changes the displayed frame.
 Only the slot message makes it eligible to display. Read `prefetch layer`
 for copies started, matching pictures used and copies ready at arrival.
 A copy started in one reporting window may be used in the next.
 
 On large masked updates the renderer probes immutable dictionary entries
 with one or two threads. It reuses a helper and compares time per block.
-Misses are inserted on the compositor thread in a stable order.
+With two threads the helper and compositor claim chunks of 512 candidate
+indices. A 16-bit tag rejects unrelated keys before fetching the block.
+A match still requires exact equality. Misses are inserted on the
+compositor thread in a stable order.
 `dictionary layer` compares the direct fallback plan with the selected
 plan in bytes. Switching out of an indexed texture may require a full
 direct upload. The two byte counts describe those alternatives before
@@ -60,7 +67,7 @@ dictionary support can send one ID per 2×2 square of 4×4 blocks. A
 square stores two horizontal pairs of original block IDs. The shader
 reads only the pair for the current row. Colours and selectors stay
 unchanged. Both grouped layouts cost one extra texture lookup compared
-with individual IDs and share 232.75 KiB of additional CPU storage
+with individual IDs and share up to 525.25 KiB of additional CPU storage
 when the cache is enabled.
 
 The 960×180 RGBA texture keeps its colour dictionary at row 45. Both
@@ -74,9 +81,13 @@ little-endian 16-bit value.
 | 1 | 86,400 individual blocks | 0–44 | None |
 | 0 | Direct blocks | None | None |
 
-Sparse patches retain the current groups. If the table fills up, the
-encoder rebuilds it from all current IDs, trying squares first, then
-pairs and finally individual IDs. It restores unused bytes from the
+Sparse patches retain the current groups. The CPU releases references
+from changed selectors before allocating replacements. Only unreferenced
+IDs can be recycled. The `pair_recycled` counter includes both layouts.
+After more than 8,192 deleted hash entries, the CPU compacts its search
+table without changing the IDs visible to the shader. If the group
+table fills up, the encoder rebuilds it from all current IDs, trying
+squares first, then pairs and finally individual IDs. It restores unused bytes from the
 texture mirror so a failed append cannot force uploads of discarded
 entries. A full colour dictionary can still fall back to direct blocks.
 
@@ -118,6 +129,14 @@ restores the original compact image, subject to the same pacer. A failed
 flush retries with the original. The log reports filtered frames and
 mean filtering time under `map filter layer`, included in planning time.
 
+The filter compares the incoming rounded atlas with the last original
+during slot acquisition. A 64×4 strip spans whole filter kernels and
+never crosses the U/V seam. The retained result is reused only for a
+byte-identical strip in the same mode. A second unprocessed offer or
+a whole buffer swap invalidates the comparison. `reused_strips` reports
+skips out of 8,100 strips per filtered frame. The comparison uses the
+existing frame buffers and a 270-word mask.
+
 ### Primary benchmark — Google Maps CarPlay at 24 fps
 
 Use the full [Google Maps navigation demo](https://blog.google/products-and-platforms/products/maps/ask-maps-immersive-navigation/)
@@ -143,6 +162,28 @@ block and settling checks. The clock uses absolute deadlines so that
 24 ticks take 1000 ms. The 5500 KiB/s cap reserves 10% for other layers,
 leaving 206.25 KiB per map frame. This tests the simulated upload budget.
 It does not measure wall-clock throughput or the car's display latency.
+
+### Estimating stage costs from a car session
+
+Use a 24 fps trace with the 5,500 KiB/s cap and CSVs from the same
+benchmark executable source built against both renderers. Run the
+two builds on the same CPUs with the same decoded input. For example,
+with the older renderer corresponding to the car session:
+
+```sh
+python3 tools/map_trace.py logs.tar.gz --fps 24 --google24 current.csv \
+    --google24-baseline baseline.csv
+```
+
+The video CSV reports compact blocks per write, plan (including local
+input copy), pack and index milliseconds per write, plus mean and p95
+milliseconds per measured tick on the host. The estimator interpolates
+stage costs by blocks per write, clamps outside observed loads and
+scales only the three named stages by their host ratios. Without the
+baseline it reports the measured car cost curve at the new workload.
+This is a sensitivity analysis. A single heavily loaded car window
+cannot establish the tail latency of an entire route. The replay runs
+CPU packing and omits GPU startup, driver contention and scanout.
 
 ### Reproducing the native map benchmark
 
@@ -304,6 +345,14 @@ the renderer local configuration for CPU-only packing. The fixed native
 1920x720 compact map uses one isolated worker per renderer. It compiles
 the compute shader and warms up while the CPU continues to draw.
 Other sizes, initial fills, palette pictures and refinements use the CPU.
+
+The worker uses a private shader cache under `/run/cluster-render/gpu-cache`
+when available. Look for `startup context`, `startup warm-up` and
+`startup ready` in the journal. The worker has a 45-second startup
+watchdog. The parent checks a 50-second deadline while polling for
+readiness. If initialization fails, one retry is allowed after one
+second on an eligible update. These limits are separate from the
+millisecond deadline for individual packing jobs.
 
 At startup, `dma_buf_verified 1` means a synthetic 16×16 RGBA pattern
 survived GBM mapping, DMA-BUF export, EGL import and GLES readback.

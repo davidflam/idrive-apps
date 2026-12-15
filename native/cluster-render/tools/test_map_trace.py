@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import io
+import contextlib
 import tarfile
 import tempfile
 import unittest
@@ -57,6 +58,8 @@ class TraceTest(unittest.TestCase):
         self.assertEqual((stats['frames'], stats['writes'], stats['holds']), (5, 10, 4))
         self.assertEqual((stats['fps'], stats['kib'], stats['age']), (.5, 1.6, 29.5))
         self.assertEqual((stats['uv8'], stats['flat'], stats['le8']), (80, 4, 10))
+        self.assertEqual((rows[0].plan, rows[0].pack, rows[0].index, rows[0].work),
+                         (3, 5, 6, 30))
 
     def test_common_load_axis_and_absolute_errors(self):
         base = {s: dict(blocks=100*i, kib=10*i) for i, s in enumerate(trace.SCENES, 1)}
@@ -89,6 +92,49 @@ class TraceTest(unittest.TestCase):
                 f.flush()
                 with self.assertRaises(ValueError):
                     trace.load_bench(f.name, 25)
+
+    def test_google24_cost_projection_uses_car_stage_curve(self):
+        def window(blocks, scene_cost):
+            return trace.Window(100, 1024, 0, 5000, scene_cost, blocks*10, blocks, 0,
+                                10, scene_cost, scene_cost/2, 0, 0, scene_cost/4,
+                                scene_cost/8, 0, scene_cost/8)
+        rows = [window(1000, 10), window(10000, 30), window(30000, 50)]
+        for load, expected in [(10, 'light'), (40000, 'heavy')]:
+            clamp = trace.hardware_cost(rows, load)
+            self.assertTrue(clamp['clamped'])
+            self.assertEqual((clamp['low_scene'], clamp['high_scene']), (expected, expected))
+        cost = trace.hardware_cost(rows, 20000)
+        self.assertEqual((cost['low_scene'], cost['high_scene']), ('medium', 'heavy'))
+        self.assertAlmostEqual(sum(cost[k] for k in
+                                   ('plan', 'mark', 'shift', 'pack', 'index', 'upload', 'flush')), 40)
+        baseline = dict(blocks=20000, target=24, kib_write=100, fresh_fps=24,
+                        plan=4, pack=4, index=4, stage_mean=12, stage_p95=14)
+        current = dict(baseline, plan=3, pack=2, index=4, stage_mean=9, stage_p95=11)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            trace.google24_projection(rows, current, 5500, baseline)
+        said = output.getvalue()
+        self.assertIn('host relative stage cost: plan -25.0%, pack -50.0%, index +0.0%', said)
+        self.assertIn('stage-only capacity', said)
+        self.assertIn('does not predict displayed FPS', said)
+
+    def test_google24_csv_validation(self):
+        header = ('target,ticks,changed,fresh,writes,holds,fresh_fps,kib_s,kib_write,psnr,'
+                  'pixels,settled,single,pair,square,direct,gap_p95_ms,gap_max_ms,blocks,'
+                  'plan,pack,index,stage_mean,stage_p95\n')
+        good = '24,487,487,487,487,0,24,4144,172.7,33.3,1,1,0,0,487,0,42,42,12000,3,4,5,12,14\n'
+        with tempfile.NamedTemporaryFile(mode='w') as f:
+            f.write(header + good)
+            f.flush()
+            self.assertEqual(trace.load_google24(f.name)['blocks'], 12000)
+            for bad in (good + good, good.replace(',42,42,', ',42,83,'), good.replace(',12000', ',0'), good.replace(',33.3,', ',31,'),
+                        good.replace(',24,4144', ',25,4144'), good.replace(',3,4,5,12,14', ',3,4,0,12,14')):
+                f.seek(0)
+                f.truncate()
+                f.write(header + bad)
+                f.flush()
+                with self.assertRaises(ValueError):
+                    trace.load_google24(f.name)
 
     def test_reject_swapped_benchmarks(self):
         old, pairs, squares = ({s: dict(pair=p, square=q) for s in trace.SCENES}

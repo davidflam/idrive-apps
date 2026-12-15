@@ -5,10 +5,13 @@ import argparse
 import csv
 import math
 import re
+import statistics
 import tarfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+
+from check_google24 import check as check_google24
 
 SCENES = ('light', 'medium', 'busy', 'heavy', 'peak')
 MAP = re.compile(
@@ -34,6 +37,13 @@ class Window:
     tail: int
     writes: int
     work: float
+    plan: float = 0
+    mark: float = 0
+    shift: float = 0
+    pack: float = 0
+    index: float = 0
+    upload: float = 0
+    flush: float = 0
     samples: int = 0
     uv8: int = 0
     flat: int = 0
@@ -81,7 +91,8 @@ def session(lines, fps):
             if pair and int(writes):
                 delay = (datetime.fromisoformat(line[:23]) - pair[0]).total_seconds()
                 if 0 <= delay <= 1:
-                    window = Window(*pair[1:], int(writes), sum(map(float, times)))
+                    stages = tuple(map(float, times))
+                    window = Window(*pair[1:], int(writes), sum(stages), *stages)
                     if layer in chroma and layer in regions and chroma[layer][0] == regions[layer][0]:
                         window.samples, window.uv8 = chroma[layer]
                         _, window.flat, window.le8 = regions[layer]
@@ -152,6 +163,112 @@ def load_bench(path, fps):
     if set(result) != set(SCENES):
         raise ValueError(f'{path}: missing or unexpected profiles')
     return result
+
+
+def load_google24(path):
+    """Read one checked Google24 result with its compact-block workload."""
+    with open(path, newline='') as f:
+        rows = list(csv.DictReader(f))
+    if len(rows) != 1:
+        raise ValueError(f'{path}: expected one Google24 result')
+    try:
+        check_google24(rows[0])
+        row = {k: float(v) for k, v in rows[0].items()}
+        required = ('target', 'ticks', 'fresh', 'writes', 'holds', 'fresh_fps', 'kib_s',
+                    'kib_write', 'psnr', 'pixels', 'settled', 'blocks')
+        optional = ('plan', 'pack', 'index', 'stage_mean', 'stage_p95')
+        if (any(k not in row or not math.isfinite(row[k]) for k in required) or
+                any(k in row for k in optional) != all(k in row for k in optional) or
+                any(k in row and (not math.isfinite(row[k]) or row[k] <= 0) for k in optional) or
+                row['target'] != 24 or row['ticks'] <= 0 or
+                not 0 < row['fresh'] <= row['ticks'] or not 0 < row['writes'] <= row['ticks'] or
+                row['holds'] < 0 or not 0 < row['fresh_fps'] <= 24 or
+                not 0 < row['kib_write'] <= 675 or row['kib_s'] <= 0 or
+                row['psnr'] < 32 or row['pixels'] != 1 or row['settled'] != 1 or
+                not 0 < row['blocks'] <= 86400):
+            raise ValueError
+    except (TypeError, ValueError, KeyError):
+        raise ValueError(f'{path}: invalid Google24 result') from None
+    return row
+
+
+def _weighted(rows, field):
+    writes = sum(r.writes for r in rows)
+    return sum(getattr(r, field)*r.writes for r in rows)/writes
+
+
+def hardware_cost(rows, blocks):
+    """Interpolate stage costs over the car's observed load centroids."""
+    points = []
+    for scene in SCENES:
+        part = [r for r in rows if r.scene == scene]
+        if part:
+            point = {k: _weighted(part, k) for k in
+                     ('plan', 'mark', 'shift', 'pack', 'index', 'upload', 'flush')}
+            point['blocks'] = sum(r.blocks for r in part)/sum(r.writes for r in part)
+            point['scene'] = scene
+            points.append(point)
+    if not points:
+        raise ValueError('no hardware calibration loads')
+    points.sort(key=lambda p: p['blocks'])
+    left = max((p for p in points if p['blocks'] <= blocks),
+               key=lambda p: p['blocks'], default=points[0])
+    right = min((p for p in points if p['blocks'] >= blocks),
+                key=lambda p: p['blocks'], default=points[-1])
+    weight = (0 if left is right else
+              max(0, min(1, (blocks-left['blocks'])/(right['blocks']-left['blocks']))))
+    costs = {k: left[k]*(1-weight) + right[k]*weight for k in
+             ('plan', 'mark', 'shift', 'pack', 'index', 'upload', 'flush')}
+    costs['low_scene'], costs['high_scene'] = left['scene'], right['scene']
+    costs['low_blocks'], costs['high_blocks'] = left['blocks'], right['blocks']
+    costs['clamped'] = blocks < points[0]['blocks'] or blocks > points[-1]['blocks']
+    return costs
+
+
+def google24_projection(rows, bench, cap, baseline=None):
+    # The car session is the baseline build. When comparing builds, anchor
+    # its measured costs at the baseline workload and apply the like-for-like
+    # host ratios once, avoiding a second adjustment for changed block count.
+    cost = hardware_cost(rows, baseline['blocks'] if baseline else bench['blocks'])
+    scales = {k: 1 for k in ('plan', 'pack', 'index')}
+    if baseline:
+        for key in scales:
+            scales[key] = bench[key]/baseline[key]
+    projected = {k: cost[k]*scales.get(k, 1) for k in
+                 ('plan', 'mark', 'shift', 'pack', 'index', 'upload', 'flush')}
+    projected['other'] = sum(projected[k] for k in ('mark', 'shift', 'upload', 'flush'))
+    projected['total'] = sum(projected[k] for k in ('plan', 'pack', 'index', 'other'))
+    deadline = 1000/bench['target']
+    map_budget = cap*.9/bench['target']
+    band = sorted(r.work for r in rows if r.scene in (cost['low_scene'], cost['high_scene']))
+    p50 = statistics.median(band)
+    p95 = band[min(len(band)-1, math.ceil(.95*len(band))-1)]
+    bracket = cost['low_scene'] if cost['low_scene'] == cost['high_scene'] else \
+              f"{cost['low_scene']}–{cost['high_scene']}"
+    observed = (f"{cost['low_blocks']:.0f}" if cost['low_blocks'] == cost['high_blocks'] else
+                f"{cost['low_blocks']:.0f}–{cost['high_blocks']:.0f}")
+    print('Google24 hardware-cost sensitivity from the latest car session')
+    print(f"benchmark: {bench['blocks']:.0f} blocks/write, {bench['kib_write']:.1f} KiB/write, "
+          f"host replay {bench['fresh_fps']:.2f} fresh updates/s")
+    if baseline:
+        print(f"baseline benchmark workload: {baseline['blocks']:.0f} blocks/write")
+    suffix = ', clamped outside observed centroids' if cost['clamped'] else ''
+    print(f'observed workload bracket: {bracket} ({observed} blocks/write centroids{suffix})')
+    if baseline:
+        print('host relative stage cost: ' + ', '.join(
+            f'{k} {100*(scales[k]-1):+.1f}%' for k in ('plan', 'pack', 'index')))
+        print(f"host total stage evidence: mean {baseline['stage_mean']:.2f}→{bench['stage_mean']:.2f} ms, "
+              f"p95 {baseline['stage_p95']:.2f}→{bench['stage_p95']:.2f} ms")
+    print(f"projected car stages: plan {projected['plan']:.2f} ms, pack {projected['pack']:.2f} ms, "
+          f"index {projected['index']:.2f} ms, other {projected['other']:.2f} ms, "
+          f"total {projected['total']:.2f} ms")
+    print(f"24 fps deadline: {deadline:.2f} ms, stage headroom {deadline-projected['total']:+.2f} ms, "
+          f"stage-only capacity {1000/projected['total']:.2f} updates/s")
+    print(f'car-window stage spread in bracket ({len(band)} windows): median {p50:.2f} ms, p95 {p95:.2f} ms')
+    print(f"map bandwidth: {bench['kib_write']:.1f}/{map_budget:.1f} KiB per target frame, "
+          f"margin {100*(1-bench['kib_write']/map_budget):+.1f}%")
+    print('Sensitivity projection only: host replay cadence and car aggregate stage costs. '
+          'It does not predict displayed FPS, scheduling, scanout or per-frame latency.')
 
 
 def estimate(window, baseline, run):
@@ -226,8 +343,14 @@ def main():
     modes.add_argument('--sequence', nargs=2, type=int, metavar=('START', 'COUNT'),
                        help='export zero-based window range as profile and duration in ms')
     modes.add_argument('--compare', nargs=3, metavar=('LEGACY20', 'PAIRS25', 'CURRENT25'))
+    modes.add_argument('--google24', metavar='CURRENT_GOOGLE24_CSV',
+                       help='project Google24 workload through observed car stage costs')
+    parser.add_argument('--google24-baseline', metavar='BASELINE_GOOGLE24_CSV',
+                        help='scale observed stage costs by current/baseline host timing')
     args = parser.parse_args()
     try:
+        if args.google24_baseline and not args.google24:
+            raise ValueError('--google24-baseline requires --google24')
         version, cap, rows, prior = read_archive(args.archive, args.fps)
         if args.sequence:
             start, count = args.sequence
@@ -248,6 +371,15 @@ def main():
             if version != '0.9.132' or cap != 5500 or args.fps != 20:
                 raise ValueError('comparison needs the 0.9.132 20 FPS, 5500 KiB/s calibration session')
             compare(rows, prior, *(load_bench(p, fps) for p, fps in zip(args.compare, (20, 25, 25))))
+        if args.google24:
+            if cap != 5500 or args.fps != 24:
+                raise ValueError('Google24 projection needs a 24 FPS, 5500 KiB/s car session')
+            current = load_google24(args.google24)
+            baseline = load_google24(args.google24_baseline) if args.google24_baseline else None
+            if baseline and not all(k in current and k in baseline for k in
+                                    ('plan', 'pack', 'index', 'stage_mean', 'stage_p95')):
+                raise ValueError('Google24 relative projection needs host timing fields in both CSVs')
+            google24_projection(rows, current, cap, baseline)
     except (ValueError, TypeError, OSError, KeyError, csv.Error, tarfile.TarError, ZeroDivisionError) as exc:
         parser.error(str(exc))
 
