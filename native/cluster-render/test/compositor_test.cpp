@@ -545,6 +545,8 @@ static void map_log_window()
         t.prefetched += 2;
         ++t.prefetch_used;
         ++t.prefetch_ready;
+        ++t.prefetch_early;
+        t.dictionary.pair_recycled += 5;
         t.dictionary.decisions += 2;
         ++t.dictionary.indexed;
         ++t.dictionary.paired;
@@ -586,9 +588,9 @@ static void map_log_window()
     ok("map log: grouping and planner phase denominators", logged("4 fewer writes, 16 extra bytes") &&
        logged("12 plans 4 idle 8 parallel") && logged("scan 0.30") && logged("serial_total 1.50 parallel_total 1.00"));
     ok("map log: prefetch, final byte budget and dictionary totals",
-       logged("prefetch layer 77: started 8 used 4 ready_at_offer 4") &&
+       logged("prefetch layer 77: started 8 used 4 ready_at_offer 4 early 4") &&
        logged("dictionary layer 77: decisions 8 indexed 4 direct_bytes 4800 chosen_bytes 4000") &&
-       logged("paired 4 pair_rebuilds 0 pair_fallbacks 0 squares 4") &&
+       logged("paired 4 pair_rebuilds 0 pair_fallbacks 0 squares 4 pair_recycled 20") &&
        logged("detail budget layer 77: target 3200 actual 3600 bytes, optional 20 sent 4 deferred"));
     lines.clear();
     window.sample(77, p, 20, 10100, w, t);
@@ -1014,6 +1016,49 @@ static void native_filter()
            ref == result && result[0] == (limit == 28 ? 16 : 24) && result[3] == result[0] &&
            result[4] == (limit == 28 ? 28 : 40) && result[5] == 0 && result[8] == 242);
     }
+    // Dirty ranges at both sides of each plane, plus an interior seam.
+    // The cached result must always equal a complete scalar encode.
+    {
+        map_denoise::Changes changes;
+        const unsigned all = changes.strips;
+        std::vector<uint8_t> front(src.size());
+        auto compare = [&](bool compact, unsigned skipped) {
+            if (compact) {
+                map_denoise::average_scalar(front.data(), ref.data(), w, h, 40, 8);
+                map_denoise::average_scalar(front.data()+w*h, ref.data()+w*h, w, h/2, 28, 4);
+            } else {
+                map_denoise::scalar(front.data(), ref.data(), w, h*3/2);
+            }
+            return changes.apply(front.data(), result.data(), compact) == skipped && result == ref;
+        };
+        changes.replace(front.data(), src.data(), 2, false);
+        ok("filter strips: first frame", compare(false, 0));
+        changes.replace(front.data(), src.data(), 2, false);
+        ok("filter strips: repeated rounded levels", compare(false, all));
+        for (unsigned i : {0u, 63u, 64u, w*h-1, w*h, w*h+w/2, w*h*3/2-1})
+            src[i] ^= 128;
+        changes.replace(front.data(), src.data(), 2, false);
+        ok("filter strips: boundaries and chroma seam", compare(false, all-6));
+        changes.replace(front.data(), src.data(), 2, false);
+        ok("filter strips: mode change invalidates reuse", compare(true, 0));
+        src[4*w+72] ^= 128;
+        changes.replace(front.data(), src.data(), 2, false);
+        ok("filter strips: compact sparse patch", compare(true, all-1));
+        changes.replace(front.data(), src.data(), 2, false);
+        src[19] ^= 128;
+        changes.replace(front.data(), src.data(), 2, false);
+        ok("filter strips: superseded input invalidates reuse", compare(true, 0));
+        auto flag = std::make_shared<uint32_t>(1);
+        SlotPrefetch copy(src.size(), 2);
+        src.back() ^= 128;
+        bool ready = false;
+        ok("filter strips: prefetched slot keeps the same reference",
+           copy.start(flag, src.data()) && copy.take(flag.get(), src.data(), front, ready, &changes) &&
+           compare(true, all-1));
+        changes.reset();
+        changes.replace(front.data(), src.data(), 2, false);
+        ok("filter strips: whole swap invalidates reuse", compare(true, 0));
+    }
     FakeGraph graph;
     crk::UploadPacer pacer(5500*1024, 250);
     VideoParams vp;
@@ -1119,11 +1164,24 @@ static void native_prefetch()
        !busy[1] && v->timing().prefetch_used == 1);
     r.run(150);
     ok("prefetch: the next picture was written", v->write_stats().frames == 2);
+    // Change a wide band and leave a single published successor. The
+    // helper must run during the fit and retain the producer's slot.
+    std::memcpy(px, px+bytes, bytes);
+    std::memset(px, 80, 1920*180);
+    busy[0] = busy[1] = 1;
+    offer(0, 2);
+    r.run(150);
+    ok("prefetch: dense patch starts the copy before flush",
+       v->timing().prefetch_early == 1 && !busy[0] && busy[1]);
+    offer(1, 2);
+    r.run(150);
+    ok("prefetch: early copy waits for the matching message",
+       v->timing().prefetch_used == 2 && !busy[1]);
     busy[0] = busy[1] = 1;
     offer(0, 0);
     r.run(150);
     ok("prefetch: legacy slot flags never trigger a speculative read",
-       !busy[0] && busy[1] && v->timing().prefetched == 1);
+       !busy[0] && busy[1] && v->timing().prefetched == 2);
     busy[0] = 1;
     offer(1, 2);
     r.run(150);
@@ -1133,7 +1191,7 @@ static void native_prefetch()
     v->offer(replacement.get() + cr::kShmHeader, r.now, std::shared_ptr<uint32_t>(replacement, other), replacement, 2);
     r.run(150);
     ok("prefetch: a replacement mapping cannot consume a stale copy or release the old slot",
-       v->timing().prefetched == 2 && v->timing().prefetch_used == 1 && busy[0] && !*other);
+       v->timing().prefetched == 3 && v->timing().prefetch_used == 2 && busy[0] && !*other);
 }
 
 static void compact_runs()

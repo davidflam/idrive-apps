@@ -139,14 +139,27 @@ void MapUpload::probe_old(size_t first, size_t end, const Bytes &blocks, size_t 
         old_ids_[i] = kMiss;
         uint64_t key;
         std::memcpy(&key, blocks.data() + i * 8, 8);
+        const uint16_t tag = uint16_t(key ^ (key >> 17) ^ (key >> 41));
         uint16_t pos = (uint16_t)(((key ^ (key >> 31)) * 11400714819323198485ull) >> 48);
         for (unsigned probes = 0; probes < 32 && lookup_[pos]; ++probes, pos += probes) {
             const unsigned id = lookup_[pos] - 1;
-            if (!std::memcmp(dictionary_.data() + start + id * 8, &key, 8)) {
+            if (lookup_tags_[pos] == tag &&
+                !std::memcmp(dictionary_.data() + start + id * 8, &key, 8)) {
                 old_ids_[i] = (uint16_t)id;
                 break;
             }
         }
+    }
+}
+
+void MapUpload::probe_chunks(const Bytes &blocks, size_t start, size_t end)
+{
+    constexpr size_t chunk = 512;
+    for (;;) {
+        const size_t first = probe_next_.fetch_add(chunk, std::memory_order_relaxed);
+        if (first >= end)
+            return;
+        probe_old(first, std::min(first + chunk, end), blocks, start);
     }
 }
 
@@ -160,9 +173,14 @@ void MapUpload::probe_loop()
             return;
         seen = probe_generation_;
         const Bytes *blocks = probe_blocks_;
-        const size_t first = probe_start_, end = probe_end_, start = probe_prefix_;
+        const size_t end = probe_end_, start = probe_prefix_;
         lock.unlock();
-        probe_old(first, end, *blocks, start);
+        // Reserve one chunk for the helper. The caller and the persistent
+        // worker then take remaining chunks dynamically so collision-heavy
+        // regions cannot leave one side waiting on a fixed half.
+        const size_t first_end = std::min<size_t>(512, end);
+        probe_old(0, first_end, *blocks, start);
+        probe_chunks(*blocks, start, end);
         lock.lock();
         probe_finished_ = true;
         probe_done_.notify_one();
@@ -178,18 +196,17 @@ bool MapUpload::parallel_probe(const Bytes &blocks, size_t start)
             return false;
         }
     }
-    const size_t middle = positions_.size() / 2;
     {
         std::lock_guard<std::mutex> lock(probe_mu_);
         probe_blocks_ = &blocks;
-        probe_start_ = 0;
-        probe_end_ = middle;
+        probe_end_ = positions_.size();
         probe_prefix_ = start;
         probe_finished_ = false;
+        probe_next_.store(std::min<size_t>(512, probe_end_), std::memory_order_relaxed);
         ++probe_generation_;
     }
     probe_work_.notify_one();
-    probe_old(middle, positions_.size(), blocks, start);
+    probe_chunks(blocks, start, positions_.size());
     std::unique_lock<std::mutex> lock(probe_mu_);
     probe_done_.wait(lock, [&] { return probe_finished_; });
     return true;
@@ -213,6 +230,7 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
     if (!reuse) {
         count_ = 0;
         lookup_.assign(kTable, 0);
+        lookup_tags_.resize(kTable);
         std::fill_n(ids, start, 0);
     }
     const size_t capacity = (limit - start) / row * cols_;
@@ -302,6 +320,7 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
                 std::swap(recent_key, previous_key);
                 std::swap(recent_id, previous_id);
             } else {
+                const uint16_t tag = uint16_t(key ^ (key >> 17) ^ (key >> 41));
                 uint16_t pos = (uint16_t)(((key ^ (key >> 31)) * 11400714819323198485ull) >> 48);
                 for (unsigned probes = 0;; ++probes, pos += probes) {
                     if (probes == 32)
@@ -317,13 +336,16 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
                         const size_t off = k * stride_;
                         if (add)
                             std::memcpy(dst + off, src + off, is_palette ? 3 : 8);
-                        else if (std::memcmp(dst + off, src + off, is_palette ? 3 : 8)) {
+                        else if ((!is_palette && lookup_tags_[pos] != tag) ||
+                                 std::memcmp(dst + off, src + off, is_palette ? 3 : 8)) {
                             same = false;
                             break;
                         }
                     }
-                    if (add)
+                    if (add) {
                         lookup_[pos] = (uint16_t)++count_;
+                        lookup_tags_[pos] = tag;
+                    }
                     if (same)
                         break;
                 }
@@ -620,36 +642,133 @@ template<unsigned Rows>
 bool MapUpload::encode_pairs(bool reuse, const uint8_t *mask, const Bank &dst)
 {
     constexpr size_t bytes = 4 * Rows;
+    constexpr uint16_t tombstone = 0xffff;
     const size_t start = (Rows == 2 ? 12 : 23) * stride_;
     const size_t capacity = (prefix_ * stride_ - start) / bytes;
     if (!reuse) {
         pair_lookup_.assign(kPairTable, 0);
-        pair_count_ = 0;
+        pair_slots_.assign(capacity, 0);
+        pair_refs_.assign(capacity, 0);
+        pair_free_.clear();
+        pair_free_.reserve(capacity);
+        pair_count_ = pair_deleted_ = 0;
     }
-    for (size_t i = 0; i < selectors_.size() / bytes; ++i) {
+    const size_t groups = selectors_.size() / bytes;
+    auto selected = [&](size_t i) {
         const size_t j = Rows == 2 ? (i / 240) * 960 + (i % 240) * 2 : 2*i;
-        if (reuse && mask && !mask[j] && !mask[j+1] &&
-            (Rows == 1 || (!mask[j+480] && !mask[j+481])))
-            continue;
+        return !reuse || !mask || mask[j] || mask[j+1] ||
+               (Rows == 2 && (mask[j+480] || mask[j+481]));
+    };
+    auto word_at = [&](size_t i) {
+        const size_t j = Rows == 2 ? (i / 240) * 960 + (i % 240) * 2 : 2*i;
         uint64_t word = 0;
         std::memcpy(&word, selectors_.data() + 2*j, 4);
         if (Rows == 2)
             std::memcpy(reinterpret_cast<uint8_t *>(&word) + 4, selectors_.data() + 2*j + 960, 4);
-        unsigned slot = ((word ^ (word >> 31)) * 11400714819323198485ull) >> 49;
-        for (unsigned probes = 0;; ++probes, slot = (slot + probes) & (kPairTable-1)) {
-            if (probes == 32)
+        return word;
+    };
+    pair_changed_.clear();
+    if (reuse) {
+        // Release all changed selectors before allocating replacements. A
+        // large scene change can then recycle the whole old table instead
+        // of overflowing halfway through the row-major update.
+        pair_changed_.reserve(groups);
+        for (size_t i = 0; i < groups; ++i) {
+            if (!selected(i))
+                continue;
+            const unsigned old = dictionary_[2*i] | dictionary_[2*i+1] << 8;
+            const uint64_t word = word_at(i);
+            if (old < pair_count_ && !std::memcmp(dictionary_.data() + start + bytes*old, &word, bytes))
+                continue;
+            pair_changed_.push_back((uint32_t)i);
+            if (old >= pair_count_ || !pair_refs_[old])
                 return false;
-            auto &entry = pair_lookup_[slot];
-            if (!entry) {
+            if (!--pair_refs_[old]) {
+                pair_lookup_[pair_slots_[old]] = tombstone;
+                ++pair_deleted_;
+                pair_free_.push_back((uint16_t)old);
+            }
+        }
+    } else {
+        pair_changed_.resize(groups);
+        for (size_t i = 0; i < groups; ++i)
+            pair_changed_[i] = (uint32_t)i;
+    }
+    const auto hash_slot = [](uint64_t word) {
+        return unsigned(((word ^ (word >> 31)) * 11400714819323198485ull) >> 49);
+    };
+    // Long pans eventually visit every hash slot. Compact just the CPU
+    // lookup table, keeping all live GPU IDs, selectors and pixels stable.
+    if (pair_deleted_ > kPairTable/4) {
+        std::fill(pair_lookup_.begin(), pair_lookup_.end(), 0);
+        pair_deleted_ = 0;
+        for (unsigned id = 0; id < pair_count_; ++id) {
+            if (!pair_refs_[id])
+                continue;
+            uint64_t word = 0;
+            std::memcpy(&word, dictionary_.data() + start + bytes*id, bytes);
+            unsigned slot = hash_slot(word);
+            for (unsigned n = 1; pair_lookup_[slot]; ++n) {
+                if (n == 32)
+                    return false;
+                slot = (slot + n) & (kPairTable-1);
+            }
+            pair_lookup_[slot] = uint16_t(id+1);
+            pair_slots_[id] = uint16_t(slot);
+        }
+    }
+    for (uint32_t changed : pair_changed_) {
+        const size_t i = changed;
+        const uint64_t word = word_at(i);
+        unsigned slot = hash_slot(word);
+        unsigned vacant = kPairTable;
+        auto insert = [&](unsigned target) {
+            uint16_t id;
+            if (!pair_free_.empty()) {
+                id = pair_free_.back();
+                pair_free_.pop_back();
+                ++index_stats_.pair_recycled;
+            } else {
                 if (pair_count_ == capacity)
                     return false;
-                std::memcpy(dictionary_.data() + start + bytes*pair_count_, &word, bytes);
-                entry = uint16_t(++pair_count_);
-            } else if (std::memcmp(dictionary_.data() + start + bytes*(entry-1), &word, bytes)) {
+                id = (uint16_t)pair_count_++;
+            }
+            std::memcpy(dictionary_.data() + start + bytes*id, &word, bytes);
+            if (pair_lookup_[target] == tombstone)
+                --pair_deleted_;
+            pair_lookup_[target] = uint16_t(id + 1);
+            pair_slots_[id] = (uint16_t)target;
+            pair_refs_[id] = 1;
+            dictionary_[2*i] = uint8_t(id);
+            dictionary_[2*i+1] = uint8_t(id >> 8);
+            return true;
+        };
+        for (unsigned probes = 0;; ++probes, slot = (slot + probes) & (kPairTable-1)) {
+            if (probes == 32) {
+                if (vacant == kPairTable || !insert(vacant))
+                    return false;
+                break;
+            }
+            auto &entry = pair_lookup_[slot];
+            if (entry == tombstone) {
+                if (vacant == kPairTable)
+                    vacant = slot;
                 continue;
             }
-            dictionary_[2*i] = uint8_t(entry-1);
-            dictionary_[2*i+1] = uint8_t((entry-1) >> 8);
+            if (!entry) {
+                const unsigned target = vacant == kPairTable ? slot : vacant;
+                if (!insert(target))
+                    return false;
+                break;
+            }
+            const unsigned id = entry - 1;
+            if (std::memcmp(dictionary_.data() + start + bytes*id, &word, bytes))
+                continue;
+            if (pair_refs_[id] == 0xffff)
+                return false;
+            ++pair_refs_[id];
+            dictionary_[2*i] = uint8_t(id);
+            dictionary_[2*i+1] = uint8_t(id >> 8);
             break;
         }
     }

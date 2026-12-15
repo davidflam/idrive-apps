@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include "yuv_atlas.h"
 #if defined(__SSE2__)
 #include <emmintrin.h>
 #endif
@@ -13,15 +15,16 @@ namespace map_denoise {
 
 // Smooth decoder residuals only within a narrow band of each extreme.
 // A level can move by at most four. Higher contrast boundaries are kept.
-inline void scalar(const uint8_t *in, uint8_t *out, unsigned w, unsigned h)
+inline void scalar(const uint8_t *in, uint8_t *out, unsigned w, unsigned h, unsigned stride = 0)
 {
+    if (!stride) stride = w;
     for (unsigned y = 0; y < h; y += 4)
         for (unsigned x = 0; x < w; x += 4) {
-            const unsigned at = y*w+x;
+            const unsigned at = y*stride+x;
             int lo = 255, hi = 0;
             for (unsigned j = 0; j < 4; ++j)
                 for (unsigned i = 0; i < 4; ++i) {
-                    int a = in[at+j*w+i];
+                    int a = in[at+j*stride+i];
                     lo = std::min(lo, a);
                     hi = std::max(hi, a);
                 }
@@ -29,15 +32,15 @@ inline void scalar(const uint8_t *in, uint8_t *out, unsigned w, unsigned h)
             if (hi-lo > 16) {
                 for (unsigned j = 0; j < 4; ++j)
                     for (unsigned i = 0; i < 4; ++i) {
-                        const int a = in[at+j*w+i];
+                        const int a = in[at+j*stride+i];
                         if (a-lo <= 8) low = std::max(low, a);
                         if (hi-a <= 8) high = std::min(high, a);
                     }
             }
             for (unsigned j = 0; j < 4; ++j)
                 for (unsigned i = 0; i < 4; ++i) {
-                    const int a = in[at+j*w+i];
-                    out[at+j*w+i] = hi-lo <= 8 ? (lo+hi+1)/2 :
+                    const int a = in[at+j*stride+i];
+                    out[at+j*stride+i] = hi-lo <= 8 ? (lo+hi+1)/2 :
                                     a <= low ? (lo+low+1)/2 : a >= high ? (hi+high+1)/2 : a;
                 }
         }
@@ -59,17 +62,18 @@ inline __m128i reduce(__m128i a, __m128i b, __m128i c, __m128i d)
 #endif
 
 // The native 1920x1080 atlas consists of three 4-aligned planes.
-inline void filter(const uint8_t *in, uint8_t *out, unsigned w, unsigned h)
+inline void filter(const uint8_t *in, uint8_t *out, unsigned w, unsigned h, unsigned stride = 0)
 {
+    if (!stride) stride = w;
 #if defined(__SSE2__)
     const auto zero = _mm_setzero_si128();
     const auto eight = _mm_set1_epi8(8);
     for (unsigned y = 0; y < h; y += 4)
         for (unsigned x = 0; x < w; x += 16) {
-            const unsigned at = y*w+x;
+            const unsigned at = y*stride+x;
             __m128i a[4], low[4], high[4];
             for (unsigned j = 0; j < 4; ++j)
-                a[j] = _mm_loadu_si128(reinterpret_cast<const __m128i *>(in+at+j*w));
+                a[j] = _mm_loadu_si128(reinterpret_cast<const __m128i *>(in+at+j*stride));
             const auto lo = reduce<false>(a[0], a[1], a[2], a[3]);
             const auto hi = reduce<true>(a[0], a[1], a[2], a[3]);
             const auto span = _mm_sub_epi8(hi, lo);
@@ -77,7 +81,7 @@ inline void filter(const uint8_t *in, uint8_t *out, unsigned w, unsigned h)
             const auto mid = _mm_avg_epu8(lo, hi);
             if (_mm_movemask_epi8(flat) == 65535) {
                 for (unsigned j = 0; j < 4; ++j)
-                    _mm_storeu_si128(reinterpret_cast<__m128i *>(out+at+j*w), mid);
+                    _mm_storeu_si128(reinterpret_cast<__m128i *>(out+at+j*stride), mid);
                 continue;
             }
             // For two well-separated bands, find each band's inner edge.
@@ -99,48 +103,50 @@ inline void filter(const uint8_t *in, uint8_t *out, unsigned w, unsigned h)
                 auto b = select(bottom, _mm_avg_epu8(lo, l), a[j]);
                 b = select(top, _mm_avg_epu8(r, hi), b);
                 b = select(flat, mid, select(close, a[j], b));
-                _mm_storeu_si128(reinterpret_cast<__m128i *>(out+at+j*w), b);
+                _mm_storeu_si128(reinterpret_cast<__m128i *>(out+at+j*stride), b);
             }
         }
 #else
-    scalar(in, out, w, h);
+    scalar(in, out, w, h, stride);
 #endif
 }
 
 // In a fast grouped map, a low-contrast 4x4 patch uses one mean value.
 // Round the remaining levels except for already constant patches.
-inline void average_scalar(const uint8_t *in, uint8_t *out, unsigned w, unsigned h, int limit, int step)
+inline void average_scalar(const uint8_t *in, uint8_t *out, unsigned w, unsigned h, int limit, int step, unsigned stride = 0)
 {
+    if (!stride) stride = w;
     for (unsigned y = 0; y < h; y += 4)
         for (unsigned x = 0; x < w; x += 4) {
-            const unsigned at = y*w+x;
+            const unsigned at = y*stride+x;
             int lo = 255, hi = 0, sum = 0;
             for (unsigned j = 0; j < 4; ++j)
                 for (unsigned i = 0; i < 4; ++i) {
-                    const int a = in[at+j*w+i];
+                    const int a = in[at+j*stride+i];
                     lo = std::min(lo, a);
                     hi = std::max(hi, a);
                     sum += a;
                 }
             for (unsigned j = 0; j < 4; ++j)
                 for (unsigned i = 0; i < 4; ++i) {
-                    const int v = hi-lo <= limit ? (sum+8)/16 : in[at+j*w+i];
-                    out[at+j*w+i] = hi == lo ? lo : std::min(255, (v+step/2) & -step);
+                    const int v = hi-lo <= limit ? (sum+8)/16 : in[at+j*stride+i];
+                    out[at+j*stride+i] = hi == lo ? lo : std::min(255, (v+step/2) & -step);
                 }
         }
 }
 
-inline void average(const uint8_t *in, uint8_t *out, unsigned w, unsigned h, int limit, int step)
+inline void average(const uint8_t *in, uint8_t *out, unsigned w, unsigned h, int limit, int step, unsigned stride = 0)
 {
+    if (!stride) stride = w;
 #if defined(__SSE2__)
     const auto zero = _mm_setzero_si128();
     const auto low = _mm_set1_epi16(255);
     for (unsigned y = 0; y < h; y += 4)
         for (unsigned x = 0; x < w; x += 16) {
-            const unsigned at = y*w+x;
+            const unsigned at = y*stride+x;
             __m128i a[4], pairs = zero;
             for (unsigned j = 0; j < 4; ++j) {
-                a[j] = _mm_loadu_si128(reinterpret_cast<const __m128i *>(in+at+j*w));
+                a[j] = _mm_loadu_si128(reinterpret_cast<const __m128i *>(in+at+j*stride));
                 pairs = _mm_add_epi16(pairs, _mm_add_epi16(_mm_and_si128(a[j], low), _mm_srli_epi16(a[j], 8)));
             }
             const auto lo = reduce<false>(a[0], a[1], a[2], a[3]);
@@ -161,13 +167,92 @@ inline void average(const uint8_t *in, uint8_t *out, unsigned w, unsigned h, int
                 const auto rounded = _mm_or_si128(over, _mm_and_si128(_mm_add_epi8(v, _mm_set1_epi8(step/2)),
                                                                       _mm_set1_epi8(-step)));
                 const auto result = _mm_or_si128(_mm_and_si128(flat, lo), _mm_andnot_si128(flat, rounded));
-                _mm_storeu_si128(reinterpret_cast<__m128i *>(out+at+j*w), result);
+                _mm_storeu_si128(reinterpret_cast<__m128i *>(out+at+j*stride), result);
             }
         }
 #else
-    average_scalar(in, out, w, h, limit, step);
+    average_scalar(in, out, w, h, limit, step, stride);
 #endif
 }
+
+// For the fixed panel only. Compare the incoming rounded atlas with the
+// previous original before replacing it. Each bit covers 64 x 4 samples,
+// aligned with the filter kernels and the U/V seam. No extra frame copy.
+class Changes {
+    static constexpr unsigned width = 1920, rows = 1080, cols = width/64;
+    uint32_t masks_[rows/4];
+    bool reference_ = false, compared_ = false, compact_ = false;
+
+public:
+    static constexpr unsigned strips = cols * (rows/4);
+    void reset() { reference_ = compared_ = false; }
+
+    // A second offer before apply() no longer has a matching reference.
+    // A prefetched atlas is already rounded and will be swapped by its owner.
+    void replace(uint8_t *front, const uint8_t *src, unsigned bits, bool swap)
+    {
+        compared_ = reference_;
+        reference_ = false;
+        if (!compared_) {
+            if (!swap)
+                crk::round_levels(front, src, width*rows, bits);
+            return;
+        }
+        alignas(16) uint8_t rounded[4*width];
+        for (unsigned y = 0; y < rows; y += 4, src += 4*width, front += 4*width) {
+            const auto *next = src;
+            if (bits) {
+                crk::round_levels(rounded, src, 4*width, bits);
+                next = rounded;
+            }
+            uint32_t mask = 0;
+            if (std::memcmp(front, next, 4*width)) {
+                for (unsigned x = 0; x < width; x += 64)
+                    for (unsigned j = 0; j < 4; ++j)
+                        if (std::memcmp(front+j*width+x, next+j*width+x, 64)) {
+                            mask |= 1u << (x/64);
+                            break;
+                        }
+                if (!swap)
+                    std::memcpy(front, next, 4*width);
+            }
+            masks_[y/4] = mask;
+        }
+    }
+
+    unsigned apply(const uint8_t *src, uint8_t *dst, bool compact)
+    {
+        const bool reuse = compared_ && compact == compact_;
+        compact_ = compact;
+        compared_ = false;
+        reference_ = true;
+        unsigned skipped = 0;
+        for (unsigned y = 0; y < rows; y += 4) {
+            const uint32_t mask = reuse ? masks_[y/4] : (1u << cols)-1;
+            unsigned x = 0;
+            while (x < cols) {
+                if (!(mask >> x)) {
+                    skipped += cols-x;
+                    break;
+                }
+                if (!(mask & (1u << x))) {
+                    ++skipped;
+                    ++x;
+                    continue;
+                }
+                const unsigned start = x;
+                while (x < cols && (mask & (1u << x)))
+                    ++x;
+                const unsigned offset = y*width+start*64, span = (x-start)*64;
+                if (compact)
+                    average(src+offset, dst+offset, span, 4, y < 720 ? 40 : 28, y < 720 ? 8 : 4, width);
+                else
+                    filter(src+offset, dst+offset, span, 4, width);
+            }
+        }
+        return skipped;
+    }
+};
 
 } // namespace map_denoise
 } // namespace crs

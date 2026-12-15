@@ -5,6 +5,7 @@
 
 #include "dirty_tiles.h"
 
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -20,7 +21,9 @@ public:
     using Bytes = std::vector<uint8_t>;
     static constexpr size_t kTable = 65536;
     static constexpr size_t kPairTable = 32768;
-    static constexpr size_t kPairBytes = 1920 * 720 / 8 + kPairTable * sizeof(uint16_t);
+    static constexpr size_t kLookupBytes = kTable * sizeof(uint16_t) * 2;
+    static constexpr size_t kPairBytes = 1920 * 720 / 8 + kPairTable * sizeof(uint16_t) +
+                                         3 * 21120 * sizeof(uint16_t) + 43200 * sizeof(uint32_t);
     MapUpload(uint32_t w, uint32_t h, bool palette = false, bool pair_ids = false);
     ~MapUpload();
     struct IndexStats {
@@ -28,6 +31,7 @@ public:
         uint64_t candidates = 0, hits = 0, probe_us = 0, serial_us = 0, parallel_us = 0;
         uint64_t direct_bytes = 0, indexed_bytes = 0;
         uint64_t paired = 0, pair_rebuilds = 0, pair_fallbacks = 0, squares = 0;
+        uint64_t pair_recycled = 0;
     };
     // Two alternating banks of transient blocks, or a single persistent
     // plane patched in physical (already rolled) row order.
@@ -59,12 +63,16 @@ private:
     bool pair_ids_;
     Bytes selectors_;
     std::vector<uint16_t> pair_lookup_;
-    size_t pair_count_ = 0;
+    // Reverse hash slots and reference counts make dead group entries
+    // reusable without renumbering groups that remain on the panel.
+    std::vector<uint16_t> pair_slots_, pair_refs_, pair_free_;
+    std::vector<uint32_t> pair_changed_;
+    size_t pair_count_ = 0, pair_deleted_ = 0;
     template<unsigned Rows>
     bool encode_pairs(bool reuse, const uint8_t *mask, const Bank &dst);
     struct Span { uint32_t first, end; };
     std::vector<Span> dirty_;
-    std::vector<uint16_t> lookup_, old_ids_;
+    std::vector<uint16_t> lookup_, lookup_tags_, old_ids_;
     std::vector<uint32_t> positions_;
     IndexStats index_stats_;
     uint64_t probe_cost_q16_[2] = {};
@@ -75,10 +83,12 @@ private:
     std::mutex probe_mu_;
     std::condition_variable probe_work_, probe_done_;
     const Bytes *probe_blocks_ = nullptr;
-    size_t probe_start_ = 0, probe_end_ = 0, probe_prefix_ = 0;
+    std::atomic<size_t> probe_next_{0};
+    size_t probe_end_ = 0, probe_prefix_ = 0;
     uint64_t probe_generation_ = 0;
     bool probe_finished_ = false, probe_stop_ = false;
     void probe_old(size_t first, size_t end, const Bytes &blocks, size_t start);
+    void probe_chunks(const Bytes &blocks, size_t start, size_t end);
     bool parallel_probe(const Bytes &blocks, size_t start);
     void probe_loop();
     size_t encode(const Bytes &blocks, size_t limit, bool reuse, const uint8_t *mask = nullptr);

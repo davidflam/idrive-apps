@@ -714,10 +714,19 @@ static void test_paired_dictionary()
     ok("squares: first large table fits", apply(3, true));
     const auto old = gpu;
     squares(12000, 12000);
-    ok("squares: exhausted append rebuilds without writing abandoned entries",
-       apply(3, true) && plane.index_stats().pair_rebuilds == 1 &&
+    ok("squares: a disjoint scene recycles dead entries without a rebuild",
+       apply(3, true) && plane.index_stats().pair_rebuilds == 0 &&
+       plane.index_stats().pair_recycled >= 12000 &&
        std::equal(gpu.begin()+12*stride+8*12000, gpu.begin()+45*stride,
                   old.begin()+12*stride+8*12000));
+    bool churn = true;
+    for (unsigned pass = 0; pass < 10; ++pass) {
+        squares(12000, pass % 2 ? 12000 : 0);
+        churn = apply(3, true) && churn;
+    }
+    ok("squares: tombstones support repeated table recycling",
+       churn && plane.index_stats().pair_rebuilds == 0 &&
+       plane.index_stats().pair_recycled >= 132000);
     squares(n/4, 0);
     ok("squares: overflow retains horizontal pairs", apply(2, true));
     std::fill(mask.begin(), mask.end(), 0);
@@ -732,7 +741,7 @@ static void test_paired_dictionary()
         put(2*i+1, i/512);
     }
     ok("paired: overflow switches back to individual IDs", apply(1, true) &&
-       plane.index_stats().pair_rebuilds == 3 && plane.index_stats().pair_fallbacks == 1);
+       plane.index_stats().pair_rebuilds == 2 && plane.index_stats().pair_fallbacks == 1);
     for (unsigned i = 0; i < n; ++i)
         put(i, i%128);
     ok("paired: repeated blocks allow a return to squares", apply(3, true));

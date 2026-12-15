@@ -555,9 +555,12 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
         if (p.native_detail && writes) {
             const double divisor = 1000.0 * writes;
             if (t.filtered != timing.filtered)
-                log_info("map filter layer %u: %llu frames, mean ms %.2f (included in plan)", id,
+                log_info("map filter layer %u: %llu frames, mean ms %.2f (included in plan) "
+                         "reused_strips %llu/%llu", id,
                          (unsigned long long)(t.filtered - timing.filtered),
-                         (t.filter_us - timing.filter_us) / (1000.0 * (t.filtered - timing.filtered)));
+                         (t.filter_us - timing.filter_us) / (1000.0 * (t.filtered - timing.filtered)),
+                         (unsigned long long)(t.filter_reused - timing.filter_reused),
+                         (unsigned long long)(t.filtered - timing.filtered) * map_denoise::Changes::strips);
             const uint64_t budget_target = t.budget_target - timing.budget_target;
             const uint64_t budget_actual = t.budget_actual - timing.budget_actual;
             const uint64_t budget_tiles = t.budget_tiles - timing.budget_tiles;
@@ -573,7 +576,7 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
             const auto &old = timing.dictionary;
             log_info("dictionary layer %u: decisions %llu indexed %llu direct_bytes %llu chosen_bytes %llu "
                      "probes %llu parallel %llu candidates %llu hits %llu serial_us %llu parallel_us %llu "
-                     "paired %llu pair_rebuilds %llu pair_fallbacks %llu squares %llu",
+                     "paired %llu pair_rebuilds %llu pair_fallbacks %llu squares %llu pair_recycled %llu",
                      id, (unsigned long long)(idx.decisions - old.decisions),
                      (unsigned long long)(idx.indexed - old.indexed),
                      (unsigned long long)(idx.direct_bytes - old.direct_bytes),
@@ -587,11 +590,13 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
                      (unsigned long long)(idx.paired - old.paired),
                      (unsigned long long)(idx.pair_rebuilds - old.pair_rebuilds),
                      (unsigned long long)(idx.pair_fallbacks - old.pair_fallbacks),
-                     (unsigned long long)(idx.squares - old.squares));
-            log_info("prefetch layer %u: started %llu used %llu ready_at_offer %llu", id,
+                     (unsigned long long)(idx.squares - old.squares),
+                     (unsigned long long)(idx.pair_recycled - old.pair_recycled));
+            log_info("prefetch layer %u: started %llu used %llu ready_at_offer %llu early %llu", id,
                      (unsigned long long)(t.prefetched - timing.prefetched),
                      (unsigned long long)(t.prefetch_used - timing.prefetch_used),
-                     (unsigned long long)(t.prefetch_ready - timing.prefetch_ready));
+                     (unsigned long long)(t.prefetch_ready - timing.prefetch_ready),
+                     (unsigned long long)(t.prefetch_early - timing.prefetch_early));
             log_info("native layer %u: %llu writes, mean ms plan %.2f mark %.2f shift %.2f "
                      "pack %.2f index %.2f upload %.2f flush %.2f, %llu searches, %llu over target",
                      id, (unsigned long long)writes, (t.plan - timing.plan) / divisor,

@@ -205,16 +205,24 @@ void VideoLayer::release_slot()
     }
 }
 
+void VideoLayer::copy_offer(const uint8_t *atlas)
+{
+    front_.resize(atlas_bytes_);
+    if (filter_changes_)
+        filter_changes_->replace(front_.data(), atlas, p_.level_bits, false);
+    else
+        crk::round_levels(front_.data(), atlas, atlas_bytes_, p_.level_bits);
+}
+
 void VideoLayer::take_slot()
 {
     if (slot_) {
-        front_.resize(atlas_bytes_);
-        crk::round_levels(front_.data(), shared_frame_, atlas_bytes_, p_.level_bits);
+        copy_offer(shared_frame_);
         release_slot();
     }
 }
 
-void VideoLayer::prefetch_next()
+void VideoLayer::prefetch_next(bool early)
 {
     if (!published_slots_)
         return;
@@ -242,8 +250,10 @@ void VideoLayer::prefetch_next()
         }
     }
     if (prefetch_->start(std::shared_ptr<uint32_t>(map, busy + next),
-                         map.get() + cr::kShmHeader + next * atlas_bytes_))
+                         map.get() + cr::kShmHeader + next * atlas_bytes_)) {
         ++timing_.prefetched;
+        timing_.prefetch_early += early;
+    }
 }
 
 void VideoLayer::offer(const uint8_t *atlas, int64_t now_ms, std::shared_ptr<uint32_t> slot,
@@ -263,7 +273,7 @@ void VideoLayer::offer(const uint8_t *atlas, int64_t now_ms, std::shared_ptr<uin
     mapping_ = mapping;
     published_slots_ = p_.native_detail && slot && published_slots <= cr::kShmMaxSlots ? published_slots : 0;
     bool ready = false;
-    if (prefetch_ && prefetch_->take(slot.get(), atlas, front_, ready)) {
+    if (prefetch_ && prefetch_->take(slot.get(), atlas, front_, ready, filter_changes_.get())) {
         ++timing_.prefetch_used;
         timing_.prefetch_ready += ready;
         __atomic_store_n(slot.get(), 0u, __ATOMIC_RELEASE);
@@ -271,8 +281,7 @@ void VideoLayer::offer(const uint8_t *atlas, int64_t now_ms, std::shared_ptr<uin
         slot_ = std::move(slot);
         shared_frame_ = atlas;
     } else {
-        front_.resize(atlas_bytes_);
-        crk::round_levels(front_.data(), atlas, atlas_bytes_, p_.level_bits);
+        copy_offer(atlas);
     }
     front_pending_ = true;
     front_ms_ = last_frame_ms_ = picture_ms_ = now_ms;
@@ -309,6 +318,7 @@ void VideoLayer::repeat(int64_t now_ms)
 void VideoLayer::to_source()
 {
     take_slot();
+    filter_changes_.reset();
     source_ = true;
     /* The newest frame into front_, as attach() finds it. */
     if (detail_due_ms_ < 0 && !front_pending_ && !planner_.quiet() && !held_n_ && shown_.size() == atlas_bytes_) {
@@ -335,6 +345,7 @@ uint8_t *VideoLayer::taken()
 
 uint8_t *VideoLayer::canvas()
 {
+    filter_changes_.reset();
     if (front_.size() != atlas_bytes_) {
         front_.assign(atlas_bytes_, 128);   /* black: Y 0, U and V neutral */
         std::fill(front_.begin(), front_.begin() + (size_t)p_.w * p_.h, 0);
@@ -470,6 +481,7 @@ bool VideoLayer::ready(int64_t now_ms) const
 bool VideoLayer::attach(Graph *g, int64_t now_ms, std::string *err)
 {
     take_slot();
+    filter_changes_.reset();
     g_ = g;
     /* The scene starts from the newest frame: one not yet written, the
      * newest partly written (quiet or held tiles), or what the last scene's
@@ -909,14 +921,9 @@ Stage VideoLayer::stage(int64_t now_ms)
         // traffic exceeds the budget, then keep the same grid until rest.
         compact_filter_ = (detail_due_ms_ >= 0 && compact_filter_) ||
                           (p_.pair_ids() && over_bytes_ && map_.indexed(0));
-        if (compact_filter_) {
-            const size_t y = size_t(p_.w)*p_.h;
-            auto *dst = block_src_.data();
-            map_denoise::average(front_.data(), dst, p_.w, p_.h, 40, 8);
-            map_denoise::average(front_.data()+y, dst+y, p_.w, p_.h/2, 28, 4);
-        } else {
-            map_denoise::filter(front_.data(), block_src_.data(), p_.w, atlas_h_);
-        }
+        if (!filter_changes_)
+            filter_changes_.reset(new map_denoise::Changes);
+        timing_.filter_reused += filter_changes_->apply(front_.data(), block_src_.data(), compact_filter_);
         front_.swap(block_src_);
         // Rebase once on entering the filter after an expensive direct
         // picture. Otherwise quiet chroma retains decoder noise for up to
@@ -1263,6 +1270,10 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
     auto *stats = p_.stats ? &timing_.blocks : nullptr;
     const bool indexed = compact && cache_ && dictionary_ && map_.indexed(0);
     if (compact) {
+        // A published successor can already be rounded during the current
+        // fit and index pass. Retry at flush if the producer is still busy.
+        if (staged_.fresh && p_.native_detail && marked >= 8192)
+            prefetch_next(true);
         const size_t changed = marked - moved;
         if (p_.hybrid && p_.w == 1920 && p_.h == 720 && staged_.fresh &&
             p_.hybrid->pack(src, block_mask_, changed, packed_, stats)) {
@@ -1340,6 +1351,8 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
                 crk::pack_block_rect(src, p_.w, p_.h, b.x, by, b.x + b.w, by + 1,
                                      packed_.data() + ((size_t)by * bw + b.x) * 8, stats);
     }
+    if (p_.native_detail && staged_.fresh && marked >= 8192)
+        prefetch_next(true);
     if (p_.native_detail)
         timing_.pack += steady_us_now() - pack_start;
     if (diagnostics)
@@ -1824,6 +1837,9 @@ void VideoLayer::committed(bool ok, int64_t now_ms)
      * written rectangles; front_ stays the newest frame while quiet tiles
      * are left (planner_.quiet()). */
     if (s.whole) {
+        // A whole swap displaces either the original or its cached output.
+        if (filter_changes_)
+            filter_changes_->reset();
         shown_.swap(s.filtered ? block_src_ : front_);
         front_stale_ = !s.filtered;
         if (!s.filtered)

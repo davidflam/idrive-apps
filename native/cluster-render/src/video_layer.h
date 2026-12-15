@@ -212,8 +212,8 @@ public:
     struct Timing {
         uint64_t grouped_writes = 0, grouped_extra_bytes = 0;
         MapUpload::IndexStats dictionary;
-        uint64_t prefetched = 0, prefetch_used = 0, prefetch_ready = 0;
-        uint64_t diagnostic_samples = 0, filtered = 0, filter_us = 0;
+        uint64_t prefetch_early = 0, prefetched = 0, prefetch_used = 0, prefetch_ready = 0;
+        uint64_t filter_reused = 0, diagnostic_samples = 0, filtered = 0, filter_us = 0;
         crk::ChromaStats chroma;
         uint64_t chroma_us = 0;
         crk::RegionStats regions;
@@ -390,7 +390,9 @@ private:
     std::weak_ptr<uint8_t> mapping_;
     unsigned published_slots_ = 0;
     std::unique_ptr<SlotPrefetch> prefetch_;
-    void prefetch_next();
+    std::unique_ptr<map_denoise::Changes> filter_changes_;
+    void copy_offer(const uint8_t *atlas);
+    void prefetch_next(bool early = false);
     void release_slot();
     void take_slot();
     bool front_pending_ = false;

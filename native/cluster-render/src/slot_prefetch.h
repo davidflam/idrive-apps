@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "yuv_atlas.h"
+#include "map_denoise.h"
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -39,7 +40,8 @@ public:
     }
 
     // Drain even a superseded copy before the slot can be recycled.
-    bool take(const uint32_t *busy, const uint8_t *src, std::vector<uint8_t> &front, bool &ready)
+    bool take(const uint32_t *busy, const uint8_t *src, std::vector<uint8_t> &front, bool &ready,
+              map_denoise::Changes *changes = nullptr)
     {
         std::unique_lock<std::mutex> lock(mu_);
         if (!owner_)
@@ -47,8 +49,11 @@ public:
         ready = !input_;
         changed_.wait(lock, [this] { return !input_; });
         const bool hit = owner_.get() == busy && source_ == src;
-        if (hit)
+        if (hit) {
+            if (changes)
+                changes->replace(front.data(), pixels_.data(), 0, true);
             pixels_.swap(front);
+        }
         owner_.reset();
         return hit;
     }

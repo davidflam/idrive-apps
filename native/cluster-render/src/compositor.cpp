@@ -657,7 +657,7 @@ uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp
     const size_t filtered = vp.can_filter() ? size_t(vp.w) * crk::atlas_height(vp.h) : 0;
     const size_t pairs = vp.pair_ids() ? MapUpload::kPairBytes : 0;
     const size_t extra = map ? 3 * plane + filtered + pairs +
-                               (vp.fovea ? 2 : 1) * MapUpload::kTable * sizeof(uint16_t) : 0;
+                               (vp.fovea ? 2 : 1) * MapUpload::kLookupBytes : 0;
     const int64_t delta = (int64_t)composites - (int64_t)now_composites;
     const bool cache = map && (int64_t)(memory() + base + extra) + delta <= (int64_t)limits_.pixel_bytes;
     const size_t bytes = base + (cache ? extra : 0);
