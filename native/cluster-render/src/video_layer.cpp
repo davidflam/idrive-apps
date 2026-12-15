@@ -145,7 +145,8 @@ VideoLayer::VideoLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &
                p.native_panel() ? 16 : crk::kTileSize, p.dirty_threshold, p.dirty_settle_ms,
                p.native_panel() ? 0 : 1),
       motion_(p.w, crk::atlas_height(p.h), 1, crk::kTileSize, crk::kTileSize, p.dirty_threshold, 0),
-      dictionary_(dictionary), cache_(cache), map_(p.w, p.h, p.palette), sides_(p.w / 2, p.h / 2, true)
+      dictionary_(dictionary), cache_(cache), map_(p.w, p.h, p.palette, p.pair_ids()),
+      sides_(p.w / 2, p.h / 2, true)
 {
     p_.native_detail = p.native_panel();
     if (p_.h % 4)
@@ -679,7 +680,7 @@ void VideoLayer::make_edge_quads()
         return;
     const Rect r = edge_at_ = drawn_params().rect;
     const float size[2] = {(float)p_.w, (float)p_.h}, zero = 0.0f;
-    const float indexed = map_.indexed(block_bank_) ? 1.f : 0.f;
+    const float indexed = map_.layout(block_bank_);
     const float look[2] = {(float)edge_.dim, r.w ? (float)edge_.blur * p_.w / r.w : 0.0f};
     const uint32_t in = std::min(kEdgeInset, p_.h - 1);
     for (int k = p_.always_packed ? 1 : 0; k < (p_.pan_blocks && block_buf_[0] ? 2 : 1); k++)
@@ -775,7 +776,7 @@ void VideoLayer::show_quads(bool blocks)
 
 bool VideoLayer::bank_quads(int buf)
 {
-    const float indexed = map_.indexed(buf == block_buf_[1]) ? 1.f : 0.f;
+    const float indexed = map_.layout(buf == block_buf_[1]);
     bool ok = g_->texture(block_quad_, "u_image", buf);
     if (dictionary_)
         ok = g_->uniform(block_quad_, "u_indexed", &indexed, 1) && ok;
@@ -903,6 +904,11 @@ Stage VideoLayer::stage(int64_t now_ms)
         block_src_.resize(atlas_bytes_);
         map_denoise::filter(front_.data(), block_src_.data(), p_.w, atlas_h_);
         front_.swap(block_src_);
+        // Rebase once on entering the filter after an expensive direct
+        // picture. Otherwise quiet chroma retains decoder noise for up to
+        // a second, filling the dictionary even after filtering starts.
+        if (p_.pair_ids() && detail_due_ms_ < 0 && !map_.indexed(0))
+            buffer_stale_ = true;
         timing_.filter_us += steady_us_now() - start;
         ++timing_.filtered;
         const auto status = stage_exact(now_ms, true);
@@ -1017,7 +1023,11 @@ bool VideoLayer::patch_map(MapUpload &plane, int buffer, const std::vector<Pixel
         half_bytes_ += accepted;
     if (!ok || !dictionary_)
         return ok;
-    const float indexed = plane.indexed(0) ? 1.f : 0.f;
+    const float indexed = plane.layout(0);
+    if (!side && !p_.palette)
+        for (int q : edge_quad_[1])
+            if (q && !g_->uniform(q, "u_indexed", &indexed, 1))
+                return false;
     return g_->uniform(block_quad_, side ? "u_side_indexed" : "u_indexed", &indexed, 1);
 }
 
@@ -1742,12 +1752,13 @@ void VideoLayer::committed(bool ok, int64_t now_ms)
     const int64_t done = p_.map_updates && p_.always_packed ? steady_us_now() : 0;
     if (p_.native_detail) {
         timing_.flush += done - staged_us_;
+        if (s.fresh && clock_.fps() && (!first_ || p_.pair_ids()))
+            over_bytes_ = pacer_.limited() && s.raw * clock_.fps() > (uint64_t)pacer_.bytes_per_second() * 9 / 10;
         if (s.fresh && !first_ && clock_.fps()) {
             const uint64_t work = staged_us_ - stage_us_ - s.diagnostic_us;
             elapsed_us_ = elapsed_us_ ? (3 * elapsed_us_ + work) / 4 : work;
             if (work * clock_.fps() > 600000)
                 ++timing_.over;
-            over_bytes_ = pacer_.limited() && s.raw * clock_.fps() > (uint64_t)pacer_.bytes_per_second() * 9 / 10;
             if (elapsed_us_ * clock_.fps() > 600000 || over_bytes_)
                 pressure_until_ = now_ms + 250;
         }
@@ -1894,7 +1905,7 @@ std::string VideoLayer::stats() const
     }
     if (p_.map_updates) {
         s += ", map: ";
-        s += !cache_ ? "direct" : map_.indexed(block_bank_) ? "indexed" : "sparse";
+        s += !cache_ ? "direct" : map_.paired(block_bank_) ? "paired" : map_.indexed(block_bank_) ? "indexed" : "sparse";
         if (p_.fovea && cache_)
             s += sides_.indexed(0) ? ", sides indexed" : ", sides sparse";
     }

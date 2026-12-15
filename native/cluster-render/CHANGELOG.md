@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Send repeated pairs of map blocks together on the native panel at 25 fps
+and above. Keep the same compact colours and fall back to individual
+blocks when needed. Refresh noisy colours sooner after a large first frame.
+
 Reduce small colour variations on native maps that exceed the upload
 budget. Keep the original for a full refresh when motion stops. Simplify
 SIMD selector comparisons and add a reproducible map benchmark with

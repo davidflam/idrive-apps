@@ -128,7 +128,7 @@ struct Motion {
 
 std::vector<uint8_t> draw(const char *fs_src, const std::vector<uint8_t> &packed, int w, int h,
                           const uint8_t *palette = nullptr, const Motion *motion = nullptr, int qw = 0, int qh = 0,
-                          bool indexed = false, bool side_indexed = false)
+                          float indexed = 0, bool side_indexed = false)
 {
     if (!qw || !qh) {   /* drawn the picture's size unless a quad size is given */
         qw = w;
@@ -176,7 +176,7 @@ std::vector<uint8_t> draw(const char *fs_src, const std::vector<uint8_t> &packed
     } else {
         texture((int)crk::block_texels_w((uint32_t)w), (int)crk::block_texels_h((uint32_t)h), packed.data());
     }
-    gl<void (*)(int, float)>("glUniform1f")(loc("u_indexed"), indexed ? 1.f : 0.f);
+    gl<void (*)(int, float)>("glUniform1f")(loc("u_indexed"), indexed);
     gl<void (*)(int, float)>("glUniform1f")(loc("u_side_indexed"), side_indexed ? 1.f : 0.f);
     const float mvp[16] = {2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, -1, -1, 0, 1};
     gl<void (*)(int, int, unsigned char, const float *)>("glUniformMatrix4fv")(loc("u_mvp"), 1, 0, mvp);
@@ -385,8 +385,9 @@ int main()
     for (auto dim : {std::pair<unsigned, unsigned>{1920, 720}, {1744, 648}, {1536, 576}, {1280, 480},
                      {1096, 408}, {960, 360}, {1088, 480}, {800, 480}, {484, 244}}) {
         const unsigned w = dim.first, h = dim.second;
-        const auto encode = [](unsigned width, unsigned height, bool palette, std::vector<uint8_t> &direct) {
-            crs::MapUpload upload(width, height, palette);
+        const auto encode = [](unsigned width, unsigned height, bool palette, std::vector<uint8_t> &direct,
+                               bool paired = false) {
+            crs::MapUpload upload(width, height, palette, paired);
             direct.resize(palette ? crk::palette_bytes(width, height) : crk::block_bytes(width, height));
             for (size_t i = 0; i < direct.size(); ++i)
                 direct[i] = (uint8_t)((i * 131 + i / (width * 3)) % 251);
@@ -402,23 +403,37 @@ int main()
                 direct[i] = direct[i % strip];
             const auto plan = upload.patch(direct, {{0, 0, width / 4, height / 4}}, 0, true);
             auto result = upload.pixels(0);
-            ok("indexed texture saves bytes", upload.indexed(0) && plan.bytes < direct.size());
+            ok(paired ? "paired texture saves bytes" : "indexed texture saves bytes",
+               upload.indexed(0) && upload.paired(0) == paired && plan.bytes < direct.size());
             result.resize(direct.size());
             return result;
         };
         char name[130];
         std::vector<uint8_t> raw, small;
         const auto coded = encode(w, h, false, raw);
+        std::vector<uint8_t> paired;
+        if (w == 1920 && h == 720)
+            paired = encode(w, h, false, raw, true);
         for (bool sharpen : {false, true}) {
             const auto a = draw(sharpen ? crk::kBlockSharpFragmentShader : crk::kBlockFragmentShader, raw, w, h);
             const auto b = draw(crk::map_block_shader(sharpen).c_str(), coded, w, h, nullptr, nullptr, 0, 0, true);
             std::snprintf(name, sizeof name, "indexed blocks %ux%u, sharpen %d match direct", w, h, sharpen);
             ok(name, !a.empty() && a == b);
+            if (!paired.empty()) {
+                const auto p = draw(crk::map_block_shader(sharpen).c_str(), paired, w, h, nullptr, nullptr, 0, 0, 2.f);
+                std::snprintf(name, sizeof name, "paired blocks %ux%u, sharpen %d match direct", w, h, sharpen);
+                ok(name, !a.empty() && a == p);
+            }
             if (es3) {
                 const auto fs = crk::map_block_shader300(sharpen);
                 for (bool indexed : {false, true}) {
                     const auto c = draw(fs.c_str(), indexed ? coded : raw, w, h, nullptr, nullptr, 0, 0, indexed);
                     std::snprintf(name, sizeof name, "ES 3 %ux%u sharp %d indexed %d matches ES 2", w, h, sharpen, indexed);
+                    ok(name, !a.empty() && a == c);
+                }
+                if (!paired.empty()) {
+                    const auto c = draw(fs.c_str(), paired, w, h, nullptr, nullptr, 0, 0, 2.f);
+                    std::snprintf(name, sizeof name, "ES 3 %ux%u sharp %d paired matches direct", w, h, sharpen);
                     ok(name, !a.empty() && a == c);
                 }
             }

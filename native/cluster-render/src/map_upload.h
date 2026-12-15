@@ -19,12 +19,15 @@ class MapUpload {
 public:
     using Bytes = std::vector<uint8_t>;
     static constexpr size_t kTable = 65536;
-    MapUpload(uint32_t w, uint32_t h, bool palette = false);
+    static constexpr size_t kPairTable = 32768;
+    static constexpr size_t kPairBytes = 1920 * 720 / 8 + kPairTable * sizeof(uint16_t);
+    MapUpload(uint32_t w, uint32_t h, bool palette = false, bool pair_ids = false);
     ~MapUpload();
     struct IndexStats {
         uint64_t decisions = 0, indexed = 0, probes = 0, parallel = 0;
         uint64_t candidates = 0, hits = 0, probe_us = 0, serial_us = 0, parallel_us = 0;
         uint64_t direct_bytes = 0, indexed_bytes = 0;
+        uint64_t paired = 0, pair_rebuilds = 0, pair_fallbacks = 0;
     };
     // Two alternating banks of transient blocks, or a single persistent
     // plane patched in physical (already rolled) row order.
@@ -35,6 +38,8 @@ public:
     uint32_t bpp() const { return bpp_; }
     void commit(unsigned bank, bool ok);
     bool indexed(unsigned bank) const { return banks_[bank].indexed; }
+    bool paired(unsigned bank) const { return banks_[bank].paired; }
+    float layout(unsigned bank) const { return paired(bank) ? 2.f : indexed(bank) ? 1.f : 0.f; }
     void reset();
     const Bytes &pixels(unsigned bank) const { return banks_[bank].bytes; }
     const IndexStats &index_stats() const { return index_stats_; }
@@ -42,12 +47,19 @@ public:
 private:
     struct Bank {
         Bytes bytes;
-        bool indexed = false;
+        bool indexed = false, paired = false;
     };
     Bank banks_[2];
     uint32_t cols_, rows_, stride_, bpp_, prefix_;
     size_t count_ = 0;
     Bytes raw_, dictionary_;
+    // Logical 16-bit block IDs survive even when the texture carries
+    // references to pairs of IDs. Both layouts use the same 45-row prefix.
+    bool pair_ids_;
+    Bytes selectors_;
+    std::vector<uint16_t> pair_lookup_;
+    size_t pair_count_ = 0;
+    bool encode_pairs(bool reuse, const uint8_t *mask);
     struct Span { uint32_t first, end; };
     std::vector<Span> dirty_;
     std::vector<uint16_t> lookup_, old_ids_;

@@ -53,6 +53,28 @@ keeps the original on a tie. The 64-write limit and coarse fallback
 remain in effect. `rectangle DP layer` reports the reduction in planned
 writes and the extra clean bytes included in selected groups.
 
+### Paired block IDs on the native panel
+
+At a requested rate of 25 fps or higher, a fixed 1920×720 map with
+dictionary support can send one ID per horizontal pair of 4×4 blocks.
+Each pair names two original block IDs. Colours and selectors stay
+unchanged. The tradeoff is one more texture lookup on the cluster GPU
+and 232.75 KiB of additional CPU storage when the cache is enabled.
+
+The 960×180 RGBA texture keeps its existing colour dictionary at row 45.
+Rows 0–22 hold 43,200 little-endian 16-bit pair IDs and rows 23–44 hold
+up to 21,120 pairs. Both ES 2 and ES 3 use `u_indexed` values of 0 for
+direct blocks, 1 for individual IDs and 2 for pairs. A full pair table
+gets one rebuild from current IDs before falling back to individual IDs.
+A full block dictionary can still fall back to direct pixels.
+
+In `dictionary layer`, `paired` counts paired plans within `indexed`,
+`pair_rebuilds` counts retries after exhausting the table or probe limit,
+and `pair_fallbacks` counts attempts that still needed individual IDs.
+On entering noise filtering after a large direct upload, the renderer
+refreshes the filtered reference in one pass so the first frame's chroma
+noise cannot keep filling the dictionary until the settle deadline.
+
 ### Reducing map noise under upload pressure
 
 If a fresh update exceeds 90% of the current per-frame byte allowance,
@@ -75,16 +97,17 @@ mean filtering time under `map filter layer`, included in planning time.
 
 From this directory run `make -j6 map-bench` on a host with a C++14
 compiler. Run `build/host/map_bench --soak` for a simulated minute of
-dense turns with noise and the decoder's default two-bit rounding.
+dense turns at 25 fps (1,500 measured frames) with noise and the
+decoder's default two-bit rounding.
 The benchmark is separate from general tests because host speed matters.
 
 The test feeds synthetic 1920×720 YUV street maps to the real video layer,
 planner, CPU packer, dictionary and upload pacer. A fake graph applies writes
 and flushes. Each of the six cases has 12 warm-up frames and 120 measured
-offers at 50 ms intervals, followed by 1.2 seconds to settle. The pacer
-charges a constant 10% of 5500 KiB/s for other layers, leaving 247.5 KiB
+offers at 40 ms intervals, followed by 1.2 seconds to settle. The pacer
+charges a constant 10% of 5500 KiB/s for other layers, leaving 198 KiB
 per map update. The test requires every offer to flush and the sum of mean
-host work and simulated transfer time to fit within 50 ms. It reports p95
+host work and simulated transfer time to fit within 40 ms. It reports p95
 host work separately. Input generation and verification are outside timing.
 
 Each flush must preserve the current marker's luma and match a scalar

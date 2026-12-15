@@ -572,7 +572,8 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
             const auto &idx = t.dictionary;
             const auto &old = timing.dictionary;
             log_info("dictionary layer %u: decisions %llu indexed %llu direct_bytes %llu chosen_bytes %llu "
-                     "probes %llu parallel %llu candidates %llu hits %llu serial_us %llu parallel_us %llu",
+                     "probes %llu parallel %llu candidates %llu hits %llu serial_us %llu parallel_us %llu "
+                     "paired %llu pair_rebuilds %llu pair_fallbacks %llu",
                      id, (unsigned long long)(idx.decisions - old.decisions),
                      (unsigned long long)(idx.indexed - old.indexed),
                      (unsigned long long)(idx.direct_bytes - old.direct_bytes),
@@ -582,7 +583,10 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
                      (unsigned long long)(idx.candidates - old.candidates),
                      (unsigned long long)(idx.hits - old.hits),
                      (unsigned long long)(idx.serial_us - old.serial_us),
-                     (unsigned long long)(idx.parallel_us - old.parallel_us));
+                     (unsigned long long)(idx.parallel_us - old.parallel_us),
+                     (unsigned long long)(idx.paired - old.paired),
+                     (unsigned long long)(idx.pair_rebuilds - old.pair_rebuilds),
+                     (unsigned long long)(idx.pair_fallbacks - old.pair_fallbacks));
             log_info("prefetch layer %u: started %llu used %llu ready_at_offer %llu", id,
                      (unsigned long long)(t.prefetched - timing.prefetched),
                      (unsigned long long)(t.prefetch_used - timing.prefetch_used),

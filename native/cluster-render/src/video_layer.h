@@ -126,6 +126,7 @@ struct VideoParams {
         return native_detail && map_updates && always_packed && pan_blocks &&
                !palette && w == 1920 && h == 720;
     }
+    bool pair_ids() const { return native_panel() && fps >= 25; }
     bool can_filter() const { return native_panel() && dirty_threshold >= 8 && dirty_settle_ms > 0; }
 };
 

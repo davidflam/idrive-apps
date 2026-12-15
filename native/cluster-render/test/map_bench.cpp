@@ -15,7 +15,7 @@
 namespace {
 using namespace crs;
 using Bytes = std::vector<uint8_t>;
-constexpr int W = 1920, H = 720, fps = 20, tick = 1000 / fps;
+constexpr int W = 1920, H = 720, fps = 25, tick = 1000 / fps;
 constexpr int rate = 5500 * 1024, reserve = rate / 10, warm = 12;
 struct Scene {
     const char *name;
@@ -90,11 +90,20 @@ bool matches(const FakeGraph &g, const Bytes &src, const uint8_t *shown, Quality
     crk::pack_blocks_scalar(shown, W, H, ref.data());
     for (const auto &quad : g.shown.quads) {
         const auto &q = quad.second;
-        const bool indexed = q.uniforms.at("u_indexed")[0] != 0;
+        const float layout = q.uniforms.at("u_indexed")[0];
+        const bool indexed = layout != 0;
         const auto &buf = g.shown.buffers.at(q.textures.at("u_image")).px;
         const size_t count = ref.size()/8;
         for (size_t i = 0; i < count; ++i) {
-            const size_t off = indexed ? W*H/8 + 8*(buf[2*i] + 256*buf[2*i+1]) : 8*i;
+            size_t pos = 2*i;
+            if (layout == 2) {
+                const size_t entry = (i/2)*2;
+                const size_t pair = buf[entry] + 256*buf[entry+1];
+                if (pair >= 22*960)
+                    return false;
+                pos = 23*3840 + 4*pair + 2*(i%2);
+            }
+            const size_t off = indexed ? W*H/8 + 8*(buf[pos] + 256*buf[pos+1]) : 8*i;
             if (off+8 > buf.size())
                 return false;
             if (std::memcmp(&buf[off], &ref[i*8], 8)) {
@@ -150,7 +159,7 @@ bool run(const Scene &s, int noise = 0, int frames = 120)
     Quality quality;
     bool valid = true;
     using Clock = std::chrono::steady_clock;
-    for (int t = 0; t < warm + frames + 24; ++t, now += tick) {
+    for (int t = 0; t < warm + frames + 1200 / tick; ++t, now += tick) {
         const bool moving = t < warm + frames;
         if (moving)
             synthesize(atlas, s, t, noise);
@@ -207,7 +216,7 @@ int main(int argc, char **argv)
 {
     const Scene dense{"city-turn", 3, 2, .018, true};
     if (argc == 2 && !std::strcmp(argv[1], "--soak"))
-        return run({"rounded", 3, 2, .018, true}, 3, 1200) ? 0 : 1;
+        return run({"rounded", 3, 2, .018, true}, 3, 60*fps) ? 0 : 1;
     if (argc != 1) {
         std::fprintf(stderr, "usage: %s [--soak]\n", argv[0]);
         return 2;

@@ -15,7 +15,7 @@
 #                             drop-ins, the service over its socket
 #                             with the C++ client, its memory over a day of
 #                             idling on a simulated clock, and the Node client
-#   make map-bench            simulate native 20 fps map updates on the host
+#   make map-bench            simulate native 25 fps map updates on the host
 #   make test-kit             the kit's tests alone (for producers that link it)
 #   make test-x86             the C++ tests built and run with the unit's
 #                             toolchain in Docker (x86-64: the SSE2 paths)

@@ -28,6 +28,24 @@ vec2 map_block(vec2 blk) {
     if (u_indexed < 0.5) return blk;
     float cols = u_size.x * 0.25;
     float n = blk.y * cols + blk.x;
+    if (u_indexed > 1.5) {
+        // Native panel only: two adjacent block IDs form a pair. Two pair
+        // IDs share each prefix texel, then one tuple texel names the two
+        // original dictionary entries. The original dictionary starts at
+        // row 45, after the 23-row prefix and 22-row pair table.
+        float pair = floor(n * 0.5);
+        float texel = floor(pair * 0.5);
+        float y = floor((texel + 0.5) / 960.0);
+        vec4 pairs = texture2D(u_image, (vec2(texel - y * 960.0, y) + 0.5) / vec2(960.0, 180.0));
+        vec2 pair_id = pair - floor(pair * 0.5) * 2.0 < 0.5 ? pairs.rg : pairs.ba;
+        float pi = byte_of(pair_id.x) + 256.0 * byte_of(pair_id.y);
+        float py = floor((pi + 0.5) / 960.0);
+        vec4 tuple = texture2D(u_image, (vec2(pi - py * 960.0, 23.0 + py) + 0.5) / vec2(960.0, 180.0));
+        vec2 id = n - pair * 2.0 < 0.5 ? tuple.rg : tuple.ba;
+        float ix = byte_of(id.x) + 256.0 * byte_of(id.y);
+        float row = floor((ix + 0.5) / 480.0);
+        return vec2(ix - row * 480.0, 45.0 + row);
+    }
     float pair = floor(n * 0.5);
     float y = floor((pair + 0.5) / (cols * 2.0));
     vec2 uv = (vec2(pair - y * cols * 2.0, y) + 0.5) / (u_size * vec2(0.5, 0.25));
@@ -174,7 +192,18 @@ vec3 rgb565(uint v) {
     return vec3(v >> 11u, (v >> 5u) & 63u, v & 31u) * vec3(1.0/31.0, 1.0/63.0, 1.0/31.0);
 }
 Block readBlock(ivec2 b, bool flatShortcut) {
-    if (u_indexed > 0.5) {
+    if (u_indexed > 1.5) {
+        // Native 1920x720 paired layout. See kMapLookup's ES 2 twin.
+        int n = b.y * 480 + b.x;
+        int pair = n >> 1;
+        uvec4 pairs = bytesAt(ivec2((pair >> 1) % 960, (pair >> 1) / 960));
+        uvec2 pair_id = (pair & 1) == 0 ? pairs.rg : pairs.ba;
+        int pi = int(pair_id.x | (pair_id.y << 8u));
+        uvec4 tuple = bytesAt(ivec2(pi % 960, 23 + pi / 960));
+        uvec2 id = (n & 1) == 0 ? tuple.rg : tuple.ba;
+        int i = int(id.x | (id.y << 8u));
+        b = ivec2(i % 480, 45 + i / 480);
+    } else if (u_indexed > 0.5) {
         int cols = int(u_size.x) >> 2;
         int n = (b.y & 3) * cols + b.x;
         uvec4 pair = bytesAt(ivec2(n >> 1, b.y >> 2));

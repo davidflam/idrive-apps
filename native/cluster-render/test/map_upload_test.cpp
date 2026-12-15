@@ -651,6 +651,67 @@ static void test_parallel_dictionary_lookup()
        stats.indexed_bytes < stats.direct_bytes);
 }
 
+static void test_paired_dictionary()
+{
+    constexpr unsigned cols = 480, rows = 180, n = cols*rows, stride = 8*cols;
+    const PixelRect all{0, 0, cols, rows};
+    MapUpload plane(1920, 720, false, true);
+    MapUpload::Bytes raw(n*8), gpu(n*8, 0xa5), mask(n, 1);
+    auto put = [&](unsigned i, uint64_t value) { std::memcpy(&raw[i*8], &value, 8); };
+    auto apply = [&](int layout, bool masked) {
+        const auto plan = plane.patch(raw, {all}, 0, true, masked ? mask.data() : nullptr);
+        copy_rects(gpu.data(), plane.pixels(0).data(), plane.width(), plane.bpp(), plan.rects);
+        if (plane.layout(0) != layout || plan.rects.size() > 64)
+            return false;
+        if (!layout)
+            return gpu == raw;
+        auto read = [&](unsigned pos) { return unsigned(gpu[pos]) + 256*gpu[pos+1]; };
+        for (unsigned i = 0; i < n; ++i) {
+            unsigned pos = 2*i;
+            if (layout == 2) {
+                const unsigned pair = read(i & ~1u);
+                if (pair >= 22*960)
+                    return false;
+                pos = 23*stride + 4*pair + 2*(i%2);
+            }
+            const unsigned off = 45*stride + 8*read(pos);
+            if (off+8 > gpu.size() || std::memcmp(&raw[8*i], &gpu[off], 8))
+                return false;
+        }
+        return true;
+    };
+    for (unsigned i = 0; i < n; ++i)
+        put(i, i%4096);
+    ok("paired: two IDs in each texel and both halves of each tuple", apply(2, false));
+    std::fill(mask.begin(), mask.end(), 0);
+    for (unsigned i : {0u, 3u, 1919u, 1920u, n-1}) {
+        put(i, n+i);
+        mask[i] = 1;
+    }
+    ok("paired: sparse changes preserve the other member and unchanged tuples", apply(2, true));
+    ok("paired: an unchanged patch sends nothing",
+       plane.patch(raw, {all}, 0, true, mask.data()).bytes == 0);
+    // More unique pairs than the prefix can hold, but only 512 different
+    // blocks. The ordinary dictionary can represent the frame losslessly.
+    std::fill(mask.begin(), mask.end(), 1);
+    for (unsigned i = 0; i < n/2; ++i) {
+        put(2*i, i%512);
+        put(2*i+1, i/512);
+    }
+    ok("paired: overflow switches back to individual IDs", apply(1, true) &&
+       plane.index_stats().pair_rebuilds == 1 && plane.index_stats().pair_fallbacks == 1);
+    for (unsigned i = 0; i < n; ++i)
+        put(i, i%128);
+    ok("paired: repeated blocks allow a return to paired IDs", apply(2, true));
+    for (unsigned i = 0; i < n; ++i)
+        put(i, i);
+    ok("paired: block table overflow falls back to direct", apply(0, true));
+    plane.reset();
+    std::fill(gpu.begin(), gpu.end(), 0xa5);
+    std::fill(raw.begin(), raw.end(), 0);
+    ok("paired: a new scene starts with a complete texture", apply(2, false));
+}
+
 static void test_pacer()
 {
     UploadPacer none;
@@ -926,6 +987,7 @@ int main()
     test_write_rects();
     test_incremental_dictionary();
     test_parallel_dictionary_lookup();
+    test_paired_dictionary();
     test_pacer();
     test_share_pacer();
     if (failures) {
