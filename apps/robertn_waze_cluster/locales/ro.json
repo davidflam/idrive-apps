@@ -8,13 +8,11 @@
   "words": {
     "Patch": "Aplicare patch",
     "Remove patch": "Eliminare patch",
-    "Zoom out": "Micșorare",
-    "Zoom in": "Mărire",
     "General": "General",
     "Logs": "Jurnale",
     "Restart head unit": "Repornire unitate",
     "Hide BMW's turn box": "Ascundere indicații BMW",
-    "Turn card: {0}": "Card de viraj: {0}",
+    "Turn card": "Card de viraj",
     "Below the arrow": "Sub săgeată",
     "At the top": "Sus",
     "Show an example": "Arată un exemplu",
@@ -51,6 +49,7 @@
     "Error": "Eroare",
     "Frozen": "Blocată",
     "Waiting for the phone": "Se așteaptă telefonul",
+    "Hidden while BMW navigation guides": "Ascunsă cât timp ghidează navigația BMW",
     "Zoom: {0}": "Zoom: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "Ascundere indicații telefon",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "Doar cu rezoluția adaptivă oprită",
     "Only with adaptive resolution on": "Doar cu rezoluția adaptivă pornită",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; apăsați pentru a schimba",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; apăsați pentru a schimba",
     "Adaptive resolution": "Rezoluție adaptivă",
     "Adjusts map detail to keep motion smooth": "Ajustează detaliile hărții pentru o mișcare fluidă",
     "Reduce on the GPU (experimental)": "Micșorare pe GPU (experimental)",
@@ -145,6 +145,13 @@
     "Quality": "Calitate",
     "Balanced": "Echilibrat",
     "Performance": "Performanță",
-    "Profile: {0}": "Profil: {0}"
+    "Profile: {0}": "Profil: {0}",
+    "Auto": "Automat",
+    "Cluster map colours": "Culori hartă pe bord",
+    "Light": "Luminos",
+    "Dark": "Întunecat",
+    "Same Apple Maps view on both screens": "Apple Maps la fel pe ambele ecrane",
+    "(from next connection)": "(de la următoarea conectare)",
+    "Turned off: CarPlay kept disconnecting": "Dezactivat: CarPlay se deconecta continuu"
   }
 }

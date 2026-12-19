@@ -308,10 +308,10 @@ pub fn inmem_target(name: &str) -> InmemTarget {
     }
 }
 
-/// readRecord: v 1, 2 or 3
+/// readRecord: v 1, 2, 3 or 4
 pub fn inmem_read_record(name: &str) -> Option<Json> {
     let r = Json::parse(&utf8(&read_file(&inmem_target(name).record).ok()?))?;
-    if !r.object_like() || !(r.get("v").num_is(1.0) || r.get("v").num_is(2.0) || r.get("v").num_is(3.0)) {
+    if !r.object_like() || !(r.get("v").num_is(1.0) || r.get("v").num_is(2.0) || r.get("v").num_is(3.0) || r.get("v").num_is(4.0)) {
         return None;
     }
     Some(r)
@@ -634,7 +634,8 @@ fn plan_edits(text: &str) -> Option<Vec<Edit>> {
     if lines.pop() != Some("") || lines.first() != Some(&"wocplan 1") {
         return None;
     }
-    let (mut ended, mut id, mut edits) = (false, false, Vec::new());
+    let (mut ended, mut id, mut edits, mut view) = (false, false, Vec::new(), false);
+    let hex = |s: &str| !s.is_empty() && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
     for l in &lines[1..] {
         let f: Vec<&str> = l.split(' ').collect();
         if ended {
@@ -644,6 +645,9 @@ fn plan_edits(text: &str) -> Option<Vec<Edit>> {
             ("build-id", 2) => id = !f[1].is_empty(),
             ("edit", 5) => edits.push(Edit { va: parse_hex(f[2]), stock: from_hex(f[3]), patched: from_hex(f[4]) }),
             ("redirect", 3) if f[1].starts_with('/') && f[2].starts_with('/') => {}
+            // inmem.js parsePlan: one cp-view line, its two files and the
+            // library's build-id and VIEW_FACTS facts in hex
+            ("cp-view", 34) if !view && f[1].starts_with('/') && f[2].starts_with('/') && f[3..].iter().all(|x| hex(x)) => view = true,
             ("end", 2) => {
                 if js_number_of(f[1]) != edits.len() as f64 {
                     return None;
@@ -727,6 +731,21 @@ mod tests {
         assert!(process_exists(std::process::id() as i64));
         for pid in [0, -1, -(1 << 40), i32::MAX as i64 + 1, 1 << 32, (1 << 32) + std::process::id() as i64, 1 << 40, i64::MAX, i64::MIN] {
             assert!(!process_exists(pid), "{}", pid);
+        }
+    }
+    #[test]
+    fn a_plan_takes_one_cp_view_line_as_inmem_js_does() {
+        let head = "wocplan 1\nbuild-id 5de621\nedit res-mm 20ca32 ea0000006e000000 8a0000003d000000\n";
+        let facts = ["1"; 30].join(" ");
+        let view = format!("cp-view /run/woc-preload/carplay-view /run/woc-preload/carplay-view.state 7eaabb0f {}\n", facts);
+        assert_eq!(plan_edits(&format!("{}{}end 1\n", head, view)).map(|e| e.len()), Some(1));
+        for bad in [
+            format!("{}{}{}end 1\n", head, view, view),
+            format!("{}{}end 1\n", head, view.replace("/run/woc-preload/carplay-view ", "carplay-view ")),
+            format!("{}{}end 1\n", head, view.replace("7eaabb0f", "7eXX")),
+            format!("{}{}end 1\n", head, view.replace(" 1\n", "\n")),
+        ] {
+            assert!(plan_edits(&bad).is_none(), "{}", bad);
         }
     }
 }

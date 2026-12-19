@@ -2,6 +2,151 @@
 
 ## Unreleased
 
+Keep the native map original in a third shared slot during motion.
+Schedule scans and colour fits independently using measured join delays.
+Read the block ID and tag together and reuse consecutive equal square
+IDs during dense indexing. Log borrowed
+frames and worker wait percentiles. Replay the 0.9.2 drive with measured
+helper admission and byte-dependent upload and flush costs.
+
+Share native iDrive 7 experimental map planning and larger colour fits
+with the existing packing helper. Back off after a long join. Keep the
+same colour and detail decisions. Replay recorded CPU pressure in the
+Google Maps lab and check every reconstructed RGB frame.
+
+Add an opt-in native iDrive 7 map planner that prices both processing
+time and upload bytes. Reuse low-error samples, fit moving blocks from
+luma and local chroma, and rebuild the square dictionary in one pass.
+Restore the normal RGB fit at rest. Check motion against an independent
+scalar implementation and measure loss against the normal encoder.
+
+Fix an out-of-bounds read when packing short images repeatedly. Add
+opt-in native iDrive 7 map experiments for time-aware detail, bounded
+RGB reuse and numeric frame traces. Compare them using recorded drives
+and native video replay before enabling either on a head unit.
+
+Keep map scanning, RGB packing and index preparation on the caller
+thread after two samples with at least 60% runnable delay. Resume adaptive
+helper selection after two samples below 50%, retaining learned costs.
+
+Measure complete intervals between fresh map frames, including time
+waiting for an offer, pacing and dispatch. Wake promptly when a pending
+frame crosses its deadline before poll. Report overlapping CPU, runnable
+delay and joins separately. Fix cumulative chroma counts in normal logs.
+Keep rectangle grouping and prefetch details in verbose logs.
+
+Select serial or parallel grouped key preparation by measured cost and
+prepare hash slots before assigning IDs. Reuse SIMD selector counts for
+RGB fitting and adapt packing batch sizes to load. Include refinements and
+time outside measured stages in map replay projections.
+
+Share tile rows dynamically and keep comparing scan modes during CPU
+contention. Build luma change masks during SIMD classification and prepare
+grouped dictionary keys in parallel. Keep the recent-ID cache off except
+for diagnostic trials. Report worker CPU, queue and join times and use
+the latest drive's workload and runnable delays in the replay analysis.
+
+Keep measuring one and two threads under severe load. Share pending
+block rows dynamically and reuse unpacked SIMD channels for RGB fitting.
+Report row shares, late helpers and packing costs by path. Sample grouped
+dictionary resolution with and without the recent-ID cache when statistics
+are enabled.
+
+Choose serial or two-thread native map packing by measured cost. Reduce tile
+policy checks, classify uniform RGB blocks during conversion and cache
+grouped dictionary IDs. Report per-stage CPU time and helper join time,
+and condense active map thread statistics to one line per interval.
+
+Use CPU RGB packing by default with at most one packing helper. Group
+native map IDs at 20 fps as well as 24 fps. Report per-thread CPU time,
+run-queue delay and context switches with native map statistics.
+
+Adjust CPU parallelism to the renderer's run-queue delay and batch RGB
+conversion on dense rows when frames run late. Reduce tile planning and
+dictionary work. Support worker-side DMA-BUF mapping and smaller GPU
+batches. Retry timed-out jobs on the CPU and back off GPU restarts.
+Validate the replay model against later windows of the car session.
+
+Reuse filtered map regions and group IDs on the native panel. Prepare
+the next picture earlier and balance dictionary lookups across CPU
+threads. Retry a failed GPU warm-up once while the CPU keeps drawing.
+Compare the 24 fps replay against stage times from the car.
+
+Use the Google Maps CarPlay demo at its native 24 fps as the primary
+map benchmark. Check every fresh frame, upload cost, cadence and image
+quality. Allow grouped IDs from 24 fps and average low-contrast patches
+under bandwidth pressure.
+
+Replay decoded navigation videos in the native map benchmark. Compare
+pairs and squares on the same Waze, Apple Maps and Google Maps inputs,
+counting fresh updates separately from repeated samples and refinements.
+
+Compare native map simulations against aggregate renderer logs, including
+covered areas, changing detail, peak loads and sustained upload pressure.
+
+Send repeated groups of four map blocks together on the native panel at
+24 fps and above. Keep the same compact colours, fall back to pairs or
+individual blocks when needed and skip unused entries on rebuilds.
+Refresh noisy colours sooner after a large first frame.
+
+Reduce small colour variations on native maps that exceed the upload
+budget. Keep the original for a full refresh when motion stops. Simplify
+SIMD selector comparisons and add a reproducible map benchmark with
+rotation, decoder noise, bandwidth accounting and image checks.
+
+Use measured upload sizes to spread peripheral map detail over successive
+updates. Prepare a published frame during the previous flush and reuse
+a worker for adaptive dictionary lookups. On supported hardware, read
+map rows from a shared DMA-BUF texture during RGB packing. Report
+transfer mode, dictionary costs and upload budget in the renderer log.
+
+Balance CPU packing by changed blocks and search existing dictionary
+entries in parallel on large updates. Limit rectangle grouping to sparse
+rows and defer more peripheral detail after slow updates. Keep change
+detection on the CPU, allow one GPU restart and test DMA-BUF import
+with a synthetic image during worker startup.
+
+Measure each native map planning phase and compare one and two CPU
+threads on the head unit.
+
+Retry timed-out GPU packing after a pause and verify the new worker
+against the CPU. Adapt the wait and work split to transfer size and
+recent timings. Pipeline large jobs through alternating buffers and log
+GPU timing and DMA-BUF capabilities. Remove the experimental motion
+estimator and speed up repeated dictionary lookups.
+
+Estimate packing costs per update and periodically retry the GPU. Pack
+disjoint ranges on the CPU and GPU in parallel, transfer just the required
+atlas rows and synchronize at readback. Report predicted and measured
+times alongside CPU, GPU and split decisions.
+
+Reuse consecutive compact dictionary IDs and send changed index pixels
+separately from appended dictionary entries. Trim scattered updates to
+RGBA boundaries within the existing write budget.
+
+Try GPU RGB compression on large native iDrive 7 panel updates. Keep
+the CPU in charge during warm-up and verification, on small changes
+and while recovering from worker timeouts. Record decisions in the renderer log.
+
+Speed up compact map indexing for repeated blocks and avoid scanning
+unchanged dictionary rows. The ES 3 map decoder can skip a texture
+read for flat colours without sharpening. The ES 2 sharpening shader
+shares the centre block across neighbouring pixels.
+
+Speed up compact map planning for 16-pixel-wide tiles. Check faint
+changes in groups when the previous image rules out a black block.
+The same updates remain eligible for immediate display.
+
+Map statistics compare colour variation and exact block repetition in
+aligned 4x4, 8x8 and 16x16 regions without changing the packed picture.
+
+Reuse the initial selector counts when a compact map block retains both
+RGB565 endpoints after the SIMD refit. Packed bytes stay unchanged.
+
+Map statistics now measure how often small chroma variations could use
+a simpler fit, the resulting RGB error and how often repacking barely
+changes a block. Report incomplete four-block runs separately.
+
 Pack four compact map blocks at a time from constant chroma on SSE4.1
 and newer. Skip the RGB fit for flat fills and well-separated two-tone
 edges. Keep the scalar output byte for byte and report block counts
@@ -83,6 +228,33 @@ refuses that shader, the map is drawn with the plain palette.
 A palette map sent smaller than it is shown can ask to be enlarged smoothly
 (`upscale`, optional, off unless asked) instead of by the nearest pixel. If
 the cluster refuses that shader, the map is enlarged by the nearest pixel.
+## 0.9.12
+
+`/run/cluster-render/stages.txt`, collected with the saved logs, shows in
+10-second windows how long each step of the map's upload takes, in wall and
+CPU time, and the frames and bytes each window carried.
+
+## 0.9.11
+
+The map's upload slows down when the cluster answers late or stops taking
+data for a moment, and speeds up again once it keeps up.
+
+## 0.9.10
+
+The log records, second by second, how the connection to the cluster keeps up
+with the map's upload and how fast the cluster answers.
+
+## 0.9.9
+
+A cluster that stops answering also lowers the upload for later drives when
+the head unit is restarted before it comes back.
+
+## 0.9.8
+
+When the cluster stops answering mid-drive while the map uploads, later
+drives upload a step slower, so a cluster that cannot keep up stops losing
+the map.
+
 ## 0.9.7
 
 Maps on cluster can send just the changed parts of a moving map, share

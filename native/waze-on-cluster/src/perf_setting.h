@@ -4,7 +4,7 @@
  * and saves gpu_failed = 1. The service ignores old palette keys.
  * The scale sets the map's size on the whole
  * panel: 100 (as sent), 110, 125, 150, 175 or 200 hundredths smaller ("scale =
- * 150"; another value is refused, or read as 100). Fixed fps is 20, 25 or 30 (default 30).
+ * 150"; another value is refused, or read as 100). Fixed fps is 20, 24, 25 or 30 (default 30).
  * Profile 0/1/2 selects
  * quality/balanced/performance, default 1. Saved in the state file, written
  * whole and renamed into place, one "key = 0|1" line each; one that cannot

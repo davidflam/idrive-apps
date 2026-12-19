@@ -26,6 +26,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <cstdlib>
+#include <memory>
 #include <vector>
 #include <string>
 
@@ -52,26 +54,116 @@ inline size_t block_bytes(uint32_t w, uint32_t h) { return (size_t)w / 4 * (h / 
 
 // Accumulated per worker, merged once per slice under the pool lock.
 struct PackStats {
-    uint64_t flat = 0, two = 0, luma = 0, rgb = 0;
+    uint64_t flat = 0, two = 0, luma = 0, rgb = 0, tail = 0, batched = 0, cached = 0;
+    // RGB blocks handled by the fused uniform shortcut or the general fit.
+    // The portable and narrow-tail paths are general fits.
+    uint64_t rgb_flat = 0, rgb_fit = 0;
     void add(const PackStats &s) {
         flat += s.flat;
         two += s.two;
         luma += s.luma;
         rgb += s.rgb;
+        tail += s.tail;
+        batched += s.batched;
+        cached += s.cached;
+        rgb_flat += s.rgb_flat;
+        rgb_fit += s.rgb_fit;
     }
 };
 
+/* An optional exact cache of expensive RGB block fits. Each direct-mapped
+ * entry occupies one cache line: the 48 post-conversion RGB bytes, the eight
+ * packed bytes and a signature. Caller and helper use independent halves,
+ * avoiding synchronization and false sharing. Configure it before packing;
+ * resizing while a pack is active is unsupported. */
+class BlockCache {
+public:
+    BlockCache();
+    ~BlockCache();
+    BlockCache(const BlockCache &) = delete;
+    BlockCache &operator=(const BlockCache &) = delete;
+
+    // 0 disables the cache. Supported sizes are 1, 4, 16, 32, 64 and 128 MiB.
+    bool set_mib(unsigned mib);
+    size_t bytes() const { return count_ * 64; }
+    void clear();
+    uint64_t hits() const { return lanes_[0].hits + lanes_[1].hits; }
+    uint64_t probes() const { return lanes_[0].probes + lanes_[1].probes; }
+
+    bool lookup(const uint8_t rgb[48], uint8_t packed[8], unsigned lane = 0, uint64_t *key = nullptr);
+    void remember(const uint8_t rgb[48], const uint8_t packed[8], unsigned lane = 0, uint64_t key = 0);
+
+private:
+    // Keep the counters written by different cores at least a line apart,
+    // without requiring over-aligned C++14 allocation of the object.
+    struct Lane {
+        uint64_t hits = 0, probes = 0;
+        uint8_t padding[64];
+    } lanes_[2];
+    std::unique_ptr<uint8_t, decltype(&std::free)> storage_{nullptr, std::free};
+    uint8_t *base_ = nullptr;
+    size_t count_ = 0;
+    uint8_t *entry(uint64_t hash, unsigned lane) const
+    {
+        const size_t half = count_/2;
+        return base_ + 64 * (lane*half + (hash & (half-1)));
+    }
+};
+
+// Aligned regions around a sampled 4x4 block in the current packed picture.
+struct RegionStats {
+    struct Size {
+        uint64_t samples = 0, flat = 0, within2 = 0, within4 = 0, within8 = 0, repeat = 0;
+    };
+    Size sizes[3]{};  // 4x4, 8x8, 16x16
+    void sample(const uint8_t *packed, unsigned w, unsigned h, unsigned bx, unsigned by);
+};
+
+// Diagnostic only. Store disjoint ranges so each block needs at most one fit.
+struct ChromaStats {
+    struct Bin {
+        uint64_t count = 0, identical = 0, abs_error = 0, over8 = 0;
+    };
+    Bin bins[5]{};  // 0, 1, 2, 3-4, 5-8
+    uint64_t sampled = 0, same = 0, near2 = 0, near4 = 0;
+    void sample(const uint8_t *atlas, unsigned w, unsigned h, unsigned bx, unsigned by,
+                const uint8_t *packed, const uint8_t *previous);
+};
+
+/* The packer deliberately uses at most the caller and one persistent helper.
+ * More runnable workers increased run-queue delay on the four-core head unit. */
+constexpr unsigned kMaxPackThreads = 2;
+
+// Charge a dispatch to the dual policy even if the caller wins every
+// claim. A failed thread creation is a serial call. Counts are block rows.
+struct PackRun {
+    unsigned threads = 1;
+    unsigned caller_rows = 0, helper_rows = 0;
+    unsigned chunk_rows = 1;
+    uint64_t elapsed_us = 0, join_us = 0, helper_cpu_us = 0, helper_wait_us = 0;
+};
+
 /* Packs the w x h picture of a w x atlas_height(h) atlas into out
- * (block_bytes(w, h)), its block rows split between `threads` threads (the
- * caller's and threads - 1 started for the call; the caller's packs the
- * rows of any that cannot start). */
+ * (block_bytes(w, h)), its block rows split between at most `threads`
+ * participants, capped by kMaxPackThreads. */
 void pack_blocks(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, unsigned threads, PackStats *stats = nullptr);
 /* The same on one thread without SSE2, which pack_blocks equals byte for
  * byte. */
 void pack_blocks_scalar(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out);
 /* Fit mask entries equal to 1, keeping unchanged (0) and copied (2) blocks. */
 void pack_marked(const uint8_t *atlas, uint32_t w, uint32_t h, const uint8_t *mask,
-                 uint8_t *out, unsigned threads, PackStats *stats = nullptr);
+                 uint8_t *out, unsigned threads, PackStats *stats = nullptr, bool batch = false,
+                 PackRun *run = nullptr, unsigned contention = 0, uint64_t work_blocks = 0,
+                 BlockCache *cache = nullptr);
+// Synchronous, disjoint ranges of native map block rows. The pool may
+// withdraw a late offer and finish on the caller. No nested dispatch.
+using MapRowFn = void (*)(void *, unsigned, unsigned);
+void run_map_rows(MapRowFn fn, void *context, PackRun &run);
+void pack_motion_rows(const uint8_t *atlas, const uint8_t *mask, uint8_t *out, unsigned first, unsigned end);
+/* Fast transient encoder for the 1920x720 native map. Fit mask entries
+ * equal to 1, preserving all other output blocks. `simd = false` selects
+ * the independent scalar reference used by host tests. */
+void pack_map_motion(const uint8_t *atlas, const uint8_t *mask, uint8_t *out, bool simd = true);
 /* Blocks bx0 .. bx1 - 1 x by0 .. by1 - 1 alone, row by row into out
  * ((bx1 - bx0) * (by1 - by0) * 8 bytes): the bytes pack_blocks gives them,
  * which is texel rect (2 bx0, by0, 2 (bx1 - bx0), by1 - by0) of the buffer. */

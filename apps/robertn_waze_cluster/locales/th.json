@@ -8,13 +8,11 @@
   "words": {
     "Patch": "ใช้แพตช์",
     "Remove patch": "ลบแพตช์",
-    "Zoom out": "ซูมออก",
-    "Zoom in": "ซูมเข้า",
     "General": "ทั่วไป",
     "Logs": "ล็อก",
     "Restart head unit": "รีสตาร์ทเฮดยูนิต",
     "Hide BMW's turn box": "ซ่อนกล่องบอกทางเลี้ยวของ BMW",
-    "Turn card: {0}": "การ์ดเลี้ยว: {0}",
+    "Turn card": "การ์ดเลี้ยว",
     "Below the arrow": "ใต้ลูกศร",
     "At the top": "ด้านบน",
     "Show an example": "แสดงตัวอย่าง",
@@ -51,6 +49,7 @@
     "Error": "ข้อผิดพลาด",
     "Frozen": "ค้าง",
     "Waiting for the phone": "กำลังรอโทรศัพท์",
+    "Hidden while BMW navigation guides": "ซ่อนขณะที่ระบบนำทาง BMW กำลังนำทาง",
     "Zoom: {0}": "ซูม: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "ซ่อนการ์ดบอกทางเลี้ยวของโทรศัพท์",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "เฉพาะเมื่อปิดความละเอียดแบบปรับอัตโนมัติ",
     "Only with adaptive resolution on": "เฉพาะเมื่อเปิดความละเอียดแบบปรับอัตโนมัติ",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2} กดเพื่อเปลี่ยน",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3} กดเพื่อเปลี่ยน",
     "Adaptive resolution": "ความละเอียดแบบปรับอัตโนมัติ",
     "Adjusts map detail to keep motion smooth": "ปรับรายละเอียดแผนที่เพื่อให้เคลื่อนไหวอย่างราบรื่น",
     "Reduce on the GPU (experimental)": "ย่อด้วย GPU (ทดลอง)",
@@ -145,6 +145,13 @@
     "Quality": "คุณภาพ",
     "Balanced": "สมดุล",
     "Performance": "ประสิทธิภาพ",
-    "Profile: {0}": "โปรไฟล์: {0}"
+    "Profile: {0}": "โปรไฟล์: {0}",
+    "Auto": "อัตโนมัติ",
+    "Cluster map colours": "สีแผนที่บนหน้าปัด",
+    "Light": "สว่าง",
+    "Dark": "มืด",
+    "Same Apple Maps view on both screens": "มุมมอง Apple Maps เดียวกันทั้งสองหน้าจอ",
+    "(from next connection)": "(ตั้งแต่การเชื่อมต่อครั้งถัดไป)",
+    "Turned off: CarPlay kept disconnecting": "ปิดแล้ว: CarPlay ตัดการเชื่อมต่อซ้ำ ๆ"
   }
 }

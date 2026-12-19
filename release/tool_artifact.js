@@ -9,7 +9,8 @@
  * runsInSafeMode, drop-ins by name), files/<path>, units/<name> and dropins/<unit>.d/<name>, sorted,
  * owner 0:0, one mtime
  * (SOURCE_DATE_EPOCH, else oap_pack's fixed one). A component.json `build`
- * command runs in the folder first.
+ * command runs in the folder first. A tool whose shipped script requires a
+ * local module the artifact does not ship is refused.
  *
  *   node release/tool_artifact.js <dir> --out <dir>
  */
@@ -43,6 +44,25 @@ function mtime() {
 
 function byName(a, b) {
     return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+}
+
+/* Each shipped script's require('./x') or require('../x') that names no file
+ * the artifact ships (x, x.js, x.json or x/index.js, as node resolves it),
+ * as "<script> requires <x>". */
+function unshippedRequires(entries) {
+    const shipped = new Set(entries.map((e) => e.name));
+    const out = [];
+    entries.filter((e) => e.name.endsWith('.js')).forEach((e) => {
+        const re = /\brequire\(\s*(['"])(\.\.?\/[^'"]+)\1\s*\)/g;
+        const text = e.data.toString('utf8');
+        for (let m = re.exec(text); m; m = re.exec(text)) {
+            const p = path.posix.join(path.posix.dirname(e.name), m[2]);
+            if (![p, `${p}.js`, `${p}.json`, `${p}/index.js`].some((x) => shipped.has(x))) {
+                out.push(`${e.name.slice('files/'.length)} requires ${m[2]}`);
+            }
+        }
+    });
+    return out;
 }
 
 function buildArtifact(compDir, outDir) {
@@ -79,6 +99,10 @@ function buildArtifact(compDir, outDir) {
         entries.push({ name: `files/${f.path}`, data, mode: parseInt(f.mode, 8) });
         return { path: f.path, mode: f.mode, sha256: sha256(data) };
     });
+    const missing = unshippedRequires(entries);
+    if (missing.length) {
+        throw new Error(`${id}: ${missing.join(', ')}, not in ${rel}/component.json files`);
+    }
     const units = (c.units || []).map((u) => {
         if (!safeRel(u.name) || u.name.includes('/')) {
             throw new Error(`${rel}/component.json: bad unit name ${u.name}`);

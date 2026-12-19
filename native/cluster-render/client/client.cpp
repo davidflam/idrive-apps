@@ -1545,7 +1545,12 @@ bool Client::next_shm()
             continue;
 #ifdef __linux__
         Shm m;
-        m.slots = kShmSlots;
+        // One immutable original can stay with the native map renderer
+        // for a retry or final refinement. Leave both producer slots free.
+        const auto &layer = layers_.at(ref);
+        const bool native_map = layer.kind == "video" && layer.vo.map_updates &&
+                                layer.vo.w == 1920 && layer.vo.h == 720 && !layer.vo.level_bits;
+        m.slots = native_map ? 3 : kShmSlots;
         m.slot_bytes = slot;
         m.size = kShmHeader + m.slots * slot;
         const int fd = memfd_create("cluster-render-frames", MFD_CLOEXEC | MFD_ALLOW_SEALING);
@@ -1560,7 +1565,8 @@ bool Client::next_shm()
         }
         m.map = static_cast<uint8_t *>(p);
         shm_[ref] = m;
-        cur_ = encode(kJson, json_object({{"op", json_quote("shm")}, {"ref", num(ref)}, {"slots", num(m.slots)}}));
+        cur_ = encode(kJson, json_object({{"op", json_quote("shm")}, {"ref", num(ref)}, {"slots", num(m.slots)},
+                                         {"publish_after_copy", "1"}}));
         cur_fd_ = fd;
         return true;
 #endif

@@ -28,6 +28,9 @@
  * section under it and each "requires" of "next" resolved, and commits
  * that. A pull request's labels release:minor and release:major raise the
  * step from a patch.
+ *
+ * A component in GATED publishes a new version to GitHub only when its
+ * source commit has a successful commit status release-check/<id>.
  */
 const fs = require('fs');
 const os = require('os');
@@ -38,6 +41,13 @@ const crypto = require('crypto');
 const REPO = path.resolve(__dirname, '..');
 const OUT = path.join(__dirname, 'out');
 const PACKER = path.join('release', 'tool_artifact.js');
+// published to GitHub only with a passing release-check/<id> status on its source (release/README.md)
+const GATED = ['waze-on-cluster'];
+// what a tool's build takes from another folder (sources, headers, its build image and stub
+// tools): part of what it ships (sourceCommit). The cluster renderer's own component.json, notes
+// and tests are not.
+const BUILT_IN = { 'waze-on-cluster': ['native/cluster-render', ':(exclude)native/cluster-render/component.json',
+    ':(exclude,glob)native/cluster-render/*.md', ':(exclude,glob)native/cluster-render/**/test/**'] };
 const publishTarget = require('./publish');
 const { compareVersions, textsOf, SEMVER } = require('./catalog.js');
 
@@ -290,6 +300,106 @@ function select(all, ids) {
  * publishing then asks for a new version. */
 function sourceEpoch(c) {
     return git(['log', '-1', '--format=%ct', 'HEAD', '--'].concat(c.shipped));
+}
+
+/* The files that carry c's version, from the repository root (writeVersion). */
+function versionFilesOf(c) {
+    if (c.kind === 'tool') {
+        return [`${c.dir}/component.json`].concat(c.versionFiles.map((f) => `${c.dir}/${f}`));
+    }
+    return (c.manifest ? [`${c.dir}/mgu-app.json`] : []).concat(Object.keys(APP_VERSION_FILES).map((f) => `${c.dir}/${c.tree}/${f}`));
+}
+
+/* The last commit that touched what the component ships, and for a tool its
+ * packer and what its build compiles in from elsewhere (BUILT_IN): its
+ * source, as the release check tested it. A merge commit that
+ * brings the change in unaltered keeps it (history simplification follows
+ * the parent it came from). A release commit that only wrote the
+ * component's version and resolved its "requires" (stamp) is passed over:
+ * the check tests what the component does, built at the version it would
+ * get. */
+function sourceCommit(c, repo = REPO) {
+    const paths = c.shipped.concat(c.kind === 'tool' ? [PACKER, path.join('tools', 'oap_pack.js')].concat(BUILT_IN[c.id] || []) : []);
+    const commits = git(['log', '--format=%H', 'HEAD', '--'].concat(paths), { cwd: repo }).split('\n').filter(Boolean);
+    return commits.find((sha) => !stampOnly(c, sha, paths, repo)) || '';
+}
+
+/* Whether a commit is a release commit that changes nothing of what c ships
+ * but its version (versionFilesOf: "version", VERSION) and a "requires" of
+ * "next" turned into a version, each changed line the line before with only
+ * those values replaced, and a shipped CHANGELOG's Unreleased lines put under
+ * that version (releaseChangelog). */
+function stampOnly(c, sha, paths, repo) {
+    const [subject, parents] = git(['show', '-s', '--format=%s%n%P', sha], { cwd: repo }).split('\n');
+    if (!subject.startsWith('release: ') || parents.split(' ').length !== 1) {
+        return false;
+    }
+    const files = versionFilesOf(c);
+    const log = c.changelog;
+    const at = (rev, rel) => {
+        const r = cp.spawnSync('git', ['show', `${rev}:${rel}`], { cwd: repo, encoding: 'utf8', maxBuffer: 64 << 20 });
+        return r.status === 0 ? r.stdout : null;
+    };
+    if (paths.some((p) => log === p || log.startsWith(`${p}/`))) {
+        const was = at(`${sha}^`, log);
+        const now = at(sha, log);
+        if (was !== now) {
+            const version = /^## Unreleased\n\n## (\d+\.\d+\.\d+)\n/m.exec(now || '');
+            if (!version || (releaseChangelog(was || '', version[1]) !== now && sameContentChangelog(was || '', version[1]) !== now)) {
+                return false;
+            }
+        }
+        paths = paths.concat([`:(exclude)${log}`]);
+    }
+    const VALUE = /("(?:next|\d+\.\d+\.\d+)"|'\d+\.\d+\.\d+')/;
+    const same = (was, now) => {
+        const a = was.split(VALUE);
+        const b = now.split(VALUE);
+        const version = /"version"\s*:|\bVERSION = /.test(was);
+        return a.length === b.length && a.every((part, i) => part === b[i] ||
+            (i % 2 === 1 && (version || (part === `"${NEXT}"` && /^"\d/.test(b[i])))));
+    };
+    let removed = [];
+    let added = [];
+    const hunkOk = () => removed.length === added.length && removed.every((l, i) => same(l, added[i]));
+    const lines = git(['diff', '-U0', '--no-renames', `${sha}^`, sha, '--'].concat(paths), { cwd: repo }).split('\n');
+    for (const l of lines) {
+        if (/^(diff --git |index |--- a\/|\\ )/.test(l) || l === '') {
+            continue;
+        }
+        if (l.startsWith('+++ ') || l.startsWith('@@ ')) {
+            if (!hunkOk() || (l.startsWith('+++ ') && !files.includes(l.slice('+++ b/'.length)))) {
+                return false;
+            }
+            removed = [];
+            added = [];
+        } else if (l[0] === '-') {
+            removed.push(l.slice(1));
+        } else if (l[0] === '+') {
+            added.push(l.slice(1));
+        } else {
+            return false;
+        }
+    }
+    return hunkOk();
+}
+
+/* Why a gated component's version may not be published: its source commit
+ * has no successful release-check/<id> status. null: it may. status: the
+ * newest release-check/<id> status of the source commit, or null. The
+ * status names the source; the release picks the version. */
+function gateProblem(c, status, source) {
+    if (!GATED.includes(c.id)) {
+        return null;
+    }
+    const where = `${c.id}@${c.version}: release-check/${c.id} on ${String(source).slice(0, 12)}`;
+    if (!status) {
+        return `${where} is missing`;
+    }
+    if (status.state !== 'success') {
+        return `${where} is ${status.state}`;
+    }
+    return null;
 }
 
 /* A commit's tree (HEAD's), with each submodule's tree at the commit it
@@ -591,6 +701,13 @@ function editJson(file, edit) {
     fs.writeFileSync(file, JSON.stringify(j, null, 2) + '\n');
 }
 
+/* An app's files in its staged tree that carry its version, each with how it is written. */
+const APP_VERSION_FILES = {
+    'package.json': (j, v) => { j.version = v; },
+    'npm-shrinkwrap.json': (j, v) => { j.version = v; },
+    'rhmiData/application.json': (j, v) => { j.application.version = v; }
+};
+
 /* Writes a component's version into the tree at root: a tool's
  * component.json (and its versionFiles' VERSION = 'x.y.z'); an app's
  * mgu-app.json and its staged tree's package.json, npm-shrinkwrap.json and
@@ -614,13 +731,10 @@ function writeVersion(root, c, version) {
     if (c.manifest) {
         editJson(path.join(dir, 'mgu-app.json'), (j) => { j.version = version; });
     }
-    [['package.json', (j) => { j.version = version; }],
-        ['npm-shrinkwrap.json', (j) => { j.version = version; }],
-        [path.join('rhmiData', 'application.json'), (j) => { j.application.version = version; }]
-    ].forEach(([rel, edit]) => {
+    Object.keys(APP_VERSION_FILES).forEach((rel) => {
         const p = path.join(dir, c.tree, rel);
         if (fs.existsSync(p)) {
-            editJson(p, edit);
+            editJson(p, (j) => APP_VERSION_FILES[rel](j, version));
         }
     });
 }
@@ -678,6 +792,14 @@ function releaseChangelog(text, version) {
         rest = rest.slice(heading.length + 1).replace(/^\n+/, '');
     }
     return `${text.slice(0, u.start)}## Unreleased\n\n${heading}\n\n${u.body}\n\n${rest}`;
+}
+
+/* The CHANGELOG of a release of the same content (a version published
+ * without its tag here): "No changes." under the version. */
+function sameContentChangelog(text, version) {
+    const u = unreleasedOf(text);
+    return releaseChangelog(u ? `${text.slice(0, u.start)}## Unreleased\n\nNo changes.\n\n${text.slice(u.end)}`
+        : text.replace(/^## /m, '## Unreleased\n\nNo changes.\n\n## '), version);
 }
 
 function tagExists(tag, repo) {
@@ -853,9 +975,7 @@ function writePlan(root, steps) {
             const text = fs.readFileSync(changelog, 'utf8');
             const u = unreleasedOf(text);
             // a release of the same content (a version published without its tag): "No changes." where nothing is new
-            const released = releaseChangelog(text, p.version) || (p.same ? releaseChangelog(u ?
-                `${text.slice(0, u.start)}## Unreleased\n\nNo changes.\n\n${text.slice(u.end)}` :
-                text.replace(/^## /m, '## Unreleased\n\nNo changes.\n\n## '), p.version) : null);
+            const released = releaseChangelog(text, p.version) || (p.same ? sameContentChangelog(text, p.version) : null);
             if (released === null && !text.includes(`\n## ${p.version}\n`)) {
                 throw new Error(`${p.c.changelog}: no "## Unreleased" section with what ${p.c.id} ${p.version} changes`);
             }
@@ -1029,16 +1149,23 @@ function cmdPublish(ids, dryRun, stamped) {
         const all = components();
         built.forEach((e) => {
             const p = current.get(e.id);
+            const c = all.find((x) => x.id === e.id);
             const b = again.find((x) => x.id === e.id);
             const next = Object.keys(e.requires || {}).filter((id) => e.requires[id] === NEXT);
+            // the gate binds what reaches cars; a folder (a test stick) takes any build
+            const checked = GATED.includes(c.id) && publishTarget.describe().startsWith('github:') && (!p || p.version !== e.version);
+            const source = checked ? sourceCommit(c) : '';
+            const gate = checked && gateProblem(c, source ? publishTarget.commitStatus(source, `release-check/${c.id}`) : null, source);
             if (!b || b.artifact.sha256 !== e.artifact.sha256) {
                 skipped.push(`${e.id}@${e.version} builds differently each time`);
             } else if (next.length) {
                 skipped.push(`${e.id}@${e.version} requires ${next.join(', ')} "${NEXT}": stamp first`);
+            } else if (gate) {
+                skipped.push(gate);
             } else if (p && p.version === e.version && p.artifact.sha256 !== e.artifact.sha256) {
                 skipped.push(`${e.id}@${e.version} is published with other content: stamp gives it its next version`);
             } else if (!p || p.version !== e.version) {
-                const why = regression(e, high[e.id], completable, tagExists(`${e.id}@${e.version}`, REPO) ? atTag(all.find((x) => x.id === e.id), REPO) : null);
+                const why = regression(e, high[e.id], completable, tagExists(`${e.id}@${e.version}`, REPO) ? atTag(c, REPO) : null);
                 if (why) {
                     skipped.push(why);
                 } else {
@@ -1126,4 +1253,4 @@ if (require.main === module) {
 }
 
 module.exports = { components, catalogTexts, retext, compareVersions, unmetRequires, catalogEntry, exportHead, bumpVersion, releaseChangelog,
-    unreleasedOf, plan, writePlan, prLabels, highWater, regression, setHighest };
+    unreleasedOf, plan, writePlan, prLabels, highWater, regression, setHighest, sourceCommit, gateProblem, GATED };

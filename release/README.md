@@ -52,6 +52,17 @@ when both builds match; it skips a version already published with other
 bytes. A tool kit holds what mgu-store's `deploy/hu artifact` packs, byte
 for byte.
 
+**Gated components.** `waze-on-cluster` publishes a new version to GitHub
+only when the component's source commit has a successful commit status
+`release-check/<id>`. `publish` reads it through the GitHub API and refuses
+the version without it. The source commit is the last commit that changed
+what the component ships, its packer or what its build compiles in from
+another folder (`release.js` `sourceCommit`; for `waze-on-cluster`, the
+cluster renderer's folder but its `component.json`, notes and tests); the
+release commit, which only writes the version and resolves `"next"`, leaves
+it as it was. Any later change to what the component ships needs the check
+again. A `dir:` target takes any build.
+
 **Catalog.** The release `catalog` holds `catalog.json` (schema 2); each
 version is the release `<id>@<version>`, its artifact the one asset. An
 entry's `artifact.url` is the asset's release download
@@ -100,7 +111,8 @@ It runs `stamp`, pushes the release commit to `main`, then `publish
 the catalog does not list yet; it tags each new version `<id>@<version>`. **Dry run**
 stamps and builds without pushing or publishing, and lists what it would
 publish. A merge to `main` during a run makes the push fail; run it again.
-It uses the workflow's `GITHUB_TOKEN` (`contents: write`) and publishes
+It uses the workflow's `GITHUB_TOKEN` (`contents: write`, and `statuses:
+read` for the gated components' `release-check/<id>`) and publishes
 whether this repository is private or public
 (`MGU_PUBLISH_VISIBILITY=any`). `.github/workflows/test.yml` runs every
 test on each push to main and builds every component twice from a clean

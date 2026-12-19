@@ -4949,9 +4949,24 @@ static void idle_cadence_and_status_file()
     ok("counters.txt: a dropped layer's writes kept, not rewritten while nothing is written",
        c0 && c1 && sc0.st_ino == sc1.st_ino && frames2 == sent && bytes2 == bytes);
 
+    /* stages.txt: the video's steps in a closed window. */
+    r.pump(11000);
+    const std::string stages_path = dir + "/stages.txt";
+    std::ifstream in(stages_path);
+    const std::string stages((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    long long unix_s = 0, window_ms = 0;
+    unsigned long long stage_frames = 0;
+    ok("stages.txt: a window with the video's frames, its take, tiles, write and stage steps and the flushes",
+       std::sscanf(stages.c_str(), "window: unix=%lld ms=%lld frames=%llu", &unix_s, &window_ms, &stage_frames) == 3 &&
+           window_ms >= 10000 && stage_frames >= 1 &&
+           stages.find("\ntake: n=") != std::string::npos && stages.find("\ntiles: n=") != std::string::npos &&
+           stages.find("\nwrite: n=") != std::string::npos && stages.find("\nstage: n=") != std::string::npos &&
+           stages.find("\nflush: n=") != std::string::npos);
+
     r.svc.reset();
     unlink(status_path.c_str());
     unlink(counters_path.c_str());
+    unlink(stages_path.c_str());
     rmdir(dir.c_str());
 }
 
@@ -5461,6 +5476,54 @@ int main()
         std::getline(in2, first2);
         ok("the display service gone with a target shown: the 30 s before logged once, the cap and the ceiling kept",
            traces == 1 && lr.svc->compositor().governor().cap() == cap && first2 == "ceiling_kb 4500");
+        lr.svc.reset();
+        if (std::system(("rm -rf " + dir).c_str()) != 0)
+            std::printf("cleanup failed\n");
+    }
+
+    {
+        /* The display service gone with a target shown, heartbeat replies
+         * silent just before while writes went, and away 2 min: the link
+         * lost, a removal at the cap, remembered; the head unit asleep
+         * while it waits: not counted. */
+        char tmpl[] = "/tmp/crs-ceiling.XXXXXX";
+        const std::string dir = mkdtemp(tmpl) ? tmpl : "/tmp";
+        const std::string file = dir + "/upload-ceiling";
+        { std::ofstream(file) << "ceiling_kb 5000\nclean_runs 1\n"; }
+        Rig lr(5500 * 1024);
+        lr.sc.ceiling.path = file;
+        lr.svc.reset();
+        lr.start();
+        lr.pump(2000);
+        Governor &gov = lr.svc->compositor().governor();
+        gov.activity(lr.now);
+        gov.evidence(Evidence::LinkStall, lr.now);
+        lr.pump(700);
+        lr.svc->slots().on_display_gone(lr.now);
+        lr.pump(60000);
+        std::string first;
+        std::ifstream in(file);
+        std::getline(in, first);
+        const bool waited = gov.cap() == 5000u * 1024 && first == "ceiling_kb 5000";
+        lr.pump(61000);
+        std::ifstream in2(file);
+        std::getline(in2, first);
+        ok("the display link lost at 5000: not counted for 2 min, then the cap 4500 and 4500 remembered",
+           waited && gov.cap() == 4500u * 1024 && gov.ceiling() == 4500u * 1024 && first == "ceiling_kb 4500");
+        int64_t boot = 1000000;
+        lr.svc->server().boot_clock = [&] { return boot + lr.now; };
+        lr.pump(2000);
+        gov.activity(lr.now);
+        gov.evidence(Evidence::LinkStall, lr.now);
+        lr.pump(700);
+        lr.svc->slots().on_display_gone(lr.now);
+        lr.pump(40000);
+        boot += 4 * 3600 * 1000;
+        lr.pump(180000);
+        std::ifstream in3(file);
+        std::getline(in3, first);
+        ok("the head unit asleep while the display is away: not counted",
+           gov.cap() == 4500u * 1024 && first == "ceiling_kb 4500");
         lr.svc.reset();
         if (std::system(("rm -rf " + dir).c_str()) != 0)
             std::printf("cleanup failed\n");

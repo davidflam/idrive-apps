@@ -21,8 +21,12 @@
 #include "../kit/dirty_tiles.h"
 #include "../kit/map_geometry.h"
 #include "../kit/upload_pacer.h"
+#include "../src/map_upload.h"
+#include "../src/map_rd.h"
+#include "../src/map_schedule.h"
 
 using namespace crk;
+using crs::MapUpload;
 
 static int failures;
 static void ok(const char *name, bool cond)
@@ -455,6 +459,121 @@ static void test_r8_atlas_writes()
     ok("a pan plans the whole atlas, 783,360 raw bytes", pan.whole && pan.rects.size() == 1 && pan.bytes == 783360);
 }
 
+static bool same_rects(const UploadPlan &a, const UploadPlan &b)
+{
+    if (a.rects.size() != b.rects.size())
+        return false;
+    for (size_t i = 0; i < a.rects.size(); ++i)
+        if (!rect_is(a.rects[i], b.rects[i].x, b.rects[i].y, b.rects[i].w, b.rects[i].h))
+            return false;
+    return true;
+}
+
+static void test_compute_budget()
+{
+    const uint32_t w = 1920, picture_h = 720, h = picture_h * 3 / 2;
+    std::vector<uint8_t> base((size_t)w * h, 100), next = base, mask;
+
+    // Mandatory centre detail remains exact, while the strongest peripheral
+    // change wins the one remaining slot even when bytes could carry both.
+    next[16] += 20;
+    next[96] += 30;
+    next[960] += 20;
+    UploadPlanner compute(w, h, 1, 16, 16, 8, 1000);
+    UploadPlan p = compute.plan(base.data(), next.data(), 0, nullptr, nullptr, false,
+                                picture_h, 1000000, picture_h, &mask, 0, false, false, true, 2);
+    copy_rects(base.data(), next.data(), w, 1, p.rects);
+    ok("compute target preserves mandatory detail and ranks optional distortion",
+       p.optional_tiles == 2 && p.optional_admitted == 1 && p.dirty_tiles == 2 &&
+       base[960] == next[960] && base[96] == next[96] && base[16] != next[16]);
+
+    // With equal distortion, older optional detail is selected first. A new
+    // mandatory centre change consumes the target while each candidate is
+    // introduced, leaving their different ages observable on the next pass.
+    base.assign((size_t)w * h, 100);
+    next = base;
+    UploadPlanner age(w, h, 1, 16, 16, 8, 1000);
+    next[16] += 20;
+    next[960] += 20;
+    p = age.plan(base.data(), next.data(), 0, nullptr, nullptr, false,
+                 picture_h, 1000000, picture_h, &mask, 0, false, false, true, 1);
+    copy_rects(base.data(), next.data(), w, 1, p.rects);
+    next[96] += 20;
+    next[976] += 20;
+    p = age.plan(base.data(), next.data(), 50, nullptr, nullptr, false,
+                 picture_h, 1000000, picture_h, &mask, 0, false, false, true, 1);
+    copy_rects(base.data(), next.data(), w, 1, p.rects);
+    p = age.plan(base.data(), next.data(), 100, nullptr, nullptr, false,
+                 picture_h, 1000000, picture_h, &mask, 0, false, false, true, 1);
+    copy_rects(base.data(), next.data(), w, 1, p.rects);
+    ok("compute target ranks older optional detail before a newer peer",
+       p.optional_tiles == 2 && p.optional_admitted == 1 &&
+       base[16] == next[16] && base[96] != next[96]);
+}
+
+/* The serial flag is the renderer's high-contention policy. Dense native
+ * frames may bypass policy branches only for tiles that are unconditionally
+ * writable. Compare with the ordinary serial scanner across a strong pan and
+ * a following frame containing weak side changes, including planner history. */
+static void test_dense_serial_policy()
+{
+    const uint32_t w = 1920, picture_h = 720, h = picture_h * 3 / 2;
+    Frame shown(w, h, 1, 96), cur(w, h, 1, 144);
+    UploadPlanner regular(w, h, 1, 16, 16, 8, 150, 1);
+    UploadPlanner contended(w, h, 1, 16, 16, 8, 150, 1);
+    std::vector<uint8_t> regular_blocks, contended_blocks;
+    auto plan = [&](UploadPlanner &planner, bool serial, std::vector<uint8_t> *blocks, int64_t now) {
+        return planner.plan(shown.px.data(), cur.px.data(), now, nullptr, nullptr, false,
+                            picture_h, 160 * 1024, picture_h, blocks, 0, serial);
+    };
+    auto equal = [](const UploadPlan &a, const UploadPlan &b) {
+        return a.whole == b.whole && a.dirty_tiles == b.dirty_tiles &&
+               a.quiet_tiles == b.quiet_tiles && a.settled_tiles == b.settled_tiles &&
+               a.deferred == b.deferred && a.optional_tiles == b.optional_tiles &&
+               a.optional_admitted == b.optional_admitted && a.hidden_tiles == b.hidden_tiles &&
+               a.bytes == b.bytes && same_rects(a, b);
+    };
+
+    UploadPlan a = plan(regular, false, &regular_blocks, 0);
+    UploadPlan b = plan(contended, true, &contended_blocks, 0);
+    ok("dense contended policy: every unconditional tile takes the fast path",
+       b.fast_policy_tiles == b.tiles && b.dirty_tiles == b.tiles);
+    bool exact = equal(a, b) && regular_blocks == contended_blocks &&
+                 regular.quiet() == contended.quiet() &&
+                 regular.settle_due_ms() == contended.settle_due_ms();
+
+    copy_rects(shown.px.data(), cur.px.data(), w, 1, a.rects);
+    cur = shown;
+    // Retain a dense majority while making some peripheral tiles moderate.
+    // Those tiles still take the complete optional-budget policy.
+    for (uint32_t ty = 0; ty < h / 16; ++ty)
+        for (uint32_t tx = 0; tx < w / 16; tx++) {
+            const uint8_t delta = (tx % 7 == 0 && (tx < 30 || tx >= 90)) ? 12 : 48;
+            for (uint32_t y = ty * 16; y < (ty + 1) * 16; ++y)
+                std::memset(cur.at(tx * 16, y), uint8_t(144 + delta), 16);
+        }
+    a = plan(regular, false, &regular_blocks, 33);
+    b = plan(contended, true, &contended_blocks, 33);
+    exact = exact && equal(a, b) && regular_blocks == contended_blocks &&
+            regular.quiet() == contended.quiet() &&
+            regular.settle_due_ms() == contended.settle_due_ms() &&
+            b.fast_policy_tiles > b.tiles * 3 / 5 && b.fast_policy_tiles < b.tiles;
+    ok("dense contended policy: exact plan and history match the full policy", exact);
+
+    copy_rects(shown.px.data(), cur.px.data(), w, 1, a.rects);
+    cur = shown;
+    for (uint32_t y = 0; y < h; y += 16) {
+        cur.px[y*w] ^= 64;
+        cur.px[y*w+32] ^= 4;
+    }
+    a = plan(regular, false, &regular_blocks, 66);
+    b = plan(contended, true, &contended_blocks, 66);
+    ok("contended exact mask: strong, weak and unchanged tiles preserve bytes and history",
+       !regular_blocks.empty() && b.fast_policy_tiles && equal(a, b) &&
+       regular_blocks == contended_blocks && regular.quiet() == contended.quiet() &&
+       regular.settle_due_ms() == contended.settle_due_ms());
+}
+
 static void test_write_rects()
 {
     Frame f(1088, 720, 1);
@@ -485,6 +604,356 @@ static void test_write_rects()
                         &all);
     ok("write_rects: a refusal stops there", !all && calls.size() == 2);
     ok("write_rects: the bytes taken before it are reported", taken == 1088 * 128);
+}
+
+/* Persistent compact dictionaries update only selected two-byte IDs and
+ * newly appended eight-byte entries. Reconstruct the texture after every
+ * plan and check the exact bytes saved by the fine-grained plan. */
+static void test_incremental_dictionary()
+{
+    const unsigned cols = 48, rows = 64, n = cols * rows;
+    MapUpload plane(cols * 4, rows * 4);
+    MapUpload::Bytes raw(n * 8), gpu(n * 8), mask(n);
+    const PixelRect all{0, 0, cols, rows};
+    auto put = [&](unsigned i, uint64_t value) { std::memcpy(raw.data() + 8 * i, &value, 8); };
+    auto apply = [&](const UploadPlan &p) {
+        copy_rects(gpu.data(), plane.pixels(0).data(), plane.width(), plane.bpp(), p.rects);
+    };
+    auto reconstructs = [&]() {
+        const size_t prefix = ((rows + 3) / 4) * cols * 8;
+        for (unsigned i = 0; i < n; ++i) {
+            const unsigned id = gpu[2 * i] | gpu[2 * i + 1] << 8;
+            if (prefix + 8 * id + 8 > gpu.size() ||
+                std::memcmp(gpu.data() + prefix + 8 * id, raw.data() + 8 * i, 8))
+                return false;
+        }
+        return true;
+    };
+
+    for (unsigned i = 0; i < n; ++i)
+        put(i, i % 32);
+    auto plan = plane.patch(raw, {all}, 0, true);
+    apply(plan);
+    bool same = plane.indexed(0) && reconstructs();
+
+    // Three changed prefix pixels in one row. The first two are close
+    // enough that four clean bytes cost less than a second write, while the
+    // distant third pixel remains separate.
+    for (unsigned i : {8u, 9u, 12u, 13u, 80u, 81u}) {
+        mask[i] = 1;
+        put(i, 17);
+    }
+    plan = plane.patch(raw, {all}, 0, true, mask.data());
+    apply(plan);
+    ok("persistent dictionary: dynamic grouping minimizes nearby selector writes",
+       same && plan.rects.size() == 2 && plan.bytes == 16 &&
+       plan.grouped_writes == 1 && plan.grouped_extra_bytes == 4 && reconstructs());
+    std::fill(mask.begin(), mask.end(), 0);
+
+    // Merging the first row horizontally would destroy the cheaper vertical
+    // merge at x=24. Compare complete plans and retain the exact one.
+    const unsigned prefix_row = cols * 4;
+    for (unsigned i : {48u, 49u, 52u, 53u, prefix_row + 48, prefix_row + 49}) {
+        mask[i] = 1;
+        put(i, 19);
+    }
+    plan = plane.patch(raw, {all}, 0, true, mask.data());
+    apply(plan);
+    ok("persistent dictionary: grouping preserves a cheaper vertical merge",
+       plan.rects.size() == 2 && plan.bytes == 12 && !plan.grouped_writes &&
+       !plan.grouped_extra_bytes && reconstructs());
+    std::fill(mask.begin(), mask.end(), 0);
+
+    // Four IDs in two vertically adjacent RGBA pixels change to existing
+    // entries. One 1x2 rectangle is eight bytes.
+    const unsigned per_prefix_row = cols * 4;
+    for (unsigned i : {0u, 1u, per_prefix_row, per_prefix_row + 1}) {
+        mask[i] = 1;
+        put(i, 17);
+    }
+    plan = plane.patch(raw, {all}, 0, true, mask.data());
+    apply(plan);
+    ok("persistent dictionary: existing IDs send only their RGBA prefix pixels",
+       same && plan.bytes == 8 && plan.rects.size() == 1 && reconstructs());
+
+    std::fill(mask.begin(), mask.end(), 0);
+    // Three changed IDs occupy two prefix pixels and allocate three
+    // contiguous dictionary entries: 8 prefix + 24 dictionary bytes.
+    for (unsigned i : {2u, 3u, per_prefix_row + 2})
+        mask[i] = 1;
+    put(2, 1001);
+    put(3, 1002);
+    put(per_prefix_row + 2, 1003);
+    plan = plane.patch(raw, {all}, 0, true, mask.data());
+    apply(plan);
+    ok("persistent dictionary: new entries send exact prefix and appended bytes",
+       plan.bytes == 32 && plan.rects.size() <= 4 && reconstructs());
+
+    const auto repeat = plane.patch(raw, {all}, 0, true, mask.data());
+    ok("persistent dictionary: repeated masked values send no bytes", repeat.bytes == 0 && repeat.rects.empty());
+
+    std::fill(mask.begin(), mask.end(), 0);
+    for (unsigned y = 0; y < (rows + 3) / 4; ++y)
+        for (unsigned x = 1; x < cols; x += 3) {
+            const unsigned i = y * cols * 4 + 2 * x;
+            mask[i] = 1;
+            put(i, (i + 1) % 32);
+        }
+    plan = plane.patch(raw, {all}, 0, true, mask.data());
+    apply(plan);
+    ok("persistent dictionary: dense scattered IDs stay bounded and trim the prefix",
+       plane.indexed(0) && plan.rects.size() <= 64 && plan.bytes < n * 2 &&
+       !plan.grouped_writes && !plan.grouped_extra_bytes && reconstructs());
+
+    std::fill(mask.begin(), mask.end(), 0);
+    // Exercise a sparse row that starts the alternative grouped plan followed
+    // by a dense row, which deliberately stays on the exact path.
+    for (unsigned i : {8u, 9u, 12u, 13u}) {
+        mask[i] = 1;
+        put(i, 17);
+    }
+    for (unsigned i = per_prefix_row; i < 2 * per_prefix_row; i += 2) {
+        mask[i] = 1;
+        put(i, 23 + (i & 2));
+    }
+    plan = plane.patch(raw, {all}, 0, true, mask.data());
+    apply(plan);
+    ok("persistent dictionary: sparse grouping followed by a dense exact row reconstructs",
+       plane.indexed(0) && plan.rects.size() <= 64 && reconstructs());
+}
+
+static void test_parallel_dictionary_lookup()
+{
+    const unsigned cols = 480, rows = 180, n = cols * rows;
+    const PixelRect all{0, 0, cols, rows};
+    MapUpload parallel(cols * 4, rows * 4), serial(cols * 4, rows * 4);
+    MapUpload::Bytes raw((size_t)n * 8);
+    auto put = [&](unsigned i, uint64_t value) { std::memcpy(raw.data() + 8 * i, &value, 8); };
+    for (unsigned i = 0; i < n; ++i)
+        put(i, i % 128);
+    parallel.patch(raw, {all}, 0, true);
+    serial.patch(raw, {all}, 0, true);
+    // Leave unrelated dirty spans before a masked update.
+    parallel.patch(raw, {{0, rows - 1, 1, 1}}, 0, true);
+
+    // More than 4096 selected blocks trains and then takes the parallel
+    // lookup path. Runs of sixteen also cover the SIMD shortcut; the rest
+    // of the frame stays masked out. Apply the same selectors to the
+    // reference in serial-size batches and require identical output after
+    // every update.
+    constexpr unsigned changed = 6144, batch = 2048;
+    std::vector<uint8_t> mask(n);
+    bool same = true;
+    for (unsigned pass = 0; pass < 6; ++pass) {
+        for (unsigned i = 0; i < changed; ++i) {
+            mask[i] = 1;
+            put(i, (i / 16 + 17 + pass) % 128);
+        }
+        parallel.patch(raw, {all}, 0, true, mask.data());
+        std::fill(mask.begin(), mask.end(), 0);
+        for (unsigned first = 0; first < changed; first += batch) {
+            std::fill(mask.begin() + first, mask.begin() + first + batch, 1);
+            serial.patch(raw, {all}, 0, true, mask.data());
+            std::fill(mask.begin() + first, mask.begin() + first + batch, 0);
+        }
+        same = same && parallel.pixels(0) == serial.pixels(0);
+    }
+    const auto &stats = parallel.index_stats();
+    ok("persistent dictionary: parallel old-ID lookup exactly matches serial batches",
+       parallel.indexed(0) && serial.indexed(0) && same);
+    ok("persistent dictionary: adaptive lookup reuses one parallel worker and reports savings",
+       stats.probes == 6 && stats.parallel >= 2 && stats.parallel < stats.probes &&
+       stats.candidates == (uint64_t)changed * stats.probes && stats.hits == stats.candidates &&
+       stats.probe_us && stats.decisions == 8 && stats.indexed == stats.decisions &&
+       stats.indexed_bytes < stats.direct_bytes);
+    for (unsigned i = 0; i < changed; ++i) {
+        mask[i] = i % 3 ? 1 : 2;
+        put(i, (i * 47) % 256);
+    }
+    parallel.patch(raw, {all}, 0, true, mask.data(), true);
+    serial.patch(raw, {all}, 0, true, mask.data());
+    ok("contended dictionary: skip prepass and retain exact IDs on hits and misses",
+       stats.probes == 6 && parallel.pixels(0) == serial.pixels(0) && parallel.indexed(0));
+}
+
+static void test_paired_dictionary(bool rebuild)
+{
+    constexpr unsigned cols = 480, rows = 180, n = cols*rows, stride = 8*cols;
+    const PixelRect all{0, 0, cols, rows};
+    MapUpload plane(1920, 720, false, true, rebuild);
+    MapUpload::Bytes raw(n*8), gpu(n*8, 0xa5), mask(n, 1);
+    auto put = [&](unsigned i, uint64_t value) { std::memcpy(&raw[i*8], &value, 8); };
+    auto apply = [&](int layout, bool masked, bool diagnostics = false) {
+        const auto plan = plane.patch(raw, {all}, 0, true, masked ? mask.data() : nullptr, false, diagnostics);
+        copy_rects(gpu.data(), plane.pixels(0).data(), plane.width(), plane.bpp(), plan.rects);
+        if (plane.layout(0) != layout || plan.rects.size() > 64)
+            return false;
+        if (!layout)
+            return gpu == raw;
+        auto read = [&](unsigned pos) { return unsigned(gpu[pos]) + 256*gpu[pos+1]; };
+        for (unsigned i = 0; i < n; ++i) {
+            unsigned pos = 2*i;
+            if (layout == 3) {
+                const unsigned x = i%cols, y = i/cols;
+                const unsigned square = read((y/2 * (cols/2) + x/2) * 2);
+                if (square >= 33*480)
+                    return false;
+                pos = 12*stride + 8*square + 4*(y%2) + 2*(x%2);
+            } else if (layout == 2) {
+                const unsigned pair = read(i & ~1u);
+                if (pair >= 22*960)
+                    return false;
+                pos = 23*stride + 4*pair + 2*(i%2);
+            }
+            const unsigned off = 45*stride + 8*read(pos);
+            if (off+8 > gpu.size() || std::memcmp(&raw[8*i], &gpu[off], 8))
+                return false;
+        }
+        return true;
+    };
+    for (unsigned i = 0; i < n; ++i)
+        put(i, i%4096);
+    ok("squares: two IDs per texel and all four members of each group", apply(3, false));
+    std::fill(mask.begin(), mask.end(), 0);
+    for (unsigned i : {0u, 3u, 480u, 483u, 1919u, 1920u, n-1}) {
+        put(i, n+i);
+        mask[i] = 1;
+    }
+    ok("squares: sparse changes preserve unmarked members and groups", apply(3, true));
+    ok("paired: an unchanged patch sends nothing",
+       plane.patch(raw, {all}, 0, true, mask.data()).bytes == 0);
+    // Make the top pair depend on the column and the bottom pair on
+    // the row. Many different squares, but few horizontal pairs.
+    auto squares = [&](unsigned count, unsigned offset) {
+        for (unsigned i = 0; i < n/4; ++i) {
+            const unsigned j = i/240 * 960 + 2*(i%240);
+            const unsigned key = i%count + offset;
+            put(j, key % 240);
+            put(j+1, 241);
+            put(j+cols, key / 240);
+            put(j+cols+1, 242);
+        }
+    };
+    std::fill(mask.begin(), mask.end(), 1);
+    squares(12000, 0);
+    ok("squares: first large table fits", apply(3, true));
+    if (rebuild) {
+        squares(12000, 12000);
+        ok("dense squares rebuild without persistent references",
+           apply(3, true) && !plane.index_stats().pair_recycled && !plane.index_stats().pair_prepare_calls);
+        squares(n/4, 0);
+        ok("dense square overflow retains horizontal pairs", apply(2, true));
+        for (unsigned i = 0; i < n/2; ++i) {
+            put(2*i, i%512);
+            put(2*i+1, i/512);
+        }
+        ok("dense pair overflow retains individual IDs", apply(1, true));
+        plane.commit(0, false);
+        std::fill(gpu.begin(), gpu.end(), 0xa5);
+        std::fill(raw.begin(), raw.end(), 0);
+        ok("dense square retry after failed upload rebuilds all selectors", apply(3, true));
+        return;
+    }
+    const auto old = gpu;
+    squares(12000, 12000);
+    ok("squares: a disjoint scene recycles dead entries without a rebuild",
+       apply(3, true) && plane.index_stats().pair_rebuilds == 0 &&
+       plane.index_stats().pair_recycled >= 12000 &&
+       std::equal(gpu.begin()+12*stride+8*12000, gpu.begin()+45*stride,
+                  old.begin()+12*stride+8*12000));
+    bool churn = true;
+    for (unsigned pass = 0; pass < 10; ++pass) {
+        squares(12000, pass % 2 ? 12000 : 0);
+        churn = apply(3, true) && churn;
+    }
+    ok("squares: tombstones support repeated table recycling",
+       churn && plane.index_stats().pair_rebuilds == 0 &&
+       plane.index_stats().pair_recycled >= 132000);
+    squares(n/4, 0);
+    ok("squares: overflow retains horizontal pairs", apply(2, true));
+    std::fill(mask.begin(), mask.end(), 0);
+    put(n-1, 333);
+    mask[n-1] = 1;
+    ok("paired: sparse patch retains the working pair layout", apply(2, true));
+    // More unique pairs than the prefix can hold, but only 512 different
+    // blocks. The ordinary dictionary can represent the frame losslessly.
+    std::fill(mask.begin(), mask.end(), 1);
+    for (unsigned i = 0; i < n/2; ++i) {
+        put(2*i, i%512);
+        put(2*i+1, i/512);
+    }
+    ok("paired: overflow switches back to individual IDs", apply(1, true) &&
+       plane.index_stats().pair_rebuilds == 2 && plane.index_stats().pair_fallbacks == 1);
+    for (unsigned i = 0; i < n; ++i)
+        put(i, i%128);
+    ok("paired: repeated blocks allow a return to squares", apply(3, true));
+    plane.commit(0, false);
+    std::fill(gpu.begin(), gpu.end(), 0xa5);
+    put(n-1, 999);
+    ok("squares: a failed flush invalidates the layout and retries the full texture",
+       !plane.paired(0) && plane.layout(0) == 0 && plane.pixels(0).empty() && apply(3, true));
+    for (unsigned i = 0; i < n; ++i)
+        put(i, i);
+    ok("paired: block table overflow falls back to direct", apply(0, true));
+    plane.reset();
+    std::fill(gpu.begin(), gpu.end(), 0xa5);
+    std::fill(raw.begin(), raw.end(), 0);
+    ok("paired: a new scene starts with a complete texture", apply(3, false));
+
+    const auto stats_before = plane.index_stats();
+    ok("squares: recent-ID cache and diagnostics stay off unless requested",
+       !stats_before.pair_cache_hits && !stats_before.pair_cache_calls[0] &&
+       !stats_before.pair_cache_calls[1] && !stats_before.pair_prepare_calls);
+    bool sampled = true;
+    for (unsigned pass = 0; pass < 8; ++pass) {
+        for (unsigned i = 0; i < n; ++i)
+            put(i, pass & 1 ? 7 : 9);
+        sampled = apply(3, true, true) && sampled;
+    }
+    const auto &sampled_stats = plane.index_stats();
+    const uint64_t uncached_calls = sampled_stats.pair_cache_calls[0] - stats_before.pair_cache_calls[0];
+    const uint64_t cached_calls = sampled_stats.pair_cache_calls[1] - stats_before.pair_cache_calls[1];
+    const uint64_t uncached_groups = sampled_stats.pair_cache_groups[0] - stats_before.pair_cache_groups[0];
+    const uint64_t cached_groups = sampled_stats.pair_cache_groups[1] - stats_before.pair_cache_groups[1];
+    const uint64_t sampled_hits = sampled_stats.pair_cache_hits - stats_before.pair_cache_hits;
+    ok("squares: cache timing alternates equal comparable workloads",
+       sampled && uncached_calls == 4 && cached_calls == 4 &&
+       uncached_groups == cached_groups && cached_groups == uint64_t(4) * n / 4 &&
+       sampled_hits >= cached_groups - 2 * cached_calls &&
+       sampled_stats.pair_cache_us[0] > stats_before.pair_cache_us[0] &&
+       sampled_stats.pair_cache_us[1] > stats_before.pair_cache_us[1]);
+    const uint64_t prepare_serial = sampled_stats.pair_prepare_mode_calls[0] -
+                                    stats_before.pair_prepare_mode_calls[0];
+    const uint64_t prepare_parallel = sampled_stats.pair_prepare_mode_calls[1] -
+                                      stats_before.pair_prepare_mode_calls[1];
+    ok("squares: grouped-key adaptation accounts for complete serial and parallel trials",
+       sampled_stats.pair_prepare_calls - stats_before.pair_prepare_calls == 8 &&
+       prepare_serial + prepare_parallel == 8 &&
+       sampled_stats.pair_prepare_parallel - stats_before.pair_prepare_parallel == prepare_parallel &&
+       sampled_stats.pair_prepare_groups - stats_before.pair_prepare_groups == uint64_t(8) * n / 4 &&
+       sampled_stats.pair_prepare_mode_groups[0] + sampled_stats.pair_prepare_mode_groups[1] -
+           stats_before.pair_prepare_mode_groups[0] - stats_before.pair_prepare_mode_groups[1] ==
+           uint64_t(8) * n / 4 &&
+       sampled_stats.pair_prepare_caller_groups + sampled_stats.pair_prepare_helper_groups -
+           stats_before.pair_prepare_caller_groups - stats_before.pair_prepare_helper_groups ==
+           uint64_t(8) * n / 4 &&
+       // A caller can finish before the worker is scheduled on a busy host.
+       (sampled_stats.pair_prepare_helper_groups != stats_before.pair_prepare_helper_groups ||
+        sampled_stats.pair_prepare_caller_groups - stats_before.pair_prepare_caller_groups == uint64_t(8)*n/4) &&
+       sampled_stats.pair_prepare_us > stats_before.pair_prepare_us);
+
+    const auto probe_before = plane.index_stats();
+    for (unsigned pass = 0; pass < 16; ++pass) {
+        for (unsigned i = 0; i < n; ++i)
+            put(i, pass & 1 ? 11 : 13);
+        sampled = apply(3, true, true) && sampled;
+    }
+    const auto &probe_stats = plane.index_stats();
+    ok("squares: steady diagnostics enable the cache once per 16 calls",
+       sampled && probe_stats.pair_cache_calls[0] - probe_before.pair_cache_calls[0] == 15 &&
+       probe_stats.pair_cache_calls[1] - probe_before.pair_cache_calls[1] == 1 &&
+       probe_stats.pair_cache_groups[0] - probe_before.pair_cache_groups[0] == uint64_t(15) * n / 4 &&
+       probe_stats.pair_cache_groups[1] - probe_before.pair_cache_groups[1] == n / 4);
 }
 
 static void test_pacer()
@@ -750,8 +1219,106 @@ static void test_share_pacer()
     ok("share pacer: a lower rate clips it to its burst too", clipped.allowance() == (int64_t)(2000 * 1024 / 4));
 }
 
+static void test_rate_distortion()
+{
+    using crs::MapRD;
+    crs::RateDistortion cost;
+    ok("RD starts without pressure", !cost.tight());
+    cost.rate = 72;
+    const auto moving = MapRD::policy(cost);
+    ok("balanced step survives where a same-range outlier can flatten",
+       !MapRD::flatten(100, 106, 112, moving) && MapRD::flatten(100, 101, 112, moving));
+    cost.balance = 1;
+    ok("positive byte debt increases the price of detail",
+       MapRD::flatten(100, 106, 112, MapRD::policy(cost)));
+    cost.balance = 0;
+    ok("busy maps protect lower-contrast detail", MapRD::policy(cost).span < MapRD::policy({}).span);
+    cost = {};
+    for (int k = 0; k < 32; ++k)
+        cost.observe(320000, 1000, 24, 5500*1024);
+    ok("excess bytes raise price and debt is bounded", cost.tight() && cost.balance == 300);
+    for (int k = 0; k < 32; ++k)
+        cost.observe(20000, 1000, 24, 5500*1024);
+    ok("spare capacity restores detail", !cost.tight() && cost.balance == -300);
+    for (int k = 0; k < 16; ++k)
+        cost.observe(20000, 70000, 24, 5500*1024);
+    ok("late work independently raises the price", cost.tight() && cost.time > 105);
+    const auto prior = cost.tight();
+    cost.observe(0, 0, 0, 0);
+    ok("missing cadence does not train the model", cost.tight() == prior);
+
+    const unsigned n = MapRD::width * 4;
+    std::vector<uint8_t> src(n), old(n), fast(n), ref(n);
+    for (unsigned y = 0; y < 4; ++y)
+        for (unsigned x = 0; x < 16; ++x)
+            src[y*MapRD::width+x] = 100 + (x % 4 < 2 ? 0 : 12);
+    const auto changed = MapRD::group(src.data(), old.data(), fast.data(), moving);
+    ok("all four balanced low-contrast edges survive the SIMD planner",
+       changed == 15 && fast == src);
+    unsigned seed = 1234;
+    bool exact = true;
+    for (unsigned trial = 0; trial < 1000; ++trial) {
+        for (unsigned y = 0; y < 4; ++y)
+            for (unsigned x = 0; x < 16; ++x) {
+                unsigned at = y*MapRD::width+x;
+                seed = seed*1664525u + 1013904223u;
+                src[at] = x < 4 ? 255-(seed%12) : (seed>>24);
+                // Force complete on-grid groups, including flat highlights.
+                if (trial % 3 == 0)
+                    src[at] &= 252;
+                old[at] = x < 8 && trial % 2 ? src[at] : seed >> 13;
+            }
+        auto p = trial%3 ? MapRD::policy(trial%2 ? cost : crs::RateDistortion{}) : moving;
+        unsigned a = MapRD::scalar(src.data(), old.data(), ref.data(), p);
+        unsigned b = MapRD::group(src.data(), old.data(), fast.data(), p);
+        exact &= a == b && fast == ref;
+    }
+    ok("RD four-lane filter, rounding and temporal decisions match scalar", exact);
+    ok("late work increases temporal allowance", MapRD::policy(cost).hold > MapRD::policy({}).hold);
+    for (unsigned trial = 0; trial < 256; ++trial) {
+        uint8_t a[16] = {1}, b[16] = {1};
+        for (unsigned y = 0; y < 2; ++y)
+            for (unsigned x = 0; x < 32; ++x) {
+                const unsigned at = y*MapRD::width+x;
+                seed = seed*1664525u + 1013904223u;
+                src[at] = seed>>24;
+                old[at] = x < 8 ? src[at] : seed >> 12;
+            }
+        MapRD::chroma(src.data(), old.data(), fast.data(), a, true);
+        MapRD::chroma(src.data(), old.data(), ref.data(), b, false);
+        exact &= fast == ref && !std::memcmp(a,b,16);
+    }
+    ok("RD chroma decisions and combined mask match scalar", exact);
+}
+
+static void test_map_schedule()
+{
+    crs::MapSchedule scan, fit;
+    scan.observe(3000, 0, 0, 180);
+    ok("late wake without waiting keeps the next job eligible", scan.share());
+    scan.observe(6000, 2200, 40, 180);
+    ok("one moderate wait does not disable sharing", scan.share());
+    bool bounded = true;
+    for (unsigned n : {2u, 4u, 8u, 8u}) {
+        scan.observe(11000, 9000, 6, 180);
+        for (unsigned i = 0; i < n; ++i)
+            bounded &= !scan.share() && fit.share();
+        bounded &= scan.share();
+    }
+    ok("expensive joins space probes independently and cap at eight", bounded);
+    for (unsigned i = 1; i <= 112; ++i)
+        fit.observe(3000, i, 90, 180);
+    ok("join percentiles use the most recent hundred jobs", fit.p95 == 107 && fit.p99 == 111);
+    for (int i = 0; i < 4; ++i)
+        scan.observe(4000, 100, 90, 180);
+    scan.observe(6000, 2200, 40, 180);
+    ok("useful work recovers from backoff", scan.share());
+}
+
 int main()
 {
+    test_map_schedule();
+    test_rate_distortion();
     test_geometry();
     test_plan();
     test_random();
@@ -759,7 +1326,13 @@ int main()
     test_noise_filter();
     test_random_noise();
     test_r8_atlas_writes();
+    test_compute_budget();
+    test_dense_serial_policy();
     test_write_rects();
+    test_incremental_dictionary();
+    test_parallel_dictionary_lookup();
+    test_paired_dictionary(false);
+    test_paired_dictionary(true);
     test_pacer();
     test_share_pacer();
     if (failures) {

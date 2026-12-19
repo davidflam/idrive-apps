@@ -28,16 +28,21 @@
 #include <cstring>
 #include <fcntl.h>
 #include <poll.h>
+#include <sstream>
 #include <pthread.h>
 #include <sys/signalfd.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <vector>
+
+#include <linux/memfd.h>
 
 #include "alt_screen.h"
 #include "app_note.h"
 #include "card_choice.h"
 #include "config.h"
 #include "control.h"
+#include "dash_stats.h"
 #include "glprobe_run.h"
 #include "opt_in.h"
 #include "guide_setting.h"
@@ -47,6 +52,7 @@
 #include "perf_setting.h"
 #include "gpu_trial.h"
 #include "head_unit.h"
+#include "keyframe_ask.h"
 #include "keys.h"
 #include "log.h"
 #include "block_pack.h"
@@ -75,6 +81,94 @@ namespace {
 /* The local conf earlier versions read, kept on the unit for a downgrade.
  * This version does not read it. */
 const char kUnreadLocalConf[] = "/var/opt/waze-on-cluster/waze-on-cluster.local.conf";
+
+/* Keep three real atlases in an anonymous RAM file for the isolated GPU
+ * helper. No picture bytes reach the filesystem or the diagnostic text. */
+class GpuAtlasSamples {
+public:
+    ~GpuAtlasSamples()
+    {
+        if (fd_ >= 0)
+            close(fd_);
+    }
+
+    void observe(const std::vector<uint8_t> &atlas, uint64_t id, const OutputPart &part,
+                 uint32_t whole_w, uint32_t whole_h, int64_t now)
+    {
+        const uint32_t w = part.set() ? part.dw : whole_w;
+        const uint32_t h = part.set() ? part.dh : whole_h;
+        if (!valid(atlas, w, h) || count_ >= 3)
+            return;
+        if (first_ms_ < 0) {
+            first_ms_ = now;
+            append(atlas, w, h, id);
+            return;
+        }
+        static const int64_t due[] = {0, 4000, 8000};
+        if (count_ && now - first_ms_ >= due[count_] && id != last_id_)
+            append(atlas, w, h, id);
+    }
+
+    int release()
+    {
+        if (fd_ >= 0 && lseek(fd_, 0, SEEK_SET) < 0) {
+            close(fd_);
+            fd_ = -1;
+        }
+        const int fd = fd_;
+        fd_ = -1;
+        return fd;
+    }
+
+private:
+    static bool valid(const std::vector<uint8_t> &atlas, uint32_t w, uint32_t h)
+    {
+        return w >= 4 && h >= 4 && w <= 1920 && h <= 720 && !(w % 4) && !(h % 4) &&
+               atlas.size() == (size_t)w * atlas_height(h);
+    }
+
+    static bool write_all(int fd, const void *data, size_t bytes)
+    {
+        const uint8_t *p = static_cast<const uint8_t *>(data);
+        while (bytes) {
+            const ssize_t n = write(fd, p, bytes);
+            if (n > 0) {
+                p += n;
+                bytes -= (size_t)n;
+            } else if (n < 0 && errno == EINTR) {
+                continue;
+            } else {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void append(const std::vector<uint8_t> &atlas, uint32_t w, uint32_t h, uint64_t id)
+    {
+        if (fd_ < 0) {
+#ifdef SYS_memfd_create
+            fd_ = (int)syscall(SYS_memfd_create, "woc-gpu-atlases", MFD_CLOEXEC);
+#endif
+        }
+        const uint32_t header[] = {w, h};
+        if (fd_ < 0 || !write_all(fd_, header, sizeof header) ||
+            !write_all(fd_, atlas.data(), atlas.size())) {
+            if (fd_ >= 0)
+                close(fd_);
+            fd_ = -1;
+            count_ = 3;
+            return;
+        }
+        last_id_ = id;
+        ++count_;
+    }
+
+    int fd_ = -1;
+    int64_t first_ms_ = -1;
+    unsigned count_ = 0;
+    uint64_t last_id_ = 0;
+};
 
 /* turn_card_blocked: why the turn card gets no manoeuvres
  * (cluster_nav_view.h), "" when nothing keeps them away. */
@@ -112,6 +206,8 @@ std::string status_line(const FeedStatus &s, const char *turn_card, const char *
            ",\"perf_gpu\":" + (perf.gpu ? "1" : "0") + ",\"perf_gpu_failed\":" + (gpu_failed ? "1" : "0") + stats +
            /* only while a cluster setting keeps the card's manoeuvres away */
            (*turn_card_blocked ? ",\"turn_card_blocked\":" + json_escape(turn_card_blocked) : std::string()) +
+           /* only while BMW's own route keeps the map away */
+           (s.bmw_route ? ",\"bmw_route\":1" : "") +
            /* only while hosted: otherwise the line is as it always was */
            (s.hosted ? ",\"hosted\":1" : "") + "}";
 }
@@ -175,8 +271,18 @@ public:
              * kDashLiveMs at least; otherwise back in the centre, the
              * gauges shown (tick). */
             const bool live = msg.at("live") == "1";
-            if (live)
-                dash_at_ = now_ms();
+            if (live) {
+                const int64_t now = now_ms();
+                dash_stats_.live(now);
+                dash_at_ = now;
+                auto stats = msg.find("stats");
+                int64_t rx_max = 0;
+                if (stats != msg.end() && dash_stats_.report(now, &rx_max))
+                    log_info("dash stats: rx_max_ms %lld %s", (long long)rx_max,
+                             AppNotes::clean(stats->second).c_str());
+            } else {
+                dash_stats_.reset();
+            }
             if (live != feeds_->full_live())
                 log_info("dash: the app's readouts %s", live ? "shown" : "gone");
             /* what they hide whole, while shown: the map not sent there
@@ -258,6 +364,7 @@ public:
         if (feeds_->full_live())
             log_info("dash: the app is gone; the map back in the centre");
         feeds_->set_full_live(false);
+        dash_stats_.reset();
     }
 
     /* The navigation's next manoeuvre (guidance_link.h); none while it
@@ -369,6 +476,7 @@ private:
     CardChoice choice_;
     Control *control_ = nullptr;
     int64_t dash_at_ = 0;   /* the app's last "dash" live 1 */
+    DashStats dash_stats_;  /* receive intervals, diagnostic only */
     AppNotes notes_;        /* the app's notes, at most so many a minute */
     uint64_t log_seq_ = 0;
     std::string last_;
@@ -424,7 +532,7 @@ int serve(Config cfg)
         {"hud_keep_shown", 0, 1},
         {"freeze_ms", 0, 600000},   {"freeze_min_fps", 1, 60},       {"alt_screen_port", 0, 65535},
         {"idle_ms", 1000, 600000},  {"blank_ms", 1000, 600000},
-        {"alt_screen_uid", 0, 4294967294L}, {"gpu_copy", 0, 1},   {"hosted_vpp_scale", 0, 1},
+        {"alt_screen_uid", 0, 4294967294L}, {"gpu_copy", 0, 1}, {"gpu_probe", 0, 1},   {"hosted_vpp_scale", 0, 1},
         {"always_packed", 0, 1},     {"map_updates", 0, 1}};
     for (const Range &r : ranges)
         if (cfg.num(r.key) < r.lo || cfg.num(r.key) > r.hi) {
@@ -523,28 +631,39 @@ int serve(Config cfg)
     Server server(&feed, &guide, &card, &perf);
     Control control(&server);
     server.set_control(&control);
+    GlProbeRun gpu_probe;
+    GpuAtlasSamples gpu_samples;
+    gpu_probe.set_timeout_ms(8000);
+    std::string gpu_exe, gpu_dir;
+    int64_t gpu_due = -1;
+    unsigned gpu_step = 0;
     {
         /* the GL probe beside this binary, its results beside the FIFO */
         char self[4096];
         const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
         const std::string exe = n > 0 ? std::string(self, (size_t)n) : std::string();
         const std::string::size_type ex = exe.rfind('/'), fx = vc.fifo_path.rfind('/');
-        if (ex != std::string::npos && fx != std::string::npos)
+        if (ex != std::string::npos && fx != std::string::npos) {
             server.set_glprobe_paths(exe.substr(0, ex) + "/woc-glprobe", vc.fifo_path.substr(0, fx) + "/glprobe.txt");
+            if (full_panel && cfg.num("gpu_probe")) {
+                gpu_exe = exe.substr(0, ex) + "/woc-gpu-probe";
+                gpu_dir = vc.fifo_path.substr(0, fx);
+            }
+        }
     }
     if (!control.listen(cfg.str("socket_path"), (unsigned)std::strtoul(cfg.str("socket_mode").c_str(), nullptr, 8),
                         cfg.str("socket_group"), &err)) {
         log_error("%s", err.c_str());
         return 1;
     }
-    /* The navigation's manoeuvres, read once the turn card is on (the
-     * loop starts it; after the signal mask: vsomeip's threads leave SIGINT
-     * and SIGTERM to sig_fd), and kept from then on. */
+    /* The navigation's guidance and manoeuvres (the loop starts it; after
+     * the signal mask: vsomeip's threads leave SIGINT and SIGTERM to
+     * sig_fd). */
     GuidanceLink guidance;
     guidance.set_hook_socket(cfg.str("guidance_socket"));
     bool guided = false, guidance_tried = cfg.num("guidance") != 1;
     if (guidance_tried)
-        log_info("guidance: off; the turn card shows the app's example only");
+        log_info("guidance: off; the turn card shows the app's example only, and the map stays over BMW's route");
 
     std::vector<uint8_t> frame;
     StatusLog status_log;
@@ -555,6 +674,12 @@ int serve(Config cfg)
     int64_t errs_logged_ms = -60000;
     const AltScreen alt((uint16_t)cfg.num("alt_screen_port"), (uint32_t)cfg.num("alt_screen_uid"));
     StreamLiveness liveness(vc.stall_ms);
+    KeyframeAsk keyframe_ask;
+    uint64_t keyframe_seq = 0;
+    bool keyframe_said = false;   /* a request that could not be written, said once an episode */
+    /* carplay watches the request's folder from its own start (keyframe_ask.h) */
+    if (!make_request_folder(kKeyframeRequest, &err))
+        log_warn("waze: keyframe requests: %s", err.c_str());
     std::string last_detail;
     std::string status;
     std::string last_status_json;
@@ -571,11 +696,11 @@ int serve(Config cfg)
     std::vector<pollfd> p;
     p.reserve(8);
     for (;;) {
-        if (!guidance_tried && card.mode() != TurnCardSetting::Off) {
+        if (!guidance_tried) {
             guidance_tried = true;
             guided = guidance.start(&err);
             if (!guided)
-                log_warn("guidance: %s; the turn card shows the app's example only", err.c_str());
+                log_warn("guidance: %s; the turn card shows the app's example only, and the map stays over BMW's route", err.c_str());
         }
         p.clear();
         p.push_back(pollfd{sig_fd, POLLIN, 0});
@@ -614,19 +739,49 @@ int serve(Config cfg)
             server.set_guided(next);
         const int64_t now = now_ms();
         server.tick(now);
+        feed.set_bmw_route(guided && guidance.bmw_route());
         uint64_t id = 0;
         bool same = false;
         OutputPart part;
         bool gpu_pictured = false;
         if (producer.take(&frame, &id, &same, &part)) {
+            if (gpu_due < 0 && !gpu_exe.empty())
+                gpu_due = now + 10000;
             if (same)
                 feed.repeat(id, now);
             else if (part.set()) {
                 gpu_pictured = part == feed.part();
+                if (gpu_pictured && gpu_due >= 0 && gpu_step == 0)
+                    gpu_samples.observe(frame, id, part, vc.tex_width, vc.tex_height, now);
                 feed.offer_part(&frame, id, part, now);
-            }
-            else
+            } else {
+                if (gpu_due >= 0 && gpu_step == 0)
+                    gpu_samples.observe(frame, id, part, vc.tex_width, vc.tex_height, now);
                 feed.offer(&frame, id, now);
+            }
+        }
+        // Probe once per service run after startup, with each driver in
+        // its own child. Never use a result to change the picture.
+        if (gpu_probe.running()) {
+            GlProbeRun::End end;
+            if (gpu_probe.poll(now, &end)) {
+                std::istringstream report(end.report);
+                std::string line;
+                while (std::getline(report, line))
+                    log_info("gpu-probe: %.400s", line.c_str());
+                if (!end.done)
+                    log_warn("gpu-probe: %s", end.error.c_str());
+            }
+        } else if (gpu_due >= 0 && now >= gpu_due && gpu_step < 2) {
+            const bool egl = gpu_step++ == 0;
+            const char *arg = egl ? "--egl" : "--cl";
+            const auto path = gpu_dir + (egl ? "/gpu-egl.txt" : "/gpu-cl.txt");
+            std::string why;
+            const int samples = egl ? gpu_samples.release() : -1;
+            if (!gpu_probe.start(gpu_exe, path, now, &why, arg, samples))
+                log_warn("gpu-probe: %s unavailable: %s", arg, why.c_str());
+            if (samples >= 0)
+                close(samples);
         }
         if (now - alt_read_ms >= 1000) {
             const AltScreen::State s = cfg.num("alt_screen_port") ? alt.read() : AltScreen::Unknown;
@@ -755,6 +910,21 @@ int serve(Config cfg)
                 log_info("waze: %s", FrameTiming::describe(tm).c_str());
             }
             producer.track_keyframe_wait(now);
+            /* While the picture is lost on CarPlay's cluster stream, ask
+             * carplay to request a keyframe from the phone (keyframe_ask.h). */
+            std::string ask_line;
+            const KeyframeAsk::Ask ask = keyframe_ask.sample(
+                now, producer.stream_lost() || producer.keyframe_stall_ms(now) >= StreamHealth::kLostMs,
+                alt_state == AltScreen::Connected, producer.last_frame_ms(), &ask_line);
+            if (!ask_line.empty())
+                log_info("%s", ask_line.c_str());
+            if (!keyframe_ask.asks())
+                keyframe_said = false;
+            if (ask != KeyframeAsk::None &&
+                !write_request(kKeyframeRequest, KeyframeAsk::request_text(ask, ++keyframe_seq), &err) && !keyframe_said) {
+                log_warn("waze: the keyframe request could not be written: %s", err.c_str());
+                keyframe_said = true;
+            }
             const std::string detail = producer.stream_detail();
             if (producer.stream_lost() && detail != last_detail)
                 log_warn("waze: stream lost: %s", detail.c_str());
@@ -779,7 +949,9 @@ int serve(Config cfg)
              * request once the idle snapshot is written. */
             if (active || last_active || status_changed || detail_changed || last_probe_txt.empty()) {
                 const std::string probe_txt =
-                    producer.probe_report() + "stream: " + (detail.empty() ? "whole" : detail) + "\n" + feed.report();
+                    producer.probe_report() + "stream: " + (detail.empty() ? "whole" : detail) +
+                    (keyframe_ask.asks() ? "; " + std::to_string(keyframe_ask.asks()) + " keyframe requests" : std::string()) +
+                    "\n" + feed.report();
                 if (probe_txt != last_probe_txt) {
                     write_sibling_file(cfg.str("fifo_path"), "probe.txt", probe_txt);
                     last_probe_txt = probe_txt;
@@ -807,7 +979,7 @@ void usage()
 }
 
 /* Times pan_blocks' packing (4:2:0 to RGB and the block fit) of each
- * tex_size I420 frame in the file on 1 to 4 threads, ten rounds each. */
+ * tex_size I420 frame in the file on each supported thread count, ten rounds each. */
 int bench_pack(const Config &cfg, const char *path)
 {
     uint32_t w = 0, h = 0;
@@ -834,7 +1006,7 @@ int bench_pack(const Config &cfg, const char *path)
     if (atlases.empty()) { std::fprintf(stderr, "bench-pack: no whole %ux%u frame in %s\n", w, h, path); return 2; }
     std::vector<uint8_t> out(block_bytes(w, h));
     std::printf("bench-pack: %zu frames of %ux%u, %zu B packed each\n", atlases.size(), w, h, out.size());
-    for (unsigned threads = 1; threads <= 4; threads++) {
+    for (unsigned threads = 1; threads <= crk::kMaxPackThreads; threads++) {
         double sum = 0, worst = 0;
         int n = 0;
         for (int round = 0; round < 10; round++)

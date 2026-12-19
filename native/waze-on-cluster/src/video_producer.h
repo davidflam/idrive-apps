@@ -215,6 +215,9 @@ public:
      * about once a second from the main loop, which also tells the stream's
      * health. */
     int64_t keyframe_wait_ms(int64_t now_ms) const { return keyframe_wait_.wait_ms(now_ms); }
+    /* The keyframe wait's stall (keyframe_wait.h), as last sampled (main
+     * thread). */
+    int64_t keyframe_stall_ms(int64_t now_ms) const { return keyframe_wait_.stall_ms(now_ms); }
     void track_keyframe_wait(int64_t now_ms);
 
 private:
@@ -325,6 +328,7 @@ private:
     uint32_t back_w_ = 0, back_h_ = 0;
     OutputPart back_part_;           /* the part of the frame it is */
     uint64_t back_id_ = 0;           /* its number in the decoder's lifetime */
+    int64_t back_ready_us_ = -1;      /* newest ready picture's steady-clock time (frame_mutex_) */
     uint64_t same_total_ = 0;        /* pictures the same as the last (frame_mutex_) */
     ChangeSampler change_;           /* source thread */
     /* A part's pictures (hosted_vpp_scale): its own sampler, for its size
@@ -362,6 +366,7 @@ private:
     std::atomic<int64_t> last_frame_ms_{-1};
     std::atomic<uint64_t> sequence_{0};   /* width << 32 | height (sequence()) */
     KeyframeWait keyframe_wait_;            /* main thread */
+    KeyframeRecovery keyframe_recovery_;    /* main thread: safe late-join handling and diagnostics */
     std::string udp_status_, avb_status_, fifo_status_;   /* each source's state, for the probe report */
 
     PacketQueue queue_{kQueuePackets, kQueueBytes};

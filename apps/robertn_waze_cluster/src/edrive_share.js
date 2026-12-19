@@ -12,10 +12,12 @@
  * written again within 3 s. Started with the car it writes the charge every
  * 10 s, with no range or power; once opened (it keeps running after), the
  * charge, the range and the battery's power (kW: + it gives power, - it
- * takes it, recuperating or charging) four times a second.
+ * takes it, recuperating or charging) four times a second and on new
+ * power samples in eDrive 2.11.7 (at least 80 ms between publications).
  *
  * Here: while ask (the map on the whole cluster), WANTED every ASK_MS, its
- * other askers' flags kept; SHARED read every READ_MS. A value is used while
+ * other askers' flags kept; SHARED checked every 100 ms on the live panel,
+ * every IDLE_READ_MS elsewhere. A value is used while
  * SHARED is at most FRESH_MS old; without eDrive, or with it stopped, none.
  * Nothing here throws.
  */
@@ -24,7 +26,10 @@
 const SHARED = '/tmp/mgu-edrive.json';
 const WANTED = '/tmp/mgu-edrive-wanted.json';
 const ASK_MS = 1000;
-const READ_MS = 1000;
+/* Match eDrive's minimum publication interval. A slightly early
+ * dashboard tick (e.g. 99 ms) can still pick up a new sample. */
+const READ_MS = 80;
+const IDLE_READ_MS = 1000;
 /* eDrive's own: a WANTED older than this is not asked (live.js) */
 const WANTED_FRESH_MS = 3000;
 /* started with the car it writes every 10 s: two missed, and none */
@@ -55,13 +60,13 @@ class EdriveShare {
     }
 
     /* Each tick: ask while ask, and read what eDrive shares. */
-    poll(ask) {
+    poll(ask, live = ask) {
         const now = this._now();
         if (ask && now - this._askedAt >= ASK_MS) {
             this._askedAt = now;
             this._ask(now);
         }
-        if (now - this._readAt >= READ_MS) {
+        if (now - this._readAt >= (live ? READ_MS : IDLE_READ_MS)) {
             this._readAt = now;
             this._read();
         }

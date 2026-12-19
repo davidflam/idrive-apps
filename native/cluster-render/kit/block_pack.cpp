@@ -1,17 +1,27 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Robert Nisipeanu */
 #include "block_pack.h"
+#include "thread_name.h"
+#include "helper_timing.h"
+
+#include <time.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
+#include <memory>
 #include <system_error>
 #include <thread>
 
 #if defined(__SSE4_1__)
 #include <smmintrin.h>
+#if defined(__SSE4_2__)
+#include <nmmintrin.h>
+#endif
 #elif defined(__SSE2__)
 #include <emmintrin.h>
 #endif
@@ -28,6 +38,24 @@ vec2 map_block(vec2 blk) {
     if (u_indexed < 0.5) return blk;
     float cols = u_size.x * 0.25;
     float n = blk.y * cols + blk.x;
+    if (u_indexed > 1.5) {
+        // Native panel only. Two selectors per texel, then one texel
+        // per horizontal pair. A square names two consecutive pairs.
+        bool square = u_indexed > 2.5;
+        float pair = square ? floor(blk.y * 0.5) * 240.0 + floor(blk.x * 0.5) : floor(n * 0.5);
+        float texel = floor(pair * 0.5);
+        float y = floor((texel + 0.5) / 960.0);
+        vec4 pairs = texture2D(u_image, (vec2(texel - y * 960.0, y) + 0.5) / vec2(960.0, 180.0));
+        vec2 pair_id = pair - floor(pair * 0.5) * 2.0 < 0.5 ? pairs.rg : pairs.ba;
+        float pi = byte_of(pair_id.x) + 256.0 * byte_of(pair_id.y);
+        if (square) pi = 2.0 * pi + mod(blk.y, 2.0);
+        float py = floor((pi + 0.5) / 960.0);
+        vec4 tuple = texture2D(u_image, (vec2(pi - py * 960.0, (square ? 12.0 : 23.0) + py) + 0.5) / vec2(960.0, 180.0));
+        vec2 id = mod(blk.x, 2.0) < 0.5 ? tuple.rg : tuple.ba;
+        float ix = byte_of(id.x) + 256.0 * byte_of(id.y);
+        float row = floor((ix + 0.5) / 480.0);
+        return vec2(ix - row * 480.0, 45.0 + row);
+    }
     float pair = floor(n * 0.5);
     float y = floor((pair + 0.5) / (cols * 2.0));
     vec2 uv = (vec2(pair - y * cols * 2.0, y) + 0.5) / (u_size * vec2(0.5, 0.25));
@@ -78,36 +106,50 @@ static const char *const kBlockColor = R"(    float ty = (blk.y + 0.5) * inv_tex
  * to the picture), then contrast-adaptive sharpening (AMD FidelityFX CAS's
  * cross form) per channel: the weight -amp / (8 - 3 * 0.6) of each
  * neighbour, amp = sqrt(min(mn, 1 - mx) / mx) over the five, so flat areas
- * and hard edges that already span the range are left nearly alone. Ten
- * fetches a pixel against two. */
+ * and hard edges that already span the range are left nearly alone. Read
+ * the centre block once and fetch another only across a 4x4 boundary. */
 static const char *const kSharpBody = R"(
-vec3 px(vec2 p) {
-    p = clamp(p, vec2(0.0), u_size - 1.0);
-    vec2 blk = floor(p * 0.25);
-    vec2 q = p - blk * 4.0;
+struct Block {
+    vec3 a;
+    vec3 b;
+    vec4 selectors;
+};
+Block readBlock(vec2 blk) {
     vec2 inv_tex = vec2(2.0, 4.0) / u_size;
 #ifdef MAP_INDEX
     blk = map_block(blk);
 #endif
     float ty = (blk.y + 0.5) * inv_tex.y;
     vec4 e = texture2D(u_image, vec2((blk.x * 2.0 + 0.5) * inv_tex.x, ty));
-    vec4 s = texture2D(u_image, vec2((blk.x * 2.0 + 1.5) * inv_tex.x, ty));
+    vec4 selectors = texture2D(u_image, vec2((blk.x * 2.0 + 1.5) * inv_tex.x, ty));
     vec3 c0 = rgb565(byte_of(e.r), byte_of(e.g));
     vec3 c1 = rgb565(byte_of(e.b), byte_of(e.a));
-    float row = byte_of(q.y < 1.0 ? s.r : q.y < 2.0 ? s.g : q.y < 3.0 ? s.b : s.a);
+    return Block(c0, c1, selectors);
+}
+vec3 pixel(Block block, vec2 q) {
+    float row = byte_of(q.y < 1.0 ? block.selectors.r : q.y < 2.0 ? block.selectors.g :
+                              q.y < 3.0 ? block.selectors.b : block.selectors.a);
     float mul = q.x < 1.0 ? 1.0 : q.x < 2.0 ? 0.25 : q.x < 3.0 ? 0.0625 : 0.015625;
     float shifted = floor(row * mul);
     float sel = shifted - floor(shifted * 0.25) * 4.0;
     float w = sel < 0.5 ? 0.0 : sel < 1.5 ? 1.0 : sel < 2.5 ? (1.0 / 3.0) : (2.0 / 3.0);
-    return mix(c0, c1, w);
+    return mix(block.a, block.b, w);
+}
+vec3 neighbour(Block centre, vec2 centreBlock, vec2 p) {
+    p = clamp(p, vec2(0.0), u_size - 1.0);
+    vec2 blk = floor(p * 0.25);
+    if (all(equal(blk, centreBlock))) return pixel(centre, p - blk * 4.0);
+    return pixel(readBlock(blk), p - blk * 4.0);
 }
 void main() {
     vec2 p = clamp(floor(v_uv * u_size), vec2(0.0), u_size - 1.0);
-    vec3 c = px(p);
-    vec3 a = px(p - vec2(0.0, 1.0));
-    vec3 b = px(p - vec2(1.0, 0.0));
-    vec3 d = px(p + vec2(1.0, 0.0));
-    vec3 f = px(p + vec2(0.0, 1.0));
+    vec2 blk = floor(p * 0.25);
+    Block centre = readBlock(blk);
+    vec3 c = pixel(centre, p - blk * 4.0);
+    vec3 a = neighbour(centre, blk, p - vec2(0.0, 1.0));
+    vec3 b = neighbour(centre, blk, p - vec2(1.0, 0.0));
+    vec3 d = neighbour(centre, blk, p + vec2(1.0, 0.0));
+    vec3 f = neighbour(centre, blk, p + vec2(0.0, 1.0));
     vec3 mn = min(min(min(a, b), min(d, f)), c);
     vec3 mx = max(max(max(a, b), max(d, f)), c);
     vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 0.00001), 0.0, 1.0));
@@ -159,18 +201,36 @@ uvec4 bytesAt(ivec2 p) {
 vec3 rgb565(uint v) {
     return vec3(v >> 11u, (v >> 5u) & 63u, v & 31u) * vec3(1.0/31.0, 1.0/63.0, 1.0/31.0);
 }
-Block readBlock(ivec2 b) {
-    if (u_indexed > 0.5) {
+Block readBlock(ivec2 b, bool flatShortcut) {
+    if (u_indexed > 1.5) {
+        // Native 1920x720 paired layout. See kMapLookup's ES 2 twin.
+        int n = b.y * 480 + b.x;
+        bool square = u_indexed > 2.5;
+        int pair = square ? (b.y >> 1) * 240 + (b.x >> 1) : n >> 1;
+        uvec4 pairs = bytesAt(ivec2((pair >> 1) % 960, (pair >> 1) / 960));
+        uvec2 pair_id = (pair & 1) == 0 ? pairs.rg : pairs.ba;
+        int pi = int(pair_id.x | (pair_id.y << 8u));
+        if (square) pi = 2 * pi + (b.y & 1);
+        uvec4 tuple = bytesAt(ivec2(pi % 960, (square ? 12 : 23) + pi / 960));
+        uvec2 id = (n & 1) == 0 ? tuple.rg : tuple.ba;
+        int i = int(id.x | (id.y << 8u));
+        b = ivec2(i % 480, 45 + i / 480);
+    } else if (u_indexed > 0.5) {
         int cols = int(u_size.x) >> 2;
         int n = (b.y & 3) * cols + b.x;
         uvec4 pair = bytesAt(ivec2(n >> 1, b.y >> 2));
         uvec2 id = (n & 1) == 0 ? pair.rg : pair.ba;
         int i = int(id.x | (id.y << 8u));
-        int row = i / cols;
+        // The 1920-wide panel has a fixed divisor for every fragment.
+        int row = cols == 480 ? i / 480 : i / cols;
         b = ivec2(i - row * cols, ((int(u_size.y) + 15) >> 4) + row);
     }
     b.x *= 2;
     uvec4 e = bytesAt(b);
+    if (flatShortcut && all(equal(e.xy, e.zw))) {
+        vec3 flatColor = rgb565(e.x | (e.y << 8u));
+        return Block(flatColor, flatColor, 0u);
+    }
     uvec4 s = bytesAt(b + ivec2(1, 0));
     return Block(rgb565(e.x | (e.y << 8u)), rgb565(e.z | (e.w << 8u)),
                  s.x | (s.y << 8u) | (s.z << 16u) | (s.w << 24u));
@@ -185,17 +245,19 @@ vec3 pixel(Block b, ivec2 p) {
     const char *start = R"(
 void main() {
     ivec2 p = ivec2(clamp(floor(v_uv * u_size), vec2(0.0), u_size - 1.0));
-    Block centre = readBlock(p >> 2);
+    Block centre = readBlock(p >> 2, allowFlat);
     vec3 c = pixel(centre, p);
 )";
     if (!sharpen)
-        return std::string(decode) + start + "    colour = vec4(c, u_opacity);\n}";
+        return std::string(decode) + "const bool allowFlat = true;\n" + start + "    colour = vec4(c, u_opacity);\n}";
     // Fetch neighbours only when crossing a block boundary.
     return std::string(decode) + R"(
+// Keep the original interpolation rounding for sharpening.
+const bool allowFlat = false;
 vec3 neighbour(Block centre, ivec2 p, ivec2 delta) {
     ivec2 q = clamp(p + delta, ivec2(0), ivec2(u_size) - 1);
     if (all(equal(q >> 2, p >> 2))) return pixel(centre, q);
-    return pixel(readBlock(q >> 2), q);
+    return pixel(readBlock(q >> 2, allowFlat), q);
 }
 )" + start + R"(    vec3 a = neighbour(centre, p, ivec2(0, -1));
     vec3 b = neighbour(centre, p, ivec2(-1, 0));
@@ -344,11 +406,41 @@ void to_rgb(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, bool sim
  * level v, and round(q * 255 / max) for a 5- or 6-bit q. */
 struct Tables {
     uint8_t to5[256], to6[256], from5[32], from6[64];
+    uint8_t strong_chroma[256], weak_chroma[256];
+    uint16_t red[768], green[768], blue[768];
+    int16_t red_bias[256], blue_bias[256];
+    int32_t green_u_bias[256], green_v_bias[256];
     Tables()
     {
         for (int v = 0; v < 256; v++) {
+            // Charge coarse colour error in proportion to saturation.
+            // Compare with the price of a finer dictionary entry once,
+            // outside the hot loop. Both grids resolve ties toward neutral.
+            const int saturation = std::abs(v - 128);
+            auto select = [v, saturation](int coarse, int max_error) {
+                const int colour_loss = std::abs(v - coarse) * saturation;
+                const int fine_price = 24 * max_error;
+                return colour_loss > fine_price ? v : coarse;
+            };
+            // On the four-level input grid, steps of 6 and 8 lose at
+            // most 2 and 4 levels respectively.
+            strong_chroma[v] = select(2 + 6 * ((v + 1 - (v > 128)) / 6), 2);
+            weak_chroma[v] = select((v + 4 - (v > 128)) & ~7, 4);
+            const int component = (v - 128) * 8;
+            red_bias[v] = (11485 * component + 32768) >> 16;
+            green_u_bias[v] = -2819 * component;
+            green_v_bias[v] = -5850 * component;
+            blue_bias[v] = (14516 * component + 32768) >> 16;
             to5[v] = (uint8_t)((v * 62 + 255) / 510);
             to6[v] = (uint8_t)((v * 126 + 255) / 510);
+        }
+        // Motion endpoints can round up to 256. All three biases are
+        // in [-227, 227]. Fold clamping and RGB565 placement into a load.
+        for (int i = 0; i < 768; ++i) {
+            const int v = clamp_int(i - 256);
+            red[i] = to5[v] << 11;
+            green[i] = to6[v] << 5;
+            blue[i] = to5[v];
         }
         for (int q = 0; q < 32; q++)
             from5[q] = (uint8_t)((q * 255 + 15) / 31);
@@ -375,6 +467,31 @@ void expand565(uint16_t q, int c[3])
 struct Block {
     uint8_t c[3][16];
 };
+static_assert(sizeof(Block) == 48, "cache key is the exact RGB block");
+
+uint64_t block_hash(const uint8_t rgb[48])
+{
+#if defined(__SSE4_2__) && defined(__x86_64__)
+    uint64_t h = 0x7a6d38e5U;
+    for (unsigned i = 0; i < 6; ++i) {
+        uint64_t word;
+        std::memcpy(&word, rgb + i * 8, 8);
+        h = _mm_crc32_u64(h, word);
+    }
+    return h;
+#else
+    uint64_t h = 0x9e3779b97f4a7c15ULL;
+    for (unsigned i = 0; i < 6; ++i) {
+        uint64_t word;
+        std::memcpy(&word, rgb + i * 8, 8);
+        h ^= word + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+    }
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    return h;
+#endif
+}
 
 /* Each pixel's place along c1 -> c0 as the number of thresholds it passes,
  * 1/6, 1/2 and 5/6 of the way (all 3 when c0 = c1). The count is also the
@@ -382,7 +499,101 @@ struct Block {
  * kSelector[count]: c1, (c0 + 2 c1) / 3, (2 c0 + c1) / 3 or c0. */
 const uint8_t kSelector[4] = {1, 3, 2, 0};
 
-void counts(const Block &p, uint16_t q0, uint16_t q1, int16_t cnt[16], bool simd)
+static double inverse_fit_denominator(int det)
+{
+    // det = 9 * (16 * sum(a^2) - sum(a)^2). Sixteen values in [0,3]
+    // have variance at most 9/4, so this index never exceeds 576.
+    struct Table {
+        double values[577]{};
+        Table()
+        {
+            for (unsigned i = 1; i < 577; ++i)
+                values[i] = 1.0 / (4590.0 * i);
+        }
+    };
+    static const Table table;
+    return table.values[det / 9];
+}
+
+#if defined(__SSE2__)
+/* Selector counts from channels already unpacked by fit_block. The initial
+ * endpoint fit and the optional refit use the same pixels. Reusing these six
+ * registers avoids loading and widening all 48 channel bytes a second time. */
+inline void counts_simd(uint16_t q0, uint16_t q1, int16_t cnt[16],
+                 __m128i r_lo, __m128i r_hi, __m128i g_lo, __m128i g_hi,
+                 __m128i b_lo, __m128i b_hi, int *s1 = nullptr, int *s2 = nullptr,
+                 int *P = nullptr)
+{
+    int e0[3], e1[3];
+    expand565(q0, e0);
+    expand565(q1, e1);
+    const int d0 = e0[0] - e1[0], d1 = e0[1] - e1[1], d2 = e0[2] - e1[2];
+    const int dd = d0 * d0 + d1 * d1 + d2 * d2;
+    if (dd <= 0) {
+        std::fill(cnt, cnt + 16, (int16_t)3);
+        if (s1) {
+            *s1 = 48;
+            *s2 = 144;
+            P[0] = P[1] = P[2] = 0;
+            const __m128i three = _mm_set1_epi16(3);
+            const __m128i channels[] = {r_lo, r_hi, g_lo, g_hi, b_lo, b_hi};
+            for (int c = 0; c < 3; ++c) {
+                __m128i v = _mm_add_epi32(_mm_madd_epi16(channels[2*c], three),
+                                           _mm_madd_epi16(channels[2*c+1], three));
+                v = _mm_add_epi32(v, _mm_srli_si128(v, 8));
+                v = _mm_add_epi32(v, _mm_srli_si128(v, 4));
+                P[c] = _mm_cvtsi128_si32(v);
+            }
+        }
+        return;
+    }
+    const int k = e1[0] * d0 + e1[1] * d1 + e1[2] * d2;
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i drg = _mm_set1_epi32((int)((uint32_t)(d0 & 0xffff) | (uint32_t)d1 << 16));
+    const __m128i db = _mm_set1_epi32(d2 & 0xffff);
+    const int sixth = dd / 6;
+    // Compare the raw pixel dot product with thresholds translated by k.
+    // This is algebraically identical to subtracting k from every pixel,
+    // and removes four vector subtractions from each selector pass.
+    const __m128i t1 = _mm_set1_epi32(k + sixth), t2 = _mm_set1_epi32(k + dd / 2),
+                  t3 = _mm_set1_epi32(k + dd - sixth - (dd != sixth * 6));
+    const __m128i r[] = {r_lo, r_hi}, g[] = {g_lo, g_hi}, b[] = {b_lo, b_hi};
+    __m128i counts16[2];
+    for (int half = 0; half < 2; ++half) {
+        __m128i n[2];
+        for (int q = 0; q < 2; ++q) {
+            const __m128i rg = q ? _mm_unpackhi_epi16(r[half], g[half])
+                                 : _mm_unpacklo_epi16(r[half], g[half]);
+            const __m128i b0 = q ? _mm_unpackhi_epi16(b[half], zero)
+                                 : _mm_unpacklo_epi16(b[half], zero);
+            const __m128i dot = _mm_add_epi32(_mm_madd_epi16(rg, drg), _mm_madd_epi16(b0, db));
+            n[q] = _mm_sub_epi32(_mm_sub_epi32(_mm_sub_epi32(zero, _mm_cmpgt_epi32(dot, t1)),
+                                               _mm_cmpgt_epi32(dot, t2)),
+                                 _mm_cmpgt_epi32(dot, t3));
+        }
+        counts16[half] = _mm_packs_epi32(n[0], n[1]);
+        _mm_storeu_si128(reinterpret_cast<__m128i *>(cnt + 8 * half), counts16[half]);
+    }
+    if (s1) {
+        const __m128i zero = _mm_setzero_si128();
+        const __m128i bytes = _mm_packs_epi16(counts16[0], counts16[1]);
+        const __m128i sad = _mm_sad_epu8(bytes, zero);
+        *s1 = _mm_cvtsi128_si32(_mm_add_epi32(sad, _mm_srli_si128(sad, 8)));
+        auto sum4 = [](__m128i v) {
+            v = _mm_add_epi32(v, _mm_srli_si128(v, 8));
+            v = _mm_add_epi32(v, _mm_srli_si128(v, 4));
+            return _mm_cvtsi128_si32(v);
+        };
+        *s2 = sum4(_mm_add_epi32(_mm_madd_epi16(counts16[0], counts16[0]),
+                                  _mm_madd_epi16(counts16[1], counts16[1])));
+        P[0] = sum4(_mm_add_epi32(_mm_madd_epi16(counts16[0], r_lo), _mm_madd_epi16(counts16[1], r_hi)));
+        P[1] = sum4(_mm_add_epi32(_mm_madd_epi16(counts16[0], g_lo), _mm_madd_epi16(counts16[1], g_hi)));
+        P[2] = sum4(_mm_add_epi32(_mm_madd_epi16(counts16[0], b_lo), _mm_madd_epi16(counts16[1], b_hi)));
+    }
+}
+#endif
+
+void counts(const Block &p, uint16_t q0, uint16_t q1, int16_t cnt[16])
 {
     int e0[3], e1[3];
     expand565(q0, e0);
@@ -394,44 +605,18 @@ void counts(const Block &p, uint16_t q0, uint16_t q1, int16_t cnt[16], bool simd
         return;
     }
     const int k = e1[0] * d0 + e1[1] * d1 + e1[2] * d2;   /* a pixel's dot is px . d - k */
-#if defined(__SSE2__)
-    if (simd) {
-        /* pmaddwd of (r, g) with (d0, d1) and of (b, 0) with (d2, 0) */
-        const __m128i zero = _mm_setzero_si128();
-        const __m128i drg = _mm_set1_epi32((int)((uint32_t)(d0 & 0xffff) | (uint32_t)d1 << 16));
-        const __m128i db = _mm_set1_epi32(d2 & 0xffff);
-        const __m128i vk = _mm_set1_epi32(k), vdd = _mm_set1_epi32(dd), vdd5 = _mm_set1_epi32(5 * dd);
-        for (int half = 0; half < 2; half++) {
-            auto load = [&](int c) {
-                return _mm_unpacklo_epi8(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(p.c[c] + 8 * half)), zero);
-            };
-            const __m128i r = load(0), g = load(1), b = load(2);
-            __m128i n[2];
-            for (int q = 0; q < 2; q++) {
-                const __m128i rg = q ? _mm_unpackhi_epi16(r, g) : _mm_unpacklo_epi16(r, g);
-                const __m128i b0 = q ? _mm_unpackhi_epi16(b, zero) : _mm_unpacklo_epi16(b, zero);
-                const __m128i dot = _mm_sub_epi32(_mm_add_epi32(_mm_madd_epi16(rg, drg), _mm_madd_epi16(b0, db)), vk);
-                const __m128i dot2 = _mm_add_epi32(dot, dot), dot6 = _mm_add_epi32(dot2, _mm_add_epi32(dot2, dot2));
-                /* each threshold passed is a -1 mask */
-                n[q] = _mm_sub_epi32(_mm_sub_epi32(_mm_sub_epi32(zero, _mm_cmpgt_epi32(dot6, vdd)),
-                                                   _mm_cmpgt_epi32(dot2, vdd)),
-                                     _mm_cmpgt_epi32(dot6, vdd5));
-            }
-            _mm_storeu_si128(reinterpret_cast<__m128i *>(cnt + 8 * half), _mm_packs_epi32(n[0], n[1]));
-        }
-        return;
-    }
-#else
-    (void)simd;
-#endif
     for (int i = 0; i < 16; i++) {
         const int dot = p.c[0][i] * d0 + p.c[1][i] * d1 + p.c[2][i] * d2 - k;
         cnt[i] = (int16_t)((6 * dot > dd) + (2 * dot > dd) + (6 * dot > 5 * dd));
     }
 }
 
+template<bool CheckFlat = true>
 void fit_block(const Block &p, uint8_t *out, bool simd)
 {
+#if !defined(__SSE2__)
+    (void)simd;
+#endif
     int lo = 0, hi = 0, sum[3] = {0, 0, 0};
 #if defined(__SSE2__)
     __m128i r_lo{}, r_hi{}, g_lo{}, g_hi{}, b_lo{}, b_hi{};
@@ -439,11 +624,6 @@ void fit_block(const Block &p, uint8_t *out, bool simd)
     auto sum16_u8 = [zero](__m128i v) {
         const __m128i s = _mm_sad_epu8(v, zero);
         return _mm_cvtsi128_si32(_mm_add_epi32(s, _mm_srli_si128(s, 8)));
-    };
-    auto sum4_i32 = [](__m128i v) {
-        v = _mm_add_epi32(v, _mm_srli_si128(v, 8));
-        v = _mm_add_epi32(v, _mm_srli_si128(v, 4));
-        return _mm_cvtsi128_si32(v);
     };
     if (simd) {
         const __m128i vr = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p.c[0]));
@@ -456,7 +636,7 @@ void fit_block(const Block &p, uint8_t *out, bool simd)
             return _mm_xor_si128(v, _mm_shuffle_epi8(v, zero));
         };
         const auto diff = _mm_or_si128(spread(vr), _mm_or_si128(spread(vg), spread(vb)));
-        if (_mm_testz_si128(diff, diff)) {
+        if (CheckFlat && _mm_testz_si128(diff, diff)) {
             const int rgb[] = {p.c[0][0], p.c[1][0], p.c[2][0]};
             const uint64_t pair = uint64_t(to565(rgb)) * 65537;
             std::memcpy(out, &pair, sizeof pair);
@@ -533,21 +713,18 @@ void fit_block(const Block &p, uint8_t *out, bool simd)
         return;
     }
     int16_t cnt[16];
-    counts(p, q0, q1, cnt, simd);
+    int s1 = 0, s2 = 0, P[3] = {0, 0, 0};
+#if defined(__SSE2__)
+    if (simd)
+        counts_simd(q0, q1, cnt, r_lo, r_hi, g_lo, g_hi, b_lo, b_hi, &s1, &s2, P);
+    else
+#endif
+        counts(p, q0, q1, cnt);
     /* Least squares for c0, c1 given the counts, in thirds: a pixel is
      * a/3 c0 + b/3 c1 with a its count and b = 3 - a, so A = sum a^2,
      * B = sum b^2, C = sum a b, P = sum a px, Q = sum b px. */
-    int s1 = 0, s2 = 0, P[3] = {0, 0, 0};
 #if defined(__SSE2__)
-    if (simd) {
-        const __m128i c_lo = _mm_loadu_si128(reinterpret_cast<const __m128i *>(cnt));
-        const __m128i c_hi = _mm_loadu_si128(reinterpret_cast<const __m128i *>(cnt + 8));
-        s1 = sum16_u8(_mm_packs_epi16(c_lo, c_hi));
-        s2 = sum4_i32(_mm_add_epi32(_mm_madd_epi16(c_lo, c_lo), _mm_madd_epi16(c_hi, c_hi)));
-        P[0] = sum4_i32(_mm_add_epi32(_mm_madd_epi16(c_lo, r_lo), _mm_madd_epi16(c_hi, r_hi)));
-        P[1] = sum4_i32(_mm_add_epi32(_mm_madd_epi16(c_lo, g_lo), _mm_madd_epi16(c_hi, g_hi)));
-        P[2] = sum4_i32(_mm_add_epi32(_mm_madd_epi16(c_lo, b_lo), _mm_madd_epi16(c_hi, b_hi)));
-    } else
+    if (!simd)
 #endif
     {
         for (int i = 0; i < 16; i++) {
@@ -563,7 +740,7 @@ void fit_block(const Block &p, uint8_t *out, bool simd)
     if (det != 0) {
         /* Each endpoint level is num / det; quantised to max levels it is
          * round(num * max / (255 det)), clamped. */
-        const double inv = 1.0 / (double)(2 * 255 * det);
+        const double inv = inverse_fit_denominator(det);
         auto q = [det, inv](int num, int max) {
             if (num <= 0)
                 return 0;
@@ -576,9 +753,19 @@ void fit_block(const Block &p, uint8_t *out, bool simd)
             n0[c] = 3 * (B * P[c] - C * Q);
             n1[c] = 3 * (A * Q - C * P[c]);
         }
+        const auto old0 = q0, old1 = q1;
         q0 = (uint16_t)(q(n0[0], 31) << 11 | q(n0[1], 63) << 5 | q(n0[2], 31));
         q1 = (uint16_t)(q(n1[0], 31) << 11 | q(n1[1], 63) << 5 | q(n1[2], 31));
-        counts(p, q0, q1, cnt, simd);
+        // The selector thresholds depend only on the two quantized endpoints.
+        // Keep the scalar reference independent of this shortcut.
+        if (q0 != old0 || q1 != old1) {
+#if defined(__SSE2__)
+            if (simd)
+                counts_simd(q0, q1, cnt, r_lo, r_hi, g_lo, g_hi, b_lo, b_hi);
+            else
+#endif
+                counts(p, q0, q1, cnt);
+        }
     }
     out[0] = (uint8_t)q0;
     out[1] = (uint8_t)(q0 >> 8);
@@ -606,6 +793,7 @@ struct PackScratch {
     PackStats stats;
     std::vector<uint8_t> planes;
     std::vector<int16_t> cu, cv;
+    unsigned cache_lane = 0;
 
     void ensure(uint32_t span_w)
     {
@@ -623,13 +811,16 @@ struct PackScratch {
 /* Blocks bx0 .. bx1 - 1 of block rows by0 .. by1 - 1, block (bx, by) at
  * out + ((by - by0) * stride + bx - bx0) * 8. Converts only the horizontal
  * column span [bx0 * 4, bx1 * 4) using reusable scratch. */
+template<bool Masked = false>
 void pack_rgb(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t bx0, uint32_t bx1, uint32_t by0, uint32_t by1,
-               uint8_t *out, size_t stride, bool simd, PackScratch *scratch)
+               uint8_t *out, size_t stride, bool simd, PackScratch *scratch, const uint8_t *mask = nullptr,
+               BlockCache *cache = nullptr)
 {
     if (bx0 >= bx1 || by0 >= by1)
         return;
     const uint32_t span_w = (bx1 - bx0) * 4;
-    scratch->stats.rgb += (bx1-bx0)*(by1-by0);
+    if (!Masked)
+        scratch->stats.rgb += (bx1-bx0)*(by1-by0);
     scratch->ensure(span_w);
     const size_t plane = (size_t)span_w * 4;
     uint8_t *planes = scratch->planes.data();
@@ -645,7 +836,19 @@ void pack_rgb(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t bx0, uint32
         // Unaligned loads stay inside the span, including sparse runs.
         if (simd) {
             for (; bx + 4 <= bx1; bx += 4) {
+                if (Masked && mask[bx] != 1 && mask[bx+1] != 1 && mask[bx+2] != 1 && mask[bx+3] != 1)
+                    continue;
                 Block batch[4];
+                uint8_t *dst = out + ((size_t)(by - by0) * stride + bx - bx0) * 8;
+#if defined(__SSE4_1__)
+                /* Classify flat blocks while transposing the converted rows.
+                 * A flat block can go straight to its final eight bytes: do
+                 * not materialise its blue plane and make fit_block load all
+                 * three planes again only to reach the same conclusion. */
+                __m128i spread[4] = {_mm_setzero_si128(), _mm_setzero_si128(),
+                                     _mm_setzero_si128(), _mm_setzero_si128()};
+                bool flat[4] = {};
+#endif
                 for (unsigned c = 0; c < 3; ++c) {
                     const auto *row = planes + c * plane + (bx - bx0) * 4;
                     auto load = [&](unsigned j) {
@@ -655,6 +858,21 @@ void pack_rgb(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t bx0, uint32
                     const __m128i ab = _mm_unpacklo_epi32(a, b), de = _mm_unpacklo_epi32(d, e);
                     const __m128i hi = _mm_unpackhi_epi32(a, b), hj = _mm_unpackhi_epi32(d, e);
                     auto put = [&](unsigned k, __m128i v) {
+#if defined(__SSE4_1__)
+                        const __m128i first = _mm_shuffle_epi8(v, _mm_setzero_si128());
+                        spread[k] = _mm_or_si128(spread[k], _mm_xor_si128(v, first));
+                        if (c == 2 && _mm_testz_si128(spread[k], spread[k])) {
+                            flat[k] = true;
+                            if (!Masked || mask[bx+k] == 1) {
+                                const int rgb[] = {batch[k].c[0][0], batch[k].c[1][0],
+                                                   _mm_cvtsi128_si32(v) & 255};
+                                const uint64_t pair = uint64_t(to565(rgb)) * 65537;
+                                std::memcpy(dst + k * 8, &pair, sizeof pair);
+                                ++scratch->stats.rgb_flat;
+                            }
+                            return;
+                        }
+#endif
                         _mm_storeu_si128(reinterpret_cast<__m128i *>(batch[k].c[c]), v);
                     };
                     put(0, _mm_unpacklo_epi64(ab, de));
@@ -662,20 +880,172 @@ void pack_rgb(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t bx0, uint32
                     put(2, _mm_unpacklo_epi64(hi, hj));
                     put(3, _mm_unpackhi_epi64(hi, hj));
                 }
-                uint8_t *dst = out + ((size_t)(by - by0) * stride + bx - bx0) * 8;
                 for (unsigned k = 0; k < 4; ++k)
-                    fit_block(batch[k], dst + k * 8, true);
+                    if (!Masked || mask[bx+k] == 1) {
+#if defined(__SSE4_1__)
+                        if (flat[k])
+                            continue;
+#endif
+                        uint64_t cache_key = 0;
+                        if (cache && cache->lookup(&batch[k].c[0][0], dst + k * 8, scratch->cache_lane, &cache_key)) {
+                            ++scratch->stats.cached;
+                            continue;
+                        }
+                        ++scratch->stats.rgb_fit;
+                        fit_block<false>(batch[k], dst + k * 8, true);
+                        if (cache)
+                            cache->remember(&batch[k].c[0][0], dst + k * 8, scratch->cache_lane, cache_key);
+                    }
             }
         }
 #endif
         for (; bx < bx1; bx++) {
+            if (Masked && mask[bx] != 1)
+                continue;
             Block p;
             const size_t xoff = (size_t)(bx - bx0) * 4;
             for (int c = 0; c < 3; c++)
                 for (int j = 0; j < 4; j++)
                     std::memcpy(p.c[c] + 4 * j, planes + c * plane + (size_t)j * span_w + xoff, 4);
-            fit_block(p, out + ((size_t)(by - by0) * stride + (bx - bx0)) * 8, simd);
+            ++scratch->stats.rgb_fit;
+            uint8_t *dst = out + ((size_t)(by - by0) * stride + (bx - bx0)) * 8;
+            uint64_t cache_key = 0;
+            if (cache && cache->lookup(&p.c[0][0], dst, scratch->cache_lane, &cache_key)) {
+                ++scratch->stats.cached;
+                --scratch->stats.rgb_fit;
+                continue;
+            }
+            fit_block(p, dst, simd);
+            if (cache)
+                cache->remember(&p.c[0][0], dst, scratch->cache_lane, cache_key);
         }
+    }
+}
+
+void chroma_bias(int cb, int cr, int bias[3])
+{
+    bias[0] = kT.red_bias[cr];
+    bias[1] = (kT.green_u_bias[cb] + kT.green_v_bias[cr] + 32768) >> 16;
+    bias[2] = kT.blue_bias[cb];
+}
+
+void pack_map_motion_impl(const uint8_t *atlas, const uint8_t *mask, uint8_t *out, bool simd,
+                          unsigned first, unsigned end)
+{
+    constexpr unsigned w = 1920, h = 720, bw = w / 4;
+    for (unsigned by = first; by < end; ++by) {
+        const uint8_t *uv = atlas + (size_t)(h + 2 * by) * w;
+        auto fit = [&](unsigned bx) {
+            const unsigned block = by * bw + bx;
+            const uint8_t *p = atlas + (size_t)(4 * by) * w + 4 * bx;
+            auto average = [w](const uint8_t *a) {
+                return (unsigned(a[0]) + a[1] + a[w] + a[w + 1] + 2) >> 2;
+            };
+            int bias[3];
+            const int cb = average(uv + 2 * bx), cr = average(uv + w / 2 + 2 * bx);
+            auto rgb = [&](unsigned luma) {
+                const int at = 256 + int(luma);
+                return kT.red[at + bias[0]] | kT.green[at + bias[1]] | kT.blue[at + bias[2]];
+            };
+            unsigned lo = 255, hi = 0, selectors = 0;
+#if defined(__SSE4_1__)
+            if (simd) {
+                auto row = [p](unsigned y) {
+                    int value;
+                    std::memcpy(&value, p + (size_t)y * w, 4);
+                    return _mm_cvtsi32_si128(value);
+                };
+                const auto pixels = _mm_unpacklo_epi64(_mm_unpacklo_epi32(row(0), row(1)),
+                                                       _mm_unpacklo_epi32(row(2), row(3)));
+                auto minimum = [](__m128i value) {
+                    const auto pairs = _mm_min_epu8(value, _mm_srli_epi16(value, 8));
+                    return unsigned(_mm_extract_epi16(_mm_minpos_epu16(
+                        _mm_and_si128(pairs, _mm_set1_epi16(255))), 0));
+                };
+                lo = minimum(pixels);
+                hi = 255 - minimum(_mm_xor_si128(pixels, _mm_set1_epi8(-1)));
+                if (hi != lo) {
+                    const unsigned band = (hi - lo + 3) / 6;
+                    auto at_most = [pixels](unsigned threshold) {
+                        return _mm_cmpeq_epi8(_mm_subs_epu8(pixels, _mm_set1_epi8(threshold)),
+                                              _mm_setzero_si128());
+                    };
+                    const auto low = at_most(lo + band);
+                    const auto middle = at_most((lo + hi) / 2);
+                    const auto high = at_most(hi - band - 1);
+                    const auto codes = _mm_or_si128(_mm_and_si128(_mm_xor_si128(low, high), _mm_set1_epi8(2)),
+                                                    _mm_and_si128(middle, _mm_set1_epi8(1)));
+                    const auto pairs = _mm_maddubs_epi16(codes, _mm_set1_epi32(0x40100401));
+                    const auto rows = _mm_hadd_epi16(pairs, pairs);
+                    selectors = unsigned(_mm_cvtsi128_si32(_mm_packus_epi16(rows, rows)));
+                }
+            } else
+#else
+            (void)simd;
+#endif
+            {
+                for (unsigned i = 0; i < 16; ++i) {
+                    const unsigned value = p[(i / 4) * w + i % 4];
+                    lo = std::min(lo, value);
+                    hi = std::max(hi, value);
+                }
+                if (hi != lo) {
+                    const unsigned band = (hi - lo + 3) / 6;
+                    for (unsigned i = 0; i < 16; ++i) {
+                        const unsigned value = p[(i / 4) * w + i % 4];
+                        const unsigned code = value <= lo + band ? 1 : value <= (lo + hi) / 2 ? 3
+                                                    : value < hi - band ? 2 : 0;
+                        selectors |= code << (2 * i);
+                    }
+                }
+            }
+            // Retain the original colour on flat areas. On detail, share
+            // endpoints across nearby colours on a grid centred at neutral.
+            const unsigned span = hi - lo;
+            if (!span) {
+                chroma_bias(cb, cr, bias);
+                const uint64_t flat = uint64_t(rgb(lo)) * 65537;
+                std::memcpy(out + (size_t)block * 8, &flat, 8);
+                return;
+            }
+            const auto *palette = span > 24 ? kT.strong_chroma : kT.weak_chroma;
+            chroma_bias(palette[cb], palette[cr], bias);
+            if (span <= 36) {
+                // For weak edges keep the side of the midpoint at every
+                // pixel. Codes 0/2 select the bright side and 1/3 the dark.
+                // Quantizing the contrast lets similar edges share an ID.
+                // Finer midpoint steps reduce brightness jumps on contours.
+                const unsigned step = span > 24 ? 4 : 8;
+                const unsigned mid = ((hi + lo + 1) / 2 + step / 2) & ~(step - 1);
+                const unsigned delta = span <= 16 ? 5 : span <= 24 ? 8 : 12;
+                lo = mid >= delta ? mid - delta : 0;
+                hi = std::min(255u, mid + delta);
+                selectors &= 0x55555555u;
+            } else {
+                lo = (lo + 4) & ~7u;
+                hi = (hi + 3) & ~7u;
+            }
+            const uint64_t packed = rgb(hi) | (uint64_t(rgb(lo)) << 16) | (uint64_t(selectors) << 32);
+            std::memcpy(out + (size_t)block * 8, &packed, 8);
+        };
+#if defined(__SSE4_1__)
+        if (simd && mask) {
+            // Only mask value 1 requests a fit. Skip empty runs in one load.
+            static_assert(bw % 16 == 0, "whole mask vectors per row");
+            for (unsigned base = 0; base < bw; base += 16) {
+                const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i *>(mask + by * bw + base));
+                unsigned bits = _mm_movemask_epi8(_mm_cmpeq_epi8(bytes, _mm_set1_epi8(1)));
+                while (bits) {
+                    fit(base + __builtin_ctz(bits));
+                    bits &= bits - 1;
+                }
+            }
+            continue;
+        }
+#endif
+        for (unsigned bx = 0; bx < bw; ++bx)
+            if (!mask || mask[by * bw + bx] == 1)
+                fit(bx);
     }
 }
 
@@ -706,9 +1076,8 @@ void fit_luma(const uint8_t *a, unsigned w, unsigned h, unsigned x, unsigned y,
               uint8_t *out, PackStats &stats)
 {
     const auto *uv = a + (size_t)(h + y / 2) * w + x / 2;
-    const int u = (uv[0]-128) * 8, v = (uv[w / 2]-128) * 8;
-    const int bias[] = {(11485 * v + 32768) >> 16, (-2819 * u - 5850 * v + 32768) >> 16,
-                        (14516 * u + 32768) >> 16};
+    int bias[3];
+    chroma_bias(uv[0], uv[w / 2], bias);
     auto rgb = [&](int l) {
         const int c[] = {clamp_int(l + bias[0]), clamp_int(l + bias[1]), clamp_int(l + bias[2])};
         return to565(c);
@@ -773,9 +1142,11 @@ void fit_luma(const uint8_t *a, unsigned w, unsigned h, unsigned x, unsigned y,
 #endif
 
 void pack_part(const uint8_t *a, uint32_t w, uint32_t h, uint32_t x0, uint32_t x1, uint32_t y0, uint32_t y1,
-               uint8_t *out, size_t stride, bool simd, PackScratch *scratch)
+               uint8_t *out, size_t stride, bool simd, PackScratch *scratch, BlockCache *cache = nullptr)
 {
 #if defined(__SSE4_1__)
+    if (simd)
+        scratch->stats.tail += ((x1 - x0) % 4) * (y1 - y0);
     if (simd && x1 - x0 >= 4) {
         for (unsigned y = y0; y < y1; ++y) {
             unsigned start = x0;
@@ -783,30 +1154,43 @@ void pack_part(const uint8_t *a, uint32_t w, uint32_t h, uint32_t x0, uint32_t x
                 if (!constant_chroma(a, w, h, 2 * x, 2 * y))
                     continue;
                 if (x > start)
-                    pack_rgb(a, w, h, start, x, y, y + 1, out + (start - x0) * 8, stride, true, scratch);
+                    pack_rgb(a, w, h, start, x, y, y + 1, out + (start - x0) * 8, stride, true, scratch, nullptr, cache);
                 fit_luma(a, w, h, 4 * x, 4 * y, out + (x - x0) * 8, scratch->stats);
                 start = x + 4;
             }
             if (start < x1)
-                pack_rgb(a, w, h, start, x1, y, y + 1, out + (start - x0) * 8, stride, true, scratch);
+                pack_rgb(a, w, h, start, x1, y, y + 1, out + (start - x0) * 8, stride, true, scratch, nullptr, cache);
             if (y + 1 < y1)
                 out += stride * 8;
         }
         return;
     }
 #endif
-    pack_rgb(a, w, h, x0, x1, y0, y1, out, stride, simd, scratch);
+    pack_rgb(a, w, h, x0, x1, y0, y1, out, stride, simd, scratch, nullptr, cache);
 }
 
 /* Block rows by0 .. by1 - 1. */
 void pack_rows(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t by0, uint32_t by1, uint8_t *out, bool simd,
-               PackScratch *scratch, const uint8_t *mask = nullptr)
+               PackScratch *scratch, const uint8_t *mask = nullptr, bool batch = false, BlockCache *cache = nullptr)
 {
     const uint32_t bw = w / 4;
     if (mask) {
         for (uint32_t y = by0; y < by1; ++y) {
             const size_t offset = (size_t)y * bw;
             const uint8_t *row = mask + offset;
+            // Convert one contiguous span for a dense, fragmented row. Only
+            // fit marked blocks, leaving copied blocks and GPU ranges intact.
+            if (batch && bw >= 32) {
+                const unsigned count = std::count(row, row+bw, uint8_t(1));
+                if (!count)
+                    continue;
+                if (count * 3 >= bw && count < bw) {
+                    ++scratch->stats.batched;
+                    scratch->stats.rgb += count;
+                    pack_rgb<true>(atlas, w, h, 0, bw, y, y+1, out + offset*8, bw, simd, scratch, row, cache);
+                    continue;
+                }
+            }
             for (uint32_t x = 0; x < bw;) {
                 while (x < bw && row[x] != 1)
                     ++x;
@@ -814,16 +1198,18 @@ void pack_rows(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t by0, uint3
                 while (x < bw && row[x] == 1)
                     ++x;
                 if (start < x)
-                    pack_part(atlas, w, h, start, x, y, y + 1, out + (offset + start) * 8, bw, simd, scratch);
+                    pack_part(atlas, w, h, start, x, y, y + 1, out + (offset + start) * 8, bw, simd, scratch, cache);
             }
         }
         return;
     }
-    pack_part(atlas, w, h, 0, bw, by0, by1, out + (size_t)by0 * bw * 8, bw, simd, scratch);
+    pack_part(atlas, w, h, 0, bw, by0, by1, out + (size_t)by0 * bw * 8, bw, simd, scratch, cache);
 }
 
-/* Persistent worker pool for multi-threaded pack_blocks(): lazily grows up to
- * the requested helper count and joins cleanly at process exit. */
+/* At most one persistent helper. Both participants claim disjoint groups
+ * of block rows. If either is preempted the other keeps draining the queue.
+ * The mutex publishes the job and protects the lifetime of all buffers.
+ * The relaxed cursor is used only to allocate ranges within that job. */
 class PackPool {
 public:
     ~PackPool()
@@ -832,56 +1218,93 @@ public:
             std::lock_guard<std::mutex> lock(mu_);
             stop_ = true;
         }
-        cv_work_.notify_all();
-        for (std::thread &t : workers_)
-            if (t.joinable())
-                t.join();
+        cv_work_.notify_one();
+        if (worker_.joinable())
+            worker_.join();
     }
 
-    void run(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, uint32_t n,
-             const uint8_t *mask, PackStats *stats)
+    void run(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out,
+             const uint8_t *mask, PackStats *stats, bool batch, PackRun *run,
+             unsigned contention, uint64_t work_blocks, BlockCache *cache,
+             MapRowFn task = nullptr, void *context = nullptr)
     {
+        using Clock = std::chrono::steady_clock;
         std::lock_guard<std::mutex> call_lock(call_mu_);
         caller_scratch_.stats = {};
-        const uint32_t want = n - 1;
-        if (workers_.size() < want) {
+        caller_scratch_.cache_lane = 0;
+        if (!worker_.joinable()) {
             try {
-                while (workers_.size() < want) {
-                    const uint32_t idx = (uint32_t)workers_.size();
-                    workers_.emplace_back([this, idx] { worker(idx); });
-                }
+                worker_ = std::thread([this] { worker(); });
             } catch (const std::system_error &) {
-                /* No thread to spare: pack with the workers already running. */
+                /* No helper available: the caller still packs every row. */
             }
         }
-        const uint32_t active_workers = std::min<uint32_t>(want, (uint32_t)workers_.size());
-        const uint32_t parts = active_workers + 1;
         const uint32_t rows = h / 4;
-        if (active_workers == 0) {
-            pack_rows(atlas, w, h, 0, rows, out, true, &caller_scratch_, mask);
+        const uint64_t work = work_blocks ? work_blocks : (uint64_t)(w / 4) * rows;
+        const unsigned pressure = std::min(contention, 2u);
+        const unsigned size = work <= 4096 ? 0 : work <= 12000 ? 1 : 2;
+        // The last claim can leave the caller waiting for a descheduled
+        // worker. Three RD rows bound that tail to half the previous work.
+        const unsigned chunk = task ? 3 : choose_chunk(rows, pressure, size);
+        const auto job_start = Clock::now();
+        if (!worker_.joinable()) {
+            if (task)
+                task(context, 0, rows);
+            else
+                pack_rows(atlas, w, h, 0, rows, out, true, &caller_scratch_, mask, batch, cache);
             if (stats)
                 stats->add(caller_scratch_.stats);
+            if (run) {
+                run->caller_rows = rows;
+                run->elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - job_start).count();
+            }
             return;
         }
         {
             std::lock_guard<std::mutex> lock(mu_);
             totals_ = {};
             collect_ = stats != nullptr;
+            measure_ = (collect_ || task) && run != nullptr;
+            task_ = task;
+            context_ = context;
+            cpu_us_ = wait_us_ = 0;
             atlas_ = atlas;
             mask_ = mask;
+            batch_ = batch;
             w_ = w;
             h_ = h;
             out_ = out;
-            rows_ = rows;
-            parts_ = parts;
-            active_workers_ = active_workers;
-            remaining_ = active_workers;
-            gen_++;
+            cache_ = cache;
+            step_ = chunk;
+            next_.store(0, std::memory_order_relaxed);
+            state_ = State::Offered;
         }
-        cv_work_.notify_all();
-        pack_rows(atlas, w, h, 0, rows / parts, out, true, &caller_scratch_, mask);
+        cv_work_.notify_one();
+        const unsigned caller_rows = drain(caller_scratch_);
+        const auto before = run ? Clock::now() : Clock::time_point{};
         std::unique_lock<std::mutex> lock(mu_);
-        cv_done_.wait(lock, [this] { return remaining_ == 0; });
+        // When the caller ran the whole job before the helper woke up,
+        // withdraw the offer. A running helper must finish its last claim.
+        if (state_ == State::Offered)
+            state_ = State::Idle;
+        else if (state_ == State::Running)
+            cv_done_.wait(lock, [this] { return state_ == State::Idle; });
+        const uint64_t elapsed = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - job_start).count();
+        task_ = nullptr;
+        context_ = nullptr;
+        // Short jobs use a fixed chunk and never initialize a tuning slot.
+        if (!task && rows >= 32)
+            record_chunk(pressure, size, chunk, elapsed, work);
+        if (run) {
+            run->threads = 2;
+            run->caller_rows = caller_rows;
+            run->helper_rows = rows - caller_rows;
+            run->chunk_rows = chunk;
+            run->elapsed_us = elapsed;
+            run->helper_cpu_us = cpu_us_;
+            run->helper_wait_us = wait_us_;
+            run->join_us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - before).count();
+        }
         if (stats) {
             stats->add(totals_);
             stats->add(caller_scratch_.stats);
@@ -889,42 +1312,94 @@ public:
     }
 
 private:
-    void worker(uint32_t idx)
+    enum class State { Idle, Offered, Running };
+
+    struct ChunkTune {
+        double cost[4]{};
+        uint32_t samples[4]{};
+        uint32_t calls = 0;
+        unsigned selected = 4;
+    };
+
+    static unsigned chunk_index(unsigned rows)
     {
-        PackScratch scratch;
-        uint64_t seen = 0;
+        return rows == 1 ? 0 : rows == 2 ? 1 : rows == 4 ? 2 : 3;
+    }
+
+    unsigned choose_chunk(uint32_t rows, unsigned pressure, unsigned size)
+    {
+        if (rows < 32)
+            return 1;
+        static const unsigned chunks[] = {1, 2, 4, 8};
+        static const unsigned initial[] = {2, 1, 0};
+        ChunkTune &t = tune_[pressure][size];
+        if (t.selected >= 4)
+            t.selected = initial[pressure];
+        // One bounded probe every 16 jobs. The selected size changes only
+        // after two normalized observations beat it by a useful margin.
+        if (t.calls && !(t.calls % 16)) {
+            unsigned probe = (t.calls / 16) % 4;
+            if (probe == t.selected)
+                probe = (probe + 1) % 4;
+            return chunks[probe];
+        }
+        return chunks[t.selected];
+    }
+
+    void record_chunk(unsigned pressure, unsigned size, unsigned rows, uint64_t elapsed_us, uint64_t work)
+    {
+        ChunkTune &t = tune_[pressure][size];
+        const unsigned i = chunk_index(rows);
+        const double sample = (double)elapsed_us / std::max<uint64_t>(work, 1);
+        t.cost[i] = t.samples[i] ? (t.cost[i] * 7.0 + sample) / 8.0 : sample;
+        ++t.samples[i];
+        ++t.calls;
+        if (i != t.selected && t.samples[i] >= 2 && t.samples[t.selected] >= 2 &&
+            t.cost[i] * 1.02 < t.cost[t.selected])
+            t.selected = i;
+    }
+
+    unsigned drain(PackScratch &scratch)
+    {
+        unsigned claimed = 0;
+        const uint32_t rows = h_ / 4;
         for (;;) {
-            const uint8_t *atlas = nullptr, *mask = nullptr;
-            uint8_t *out = nullptr;
-            uint32_t w = 0, h = 0, by0 = 0, by1 = 0;
-            bool run_slice = false;
-            {
-                std::unique_lock<std::mutex> lock(mu_);
-                cv_work_.wait(lock, [this, seen] { return stop_ || gen_ != seen; });
-                if (stop_)
-                    return;
-                seen = gen_;
-                if (idx < active_workers_) {
-                    run_slice = true;
-                    atlas = atlas_;
-                    mask = mask_;
-                    w = w_;
-                    h = h_;
-                    out = out_;
-                    const uint32_t t = idx + 1;
-                    by0 = rows_ * t / parts_;
-                    by1 = rows_ * (t + 1) / parts_;
-                }
-            }
-            if (run_slice) {
-                scratch.stats = {};
-                pack_rows(atlas, w, h, by0, by1, out, true, &scratch, mask);
-                std::lock_guard<std::mutex> lock(mu_);
-                if (collect_)
-                    totals_.add(scratch.stats);
-                if (--remaining_ == 0)
-                    cv_done_.notify_one();
-            }
+            const uint32_t from = next_.fetch_add(step_, std::memory_order_relaxed);
+            if (from >= rows)
+                return claimed;
+            const uint32_t to = std::min(rows, from + step_);
+            if (task_)
+                task_(context_, from, to);
+            else
+                pack_rows(atlas_, w_, h_, from, to, out_, true, &scratch, mask_, batch_, cache_);
+            claimed += to - from;
+        }
+    }
+
+    void worker()
+    {
+        name_thread("map-pack");
+        PackScratch scratch;
+        scratch.cache_lane = 1;
+        std::unique_lock<std::mutex> lock(mu_);
+        for (;;) {
+            cv_work_.wait(lock, [this] { return stop_ || state_ == State::Offered; });
+            if (stop_)
+                return;
+            state_ = State::Running;
+            lock.unlock();
+            HelperTiming start;
+            if (measure_)
+                start.sample();
+            scratch.stats = {};
+            drain(scratch);
+            if (measure_)
+                start.elapsed(cpu_us_, wait_us_);
+            lock.lock();
+            if (collect_)
+                totals_ = scratch.stats;
+            state_ = State::Idle;
+            cv_done_.notify_one();
         }
     }
 
@@ -932,15 +1407,21 @@ private:
     std::mutex mu_;
     std::condition_variable cv_work_;
     std::condition_variable cv_done_;
-    std::vector<std::thread> workers_;
+    std::thread worker_;
     PackScratch caller_scratch_;
     PackStats totals_;
-    bool collect_ = false;
+    uint64_t cpu_us_ = 0, wait_us_ = 0;
+    bool collect_ = false, batch_ = false, measure_ = false;
     const uint8_t *atlas_ = nullptr, *mask_ = nullptr;
     uint8_t *out_ = nullptr;
-    uint32_t w_ = 0, h_ = 0, rows_ = 0, parts_ = 1, active_workers_ = 0, remaining_ = 0;
-    uint64_t gen_ = 0;
+    BlockCache *cache_ = nullptr;
+    MapRowFn task_ = nullptr;
+    void *context_ = nullptr;
+    uint32_t w_ = 0, h_ = 0, step_ = 1;
+    ChunkTune tune_[3][3]{};
+    State state_ = State::Idle;
     bool stop_ = false;
+    alignas(64) std::atomic<uint32_t> next_{0};
 };
 
 PackPool &pack_pool()
@@ -956,6 +1437,77 @@ PackScratch &local_scratch()
 }
 
 }  // namespace
+
+void pack_map_motion(const uint8_t *atlas, const uint8_t *mask, uint8_t *out, bool simd)
+{
+    pack_map_motion_impl(atlas, mask, out, simd, 0, 180);
+}
+
+void pack_motion_rows(const uint8_t *atlas, const uint8_t *mask, uint8_t *out, unsigned first, unsigned end)
+{
+    pack_map_motion_impl(atlas, mask, out, true, first, end);
+}
+
+void run_map_rows(MapRowFn fn, void *context, PackRun &run)
+{
+    pack_pool().run(nullptr, 1920, 720, nullptr, nullptr, nullptr, false, &run, 0, 0, nullptr, fn, context);
+}
+
+BlockCache::BlockCache() = default;
+BlockCache::~BlockCache() = default;
+
+bool BlockCache::set_mib(unsigned mib)
+{
+    if (mib != 0 && mib != 1 && mib != 4 && mib != 16 && mib != 32 && mib != 64 && mib != 128)
+        return false;
+    // calloc lets the OS populate large anonymous mappings on demand.
+    // C++14 new[] need not align 64-byte entries to their cache lines.
+    const size_t size = size_t(mib) << 20;
+    auto *raw = size ? static_cast<uint8_t *>(std::calloc(1, size + 63)) : nullptr;
+    if (size && !raw)
+        return false;
+    storage_.reset(raw);
+    base_ = raw ? raw + ((-reinterpret_cast<uintptr_t>(raw)) & 63) : nullptr;
+    count_ = size / 64;
+    lanes_[0] = lanes_[1] = Lane{};
+    return true;
+}
+
+void BlockCache::clear()
+{
+    if (base_)
+        std::memset(base_, 0, bytes());
+    lanes_[0] = lanes_[1] = Lane{};
+}
+
+bool BlockCache::lookup(const uint8_t rgb[48], uint8_t packed[8], unsigned lane, uint64_t *key)
+{
+    if (!count_)
+        return false;
+    lane &= 1;
+    ++lanes_[lane].probes;
+    const uint64_t hash = block_hash(rgb), signature = (hash << 1) | 2;
+    if (key)
+        *key = hash;
+    const auto *slot = entry(hash, lane);
+    if (std::memcmp(slot, &signature, 8) || std::memcmp(slot + 16, rgb, 48))
+        return false;
+    std::memcpy(packed, slot + 8, 8);
+    ++lanes_[lane].hits;
+    return true;
+}
+
+void BlockCache::remember(const uint8_t rgb[48], const uint8_t packed[8], unsigned lane, uint64_t key)
+{
+    if (!count_)
+        return;
+    lane &= 1;
+    const uint64_t hash = key ? key : block_hash(rgb), signature = (hash << 1) | 2;
+    auto *slot = entry(hash, lane);
+    std::memcpy(slot, &signature, 8);
+    std::memcpy(slot + 8, packed, 8);
+    std::memcpy(slot + 16, rgb, 48);
+}
 
 void atlas_to_rgb(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out)
 {
@@ -988,17 +1540,22 @@ void pack_blocks(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, uns
 }
 
 void pack_marked(const uint8_t *atlas, uint32_t w, uint32_t h, const uint8_t *mask,
-                 uint8_t *out, unsigned threads, PackStats *stats)
+                 uint8_t *out, unsigned threads, PackStats *stats, bool batch, PackRun *run,
+                 unsigned contention, uint64_t work_blocks, BlockCache *cache)
 {
-    const unsigned n = std::min(threads, h / 4);
+    if (run) {
+        *run = {};
+        run->caller_rows = h / 4;
+    }
+    const unsigned n = std::min({threads, h / 4, kMaxPackThreads});
     if (n <= 1) {
         auto &scratch = local_scratch();
         scratch.stats = {};
-        pack_rows(atlas, w, h, 0, h / 4, out, true, &scratch, mask);
+        pack_rows(atlas, w, h, 0, h / 4, out, true, &scratch, mask, batch, cache);
         if (stats)
             stats->add(scratch.stats);
     } else {
-        pack_pool().run(atlas, w, h, out, n, mask, stats);
+        pack_pool().run(atlas, w, h, out, mask, stats, batch, run, contention, work_blocks, cache);
     }
 }
 
@@ -1081,6 +1638,119 @@ void block_rgb_sharp(const uint8_t *packed, uint32_t w, uint32_t h, uint32_t x, 
         const double v = (wt * (a[k] + b[k] + d[k] + f[k]) + c[k]) / (1.0 + 4.0 * wt);
         rgb[k] = clamp_level(std::min(1.0, std::max(0.0, v)) * 255.0);
     }
+}
+
+void RegionStats::sample(const uint8_t *packed, unsigned w, unsigned h, unsigned bx, unsigned by)
+{
+    // Grow the aligned square around the anchor. Each new ring only needs
+    // blocks outside the previous square. Equal blocks have the same range.
+    const unsigned bw = w / 4, bh = h / 4;
+    const auto *anchor = packed + (size_t(by) * bw + bx) * 8;
+    uint8_t lo[3] = {255, 255, 255}, hi[3] = {};
+    int spread = 0;
+    bool repeat = true;
+    unsigned side = 1;
+    for (auto &size : sizes) {
+        const unsigned x0 = bx / side * side, y0 = by / side * side;
+        if (x0 + side > bw || y0 + side > bh)
+            break;
+        for (unsigned y = y0; y < y0 + side; ++y) {
+            for (unsigned x = x0; x < x0 + side; ++x) {
+                if (side > 1 && (x ^ bx) < side / 2 && (y ^ by) < side / 2)
+                    continue;
+                const auto *block = packed + (size_t(y) * bw + x) * 8;
+                if (block != anchor) {
+                    if (!std::memcmp(block, anchor, 8))
+                        continue;
+                    repeat = false;
+                }
+                // A selector always decodes to the same RGB triple in this block.
+                unsigned seen = 0;
+                for (unsigned i = 0; i < 16 && spread <= 8; ++i) {
+                    const unsigned sel = (block[4 + i / 4] >> (2 * (i % 4))) & 3;
+                    if (seen & (1u << sel))
+                        continue;
+                    seen |= 1u << sel;
+                    uint8_t rgb[3];
+                    block_rgb(block, 4, i % 4, i / 4, rgb);
+                    for (int c = 0; c < 3; ++c) {
+                        lo[c] = std::min(lo[c], rgb[c]);
+                        hi[c] = std::max(hi[c], rgb[c]);
+                        spread = std::max(spread, hi[c] - lo[c]);
+                    }
+                }
+            }
+        }
+        ++size.samples;
+        size.flat += spread == 0;
+        size.within2 += spread <= 2;
+        size.within4 += spread <= 4;
+        size.within8 += spread <= 8;
+        size.repeat += side > 1 && repeat;
+        side *= 2;
+    }
+}
+
+void ChromaStats::sample(const uint8_t *atlas, unsigned w, unsigned h, unsigned bx, unsigned by,
+                         const uint8_t *packed, const uint8_t *previous)
+{
+    // Compare decoded channels before sharpening, including selector changes.
+    auto peak_error = [&](const uint8_t *other, uint64_t &sum) {
+        int peak = 0;
+        for (unsigned i = 0; i < 16; ++i) {
+            uint8_t a[3], b[3];
+            block_rgb(packed, 4, i % 4, i / 4, a);
+            block_rgb(other, 4, i % 4, i / 4, b);
+            for (int c = 0; c < 3; ++c) {
+                const int d = std::abs(a[c] - b[c]);
+                sum += d;
+                peak = std::max(peak, d);
+            }
+        }
+        return peak;
+    };
+    ++sampled;
+    if (!std::memcmp(packed, previous, 8)) {
+        ++same;
+    } else {
+        uint64_t ignored = 0;
+        const int peak = peak_error(previous, ignored);
+        near2 += peak <= 2;
+        near4 += peak <= 4;
+    }
+
+    // Include every tap of the chroma filter, clamped at picture edges.
+    int mid[2], spread = 0;
+    for (unsigned plane = 0; plane < 2; ++plane) {
+        int lo = 255, hi = 0;
+        for (unsigned y = by ? 2 * by - 1 : 0; y <= std::min(2 * by + 2, h / 2 - 1); ++y) {
+            const auto *row = atlas + size_t(h + y) * w + plane * (w / 2);
+            for (unsigned x = 2 * bx; x <= std::min(2 * bx + 2, w / 2 - 1); ++x) {
+                lo = std::min(lo, int(row[x]));
+                hi = std::max(hi, int(row[x]));
+            }
+        }
+        mid[plane] = (lo + hi + 1) / 2;
+        spread = std::max(spread, hi - lo);
+    }
+    if (spread > 8)
+        return;
+    auto &bin = bins[spread <= 2 ? spread : spread <= 4 ? 3 : 4];
+    ++bin.count;
+    int bias[3];
+    chroma_bias(mid[0], mid[1], bias);
+    Block block;
+    for (unsigned i = 0; i < 16; ++i) {
+        const int l = atlas[size_t(4 * by + i / 4) * w + 4 * bx + i % 4];
+        for (int c = 0; c < 3; ++c)
+            block.c[c][i] = clamp_int(l + bias[c]);
+    }
+    uint8_t candidate[8];
+    fit_block(block, candidate, true);
+    if (!std::memcmp(packed, candidate, 8))
+        ++bin.identical;
+    else
+        bin.over8 += peak_error(candidate, bin.abs_error) > 8;
 }
 
 }  // namespace crk

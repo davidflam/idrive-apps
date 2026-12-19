@@ -1025,7 +1025,8 @@ static void full_slot()
         for (int t = 0; t < ms; t++) {
             if (t % 33 == 0) {
                 m->offer(counting(W, H, ++k).data(), r.now);
-                c->offer(still(W, H, k).data(), r.now);
+                if (c)
+                    c->offer(still(W, H, k).data(), r.now);
             }
             const uint64_t f0 = g->flushes;
             r.step(1);
@@ -1059,6 +1060,7 @@ static void full_slot()
     r.comp->changed(c);
     run(1500);
     r.comp->remove(2, c->id());
+    c = nullptr;   /* deleted with its layer */
     run(1500);
     std::snprintf(name, sizeof name,
                   "  moved aside, back and removed: in %d flushes showing the map, none of it from another frame (%d); "

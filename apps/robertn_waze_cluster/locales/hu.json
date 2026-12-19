@@ -8,13 +8,11 @@
   "words": {
     "Patch": "Javítás alkalmazása",
     "Remove patch": "Javítás eltávolítása",
-    "Zoom out": "Kicsinyítés",
-    "Zoom in": "Nagyítás",
     "General": "Általános",
     "Logs": "Naplók",
     "Restart head unit": "Fejegység újraindítása",
     "Hide BMW's turn box": "BMW navigációs ablak elrejtése",
-    "Turn card: {0}": "Kanyarodási kártya: {0}",
+    "Turn card": "Kanyarodási kártya",
     "Below the arrow": "A nyíl alatt",
     "At the top": "Felül",
     "Show an example": "Példa megjelenítése",
@@ -51,6 +49,7 @@
     "Error": "Hiba",
     "Frozen": "Lefagyott",
     "Waiting for the phone": "Várakozás a telefonra",
+    "Hidden while BMW navigation guides": "Rejtve, amíg a BMW navigáció vezet",
     "Zoom: {0}": "Nagyítás: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "Telefon navigációs kártyájának elrejtése",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "Csak kikapcsolt adaptív felbontással",
     "Only with adaptive resolution on": "Csak bekapcsolt adaptív felbontással",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; nyomja meg a váltáshoz",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; nyomja meg a váltáshoz",
     "Adaptive resolution": "Adaptív felbontás",
     "Adjusts map detail to keep motion smooth": "A térkép részletességét a folyamatos mozgáshoz igazítja",
     "Reduce on the GPU (experimental)": "Kicsinyítés a GPU-n (kísérleti)",
@@ -145,6 +145,13 @@
     "Quality": "Minőség",
     "Balanced": "Kiegyensúlyozott",
     "Performance": "Teljesítmény",
-    "Profile: {0}": "Profil: {0}"
+    "Profile: {0}": "Profil: {0}",
+    "Auto": "Automatikus",
+    "Cluster map colours": "Térkép színei a műszerfalon",
+    "Light": "Világos",
+    "Dark": "Sötét",
+    "Same Apple Maps view on both screens": "Azonos Apple Maps-nézet a két kijelzőn",
+    "(from next connection)": "(következő csatlakozáskor)",
+    "Turned off: CarPlay kept disconnecting": "Kikapcsolva: a CarPlay folyamatosan bontotta a kapcsolatot"
   }
 }

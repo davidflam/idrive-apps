@@ -25,9 +25,12 @@ var bin = path.join(dir, 'bin');
 fs.mkdirSync(bin);
 var DEV = path.join(dir, 'net-dev'), BAND = path.join(dir, 'wifi-band.json');
 var KERNEL = path.join(dir, 'journal-kernel'), DMESG = path.join(dir, 'dmesg-out');
+var CONNMAN = path.join(dir, 'journal-connman'), UPLINK = path.join(dir, 'journal-uplink');
 
-/* journalctl -k prints KERNEL; other journalctl calls print nothing */
-fs.writeFileSync(path.join(bin, 'journalctl'), '#!/bin/sh\ncase " $* " in *" -k "*) cat ' + KERNEL + ' 2>/dev/null ;; esac\nexit 0\n', { mode: 0o755 });
+/* journalctl -k prints KERNEL, -u connman CONNMAN, -u mgu-uplink UPLINK;
+ * other journalctl calls print nothing */
+fs.writeFileSync(path.join(bin, 'journalctl'), '#!/bin/sh\ncase " $* " in *" -k "*) cat ' + KERNEL + ' 2>/dev/null ;;\n' +
+    '*" -u connman "*) cat ' + CONNMAN + ' 2>/dev/null ;;\n*" -u mgu-uplink "*) cat ' + UPLINK + ' 2>/dev/null ;; esac\nexit 0\n', { mode: 0o755 });
 fs.writeFileSync(path.join(bin, 'dmesg'), '#!/bin/sh\ncat ' + DMESG + ' 2>/dev/null\n', { mode: 0o755 });
 
 /* the network tools (kombi-net.txt) answer at once, never reaching the host's
@@ -35,13 +38,13 @@ fs.writeFileSync(path.join(bin, 'dmesg'), '#!/bin/sh\ncat ' + DMESG + ' 2>/dev/n
 var ENV = Object.assign({}, process.env, { PATH: bin + ':' + process.env.PATH, WOC_PROC_NET_DEV: DEV, WOC_WIFI_FILE: BAND,
     WOC_PATCH_LOGS_SOCK: path.join(dir, 'none.sock'), WOC_PING: 'true', WOC_STROKE: 'true', WOC_NETSTAT: 'true', WOC_JOURNALCTL: 'true' });
 
-function collect() {
+function collect(file) {
     var out = path.join(dir, 'out-' + Date.now() + Math.random().toString(16).slice(2));
     fs.mkdirSync(out);
     var archive = cp.execFileSync('sh', [SCRIPT, '-o', out], { env: ENV, encoding: 'utf8' }).trim();
     cp.execFileSync('tar', ['-xzf', archive, '-C', out]);
     var name = path.basename(archive).replace(/\.tar\.gz$/, '');
-    return fs.readFileSync(path.join(out, name, 'wifi.txt'), 'utf8');
+    return fs.readFileSync(path.join(out, name, file || 'wifi.txt'), 'utf8');
 }
 
 var lines = [];
@@ -65,6 +68,88 @@ assert.strictEqual(k.length, 60, 'the last 60');
 assert(/REQUEST \[TX\] 69$/.test(k[59]) && /REQUEST \[TX\] 10$/.test(k[0]), k[0]);
 assert(!/DHCP\[wlan0\]|entered forwarding/.test(sections[2]), 'only the P2P interfaces\' 802.1X and DHCP lines');
 console.log('ok   wifi.txt: patchd\'s band, the P2P interfaces\' counters, their last 60 802.1X and DHCP lines from the journal');
+
+fs.writeFileSync(KERNEL, '');
+assert.strictEqual(collect('wifi-power.txt'), '-- connman: Wi-Fi and P2P powered on and off, P2P failures (the last 300)\n(none)\n' +
+    '-- kernel: Wi-Fi driver failures (the first 50 and the last 50)\n(none)\n' +
+    '-- mgu-uplink: the car\'s Wi-Fi taken and given back (the last 200)\n(none)\n');
+var cm = [];
+for (i = 0; i < 310; i++) cm.push('Dec 16 07:10:00.' + String(i).padStart(6, '0') + ' mgu connmand[808]: src/technology.c:technology_enable() technology 0x1 enable ' + i);
+fs.writeFileSync(CONNMAN, cm.join('\n') + '\n' + [
+    'Dec 16 07:10:01.000000 mgu connmand[808]: plugins/wifi.c:network_connect() network 0x2 ssid Home Net',
+    'Dec 16 07:10:01.100000 mgu connmand[808]: plugins/wifi.c:network_connect() ssid x]: src/technology.c:technology_enable() Home Net',
+    'Dec 16 07:10:01.200000 mgu connmand[808]: src/technology.c:technology_get() technology 0x1 P2P',
+    'Dec 16 07:10:01.300000 mgu connmand_nxp[808]: src/technology.c:powered_changed() technology 0x1 enabled=0',
+    'Dec 16 07:10:01.500000 mgu connmand[808]: src/technology.c:enable_tethering() Cannot enable tethering yet for Car Hotspot (0/none)',
+    'Dec 16 07:10:01.600000 mgu connmand[808]: src/technology.c:disable_autogo() Cannot stop AUTOGO for DIRECT-Car Hotspot (0/none)',
+    'Dec 16 07:10:01.700000 mgu connmand[808]: src/technology.c:__connman_technology_update_rfkill() index 1 soft 1 hard 0',
+    'Dec 16 07:10:01.800000 mgu connmand[808]: src/technology.c:enable_autogo() Cannot set P2PDeviceConfig yet for DIRECT-Car Hotspot (-16/busy)',
+    'Dec 16 07:10:01.810000 mgu connmand[808]: gsupplicant/supplicant.c:g_supplicant_interface_p2p_group_add() Unable to start p2p group',
+    'Dec 16 07:10:01.820000 mgu connmand[808]: gsupplicant/supplicant.c:interface_p2p_group_add_result() P2P group add failure fi.w1.wpa_supplicant1.UnknownError',
+    'Dec 16 07:10:01.830000 mgu connmand[808]: gsupplicant/supplicant.c:p2p_device_config_result() Unable to set P2P Device configuration: fi.w1.wpa_supplicant1.InvalidArgs',
+    'Dec 16 07:10:01.840000 mgu connmand[808]: gsupplicant/supplicant.c:interface_p2p_group_add_result() ssid Car Hotspot P2P group add failure x',
+    'Dec 16 07:10:02.000000 mgu connmand[808]: src/technology.c:technology_disable() technology 0x1 disable'].join('\n') + '\n');
+var drv = ['dhd_os_send_hang_message: Event HANG sent up', 'dhdpcie_bus_isr: Event HANG send up due to PCIe linkdown',
+    'dhd_prot_ioctl: HANG was sent up earlier. Not talking to the chip', 'dhdpcie_checkdied: TRAP occurred!!',
+    'dhd_bus_cmn_readshared : FW TRAP has occurred, cannot proceed', 'dhd_wl_ioctl: dongle is not up',
+    'dhd_bus_txctl : bus is down. we have nothing to do', 'dhd_check_hang, dhd_bus_init failed -5',
+    'dhdpcie_bus_rxctl: resumed on timeout rxcnt_timeout 1 ioctl_cmd 262 trans_id 9 state 0 busstate=2 ioctl_received=0',
+    '_dhdpcie_download_firmware: failed to download firmware /lib/firmware/bcm/4359/rtecdc.bin',
+    'p2p_ifdel failed, error -110, sent HANG event to wlan0', 'Set P2P in firmware failed, ret=-23',
+    'woal_request_ioctl fail when driver hang', 'EVENT: EVENT_FW_HANG_REPORT reasoncode=3', '==== FW DUMP END: 4096 bytes ====',
+    'WLAN: request_firmware() failed, error code = -2', 'FW download failure @ 2, over max retry count',
+    'Timeout cmd id = 0xa1, act = 0x1', 'wlan: IOCTL timeout 00000000a1b2c3d4 id=0x20001, sub_id=0x20004, wait_option=2, action=1',
+    'dhd_bus_rxctl: Resumed on timeout for previous IOVAR, cannot proceed', 'dhdpcie_bus_isr: BUS is down, not processing the interrupt'];
+var drvDropped = ['wl_cfg80211_connect: SSID Home Net', 'dhd_bus_start: firmware path=/lib/firmware/bcm/4359/rtecdc.bin',
+    'DHCP[p2p-wlan0-1] - REQUEST [TX] 1', 'wlan: SSID Home Net HANG', 'wl_cfg80211: SSID Home Net kernel: dongle is not up',
+    '[dhd] Home Net dongle is not up'];
+fs.writeFileSync(KERNEL, drv.concat(drvDropped).map(function (m, n) {
+    return 'Dec 16 07:10:' + String(n).padStart(2, '0') + '.000000 mgu kernel: ' + m;
+}).join('\n') + '\n');
+var kept = ['the unit woke', 'giving wlan0 back: the car\'s Wi-Fi is off', 'wlan0 off', 'the car\'s Wi-Fi is off',
+    'waiting for the car\'s Wi-Fi to start: waiting for connman to power P2P', 'keeping wlan0: can\'t read wlan0\'s mode: no such device',
+    'unblocked wlan1\'s radio (rfkill2)', 'switched on', 'using the car\'s wpa_supplicant on wlan0',
+    'the car\'s wpa_supplicant started again (:1.99, was :1.7): our networks went with it', 'preparing for sleep',
+    'taking wlan0: the car\'s P2P is powered', 'wlan0 on'];
+var dropped = ['joined "Home Net"', 'connected off', 'connected Home Net', 'could not join Home Net (timed out)', 'wlan0 on 2462 MHz',
+    'the car\'s Wi-Fi is off Home Net', 'connected x]: wifi: taking Home Net',
+    'the car\'s wpa_supplicant: AddNetwork: fi.w1.wpa_supplicant1.InvalidArgs: Home Net'];
+var up = [];
+kept.concat(dropped).forEach(function (m, n) { up.push('Dec 16 07:10:' + String(n).padStart(2, '0') + '.000000 mgu mgu-uplink[900]: wifi: ' + m); });
+fs.writeFileSync(UPLINK, up.join('\n') + '\n');
+var power = collect('wifi-power.txt').split(/^-- /m).slice(1);
+var c = power[0].split('\n').slice(1, -1);
+assert.strictEqual(c.length, 300, 'the last 300');
+assert.deepStrictEqual(c.slice(293).map(function (l) { return l.replace(/^[^\]]*\]: (src\/technology|gsupplicant\/supplicant)\.c:/, ''); }), ['technology_get() technology 0x1 P2P',
+    'powered_changed() technology 0x1 enabled=0', '__connman_technology_update_rfkill() index 1 soft 1 hard 0',
+    'g_supplicant_interface_p2p_group_add() Unable to start p2p group',
+    'interface_p2p_group_add_result() P2P group add failure fi.w1.wpa_supplicant1.UnknownError',
+    'p2p_device_config_result() Unable to set P2P Device configuration: fi.w1.wpa_supplicant1.InvalidArgs',
+    'technology_disable() technology 0x1 disable']);
+assert(/ enable 17$/.test(c[0]), c[0]);
+assert.deepStrictEqual(power[1].split('\n').slice(1, -1).map(function (l) { return l.replace(/^.* kernel: /, ''); }), drv);
+assert.deepStrictEqual(power[2].split('\n').slice(1, -1).map(function (l) { return l.replace(/^[^\]]*\]: wifi: /, ''); }), kept);
+assert(power.join('').indexOf('Home Net') < 0 && power.join('').indexOf('Car Hotspot') < 0, 'no network name');
+
+up = [];
+for (i = 0; i < 205; i++) up.push('Dec 16 07:11:00.' + String(i).padStart(6, '0') + ' mgu mgu-uplink[900]: wifi: taking wlan0: ' + i);
+fs.writeFileSync(UPLINK, up.join('\n') + '\n');
+var u = collect('wifi-power.txt').split(/^-- /m)[3].split('\n').slice(1, -1);
+assert(u.length === 200 && / 5$/.test(u[0]) && / 204$/.test(u[199]), 'the uplink\'s last 200');
+fs.writeFileSync(CONNMAN, '');
+fs.writeFileSync(UPLINK, '');
+var kl = [];
+for (i = 0; i < 105; i++) kl.push('[ ' + (100 + i) + '.000000] dhd_wl_ioctl: dongle is not up ' + i);
+fs.writeFileSync(KERNEL, '');
+fs.writeFileSync(DMESG, kl.join('\n') + '\n');
+var dk = collect('wifi-power.txt').split(/^-- /m)[2].split('\n').slice(1, -1);
+assert.strictEqual(dk.length, 101, 'the first 50, a count, the last 50');
+assert(/ up 0$/.test(dk[0]) && / up 49$/.test(dk[49]) && dk[50] === '(5 lines left out)' && / up 55$/.test(dk[51]) && / up 104$/.test(dk[100]), dk.slice(48, 52).join('|'));
+fs.writeFileSync(DMESG, kl.slice(0, 80).join('\n') + '\n');
+dk = collect('wifi-power.txt').split(/^-- /m)[2].split('\n').slice(1, -1);
+assert(dk.length === 80 && / up 0$/.test(dk[0]) && / up 79$/.test(dk[79]), 'up to 100: every line, in order');
+fs.writeFileSync(DMESG, '');
+console.log('ok   wifi-power.txt: connman\'s technology names, power lines and P2P failures, the Wi-Fi driver\'s failures (from the journal, else dmesg), the uplink\'s take and give-back lines, the driver\'s first 50 and last 50, connman\'s and the uplink\'s last 300 and 200, matched from the message\'s start, no network names');
 
 fs.writeFileSync(KERNEL, '');
 fs.writeFileSync(DMESG, '[   29.966111] ETHER_TYPE_802_1X[p2p-wfd0-1] [TX]: ver 2, type 3, replay 1\n[   30.111144] DHCP[p2p-wfd0-1] - REQUEST [TX]\n');
@@ -413,6 +498,8 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
     var IDS = ['WBA5R1C50KAB12345', 'AB12345', '4e:56:8d:d6:ba:f4', 'Alex Home WiFi', '203.0.113.77', 'Alex\'s iPhone', 'ghp_FAKEtoken0123456789abcdefghijklmnop'];
     put('var/opt/cluster-render/log/cluster-render.log', '2026-11-14 21:05:00.100 W INCIDENT map lost for WBA5R1C50KAB12345\n');
     put('var/opt/waze-on-cluster/log/waze-on-cluster.log', '2026-11-14 21:04:59.900 W INCIDENT peer 4e:56:8d:d6:ba:f4 gone\n');
+    put('run/waze-on-cluster/gpu-egl.txt', 'compute: verified 4096 blocks\n');
+    put('run/waze-on-cluster/gpu-cl.txt', 'opencl: unavailable\n');
     put('run/waze-on-cluster-journal/journal.log', '2026-11-14T20:59:12.500000Z waze-on-cluster-journal.service node[700]: journal-keep: boot 99ffee00, up 12 s\n' +
         '2026-11-14T21:00:00.000000Z kernel: connecting with4e:56:8d:d6:ba:f4 ssid "Alex Home WiFi", len (14)\n' +
         '2026-11-14T21:00:01.000000Z carplay.service carplay[812]: device name: Alex\'s iPhone\n');
@@ -464,6 +551,8 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
     var srv = serve('answer'), r;
     try { r = run(); } finally { srv.kill(); }
     var f = r.files;
+    assert.strictEqual(f['run-waze-on-cluster-gpu-egl.txt'], 'compute: verified 4096 blocks\n');
+    assert.strictEqual(f['run-waze-on-cluster-gpu-cl.txt'], 'opencl: unavailable\n');
     ['cluster-render.log', 'waze-on-cluster.log', 'kept-journal.log', 'kept-journal.log.1', 'kept-journal-20261114T195000Z-shutdown.log',
         'samples.log', 'samples.log.1',
         'waze-on-cluster.local.conf', 'patchd-logs.json', 'incidents.txt', 'wifi.txt', 'time.txt'].forEach(function (n) {

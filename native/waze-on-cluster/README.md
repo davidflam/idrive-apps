@@ -131,8 +131,16 @@ cluster stream is live. When the stream ends, stays blank for `blank_ms`
 (10 s) or freezes for `freeze_ms` (10 s), the slot goes back to the
 cluster's own content until the next picture. The render runs from boot and
 decodes whether or not the map is shown, since the phone sends a keyframe
-only when its stream starts: a render that missed the start shows nothing
-until the phone reconnects. While cluster-render reports the map's target
+only when its stream starts. A render that missed the start, or whose
+decoder gave up, has no picture (status `Stream lost`): with CarPlay it
+asks the phone for a keyframe through carplay, at once and then less and
+less often while the picture stays lost, and the map returns at the next
+keyframe, usually within seconds, with no reconnect (PATCH.md "Keyframe
+cadence"). With Android Auto, or without the patch in memory, the map
+returns when the source next sends a keyframe. The receiver stays
+joined and logs the wait for SPS/IDR and for decoded output separately.
+The probe report counts late joins and recoveries.
+While cluster-render reports the map's target
 parked, waiting or unavailable (the cluster shows other content in the slot,
 the slot is locked, the HUD gives way to BMW's lists and pop-ups), or its host hides it,
 one picture a second is made and none is sent; the newest goes the moment
@@ -280,6 +288,17 @@ HUD map steps aside while BMW's HUD lists and pop-ups show (never for route guid
 unless **Keep HUD map over BMW's pop-ups** is ticked. **Own settings for
 this driver** gives the driver profile in use its own copy of these
 settings.
+
+**BMW's own route.** While BMW's navigation guides a route of its own, the
+map is off on the cluster and the HUD, so they show BMW's map and route,
+and it comes back where **Show on** puts it once the route ends. The tool
+reads that from the navigation's Guidance service (0xFB1A): guidanceState
+active (2) with no phone named in guidingProvider (`src/guided_card.h`,
+`GuidedCard::bmw_route`). A CarPlay or Android Auto route the navigation
+shows never sets guidanceState: the navigation keeps a state of its own
+for a phone's guidance and names the phone in guidingProvider, so a
+phone's route never takes the map away. The app shows **Hidden while BMW
+navigation guides**. With `guidance = 0` the map stays.
 
 **Inside another app's scene.** An app that shows a scene file on a target
 with `layers` 1 can host the map there (cluster-render PROTOCOL.md
@@ -456,6 +475,11 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
   When the readouts go, the newest frame is sent whole again before the
   map goes back to the centre; the HUD always gets the whole frame. An
   older app sends no cover: nothing is cut.
+  A recent app also sends a bounded timing summary in `stats` about every
+  15 seconds. The service logs it as `dash stats`, together with the largest
+  interval it received between consecutive heartbeats. These diagnostics
+  are limited to one line every 10 seconds and do not change the 1.5-second
+  fail-safe.
 - **What to expect.** While the map fills the panel the gauges are hidden
   and the app's readouts show in their place; the cluster's warnings still
   take it off screen. The map is sent at 1536x576 for its frame rate: a
@@ -485,7 +509,7 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
   down to multiples of eight. The command `{"cmd":"perf","scale":"100",
   "adaptive":"0","fixed_fps":"20"}` selects native size at up to 20 fps.
   Valid scales are 100, 110, 125, 150, 175 and 200. The fixed rate is
-  20, 25 or 30 (default 30). Status reports `perf_scale` and
+  20, 24, 25 or 30 (default 30). Status reports `perf_scale` and
   `perf_fixed_fps`. Both remain stored while adaptive mode is on.
   Fixed 1x compact panel maps request `native_detail` when map updates
   are enabled. The renderer can reuse matching blocks during vertical
@@ -520,6 +544,48 @@ the central 1088x480 map area. Unticked, the default, nothing changes.
   its own (an update, a crash) already takes the new size while CarPlay
   still sends the old one: the picture is scaled to fit, stretched, until
   the restart.
+
+### Head unit GPU diagnostic
+
+The hybrid package leaves the separate diagnostic off to avoid competing
+with the renderer. Its automated log export includes `cluster-render.log`,
+where the renderer reports `hybrid RGB:` decisions.
+
+With `gpu_probe = 1` and `cluster_target = panel`, the service
+waits ten seconds after the first decoded picture and starts two low-priority
+helpers in sequence, once per service run. Each has a seven-second alarm
+and an eight-second parent timeout. The capture service copies up to
+three decoded YUV atlases into an anonymous memory file before masking
+or scaling. Only the EGL child receives it. No pictures are written to
+the reports. The renderer selects the live packer independently.
+
+Export logs in the same session. Look for `gpu-probe:` in
+`waze-on-cluster.log` and the two files below. A missing driver, a missing
+headless context or a timeout is a useful result. The existing GL probe
+in the app tests RAMSES effects separately.
+
+- `run-waze-on-cluster-gpu-egl.txt` reports the headless EGL path, DMA-BUF
+  import and fence flags, GPU renderer, GLES version and compute limits.
+  On ES 3.1 hardware each `rgb:` pass fits RGB565 endpoints and selectors
+  for all 4x4 blocks of one sampled atlas. It compares all eight bytes per
+  block with the two-thread CPU packer. This excludes dirty-region
+  selection, dictionary updates and display transfer. With no valid input
+  the synthetic grayscale and histogram test runs instead. Known software
+  renderers skip both trials in the shipped helper.
+- `run-waze-on-cluster-gpu-cl.txt` reports whether the Intel CM runtime
+  loads and lists GPU devices and sharing capabilities exposed by OpenCL.
+  An advertised extension alone does not demonstrate surface sharing.
+
+Times are elapsed microseconds. Compare `cpu_us` with `total_us` on warm
+passes of the same size. GPU total includes upload, compute with waits
+and readback. It excludes shader compilation, input capture, allocation
+and verification. The first dispatch can include lazy driver compilation.
+A mismatch or a slow GPU pass (1.5 seconds cold, 100 ms warm) stops RGB
+sampling. Check `mismatch`, `endpoints` and `selectors` for block counts.
+The separate synthetic fallback retains its 50 ms cutoff.
+
+On a host with Mesa GLES 3.1, run `make test-gpu-rgb` to check the shader
+against the CPU on generated inputs, including a 1920x720 atlas.
 
 ### Logs
 

@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+Measure how long decoded pictures wait for the main loop and how many are
+replaced there by a newer picture. Keep the latest-picture hand-off unchanged.
+
+Log bounded dashboard timing summaries from the app together with the
+largest interval observed between heartbeat messages. The diagnostic data
+does not change the 1.5-second safety timeout.
+
+Check rollback against the upstream releases through 0.17.1 and keep the
+local stock frame-rate expectation separate from the upstream tags.
+
+Classify a decoder that joins an active stream after its only SPS/IDR as a
+late join. Keep the receiver joined for the next source keyframe, report the
+arrival of SPS or IDR separately from decoded output when they occur in
+different samples, and measure the wait. The CarPlay recovery request runs alongside these
+measurements. The service and CarPlay keep running.
+
+Report only the one- and two-thread packing modes supported by the shared
+renderer in the CPU benchmark. Use two threads for the GPU comparison.
+
+Allow 24 fps as a fixed map rate alongside 20, 25 and 30 fps. Existing
+settings and automatic profiles keep their rates.
+
+Keep the standalone GPU diagnostic off by default during the renderer's
+hybrid RGB trial. Share its compute shader with the renderer.
+
+Compare experimental GPU RGB block compression with the CPU packer on
+up to three decoded panel pictures. Report timing and differing block
+counts without exporting pictures or changing the live map.
+
+Collect head-unit GPU capabilities and a bounded synthetic compute trial
+once per service run after the first full-panel stream starts. Include
+both diagnostic reports in the log export when enabled.
+
 Send the renderer inward-rounded cover hints when supported. Let
 adaptive profiles reduce detail under sustained rendering pressure
 even with spare upload capacity. Keep fixed resolutions unchanged.
@@ -146,6 +179,46 @@ render's status gives `always_packed` as it runs. It is the app's
 "Smoother map (experimental)" checkbox; it takes effect at the next
 head-unit start, and is kept like every opt-in setting (a removal, Undo
 update, a reinstall).
+## 0.17.1
+
+The CarPlay patch applies, and Maps on cluster can be removed: 0.17.0 left
+out a file the CarPlay patch needs.
+
+## 0.17.0
+
+The app's **Cluster map colours** (Auto, Light or Dark; Dark, the cluster as
+BMW ships it, by default) reach CarPlay's cluster map and apply at once.
+
+The app's **Same Apple Maps view on both screens** reaches CarPlay at the iPhone's
+next connection, and is turned off again when CarPlay keeps disconnecting
+with it.
+
+## 0.16.10
+
+When the CarPlay map on the cluster loses its picture (`Stream lost`), the
+head unit asks the phone for a new one, so the map comes back by itself,
+usually within seconds, without reconnecting the phone.
+
+## 0.16.9
+
+Save logs' wifi-power.txt also holds connman's errors when the car's P2P
+(wireless CarPlay and Android Auto) fails to start, and the Wi-Fi chip's
+failures: a hung or crashed chip, firmware that did not load, commands that
+timed out.
+
+## 0.16.8
+
+Save logs adds wifi-power.txt: connman's lines about powering the car's
+Wi-Fi and P2P on and off, and the Internet uplink's about taking and giving
+back the car's Wi-Fi, over the current boot. They show when the car switched
+its own Wi-Fi off just after starting it, which stops wireless CarPlay.
+
+## 0.16.7
+
+While BMW's navigation guides a route of its own, the map is off on the
+cluster and the HUD, so they show BMW's map and route; it comes back once
+the route ends. A CarPlay or Android Auto route never hides it.
+
 ## 0.16.6
 
 CarPlay and Android Auto maps skip extra picture conversions above 30 fps

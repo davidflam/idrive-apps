@@ -3,11 +3,13 @@
 /* AppNotes: the app's notes made safe for one log line, and at most a burst
  * and then kPerMinute a minute. */
 #include "app_note.h"
+#include "dash_stats.h"
 
 #include <cstdio>
 #include <string>
 
 using woc::AppNotes;
+using woc::DashStats;
 
 static int failed = 0;
 static void ok(const char *name, bool cond)
@@ -48,6 +50,27 @@ int main()
     AppNotes back;
     back.take(5000);
     ok("a clock going back takes nothing extra", back.take(1000) && back.take(1000));
+
+    DashStats dash;
+    int64_t maximum = -1;
+    dash.live(1000);
+    ok("the first dashboard timing report has no invented interval",
+       dash.report(1000, &maximum) && maximum == 0);
+    dash.live(1500);
+    dash.live(10999);  // includes a delay longer than the fail-safe
+    ok("dashboard timing is limited independently to one report per 10 s",
+       !dash.report(10999, &maximum));
+    dash.live(11000);
+    ok("a delayed interval survives the rate limit and timeout",
+       dash.report(11000, &maximum) && maximum == 9499);
+    dash.live(11500);
+    dash.reset();
+    dash.live(20000);
+    dash.live(20500);
+    ok("live 0 or disconnect starts a new interval window", !dash.report(20999, &maximum));
+    dash.live(21000);
+    ok("the reset window contains only new live heartbeats",
+       dash.report(21000, &maximum) && maximum == 500);
     std::printf("%s\n", failed ? "FAILED" : "all ok");
     return failed ? 1 : 0;
 }

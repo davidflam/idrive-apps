@@ -8,13 +8,11 @@
   "words": {
     "Patch": "Zastosuj poprawkę",
     "Remove patch": "Usuń poprawkę",
-    "Zoom out": "Oddal",
-    "Zoom in": "Przybliż",
     "General": "Ogólne",
     "Logs": "Logi",
     "Restart head unit": "Uruchom ponownie jednostkę główną",
     "Hide BMW's turn box": "Ukryj okno manewrów BMW",
-    "Turn card: {0}": "Karta manewru: {0}",
+    "Turn card": "Karta manewru",
     "Below the arrow": "Pod strzałką",
     "At the top": "Na górze",
     "Show an example": "Pokaż przykład",
@@ -51,6 +49,7 @@
     "Error": "Błąd",
     "Frozen": "Zamrożona",
     "Waiting for the phone": "Oczekiwanie na telefon",
+    "Hidden while BMW navigation guides": "Ukryta podczas prowadzenia przez nawigację BMW",
     "Zoom: {0}": "Powiększenie: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "Ukryj kartę manewrów telefonu",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "Tylko z wyłączoną rozdzielczością adaptacyjną",
     "Only with adaptive resolution on": "Tylko z włączoną rozdzielczością adaptacyjną",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; naciśnij, aby zmienić",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; naciśnij, aby zmienić",
     "Adaptive resolution": "Rozdzielczość adaptacyjna",
     "Adjusts map detail to keep motion smooth": "Dostosowuje szczegółowość mapy, aby zachować płynność ruchu",
     "Reduce on the GPU (experimental)": "Zmniejszanie na GPU (eksperymentalne)",
@@ -145,6 +145,13 @@
     "Quality": "Jakość",
     "Balanced": "Zrównoważony",
     "Performance": "Wydajność",
-    "Profile: {0}": "Profil: {0}"
+    "Profile: {0}": "Profil: {0}",
+    "Auto": "Automatycznie",
+    "Cluster map colours": "Kolory mapy na zegarach",
+    "Light": "Jasne",
+    "Dark": "Ciemne",
+    "Same Apple Maps view on both screens": "Ten sam widok Apple Maps na ekranach",
+    "(from next connection)": "(od nowego połączenia)",
+    "Turned off: CarPlay kept disconnecting": "Wyłączono: CarPlay ciągle się rozłączał"
   }
 }

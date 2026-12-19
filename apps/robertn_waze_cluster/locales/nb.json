@@ -8,13 +8,11 @@
   "words": {
     "Patch": "Bruk patch",
     "Remove patch": "Fjern patch",
-    "Zoom out": "Zoom ut",
-    "Zoom in": "Zoom inn",
     "General": "Generelt",
     "Logs": "Logger",
     "Restart head unit": "Start hovedenheten på nytt",
     "Hide BMW's turn box": "Skjul BMWs svinganvisning",
-    "Turn card: {0}": "Svingkort: {0}",
+    "Turn card": "Svingkort",
     "Below the arrow": "Under pilen",
     "At the top": "Øverst",
     "Show an example": "Vis et eksempel",
@@ -51,6 +49,7 @@
     "Error": "Feil",
     "Frozen": "Frosset",
     "Waiting for the phone": "Venter på telefonen",
+    "Hidden while BMW navigation guides": "Skjult mens BMW-navigasjonen veileder",
     "Zoom: {0}": "Zoom: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "Skjul telefonens svinganvisning",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "Bare med adaptiv oppløsning av",
     "Only with adaptive resolution on": "Bare med adaptiv oppløsning på",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; trykk for å bytte",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; trykk for å bytte",
     "Adaptive resolution": "Adaptiv oppløsning",
     "Adjusts map detail to keep motion smooth": "Justerer kartdetaljene for jevn bevegelse",
     "Reduce on the GPU (experimental)": "Forminsk på GPU (eksperimentell)",
@@ -145,6 +145,13 @@
     "Quality": "Kvalitet",
     "Balanced": "Balansert",
     "Performance": "Ytelse",
-    "Profile: {0}": "Profil: {0}"
+    "Profile: {0}": "Profil: {0}",
+    "Auto": "Auto",
+    "Cluster map colours": "Kartfarger i instrumentpanel",
+    "Light": "Lys",
+    "Dark": "Mørk",
+    "Same Apple Maps view on both screens": "Samme Apple Maps-visning på begge skjermer",
+    "(from next connection)": "(ved ny tilkobling)",
+    "Turned off: CarPlay kept disconnecting": "Slått av: CarPlay koblet fra gang på gang"
   }
 }

@@ -3,6 +3,14 @@
 Tools and apps for the iDrive 7 head unit (MGU) of a BMW, installed from the
 mgu Store. Versions and CHANGELOG rules: `CONTRIBUTING.md`.
 
+## HMI pages
+
+Before building or changing anything on an app's page on the head unit,
+look through the native components available (the stock BMW apps' pages
+and the SDK show them) and pick the best one for each job, as a UI/UX
+designer would, rather than copying the nearest existing row or making
+everything labels and buttons.
+
 ## Pull requests by AI agents
 
 A pull request opened, or mostly written, by an AI agent says in its

@@ -126,10 +126,26 @@ The app is in the head unit's display language.
   scale -50 to 100 kW, its ends and 0 under it, beyond held at the ends, a
   white mark at 0; filled from 0 right to the power driving, blue, magenta
   near 100 kW, or left to it recuperating, green, darker at 0 and brighter
-  at the power, with a glow),
-  and in a band at the bottom of the cluster, on the left (left of the
-  cluster's seat-belt light), the range and the high-voltage battery's
-  charge over a bar, and the consumption, the range and the charge from the
+  at the power, with a glow). While visible, the app checks power every
+  100 ms. The number and bar use a weighted average of the last three
+  display samples (1:2:1). When power changes direction the display passes
+  through zero. The renderer slides the bar to each new level over 100 ms.
+  A step in power normally takes about 300 ms to reach the bar's end
+  position after the first sample. A missing reading clears the indicator
+  immediately. The trip average uses the unfiltered readings.
+  The speed display also checks the latest vehicle reading every 100 ms,
+  without extra requests to the car. To avoid flicker, the display steps
+  up from 40 to 41 at 40.5 km/h and back down below 40.4 km/h. The same
+  rule applies at other speeds except at zero, where normal rounding applies.
+  Missing or stale speed clears the number and releases the full-screen map.
+  The other readouts keep their 500 ms interval. The app renews its
+  request to eDrive once a second. A separate 300 ms timer on the same
+  event loop confirms the dashboard only after a new successful update
+  within the last 500 ms, with fresh speed and all required layers shown.
+  If the app stalls, the service still restores the gauges after 1.5 s.
+  The bottom band shows the range, high-voltage battery charge and average
+  consumption to the left of the seat-belt light. The range and charge
+  appear above a bar and come from the
   [eDrive](https://github.com/cauliflowermossgrape/idrive7-apps) app when it
   is installed (its charge read from the battery's own unit, and its range,
   learned from how the car is driven, while eDrive is open; otherwise the
@@ -178,9 +194,32 @@ The app is in the head unit's display language.
   the gauges around it, as before. The values are in km/h, °C and km
   whatever the car is set to. Untick it and restart to go back. Not yet
   tried on a car.
+
+  During continuous full-screen operation, `dash stats` in the exported
+  log summarises about 15 seconds per line. `ms` and `ticks` give the
+  duration and number of 100 ms callbacks. `lag_max` is the largest
+  excess over 100 ms between callbacks and `late50` counts delays of at
+  least 50 ms. `tx_max` and `rx_max_ms` give the largest heartbeat gaps
+  at the app and service. These maxima can come from different intervals.
+  `poll_max`, `fast_max` and `full_max` are the longest vehicle poll,
+  intermediate callback and full callback in ms. Polling is part of the
+  callback. Each `speed` and `kw` group gives distinct sample timestamps
+  observed, changed labels submitted, maximum age at first observation
+  in ms, maximum processing time including submission in microseconds,
+  and maximum input age at text submission in ms. Ages use vehicle or
+  eDrive timestamps. The counts omit intermediate samples replaced
+  between ticks. These timings end before physical display.
+- **Cluster map colours** (CarPlay only): **Dark** (the default) keeps the
+  cluster map dark, as BMW has it; **Light** keeps it light; **Auto**
+  follows the car's day and night.
+- **Same Apple Maps view on both screens** (CarPlay only): the cluster
+  shows Apple Maps as the head unit's screen does. It takes effect when the
+  iPhone next connects; until then the row says **(from next connection)**.
+  If CarPlay keeps disconnecting with it, it turns itself off and says so
+  under the row.
 - **CarPlay Wi-Fi** (CarPlay only): the Wi-Fi band your iPhone uses.
-- **Zoom out / Zoom in** (Android Auto only): out shows more map, in shows
-  bigger text.
+- **Zoom** (Android Auto only): a slider; to the left shows more map, to
+  the right bigger text.
 - **Hide phone's turn card** (Android Auto only): hides Google Maps' own
   turn card at the top of the map.
 
@@ -340,7 +379,9 @@ the same `{n}`, and every HMI language its text file.
 | Keep HUD map over BMW's pop-ups: unticked (the default) and ticked | ![](docs/main-hud-keep-off.png) ![](docs/main-hud-keep-on.png) |
 | HUD disabled after errors | ![](docs/main-hud-disabled.png) |
 | CarPlay | ![](docs/main-carplay.png) |
+| Turn card, and open | ![](docs/main-turn-card.png) ![](docs/main-turn-card-open.png) |
 | Android Auto | ![](docs/main-aa-on.png) |
+| Android Auto's Zoom | ![](docs/main-aa-zoom.png) |
 | Android Auto alone patched, the cluster map showing | ![](docs/main-aa-only.png) ![](docs/main-aa-only-map.png) |
 | Android Auto not supported | ![](docs/main-aa-unsupported.png) |
 | A change waiting for a restart | ![](docs/main-restart-pending-aa.png) ![](docs/main-restart-pending.png) |
@@ -380,6 +421,7 @@ Enter starts or stops a fake CarPlay stream.
 | `src/edrive_share.js` | the battery's charge and the range as the eDrive app shares them and the battery's power (`/tmp/mgu-edrive.json`, asked for in `/tmp/mgu-edrive-wanted.json`) |
 | `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption, and the song playing (HmiMediaState, and the phone's MediaPlayer for its title), over SOME/IP; the odometer; this drive's average consumption from eDrive's power |
 | `src/dashboard.js`, `src/dash_font.js`, `src/dash_font_inter.js` | the readouts over the map on the whole cluster, and their fonts: Inter Display (the song's Hebrew letters from Noto Sans Hebrew, written right to left), drawn ahead of time by `tools/make_dash_font.py` (OFL 1.1, `package/LICENSE-OFL-1.1.txt`) |
+| `src/dashboard_stats.js` | dashboard timer, heartbeat and instrument timing summaries |
 | `src/cluster_render_client.js`, `src/cluster_render_text.js` | copies of cluster-render's Node client (MPL-2.0) and text helper (`native/cluster-render/js/`) |
 | `src/cover_art.js`, `src/jpeg_decoder.js` | the album's cover beside the song: the head unit's JPEG for the phone's player, read and made a small rounded square; jpeg-js's decoder (BSD-3 and Apache-2.0, `LICENSE-jpeg-js.txt`) |
 | `src/qr.js`, `src/qrcodegen.js` | the QR code PNG; Project Nayuki's generator (MIT, `LICENSE-qrcodegen.txt`) |

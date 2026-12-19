@@ -9,12 +9,14 @@
 #
 #   make test                 every host test: the kit, slot arbitration, the
 #                             RAMSES console reader, the upload governor, the
-#                             stack, layers, compositor, video composites and
-#                             hidden tiles on a fake renderer, the receive buffer,
+#                             upload's step timings, the stack, layers,
+#                             compositor, video composites and hidden tiles
+#                             on a fake renderer, the receive buffer,
 #                             scene files and their edits, the settings and their
 #                             drop-ins, the service over its socket
 #                             with the C++ client, its memory over a day of
 #                             idling on a simulated clock, and the Node client
+#   make map-bench            simulate native 25 fps map updates on the host
 #   make test-kit             the kit's tests alone (for producers that link it)
 #   make test-x86             the C++ tests built and run with the unit's
 #                             toolchain in Docker (x86-64: the SSE2 paths)
@@ -60,11 +62,11 @@ T = $(BUILD)/target
 H = $(BUILD)/host
 
 KIT_SRC  = kit/dirty_tiles.cpp kit/yuv_atlas.cpp kit/block_pack.cpp kit/palette.cpp
-CORE_SRC = src/slots.cpp src/governor.cpp src/stack.cpp src/recv_buffer.cpp src/layer.cpp src/map_upload.cpp src/video_layer.cpp \
+CORE_SRC = src/hybrid_pack.cpp src/rgb_process.cpp src/thread_stats.cpp src/stage_times.cpp src/slots.cpp src/governor.cpp src/stack.cpp src/recv_buffer.cpp src/layer.cpp src/map_upload.cpp src/video_layer.cpp \
            src/video_composite.cpp src/mesh_layer.cpp src/occlusion.cpp src/asset.cpp src/canvas.cpp src/curves.cpp src/compositor.cpp src/scene_file.cpp \
            src/scene_edit.cpp src/text_layer.cpp \
            src/server.cpp src/service.cpp src/dcsm2_port.cpp src/dcsm27_port.cpp src/ramses_console.cpp \
-           src/ceiling_memory.cpp src/link_trace.cpp src/loss_guard.cpp client/protocol.cpp src/log.cpp
+           src/ceiling_memory.cpp src/link_trace.cpp src/link_probe.cpp src/loss_guard.cpp client/protocol.cpp src/log.cpp
 CORE_H   = $(wildcard src/*.h kit/*.h include/cluster_render/*.h)
 UNIT_SRC = src/main.cpp src/settings.cpp src/head_unit.cpp src/refused.cpp src/holds.cpp src/unit_idrive7.cpp src/ramses_dlt.cpp src/graph_ramses19.cpp src/dcsm2_link.cpp src/config.cpp dcsm/dcsm_client.cpp
 UNIT8_SRC = src/main.cpp src/settings.cpp src/head_unit.cpp src/refused.cpp src/holds.cpp src/unit_idrive8.cpp src/graph_ramses27.cpp src/config.cpp
@@ -74,8 +76,8 @@ CLIENT_SRC = client/client.cpp client/protocol.cpp client/text.cpp
 .PHONY: all codec-bench test test-cpp test-js test-kit test-kit-bin test-x86 test-x86-in-docker test-kit-x86 test-kit-x86-in-docker image target target-in-docker \
 	test-ramses test-ramses27 test-dlt clean
 
-KIT_TESTS = $(H)/map_upload_test $(H)/yuv_atlas_test $(H)/frame_clock_test $(H)/block_pack_test $(H)/palette_test
-CPP_TESTS = $(H)/log_test $(H)/slots_test $(H)/governor_test $(H)/ceiling_test $(H)/compositor_test $(H)/video_composite_test \
+KIT_TESTS = $(H)/map_upload_test $(H)/yuv_atlas_test $(H)/frame_clock_test $(H)/block_pack_test $(H)/map_perception_test $(H)/palette_test
+CPP_TESTS = $(H)/hybrid_pack_test $(H)/rgb_process_test $(H)/thread_stats_test $(H)/stage_times_test $(H)/log_test $(H)/slots_test $(H)/governor_test $(H)/ceiling_test $(H)/compositor_test $(H)/video_composite_test \
 	$(H)/occlusion_test \
 	$(H)/service_test $(H)/idle_memory_test \
 	$(H)/dcsm2_port_test $(H)/ramses_console_test $(H)/ramses_dlt_test $(H)/dcsm27_port_test $(H)/generation_test $(H)/holds_test \
@@ -171,6 +173,26 @@ $(KO)/%.o: %.cpp
 
 -include $(wildcard $(O)/*/*.d $(KO)/*/*.d)
 
+$(H)/hybrid_pack_test: $(O)/test/hybrid_pack_test.o $(O)/src/hybrid_pack.o $(O)/src/rgb_process.o $(O)/kit/block_pack.o $(O)/src/log.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
+
+$(H)/rgb_process_test: $(O)/test/rgb_process_test.o $(O)/src/rgb_process.o $(O)/src/log.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
+
+$(H)/thread_stats_test: $(O)/test/thread_stats_test.o $(O)/src/thread_stats.o
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+.PHONY: test-hybrid-gl
+test-hybrid-gl: $(H)/hybrid_pack_test $(H)/rgb_worker
+	$< $(abspath $(H)/rgb_worker)
+
+$(H)/rgb_worker: src/rgb_worker.cpp $(wildcard kit/*.h src/*.h)
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) $(HOSTINC) -DRGB_WORKER_TEST -o $@ $< -ldl -pthread
+
+$(H)/stage_times_test: $(O)/test/stage_times_test.o $(O)/src/stage_times.o
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
 $(H)/log_test: $(O)/test/log_test.o $(O)/src/log.o
 	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
 
@@ -186,8 +208,15 @@ $(H)/ramses_dlt_test: $(O)/test/ramses_dlt_test.o $(O)/src/ramses_dlt.o $(O)/src
 $(H)/governor_test: $(O)/test/governor_test.o $(O)/src/governor.o $(O)/src/log.o
 	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
 
-$(H)/ceiling_test: $(O)/test/ceiling_test.o $(O)/src/ceiling_memory.o $(O)/src/link_trace.o $(O)/src/governor.o \
+$(H)/ceiling_test: $(O)/test/ceiling_test.o $(O)/src/ceiling_memory.o $(O)/src/link_trace.o $(O)/src/link_probe.o $(O)/src/governor.o \
 		$(O)/src/log.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
+
+.PHONY: map-bench
+map-bench: $(H)/map_bench
+	$(H)/map_bench
+
+$(H)/map_bench: $(O)/test/map_bench.o $(CORE_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
 
 $(H)/compositor_test: $(O)/test/compositor_test.o $(CORE_OBJ)
@@ -249,8 +278,8 @@ $(H)/idle_memory_test: $(O)/test/idle_memory_test.o $(CORE_OBJ) $(O)/client/clie
 $(H)/host_service: $(O)/test/host_service.o $(CORE_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
 
-$(H)/map_upload_test: $(KO)/test/map_upload_test.o $(KO)/kit/map_geometry.o $(KO)/kit/dirty_tiles.o
-	$(CXX) $(CXXFLAGS) -o $@ $^
+$(H)/map_upload_test: $(KO)/test/map_upload_test.o $(KO)/src/map_upload.o $(KO)/kit/map_geometry.o $(KO)/kit/dirty_tiles.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
 
 $(H)/yuv_atlas_test: $(KO)/test/yuv_atlas_test.o $(KO)/kit/yuv_atlas.o
 	$(CXX) $(CXXFLAGS) -o $@ $^
@@ -270,6 +299,9 @@ codec-bench: $(H)/codec_bench
 $(H)/block_pack_test: $(KO)/test/block_pack_test.o $(KO)/kit/block_pack.o $(KO)/kit/yuv_atlas.o
 	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
 
+$(H)/map_perception_test: $(KO)/test/map_perception_test.o $(KO)/kit/block_pack.o $(KO)/kit/yuv_atlas.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
+
 $(H)/frame_clock_test: $(KO)/test/frame_clock_test.o
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
@@ -284,7 +316,7 @@ target:
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w/cluster-render" -w /w/cluster-render $(IMAGE) \
 		make -s -j$(JOBS) BUILD=$(BUILD) target-in-docker
 
-target-in-docker: $(T)/cluster-render $(T)/cluster-render-idrive7 $(T)/cluster-render-idrive8 \
+target-in-docker: $(T)/cluster-rgb-worker $(T)/cluster-render $(T)/cluster-render-idrive7 $(T)/cluster-render-idrive8 \
 	$(T)/libcluster_render_client.a
 
 $(T)/stub/$(RAMSES_SONAME): abi/libramses19.symbols
@@ -314,6 +346,12 @@ LAUNCH_FLAGS  = $(TARGET_BIN_FLAGS) $(HOSTINC) -pthread
 IDRIVE7_FLAGS = $(TARGET_BIN_FLAGS) $(CPPFLAGS) -pthread
 IDRIVE8_FLAGS = $(TARGET_BIN_FLAGS) $(CPPFLAGS27) -pthread
 LD_UNIT       = -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 -Wl,--gc-sections -Wl,--as-needed
+
+$(T)/cluster-rgb-worker: src/rgb_worker.cpp $(wildcard kit/*.h src/*.h)
+	@mkdir -p $(@D)
+	g++ $(SHARED_FLAGS) $(LD_UNIT) -o $@ $< -ldl
+	strip $@
+	$(PYTHON) dcsm/tools/abi.py check $@ dcsm/abi/libvsomeip3.so.3.symbols
 
 $(T)/shared/kit/%.o: kit/%.cpp
 	@mkdir -p $(@D)

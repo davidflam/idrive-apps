@@ -537,6 +537,9 @@ public:
      * holds them. */
     uint32_t fps_cap(uint64_t owner, const FpsRequest **by = nullptr) const;
     Governor &governor() { return governor_; }
+    /* Where the video layers' uploads and the flushes spend their time
+     * (stage_times.h). */
+    StageTimes &stage_times() { return stage_times_; }
     /* The target's layers whose change waits to uncover a video's tiles
      * (defer_uncover). */
     uint32_t held_layers(int target) const { return targets_[target].held_n; }
@@ -944,6 +947,7 @@ private:
     Governor governor_;
     crk::UploadPacer pacer_;
     crk::UploadPacer share_;
+    StageTimes stage_times_;
     int64_t slow_flush_us_ = 150000;
     int64_t file_tick_ms_ = 0;
     int fade_ms_ = 0;

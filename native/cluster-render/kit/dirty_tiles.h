@@ -55,6 +55,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <memory>
 #include <vector>
 
 namespace crk {
@@ -70,15 +71,30 @@ struct PixelRect {
 
 struct UploadPlan {
     std::vector<PixelRect> rects;   /* disjoint; empty when nothing is to be written */
+    uint32_t grouped_writes = 0;    /* writes avoided by cost-based rectangle grouping */
+    size_t grouped_extra_bytes = 0; /* clean bytes included by that grouping */
     bool whole = false;             /* rects is the one whole-frame rectangle */
     uint32_t dirty_tiles = 0, tiles = 0;   /* dirty: to be written, settled ones included */
     uint32_t quiet_tiles = 0;       /* different, but not past the threshold: left as shown */
     uint32_t settled_tiles = 0;     /* quiet for settle_ms, so written */
     uint32_t deferred = 0;         // low-contrast side tiles held for the next pass
+    uint32_t optional_tiles = 0;   // peripheral candidates considered under the byte budget
+    uint32_t optional_admitted = 0;// candidates included in this plan
+    uint32_t fast_policy_tiles = 0;// dense contended tiles admitted before the full policy
     uint32_t hidden_tiles = 0;      /* passed hidden: not written (quiet_tiles counts those within the threshold) */
     uint32_t delta_tiles[kDeltaBins] = {};   /* the differing tiles by largest difference */
     size_t bytes = 0;               /* pixel bytes the rects carry */
+    /* Planner phase wall times. scan may use the caller plus one persistent
+     * worker; the remaining phases stay ordered because they update history. */
+    uint32_t total_us = 0, sample_us = 0, scan_us = 0, policy_us = 0, merge_us = 0;
+    /* Parallel scan diagnostics. Rows are planner tile rows. join_us is the
+     * caller's wait after it has drained the shared queue. */
+    uint32_t scan_caller_rows = 0, scan_helper_rows = 0;
+    uint64_t scan_join_us = 0, scan_helper_cpu_us = 0, scan_helper_wait_us = 0;
+    bool parallel_scan = false;
 };
+
+class ParallelTileScan;
 
 /* Plans each frame's write over the buffer, and remembers since when each
  * tile has been left quiet. Each plan is assumed written: a tile it writes is
@@ -88,8 +104,10 @@ public:
     /* threshold: the largest channel difference left unwritten (0: any
      * difference is written). settle_ms: how long a tile may stay quiet before
      * it is written (0: as long as it stays quiet). */
+    // scan_threads: 1 serial, 2 parallel when eligible, 0 adaptive.
     UploadPlanner(uint32_t w, uint32_t h, uint32_t bpp, uint32_t tile_w, uint32_t tile_h,
-                  uint32_t threshold = 0, int64_t settle_ms = 0);
+                  uint32_t threshold = 0, int64_t settle_ms = 0, unsigned scan_threads = 1);
+    ~UploadPlanner();
 
     /* Plans writing cur over a texture holding shown. shown null: the whole
      * frame. hidden (tiles(), row by row): nonzero for a hidden tile (above);
@@ -98,13 +116,20 @@ public:
      * others. Both are ignored when shown is null. */
     // side_height: Y plane height for a pressured I420 map. The middle
     // half keeps its normal threshold in each plane. Zero disables it.
-    // soft_bytes estimates compact payload (8 bytes per 4x4 I420
-    // picture block). Only moderate side changes compete for spare
-    // capacity. Detail due to settle always wins over the estimate.
+    // soft_bytes estimates the final encoded payload. tile_bytes_q8 is the
+    // caller's recent final bytes per admitted planner tile, times 256. Zero
+    // keeps the conservative geometric estimate. Only moderate side changes
+    // compete for spare capacity. Detail due to settle always wins.
+    // compute_tiles is a target for the total number of downstream tiles in
+    // this plan. Mandatory centre, strong, black-edge and deadline tiles may
+    // exceed it; optional side detail uses only the remaining capacity. Zero
+    // disables this second constraint and preserves the byte-only policy.
     UploadPlan plan(const uint8_t *shown, const uint8_t *cur, int64_t now_ms, const uint8_t *hidden = nullptr,
                     uint8_t *held = nullptr, bool want_delta = true, uint32_t side_height = 0,
                     size_t soft_bytes = 0, uint32_t packed_height = 0,
-                    std::vector<uint8_t> *blocks = nullptr);
+                    std::vector<uint8_t> *blocks = nullptr, size_t tile_bytes_q8 = 0,
+                    bool contention = false, bool diagnostics = false,
+                    bool allow_parallel = true, unsigned compute_tiles = 0);
     // Complete atlas tiles only. The caller still supplies masked pixels.
     void set_cover(const std::vector<PixelRect> &rects, uint32_t picture_h);
     size_t tiles() const { return (size_t)cols_ * rows_; }
@@ -123,8 +148,31 @@ private:
     std::vector<int64_t> quiet_since_;   /* per tile; -1: equal to what is shown */
     std::vector<uint8_t> priority_, covered_;
     std::vector<size_t> open_runs_, next_runs_;
+    std::unique_ptr<ParallelTileScan> parallel_;
+    unsigned scan_threads_;
+    // Keep dense, early-exit comparisons separate from fused tile scans.
+    struct ScanCost {
+        unsigned runs = 0;
+        double mean[2] = {};
+        bool parallel() const
+        {
+            if (runs < 8)
+                return runs % 2;
+            const bool faster = mean[1] < mean[0] * .95;
+            return runs % 32 == 31 ? !faster : faster;
+        }
+        void record(bool parallel, uint32_t us)
+        {
+            double &v = mean[parallel];
+            // Discard the initial pair, including lazy thread startup.
+            if (runs >= 2)
+                v = v ? .75*v + .25*us : us;
+            ++runs;
+        }
+    } scan_cost_[4];
     uint32_t quiet_ = 0;                 /* tiles the last plan left quiet, hidden ones within the threshold included */
     int64_t settle_due_ms_ = -1;
+    size_t side_cursor_ = 0;
 };
 
 /* plan() with no noise filter and no memory: every difference is written. */

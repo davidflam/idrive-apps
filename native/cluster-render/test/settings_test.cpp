@@ -147,6 +147,8 @@ int main()
         cld::Config c;
         define_keys(&c);
         ok("the shipped cluster-render.conf loads", c.load("cluster-render.conf", &err));
+        ok("the shipped renderer packs RGB on CPU", c.num("hybrid_rgb") == 0);
+        ok("experimental map profiles are opt-in", c.num("map_v2") == 0 && c.num("map_rd") == 0 && c.num("map_cache_mib") == 0);
         GovernorConfig budget;
         ok("the shipped upload budget", load_budget(c, &budget, &err) && budget.max_bps == 5500 * 1024 &&
            budget.floor_bps == 2000 * 1024 && budget.step_bps == 500 * 1024);

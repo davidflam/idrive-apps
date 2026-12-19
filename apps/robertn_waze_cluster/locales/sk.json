@@ -8,13 +8,11 @@
   "words": {
     "Patch": "Použiť opravu",
     "Remove patch": "Odstrániť opravu",
-    "Zoom out": "Oddialiť",
-    "Zoom in": "Priblížiť",
     "General": "Všeobecné",
     "Logs": "Záznamy",
     "Restart head unit": "Reštartovať jednotku",
     "Hide BMW's turn box": "Skryť navigačné pokyny BMW",
-    "Turn card: {0}": "Karta odbočenia: {0}",
+    "Turn card": "Karta odbočenia",
     "Below the arrow": "Pod šípkou",
     "At the top": "Hore",
     "Show an example": "Zobraziť príklad",
@@ -51,6 +49,7 @@
     "Error": "Chyba",
     "Frozen": "Zamrznutá",
     "Waiting for the phone": "Čaká sa na telefón",
+    "Hidden while BMW navigation guides": "Skrytá počas navádzania navigácie BMW",
     "Zoom: {0}": "Priblíženie: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "Skryť navigačné pokyny telefónu",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "Len s vypnutým adaptívnym rozlíšením",
     "Only with adaptive resolution on": "Len so zapnutým adaptívnym rozlíšením",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; stlačením zmeníte",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; stlačením zmeníte",
     "Adaptive resolution": "Adaptívne rozlíšenie",
     "Adjusts map detail to keep motion smooth": "Upravuje detaily mapy pre plynulý pohyb",
     "Reduce on the GPU (experimental)": "Zmenšovať na GPU (experimentálne)",
@@ -145,6 +145,13 @@
     "Quality": "Kvalita",
     "Balanced": "Vyvážený",
     "Performance": "Výkon",
-    "Profile: {0}": "Profil: {0}"
+    "Profile: {0}": "Profil: {0}",
+    "Auto": "Automaticky",
+    "Cluster map colours": "Farby mapy na prístrojovke",
+    "Light": "Svetlé",
+    "Dark": "Tmavé",
+    "Same Apple Maps view on both screens": "Rovnaké Apple Maps na oboch displejoch",
+    "(from next connection)": "(od ďalšieho pripojenia)",
+    "Turned off: CarPlay kept disconnecting": "Vypnuté: CarPlay sa stále odpájal"
   }
 }

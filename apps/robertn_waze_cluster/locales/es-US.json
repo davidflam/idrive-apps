@@ -8,13 +8,11 @@
   "words": {
     "Patch": "Aplicar parche",
     "Remove patch": "Eliminar parche",
-    "Zoom out": "Alejar",
-    "Zoom in": "Acercar",
     "General": "General",
     "Logs": "Registros",
     "Restart head unit": "Reiniciar unidad principal",
     "Hide BMW's turn box": "Ocultar indicación de giro de BMW",
-    "Turn card: {0}": "Tarjeta de maniobra: {0}",
+    "Turn card": "Tarjeta de maniobra",
     "Below the arrow": "Debajo de la flecha",
     "At the top": "Arriba",
     "Show an example": "Mostrar un ejemplo",
@@ -51,6 +49,7 @@
     "Error": "Error",
     "Frozen": "Congelado",
     "Waiting for the phone": "Esperando el teléfono",
+    "Hidden while BMW navigation guides": "Oculto mientras guía la navegación de BMW",
     "Zoom: {0}": "Zoom: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "Ocultar indicación de giro del teléfono",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "Solo con la resolución adaptativa desactivada",
     "Only with adaptive resolution on": "Solo con la resolución adaptativa activada",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; presione para cambiar",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; presione para cambiar",
     "Adaptive resolution": "Resolución adaptativa",
     "Adjusts map detail to keep motion smooth": "Ajusta el detalle del mapa para mantener un movimiento fluido",
     "Reduce on the GPU (experimental)": "Reducir en la GPU (experimental)",
@@ -145,6 +145,13 @@
     "Quality": "Calidad",
     "Balanced": "Equilibrado",
     "Performance": "Rendimiento",
-    "Profile: {0}": "Perfil: {0}"
+    "Profile: {0}": "Perfil: {0}",
+    "Auto": "Automático",
+    "Cluster map colours": "Colores del mapa en el tablero",
+    "Light": "Claro",
+    "Dark": "Oscuro",
+    "Same Apple Maps view on both screens": "Apple Maps igual en ambas pantallas",
+    "(from next connection)": "(desde la próxima conexión)",
+    "Turned off: CarPlay kept disconnecting": "Desactivado: CarPlay se desconectaba una y otra vez"
   }
 }

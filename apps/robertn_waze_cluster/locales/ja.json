@@ -8,13 +8,11 @@
   "words": {
     "Patch": "パッチを適用",
     "Remove patch": "パッチを解除",
-    "Zoom out": "縮小",
-    "Zoom in": "拡大",
     "General": "一般",
     "Logs": "ログ",
     "Restart head unit": "ヘッドユニットを再起動",
     "Hide BMW's turn box": "BMWの進路案内を非表示",
-    "Turn card: {0}": "案内カード: {0}",
+    "Turn card": "案内カード",
     "Below the arrow": "矢印の下",
     "At the top": "上部",
     "Show an example": "例を表示",
@@ -51,6 +49,7 @@
     "Error": "エラー",
     "Frozen": "フリーズ",
     "Waiting for the phone": "スマートフォン待ち",
+    "Hidden while BMW navigation guides": "BMWナビの案内中は非表示",
     "Zoom: {0}": "ズーム：{0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "スマートフォンの進路案内を非表示",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "自動解像度調整がオフのときのみ",
     "Only with adaptive resolution on": "自動解像度調整がオンのときのみ",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}。押して切り替え",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}。押して切り替え",
     "Adaptive resolution": "自動解像度調整",
     "Adjusts map detail to keep motion smooth": "地図の細かさを調整して滑らかな動きを保ちます",
     "Reduce on the GPU (experimental)": "GPUで縮小（試験機能）",
@@ -145,6 +145,13 @@
     "Quality": "画質優先",
     "Balanced": "バランス",
     "Performance": "性能優先",
-    "Profile: {0}": "プロファイル：{0}"
+    "Profile: {0}": "プロファイル：{0}",
+    "Auto": "自動",
+    "Cluster map colours": "メーターの地図の色",
+    "Light": "ライト",
+    "Dark": "ダーク",
+    "Same Apple Maps view on both screens": "両方の画面で同じApple Maps表示",
+    "(from next connection)": "（次回接続から）",
+    "Turned off: CarPlay kept disconnecting": "オフ：CarPlayの切断が続きました"
   }
 }

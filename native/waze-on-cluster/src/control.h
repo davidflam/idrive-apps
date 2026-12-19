@@ -10,6 +10,9 @@
  *                  With live 1, "cover":"x,y,w,h;..." (at most 16, in the panel's pixels): what
  *                  the readouts hide whole; the map's frames go black there while it fills
  *                  the panel (map_feed.h parse_cover, FeedConfig::cover)
+ *                  Optional "stats":"..." carries an app timing summary. At most once per 10 s,
+ *                  the tool logs it safely with the largest receive interval since the previous
+ *                  report. It is diagnostic and never changes the 1.5 s fail-safe.
  *                  {"cmd":"hud","on":"0"|"1"}  the map on the HUD off or on
  *                  {"cmd":"hud","hud_width_pct":"0"|"20".."100"}  the HUD map's size
  *                  {"cmd":"hud","hud_x":"-800".."800","hud_y":...}  where it is, from the centre
@@ -18,7 +21,7 @@
  *                  {"cmd":"turn_card","mode":"off"|"bottom"|"top"}  the turn card over the map (turn_card_setting.h)
  *                  {"cmd":"perf","stats":"0"|"1",
  *                  "adaptive":"0"|"1","profile":"0"|"1"|"2","gpu":"0"|"1",
- *                  "fixed_fps":"20"|"25"|"30","scale":"100"|"110"|"125"|"150"|"175"|"200"}  the map's performance techniques, any of
+ *                  "fixed_fps":"20"|"24"|"25"|"30","scale":"100"|"110"|"125"|"150"|"175"|"200"}  the map's performance techniques, any of
  *                  them (perf_setting.h)
  *                  {"cmd":"maneuver","kind":...,"distance":...,"road":...,"exit":...}  what the card shows
  *                  (turn_card.h's kinds; "exit": a roundabout's, in degrees); kind "none": nothing
@@ -32,7 +35,7 @@
  *                   "turn_card":"off"|"bottom"|"top","always_packed":0|1,
  *                   "perf_stats":0|1,
  *                   "perf_adaptive":0|1,"perf_profile":0|1|2,"perf_effective_scale":...,
- *                   "perf_fixed_fps":20|25|30,"perf_scale":100|110|125|150|175|200,"perf_gpu":0|1,"perf_gpu_failed":0|1 (gpu turned off by
+ *                   "perf_fixed_fps":20|24|25|30,"perf_scale":100|110|125|150|175|200,"perf_gpu":0|1,"perf_gpu_failed":0|1 (gpu turned off by
  *                   the service, gpu_trial.h, until asked for again)
  *                   [,"map_fps":"9.8","map_kb":214]}  (map_fps, map_kb: with stats, once known)
  *                  {"ev":"log","line":...}

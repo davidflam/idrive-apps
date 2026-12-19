@@ -2,8 +2,25 @@
 
 ## Unreleased
 
+The full-screen map now checks the dashboard independently of music and
+trip updates. Fresh instrument updates also keep the native dashboard lease
+alive when CPU contention delays its timer. Unchanged labels skip repeat
+measurements. Exported logs include dashboard delays and the timing of speed
+and power updates.
+
+The full-screen map now refreshes speed up to ten times a second and
+reduces flicker between neighbouring numbers. Stops show immediately
+on the next refresh.
+
+Fixed the previous song staying on the cluster when a title or artist
+was too long to fit.
+
+On the full-screen map, the power reading now smooths short fluctuations
+and the bar glides between updates, passing through zero when switching
+between driving and recuperation. The trip average still uses raw readings.
+
 Fixed resolution now displays the pixel size and adds 1.1x and 1.75x.
-With adaptation off, Profile sets a separate 20, 25 or 30 fps limit.
+With adaptation off, Profile sets a separate 20, 24, 25 or 30 fps limit.
 The saved adaptive profile is restored when adaptation is enabled.
 
 Map performance has **Reduce on the GPU (experimental)**, off by default:
@@ -203,6 +220,28 @@ budget, with a slightly softer picture. Unticked, the default, nothing
 changes. It takes effect at the next head-unit start, and the row says
 "(after restart)" while the render runs the other choice. Not yet tried on
 a car.
+## 0.8.0
+
+**Turn card** is a drop-down of **Off**, **Below the arrow** and **At the
+top**.
+
+Android Auto's **Zoom** is a slider: to the left shows more map, to the
+right bigger text.
+
+CarPlay has **Cluster map colours**, a drop-down: **Dark** (the default)
+keeps the cluster map dark, as BMW has it, **Light** keeps it light, and
+**Auto** follows the car's day and night. Needs the waze-on-cluster released with it; with an older one the
+row is greyed.
+
+CarPlay has **Same Apple Maps view on both screens**, taken at the iPhone's
+next connection. If CarPlay keeps disconnecting with it, it turns itself off
+and the row under it says so.
+
+## 0.7.2
+
+While BMW's navigation guides a route of its own, the cluster and HUD maps
+are hidden and the status says **Hidden while BMW navigation guides**; they
+come back once the route ends. Needs the waze-on-cluster released with it.
 
 ## 0.7.1
 

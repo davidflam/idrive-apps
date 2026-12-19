@@ -63,8 +63,18 @@
 #include "layer.h"
 #include "block_pack.h"
 #include "map_upload.h"
+#include "map_load.h"
+#include "map_schedule.h"
+#include "map_cost.h"
+
+#include "map_history.h"
+#define CRS_MAP_EXPERIMENT 1
+#define CRS_MAP_RD 1
+#include "map_cycle.h"
 #include "occlusion.h"
 #include "palette.h"
+#include "slot_prefetch.h"
+#include "stage_times.h"
 
 namespace crs {
 
@@ -73,6 +83,7 @@ namespace crs {
 bool write_rolled(Graph &g, int buf, uint32_t tx, uint32_t tw, uint32_t y0, uint32_t n, const uint8_t *px,
                   uint32_t roll, uint32_t rows, size_t &accepted);
 
+class HybridPack;
 struct VideoParams {
     uint32_t w = 1088, h = 480;      /* the frame's size; the atlas is w x h*3/2 */
     uint32_t level_bits = 2;         /* round_levels (yuv_atlas.h); 0: exact */
@@ -116,7 +127,20 @@ struct VideoParams {
      * with or without scroll, smooth and fovea. */
     bool upscale = false;
     bool map_updates = false;
+    std::shared_ptr<HybridPack> hybrid;
+    bool map_v2 = false;
+    unsigned rd = 0;   // experimental native map rate-distortion profile
+    std::shared_ptr<MapHistory> history;
+    std::shared_ptr<crk::BlockCache> fit_cache;
     bool native_detail = false;   // budget-aware detail for the native compact panel
+
+    bool native_panel() const
+    {
+        return native_detail && map_updates && always_packed && pan_blocks &&
+               !palette && w == 1920 && h == 720;
+    }
+    bool pair_ids() const { return native_panel() && fps >= 20; }
+    bool can_filter() const { return native_panel() && dirty_threshold >= 8 && dirty_settle_ms > 0; }
 };
 
 /* A host's edge (PROTOCOL.md "host"): the picture's rows kEdgeInset in
@@ -142,9 +166,9 @@ class VideoLayer : public Layer {
 public:
     /* The packed quad gives way to the exact atlas once no update has needed
      * it for this long, and the packing runs on this many threads (the
-     * caller's and two more; MGU has four cores). */
+     * caller and at most one helper). */
     static const int64_t kRefineMs = 250;
-    static const unsigned kPackThreads = 3;
+    static const unsigned kPackThreads = crk::kMaxPackThreads;
     /* always_packed: rects a write at most, fewer than an exact write can
      * take (1088x480: 204 tiles, up to 152 before it goes whole). */
     static const size_t kPackedRects = 64;
@@ -172,7 +196,8 @@ public:
     /* A frame's atlas, frame_bytes() long; its levels are rounded on the
      * way in. With a shared slot the mapping stays live until the frame
      * is copied for use or superseded. */
-    void offer(const uint8_t *atlas, int64_t now_ms, std::shared_ptr<uint32_t> slot = {});
+    void offer(const uint8_t *atlas, int64_t now_ms, std::shared_ptr<uint32_t> slot = {},
+               const std::shared_ptr<uint8_t> &mapping = {}, unsigned published_slots = 0);
     ~VideoLayer() override { release_slot(); }
     /* A frame that is the last one offered again, byte for byte: staged,
      * counted and kept live as that frame would be, with nothing to copy and
@@ -198,9 +223,36 @@ public:
     // Cumulative wall time in microseconds. Writes include deferred
     // refreshes, while offer-to-flush counts successful fresh frames.
     struct Timing {
+        CycleTotals cycle;
+        uint64_t grouped_writes = 0, grouped_extra_bytes = 0;
+        unsigned scan_p95 = 0, scan_p99 = 0, fit_p95 = 0, fit_p99 = 0;
+        uint64_t rd_borrowed = 0, rd_plans = 0, compute_plans = 0, cost_tiles = 0, fit_hits = 0, fit_probes = 0;
+        MapUpload::IndexStats dictionary;
+        uint64_t prefetch_early = 0, prefetched = 0, prefetch_used = 0, prefetch_ready = 0;
+        uint64_t filter_reused = 0, diagnostic_samples = 0, filtered = 0, filter_us = 0;
+        crk::ChromaStats chroma;
+        uint64_t chroma_us = 0;
+        crk::RegionStats regions;
+        uint64_t region_us = 0;
         crk::PackStats blocks;
         uint64_t writes = 0, plan = 0, mark = 0, shift = 0, pack = 0, index = 0, upload = 0, flush = 0;
+        uint64_t plan_total[2] = {};
+        uint64_t plan_calls = 0, plan_idle = 0, plan_parallel = 0;
+        uint64_t plan_slot = 0, plan_sample = 0, plan_scan = 0, plan_policy = 0, plan_merge = 0;
+        uint64_t budget_target = 0, budget_actual = 0, budget_tiles = 0, budget_deferred = 0;
         uint64_t searches = 0, over = 0, work_us = 0;
+        uint64_t sampled = 0, contended = 0, single_pass = 0;
+        // Main-thread CPU time excludes runnable delay and waiting for helpers.
+        uint64_t cpu_plan = 0, cpu_prepare = 0, cpu_pack = 0, cpu_index = 0, cpu_upload = 0, cpu_flush = 0;
+        struct PackTotals {
+            uint64_t calls = 0, blocks = 0, wall_us = 0;
+        } pack_runs[2], pack_paths[3]; // full, masked, masked with row batching enabled
+        uint64_t severe_calls[2] = {}, chunk_rows = 0;
+        uint64_t dual_caller_rows = 0, helper_rows = 0, late_helpers = 0;
+        uint64_t join_us = 0, fast_policy_tiles = 0;
+        uint64_t scan_caller_rows = 0, scan_helper_rows = 0, scan_join_us = 0;
+        uint64_t scan_helper_cpu_us = 0, scan_helper_wait_us = 0;
+        uint64_t pack_helper_cpu_us = 0, pack_helper_wait_us = 0;
     };
     bool map_cover(const std::string &rects);
     const Timing &timing() const { return timing_; }
@@ -210,6 +262,8 @@ public:
 
     const VideoParams &video() const { return p_; }
     bool dictionary() const { return dictionary_; }
+    /* Its upload's steps are timed into t (stage_times.h); null: not. */
+    void time_steps(StageTimes *t) { times_ = t; }
 
     /* Another client's layer asks for this one's bandwidth (PROTOCOL.md
      * "Bandwidth for a layer"): updates at most cap a second while cap is
@@ -300,6 +354,11 @@ protected:
     /* Milliseconds until the frame clock is due; 0 or less: it is. */
     int64_t clock_wait_ms(int64_t now_ms) const { return clock_.ms_until_due(now_ms); }
 
+    MapLoad load_;
+    MapCost cost_;
+    MapSchedule rd_scan_, rd_fit_;
+    bool rd_ready_ = false, rd_packed_ = false;
+    RateDistortion rd_cost_;
     VideoParams p_;
     int atlas_effect_, block_effect_;
     int atlas_buf_ = 0;
@@ -313,14 +372,21 @@ private:
     struct Staged {
         Kind kind = Kind::None;
         bool fresh = false, whole = false, refine = false, was_shown = false, was_parked = false;
+        bool filtered = false;
         bool packed = false;   /* an exact plan written as packed blocks (always_packed) */
+        uint64_t diagnostic_us = 0;
         int next_bank = 0;
         int scrolled = 0;   /* scroll: rows the picture moved, shown_ rolled by them */
         size_t raw = 0, accepted = 0;
+        uint32_t planned_tiles = 0;
+        uint64_t planning_us = 0, render_us = 0, pack_us = 0, index_us = 0;
+        size_t budget_target = 0;
+        uint32_t budget_tiles = 0, budget_deferred = 0;
         int64_t offered_ms = 0;   /* when its frame was offered */
         std::vector<crk::PixelRect> rects;
     };
 
+    Stage stage_write(int64_t now_ms, bool paced);
     Stage stage_exact(int64_t now_ms, bool fresh);
     Stage stage_blocks(int64_t now_ms, bool fresh);
     bool ensure_block_resources();
@@ -358,6 +424,12 @@ private:
     std::vector<uint8_t> front_, shown_, rect_scratch_;
     std::shared_ptr<uint32_t> slot_;
     const uint8_t *shared_frame_ = nullptr;
+    std::weak_ptr<uint8_t> mapping_;
+    unsigned published_slots_ = 0;
+    std::unique_ptr<SlotPrefetch> prefetch_;
+    std::unique_ptr<map_denoise::Changes> filter_changes_;
+    void copy_offer(const uint8_t *atlas);
+    void prefetch_next(bool early = false);
     void release_slot();
     void take_slot();
     bool front_pending_ = false;
@@ -429,12 +501,40 @@ private:
     int64_t spacing_due_ms_ = -1;
     uint32_t refined_rows_ = 0;   /* committed prefix of the hidden atlas for this picture */
     Staged staged_;
+    StageTimes *times_ = nullptr;
+    StageTimes::Mark step_start() const { return times_ ? StageTimes::now() : StageTimes::Mark(); }
+    void step_end(Step s, const StageTimes::Mark &m, uint64_t helpers_ns = 0)
+    {
+        if (times_)
+            times_->end(s, m, helpers_ns);
+    }
 
     uint64_t age_ms_ = 0;   /* the sent frames' ages at their flush, summed */
     Timing timing_;
+    MapCycle cycle_;
+    bool waiting_clock_ = false;
+    int64_t stage_cpu_ = 0, staged_cpu_ = 0;
+    // Temporary noise reduction during bandwidth-bound motion. front_
+    // keeps the original frame for repeats, retries and the final refresh.
+    int64_t detail_due_ms_ = -1;
+    bool over_bytes_ = false, compact_filter_ = false;
     int64_t pressure_until_ = -1, offered_us_ = -1, stage_us_ = 0, staged_us_ = 0;
+    uint64_t plan_slot_us_ = 0;
     uint64_t elapsed_us_ = 0;
+    // Recent final encoded bytes per admitted planner tile, times 256.
+    static constexpr uint64_t kInitialTileBytesQ8 = 16 * 16 * 256 / 3;
+    uint64_t encoded_tile_bytes_q8_ = kInitialTileBytesQ8;
     unsigned skip_shift_ = 0;
+
+    struct DiagnosticBlock {
+        size_t index;
+        uint64_t original;
+    };
+    std::vector<DiagnosticBlock> diagnostic_blocks_;
+    int64_t diagnostic_due_ms_ = 0;
+    void begin_diagnostics(size_t changed);
+    void end_diagnostics(const uint8_t *src);
+
     uint64_t deferred_ = 0, reused_ = 0, moved_ = 0, pack_us_ = 0;
     uint64_t sent_ = 0, same_ = 0, quiet_ = 0, superseded_ = 0, settled_ = 0, failed_ = 0, refused_ = 0,
              bytes_ = 0, whole_writes_ = 0, partial_writes_ = 0, rects_ = 0, packed_writes_ = 0, refines_ = 0,

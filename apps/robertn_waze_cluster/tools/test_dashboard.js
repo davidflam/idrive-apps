@@ -1122,6 +1122,273 @@ function dashRig(render) {
     return { control, vehicle, crs, d, dash, timers: t, cover };
 }
 
+test('eDrive: ten live power checks per second, one request, slower reads off the panel', () => {
+    const { EdriveShare } = require('../src/edrive_share.js');
+    let now = 10000, reads = 0, writes = 0;
+    const e = new EdriveShare({ now: () => now, shared: 'shared', wanted: 'wanted', fs: {
+        readFileSync(path) {
+            if (path === 'wanted') return '{}';
+            return JSON.stringify({ t: now, kw: ++reads });
+        },
+        writeFileSync() { ++writes; }, chmodSync() {}, renameSync() {}
+    } });
+    for (let i = 1; i <= 10; ++i) {
+        e.poll(true);
+        assert.strictEqual(e.power().value, i);
+        e.poll(true);
+        assert.strictEqual(reads, i, 'no duplicate read at the same time');
+        now += i % 2 ? 99 : 101;   // timer jitter must not drop alternate samples
+    }
+    assert.strictEqual(writes, 1);
+    e.poll(false);
+    assert.strictEqual(reads, 10);
+    now += 900;
+    e.poll(false);
+    assert.strictEqual(reads, 11);
+    assert.strictEqual(writes, 1);
+});
+
+test('dashboard: independent heartbeat requires a new refresh, all layers and fresh speed', () => {
+    const timers = fakeTimers(), vehicle = fakeVehicle(), cr = new FakeCr(), live = [];
+    let now = 0, full = 0;
+    vehicle.poll = () => ++full;
+    vehicle.r.speed = { value: 12 };
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+        holdRender() {}, sendDash(on) { live.push(on); } };
+    const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
+        now: () => now, setInterval: timers.setInterval, clearInterval: timers.clearInterval, cover: fakeCover() });
+    d.start();
+    d.start();
+    assert.deepStrictEqual(timers.intervals.map((t) => t.ms), [100, 300]);
+    const [fast, beat] = timers.intervals.map((t) => t.fn);
+    beat();
+    assert.deepStrictEqual(live, [], 'cannot open the panel from the timer');
+    cr.showAll();
+    d.tick();
+    now += 100;
+    fast();
+    now += 200;
+    beat();
+    assert.deepStrictEqual(live, [true, true], 'pulse independent of the full tick');
+    assert.strictEqual(full, 2);
+    beat();
+    assert.strictEqual(live.length, 2, 'no refresh since last heartbeat');
+    fast();
+    now += 1600;
+    beat();
+    assert.strictEqual(live.length, 2, 'cannot renew stale work after a stall');
+    fast();
+    assert.strictEqual(live.length, 3, 'successful instrument work renews a delayed pulse');
+    beat();
+    assert.strictEqual(live.length, 3, 'pulse does not duplicate the opportunistic renewal');
+    vehicle.freshSpeed = false;
+    beat();
+    beat();
+    assert.deepStrictEqual(live, [true, true, true, false]);
+    vehicle.freshSpeed = true;
+    d.tick();
+    cr.emit('layer', d._texts.speed.ref, 'suspended');
+    beat();
+    assert.deepStrictEqual(live.slice(-2), [true, false]);
+    cr.showAll();
+    d.tick();
+    cr.emit('disconnected');
+    beat();
+    assert.deepStrictEqual(live.slice(-2), [true, false]);
+    d.stop();
+    assert.strictEqual(timers.intervals.length, 0);
+});
+
+test('dashboard: bounded timing summary on live messages and no repeated text measurement', () => {
+    const timers = fakeTimers(), vehicle = fakeVehicle(), cr = new FakeCr(), reports = [];
+    let now = 0, writes = 0;
+    vehicle.now = () => now;
+    vehicle.pollPower = () => { now += 3; };
+    vehicle.r.speed = { value: 21, at: 0 };
+    vehicle.r.powerKw = { value: 12, at: 0 };
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+        holdRender() {}, sendDash(on, cover, stats) { if (stats) reports.push(stats); } };
+    const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
+        now: () => now, setInterval: timers.setInterval, clearInterval: timers.clearInterval, cover: fakeCover() });
+    d.start();
+    cr.showAll();
+    d.tick();
+    for (const t of Object.values(d._texts)) {
+        const set = t.set;
+        t.set = function (text) { ++writes; now += 1; return set.call(this, text); };
+    }
+    const [fast, beat] = timers.intervals.map((t) => t.fn);
+    for (let i = 1; i <= 150; ++i) {
+        now = i * 100 + (i >= 51 ? 250 : 0);
+        vehicle.r.speed = { value: i < 60 ? 21 : 22, at: now - 10 };
+        vehicle.r.powerKw = { value: 12, at: now - 30 };
+        fast();
+        if (i % 3 === 0) beat();
+    }
+    assert.strictEqual(writes, 1, 'only the changed speed text is measured again');
+    assert.strictEqual(reports.length, 1);
+    assert.ok(reports[0].length <= 300);
+    assert.ok(/ticks=150 lag_max=250 late50=1 tx_max=550 poll_max=3/.test(reports[0]), reports[0]);
+    assert.ok(/speed=150\/1\/13\/1000\/11 kw=150\/0\/33\/0\/0/.test(reports[0]), reports[0]);
+    d.stop();
+});
+
+test('dashboard: speed follows the latest reading every 100 ms even at constant power', () => {
+    const timers = fakeTimers(), vehicle = fakeVehicle(), cr = new FakeCr(), live = [];
+    vehicle.r = { speed: { value: 40 }, powerKw: { value: 15 } };
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+        holdRender() {}, sendDash(on) { live.push(on); } };
+    const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
+        setInterval: timers.setInterval, clearInterval: timers.clearInterval, cover: fakeCover() });
+    d.start();
+    cr.showAll();
+    const timer = timers.intervals[0], speed = d._texts.speed;
+    const sample = (value) => {
+        vehicle.r.speed = { value };
+        timer.fn();
+        assert.strictEqual(vehicle.r.speed.value, value, 'raw data unchanged');
+        return cr.layers[speed.ref].text;
+    };
+    assert.strictEqual(timer.ms, 100);
+    assert.deepStrictEqual([40.51, 40.49, 40.53, 40.39, 42].map(sample), ['41', '41', '41', '40', '42']);
+    assert.deepStrictEqual(live, [true]);
+    assert.strictEqual(sample(23), '23', 'no easing through a large drop');
+    assert.strictEqual(sample(0.6), '1');
+    assert.strictEqual(sample(0.45), '0', 'no hysteresis at standstill');
+    assert.strictEqual(sample(0), '0');
+    assert.strictEqual(sample(50), '50');
+    timers.intervals.find((t) => t.ms === 300).fn();
+    vehicle.freshSpeed = false;
+    assert.strictEqual(sample(50), '--');
+    assert.strictEqual(sample(50), '--');
+    assert.deepStrictEqual(live, [true, true, false], 'withdraw full-screen permission once on expiry');
+    vehicle.freshSpeed = true;
+    assert.strictEqual(sample(49.49), '49', 'no old digit after recovery');
+    assert.strictEqual(sample(49.5), '50');
+    assert.strictEqual(sample(49.48), '50', 'full and intermediate ticks agree');
+    control.renderStatus.state = 'hidden';
+    assert.strictEqual(sample(51), '50', 'no intermediate writes while hidden');
+    d.tick();
+    control.renderStatus.state = 'showing';
+    vehicle.r.speed = { value: 50.48 };
+    d.tick();
+    assert.strictEqual(cr.layers[speed.ref].text, '50', 'no remembered digit after hiding');
+    d.stop();
+});
+
+test('dashboard: intermediate power refresh changes kW, colour and bar only while shown', () => {
+    const timers = fakeTimers(), vehicle = fakeVehicle(), cr = new FakeCr();
+    let full = 0, power = 0, live = 0;
+    vehicle.poll = () => { ++full; };
+    vehicle.pollPower = () => { ++power; };
+    vehicle.r = { speed: { value: 40 }, powerKw: { value: 15 }, consumption: { value: 18 } };
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+        holdRender() {}, sendDash() { ++live; } };
+    const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
+        setInterval: timers.setInterval, clearInterval: timers.clearInterval, cover: fakeCover(), language: () => 'pt' });
+    d.start();
+    const timer = timers.intervals[0], text = (key) => cr.layers[d._texts[key].ref];
+    assert.strictEqual(timer.ms, 100);
+    cr.showAll();
+    vehicle.r.powerKw.value = -25;
+    vehicle.r.consumption.value = 19;
+    timer.fn();
+    assert.strictEqual(text('power').text, '0,0 kW', 'pass through zero before regeneration');
+    assert.notDeepStrictEqual(text('power').color, REGEN);
+    assert.deepStrictEqual(cr.layers[d._bars.power].uniforms.u_level, [powerLevel(0)]);
+    assert.strictEqual(text('consumption').text, '18,0');
+    assert.deepStrictEqual([full, power, live], [1, 1, 0]);
+    for (const [kw, shown] of [[-25, -15], [-25, -25], [-24.2, -24.8]]) {
+        vehicle.r.powerKw.value = kw;
+        timer.fn();
+        assert.strictEqual(text('power').text, shown.toFixed(1).replace('.', ',') + ' kW');
+        assert.deepStrictEqual(text('power').color, REGEN);
+        assert.deepStrictEqual(cr.layers[d._bars.power].uniforms.u_level, [powerLevel(shown)]);
+    }
+    assert.deepStrictEqual([full, power, live], [1, 4, 0]);
+    assert.strictEqual(text('consumption').text, '18,0');
+    timer.fn();
+    assert.strictEqual(text('consumption').text, '19,0');
+    assert.deepStrictEqual([full, power, live], [2, 4, 1]);
+    delete vehicle.r.powerKw;
+    vehicle.r.power = { value: 40 };
+    timer.fn();
+    assert.strictEqual(text('power').text, '84,0 kW', 'needle fallback');
+    assert.deepStrictEqual([full, power, live], [2, 5, 1]);
+    let updates = 0;
+    const set = d._texts.power.set;
+    d._texts.power.set = function (value) { ++updates; return set.call(this, value); };
+    for (let i = 0; i < 3; ++i) timer.fn();
+    assert.strictEqual(updates, 0, 'unchanged power skips intermediate text updates');
+    timer.fn();
+    assert.strictEqual(live, 1, 'a full update does not duplicate the heartbeat');
+    timers.intervals.find((t) => t.ms === 300).fn();
+    assert.deepStrictEqual([full, power, live], [3, 8, 2], 'two full updates and eight fast updates per second');
+    control.renderStatus.state = 'hidden';
+    timer.fn();
+    assert.strictEqual(power, 8, 'no intermediate poll after hide');
+    d.stop();
+    assert.strictEqual(timers.intervals.length, 0);
+});
+
+test('dashboard: smooth power uses one bar animation, settles and resets on gaps or lost readings', () => {
+    const cr = new FakeCr(), vehicle = fakeVehicle(), moves = [], stops = [];
+    let now = 0;
+    cr.animate = (ref, opts) => { moves.push({ ref, opts }); return 7; };
+    cr.stop = (ref, anim) => stops.push([ref, anim]);
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' }, sendDash() {} };
+    const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
+        now: () => now, cover: fakeCover() });
+    const sample = (value, dt = 100) => {
+        now += dt;
+        vehicle.r.powerKw = value === null ? null : { value };
+        d.tick();
+        return cr.layers[d._texts.power.ref].text;
+    };
+    assert.strictEqual(sample(0), '0.0 kW');
+    const bar = d._bars.power;
+    assert.strictEqual(moves.length, 0, 'first sample has no invented starting point');
+    assert.strictEqual(sample(40), '10.0 kW');
+    assert.strictEqual(vehicle.r.powerKw.value, 40, 'display filter leaves the vehicle reading alone');
+    assert.strictEqual(sample(40), '30.0 kW');
+    assert.strictEqual(sample(40), '40.0 kW');
+    assert.strictEqual(moves.length, 3);
+    [10, 30, 40].forEach((end, i) => {
+        const { ref, opts } = moves[i];
+        assert.strictEqual(ref, bar);
+        assert.strictEqual(opts.property, 'uniform');
+        assert.strictEqual(opts.name, 'u_level');
+        assert.deepStrictEqual(opts.keys, [[0, powerLevel([0, 10, 30][i])], [100, powerLevel(end)]]);
+        if (i) assert.strictEqual(opts.anim, 7, 'replace the same animation');
+    });
+    assert.strictEqual(sample(40), '40.0 kW');
+    assert.strictEqual(moves.length, 3, 'no animation for steady power');
+    assert.strictEqual(sample(-20), '0.0 kW');
+    assert.strictEqual(sample(-20), '-5.0 kW');
+    assert.strictEqual(sample(-20), '-20.0 kW');
+    assert.strictEqual(sample(20), '0.0 kW');
+    assert.strictEqual(sample(null), ' ');
+    assert.deepStrictEqual(stops[stops.length - 1], [bar, 7]);
+    assert.deepStrictEqual(cr.layers[bar].uniforms.u_level, [-1]);
+    assert.strictEqual(sample(30), '30.0 kW');
+    assert.strictEqual(sample(-50, 1000), '-50.0 kW');
+    control.renderStatus.state = 'hidden';
+    sample(20);
+    control.renderStatus.state = 'showing';
+    assert.strictEqual(sample(10), '10.0 kW');
+    cr.animate = () => 0;
+    assert.strictEqual(sample(30), '15.0 kW');
+    assert.deepStrictEqual(cr.layers[bar].uniforms.u_level, [powerLevel(15)], 'static fallback');
+    cr.animate = () => 8;
+    assert.strictEqual(sample(30), '25.0 kW');
+    cr.emit('refused', 'animate', bar, 'unavailable');
+    assert.deepStrictEqual(cr.layers[bar].uniforms.u_level, [powerLevel(25)]);
+    assert.strictEqual(sample(30), '30.0 kW');
+    assert.deepStrictEqual(cr.layers[bar].uniforms.u_level, [powerLevel(30)]);
+    cr.emit('disconnected');
+    assert.strictEqual(sample(-15), '-15.0 kW', 'no replay of old power on reconnect');
+});
+
 test('eDrive: asked while on the panel (its other askers kept), its charge and range used while fresh', () => {
     const { EdriveShare, FRESH_MS } = require('../src/edrive_share.js');
     const dir = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'edrive-'));
@@ -1218,6 +1485,35 @@ test('dashboard: nothing drawn or sent while the map is not on the panel; the re
         assert.ok(!control.connectedRender(), 'stop lets it go');
         assert.strictEqual(vehicle.stopped, 1);
     });
+
+test('dashboard: long tracks replace the previous song on iDrive without String.trimEnd', () => {
+    const vehicle = fakeVehicle(), cr = new FakeCr(), cover = fakeCover();
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' }, sendDash() {} };
+    const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText, cover });
+    vehicle.r.speed = { value: 40 };
+    vehicle.r.song = { value: 'Old track\nOld artist' };
+    d.tick();
+    const text = (key) => cr.layers[d._song[key].ref].text;
+    assert.strictEqual(text('title'), 'Old track');
+    const title = 'A very long title that will never fit in the box';
+    const artist = 'Another artist name longer than will fit';
+    vehicle.r.song = { value: [title, artist, artist, '/new.jpg'].join('\n') };
+    vehicle.r.progress = { value: { pos: 2, total: 184 } };
+    const trimEnd = String.prototype.trimEnd;
+    try {
+        String.prototype.trimEnd = undefined;
+        d.tick();
+    } finally {
+        String.prototype.trimEnd = trimEnd;
+    }
+    assert.match(text('title'), /^A very long.*\S\u2026$/);
+    assert.match(text('artist'), /^Another artist.*\S\u2026$/);
+    assert.deepStrictEqual(cover.wants[cover.wants.length - 1], ['/new.jpg', title + '\n' + artist]);
+    assert.strictEqual(text('time'), '0:02 / 3:04');
+    vehicle.r.song = { value: 'Next track\nNext artist' };
+    d.tick();
+    assert.strictEqual(text('title'), 'Next track');
+});
 
 test('dashboard: the song in the left box under the speed, shown only with a song, never holding the map back; the mode and the odometer in the band',
     async (render) => {
@@ -1648,7 +1944,12 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         assert.deepStrictEqual(dash(), ['1']);
         assert.strictEqual(d.live, true);
         d.tick();
+        d._stats.start -= 15000;
+        d._heartbeat();
         await until('again', () => dash().length === 2);
+        const pulses = render.received.filter((m) => m.cmd === 'dash');
+        assert.strictEqual(pulses[0].stats, undefined);
+        assert.ok(/^ms=\d+ ticks=/.test(pulses[1].stats), 'the real control socket carries the timing summary');
         /* live 1 says what the readouts hide whole: the boxes' insides and
          * the band's black rows, on 4-pixel edges; live 0 says nothing */
         const covers = () => render.received.filter((m) => m.cmd === 'dash').map((m) => m.cover);
@@ -1786,6 +2087,16 @@ async function withHostService(bin) {
         const dash = () => render.received.filter((m) => m.cmd === 'dash').map((m) => m.live);
         await until('live with the real service', () => dash().indexOf('1') >= 0, 8000);
         assert.ok(cr.texts, 'the service takes text');
+        const errors = [];
+        cr.on('refused', (op, ref, why) => errors.push([op, ref, why]));
+        vehicle.r.powerKw = { value: 0 };
+        d._tickFast();
+        vehicle.r.powerKw.value = 40;
+        d._tickFast();
+        assert.ok(d._powerAnim, 'the power bar has an animation');
+        await until('power settles', () => d._lastPowerKw === 40 && !d._powerAnim);
+        await sleep(100);
+        assert.deepStrictEqual(errors, [], 'the service accepts animation, replacement and stop');
         d.stop();
         console.log('ok   with host_service: the font and text layers drawn on the panel and shown, live 1 sent');
     } finally {

@@ -8,13 +8,11 @@
   "words": {
     "Patch": "Áp dụng bản vá",
     "Remove patch": "Gỡ bản vá",
-    "Zoom out": "Thu nhỏ",
-    "Zoom in": "Phóng to",
     "General": "Chung",
     "Logs": "Nhật ký",
     "Restart head unit": "Khởi động lại hệ thống",
     "Hide BMW's turn box": "Ẩn ô chỉ hướng của BMW",
-    "Turn card: {0}": "Thẻ rẽ: {0}",
+    "Turn card": "Thẻ rẽ",
     "Below the arrow": "Dưới mũi tên",
     "At the top": "Ở trên cùng",
     "Show an example": "Hiện ví dụ",
@@ -51,6 +49,7 @@
     "Error": "Lỗi",
     "Frozen": "Bị treo",
     "Waiting for the phone": "Đang chờ điện thoại",
+    "Hidden while BMW navigation guides": "Ẩn khi dẫn đường BMW đang chỉ đường",
     "Zoom: {0}": "Thu phóng: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "Ẩn thẻ chỉ hướng của điện thoại",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "Chỉ khi tắt độ phân giải thích ứng",
     "Only with adaptive resolution on": "Chỉ khi bật độ phân giải thích ứng",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; nhấn để đổi",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; nhấn để đổi",
     "Adaptive resolution": "Độ phân giải thích ứng",
     "Adjusts map detail to keep motion smooth": "Điều chỉnh chi tiết bản đồ để chuyển động mượt mà",
     "Reduce on the GPU (experimental)": "Thu nhỏ bằng GPU (thử nghiệm)",
@@ -145,6 +145,13 @@
     "Quality": "Chất lượng",
     "Balanced": "Cân bằng",
     "Performance": "Hiệu năng",
-    "Profile: {0}": "Hồ sơ: {0}"
+    "Profile: {0}": "Hồ sơ: {0}",
+    "Auto": "Tự động",
+    "Cluster map colours": "Màu bản đồ trên bảng đồng hồ",
+    "Light": "Sáng",
+    "Dark": "Tối",
+    "Same Apple Maps view on both screens": "Apple Maps giống nhau trên hai màn hình",
+    "(from next connection)": "(từ lần kết nối sau)",
+    "Turned off: CarPlay kept disconnecting": "Đã tắt: CarPlay liên tục ngắt kết nối"
   }
 }

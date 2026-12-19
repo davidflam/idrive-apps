@@ -144,6 +144,7 @@ std::string VideoProducer::probe_report() const
     if (const int64_t w = keyframe_wait_ms(cld::now_ms()))
         std::snprintf(wait, sizeof wait, "; the stream arrives with no keyframe and nothing decoded for %lld s",
                       (long long)(w / 1000));
+    r += "keyframe recovery: " + keyframe_recovery_.report(cld::now_ms()) + "\n";
     ProbeSnapshot snap;
     uint64_t largest = 0;
     {
@@ -645,6 +646,12 @@ void VideoProducer::on_frame(const VideoFrame &f, bool late, int64_t now_ms)
         if (!f.atlas)
             same_total_++;
         if (sized) {
+            // A repeat keeps any still-pending picture, including its
+            // original ready time. Only new pixels can supersede it.
+            if (f.atlas && (back_dirty_ || repeat_))
+                timing_.superseded();
+            if (f.atlas || (!back_dirty_ && !repeat_))
+                back_ready_us_ = PacketQueue::now_us();
             freeze_.frame(now_ms, changed, change->blank());
             tally_.frame(now_ms, changed, change->blank());
             if (!late)
@@ -681,6 +688,7 @@ bool VideoProducer::take(std::vector<uint8_t> *frame, uint64_t *id, bool *same, 
     if (back_dirty_) {
         if (!back_part_.set() && (back_w_ != cfg_.tex_width || back_h_ != cfg_.tex_height)) {
             back_dirty_ = false;
+            back_ready_us_ = -1;
             return false;
         }
         frame->swap(back_);
@@ -693,6 +701,9 @@ bool VideoProducer::take(std::vector<uint8_t> *frame, uint64_t *id, bool *same, 
     if (part)
         *part = back_part_;
     *id = back_id_;
+    if (back_ready_us_ >= 0)
+        timing_.taken(PacketQueue::now_us() - back_ready_us_);
+    back_ready_us_ = -1;
     back_dirty_ = repeat_ = false;
     return true;
 }
@@ -788,10 +799,35 @@ bool VideoProducer::stream_lost() const
 
 void VideoProducer::track_keyframe_wait(int64_t now_ms)
 {
-    keyframe_wait_.sample(now_ms, source_.bytes() + udp_source_.packets() + avb_source_.packets(),
-                          decoded_total_.load(), probe_.keyframes());
+    const uint64_t arrived = source_.bytes() + udp_source_.packets() + avb_source_.packets();
+    const uint64_t decoded = decoded_total_.load();
+    const uint64_t keyframes = probe_.keyframes();
+    keyframe_wait_.sample(now_ms, arrived, decoded, keyframes);
+    const int64_t wait = keyframe_wait_.wait_ms(now_ms);
+    const KeyframeRecovery::Update recovery =
+        keyframe_recovery_.sample(now_ms, wait, StreamHealth::kLostMs, arrived, decoded, keyframes);
+    switch (recovery.event) {
+    case KeyframeRecovery::Waiting:
+        log_warn("waze: joined the stream after its SPS/IDR; keeping the receiver joined for the source's next "
+                 "keyframe");
+        break;
+    case KeyframeRecovery::Recovered:
+        log_info("waze: late stream join recovered with decoded output after %lld s",
+                 (long long)(recovery.wait_ms / 1000));
+        break;
+    case KeyframeRecovery::KeyframeSeen:
+        log_info("waze: SPS or IDR seen after %lld s, waiting for decoded output",
+                 (long long)(recovery.wait_ms / 1000));
+        break;
+    case KeyframeRecovery::StreamStopped:
+        log_info("waze: late stream join ended after %lld s because the source stopped; still listening for its "
+                 "next start", (long long)(recovery.wait_ms / 1000));
+        break;
+    case KeyframeRecovery::None:
+        break;
+    }
     std::lock_guard<std::mutex> lock(frame_mutex_);
-    health_.keyframe_wait(wall_ms(), keyframe_wait_.wait_ms(now_ms));
+    health_.keyframe_wait(wall_ms(), wait);
 }
 
 /* "123 B" / "45 KB" / "6.7 MB", for the status line. */

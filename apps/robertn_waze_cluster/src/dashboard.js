@@ -27,7 +27,7 @@
  * The map covers the gauges only while these readouts are on screen: the
  * render keeps it in the centre, the gauges around it, and fills the panel
  * only while the app sends {"cmd":"dash","live":"1"} at least every 1.5 s
- * (waze-on-cluster's control.h). That goes every TICK_MS, and only while
+ * (waze-on-cluster's control.h). That goes every HEARTBEAT_MS, and only while
  *   - the render's map is on the panel (status target "panel") and shown
  *     (state "showing"),
  *   - cluster-render has said each readout layer is shown, and
@@ -39,9 +39,12 @@
 'use strict';
 
 const { interGlyphs } = require('./dash_font.js');
+const { DashboardStats } = require('./dashboard_stats.js');
 const i18n = require('./i18n.js');
 
 const TICK_MS = 500;
+const FAST_TICK_MS = 100;
+const HEARTBEAT_MS = 300;
 const { SPEED_FRESH_MS } = require('./vehicle_data.js');
 const APP = 'robertn_waze_cluster';
 
@@ -308,14 +311,17 @@ function songVisual(text) {
 }
 /* text, cut with "..." to at most w wide */
 function songFit(text, w) {
-    if (songWidth(text) <= w) {
+    let width = songWidth(text);
+    if (width <= w) {
         return text;
     }
-    let t = Array.from(text);
-    while (t.length && songWidth(t.join('') + '\u2026') > w) {
-        t.pop();
+    const t = Array.from(text);
+    const room = w - songWidth('\u2026');
+    while (t.length && width > room) {
+        width -= textAdvance(t.pop()) || 0;
     }
-    return t.join('').trimEnd() + '\u2026';
+    /* songClean already removed leading spaces. iDrive lacks trimEnd. */
+    return t.join('').trim() + '\u2026';
 }
 /* The song reading ("first\nsecond\nartist\ncover": the title and the
  * artist, or the head unit's two lines, the artist's first) laid out in
@@ -432,8 +438,13 @@ const COVER = BOXES.map((b) => coverOf(b.x + COVER_IN, b.y + COVER_IN, b.x + b.w
 const COVER_TEXT = COVER.map((r) => [r.x, r.y, r.w, r.h].join(',')).join(';');
 
 /* What each readout shows. */
-function speedText(r) {
-    return r ? String(Math.round(r.value)) : '--';
+function speedText(r, previous) {
+    if (!r) return '--';
+    const rounded = Math.round(r.value);
+    // Keep a digit from flickering at the half-km/h boundary. Only the
+    // downward threshold moves, by 0.1 km/h, and never on the way to zero.
+    if (rounded > 0 && previous === String(rounded + 1) && r.value >= rounded + 0.4) return previous;
+    return String(rounded);
 }
 function gearText(r) {
     return r ? r.value : '-';
@@ -479,7 +490,9 @@ function powerTenths(r, kw) {
     return k === null ? null : Math.round(k * 10) / 10;
 }
 function powerText(r, kw, mark) {
-    const k = powerTenths(r, kw);
+    return powerLabel(powerTenths(r, kw), mark);
+}
+function powerLabel(k, mark) {
     return k === null ? ' ' : (k < 0 ? '-' : '') + Math.abs(k).toFixed(1).replace('.', mark === '.' ? '.' : ',') + ' kW';
 }
 function powerRegen(r, kw) {
@@ -552,10 +565,12 @@ function centred(box, y, h) {
     return { x: box.x, y: y, w: box.w, h: h };
 }
 const ITEMS = [
-    { key: 'speed', font: 'big', rect: centred(LEFT, SPEED_Y, BIG), text: (v) => speedText(v.fresh('speed', SPEED_FRESH_MS) ? v.reading('speed') : null) },
+    { key: 'speed', font: 'big', rect: centred(LEFT, SPEED_Y, BIG),
+        text: (v, shown) => speedText(shown ? shown.speed : (v.fresh('speed', SPEED_FRESH_MS) ? v.reading('speed') : null),
+            shown && shown.previousSpeed) },
     { key: 'speedUnit', font: 'small', rect: centred(LEFT, UNIT_Y, 36), text: () => 'km/h', color: () => LABEL },
-    { key: 'power', font: 'small', rect: POWER_TEXT, text: (v, shown) => powerText(v.reading('power'), v.reading('powerKw'), shown && shown.decimal),
-        color: (v) => (powerRegen(v.reading('power'), v.reading('powerKw')) ? REGEN : WHITE) },
+    { key: 'power', font: 'small', rect: POWER_TEXT, text: (v, shown) => powerLabel(shown.kw, shown.decimal),
+        color: (v, shown) => (shown ? shown.kw < 0 : powerRegen(v.reading('power'), v.reading('powerKw'))) ? REGEN : WHITE },
     /* the power's scale under its bar: its ends and 0 */
     { key: 'powerMin', font: 'small', align: 'left', rect: { x: POWER_BAR_X0 - 6, y: POWER_SCALE_Y, w: 60, h: POWER_SCALE_H },
         text: () => String(POWER_BAR_MIN), color: () => LABEL },
@@ -580,6 +595,10 @@ const ITEMS = [
     { key: 'temperature', font: 'small', align: 'right', rect: { x: 1920 - BAND_IN - 124, y: BAND_TEXT_Y, w: 124, h: BAND_TEXT_H }, text: (v) => temperatureText(v.reading('temperature')) }
 ]);
 
+const SPEED_ITEM = ITEMS.find((it) => it.key === 'speed');
+const POWER_ITEM = ITEMS.find((it) => it.key === 'power');
+const SLOW_ITEMS = ITEMS.filter((it) => it.key !== 'speed' && it.key !== 'power');
+
 class Dashboard {
     /* options: control (WazeClusterControl: renderStatus, holdRender,
      * sendDash), vehicle (VehicleData), makeRender (() => a
@@ -592,7 +611,7 @@ class Dashboard {
         this._control = o.control;
         this._vehicle = o.vehicle;
         this._log = o.log || { info() {}, warn() {} };
-        this._now = o.now || Date.now;
+        this._now = o.now || (() => process.uptime() * 1000);
         this._setInterval = o.setInterval || setInterval;
         this._clearInterval = o.clearInterval || clearInterval;
         this._language = typeof o.language === 'function' ? o.language : () => 'en';
@@ -611,9 +630,13 @@ class Dashboard {
             return new Text(cr, font, ref, opts);
         });
         this._timer = null;
+        this._pulse = null;
+        this._stats = null;
+        this._refreshAt = null;
+        this._heartbeatAt = null;
         this._cr = null;
         this._fonts = {};
-        this._shapes = [];      /* the boxes', the band's and the range bar's layers */
+        this._required = [];    /* all layers required for full-screen permission */
         this._bars = {};        /* 'range' and 'power' -> their bar's layer */
         this._levels = {};      /* each bar's u_level as last set */
         this._texts = {};       /* item key -> its Text */
@@ -635,7 +658,26 @@ class Dashboard {
         }
         this._control.holdRender(true);
         this._vehicle.start();
-        this._timer = this._setInterval(() => this.tick(), TICK_MS);
+        // Speed comes from notifications. Only every fifth tick handles
+        // trip integration and media. Count actual timer delays separately.
+        let elapsed = 0;
+        this._timer = this._setInterval(() => {
+            const start = this._now();
+            const stats = this._stats;
+            if (stats) stats.tick(start, FAST_TICK_MS);
+            elapsed += FAST_TICK_MS;
+            if (elapsed >= TICK_MS) {
+                elapsed = 0;
+                this.tick();
+            } else {
+                this._tickFast();
+            }
+            if (stats) {
+                const key = elapsed ? 'fast' : 'full';
+                stats[key] = Math.max(stats[key], this._now() - start);
+            }
+        }, FAST_TICK_MS);
+        this._pulse = this._setInterval(() => this._heartbeat(), HEARTBEAT_MS);
         this.tick();
     }
 
@@ -643,6 +685,8 @@ class Dashboard {
         if (this._timer) {
             this._clearInterval(this._timer);
             this._timer = null;
+            this._clearInterval(this._pulse);
+            this._pulse = null;
         }
         this._say(false, 'the app stops');
         this._undraw();
@@ -650,15 +694,38 @@ class Dashboard {
         this._control.holdRender(false);
     }
 
-    /* Each TICK_MS: the readouts drawn or not, written, and the render told. */
+    _poll(fast, panel, showing) {
+        const start = this._now();
+        if (fast) {
+            if (this._vehicle.pollPower) this._vehicle.pollPower();
+        } else if (this._vehicle.poll) {
+            this._vehicle.poll(panel, showing);
+        }
+        if (this._stats) this._stats.poll = Math.max(this._stats.poll, this._now() - start);
+    }
+
+    _tickFast() {
+        if (!this._shown || !this._cr || !this._cr.ready || !this._cr.texts) {
+            return;
+        }
+        try {
+            const rs = this._control.connectedRender() && this._control.renderStatus;
+            if (rs && rs.target === 'panel' && rs.state === 'showing') {
+                this._poll(true);
+                this._write(true);
+            }
+        } catch (err) {
+            this._say(false, 'fast update failed: ' + (err && err.message));
+        }
+    }
+
+    /* The full tick owns entry into full-screen mode. Any tick may revoke it. */
     tick() {
         let why = '';
         try {
             const rs = this._control.connectedRender() ? this._control.renderStatus : null;
             const panel = !!rs && rs.target === 'panel';
-            if (typeof this._vehicle.poll === 'function') {
-                this._vehicle.poll(panel);   /* eDrive asked for the charge while on the panel */
-            }
+            this._poll(false, panel, panel && rs.state === 'showing');
             if (panel && !this._cr) {
                 this._draw();
             } else if (!panel && this._cr) {
@@ -670,23 +737,45 @@ class Dashboard {
                 const showing = rs.state === 'showing';
                 this._visible(showing);
                 this._write();
-                why = !showing ? 'the map is not shown'
-                    : !this._cr.ready ? 'cluster-render not connected'
-                    : !this._cr.texts ? 'cluster-render draws no text'
-                    : !this._allShown() ? 'the readouts are not on screen yet'
-                    : !this._vehicle.fresh('speed', SPEED_FRESH_MS) ? 'no speed from the car'
-                    : '';
+                why = this._unavailable(rs);
             }
         } catch (err) {
             why = 'failed: ' + (err && err.message);
         }
-        this._say(!why, why);
+        if (why || !this.live) this._say(!why, why);
+    }
+
+    _unavailable(rs) {
+        if (!rs || rs.target !== 'panel' || rs.state !== 'showing' || !this._shown) return 'the map is not shown';
+        if (!this._cr || !this._cr.ready) return 'cluster-render not connected';
+        if (!this._cr.texts) return 'cluster-render draws no text';
+        if (!this._allShown()) return 'the readouts are not on screen yet';
+        if (!this._vehicle.fresh('speed', SPEED_FRESH_MS)) return 'no speed from the car';
+        return '';
+    }
+
+    // A timer on the same event loop cannot hide a hung app. Renew only
+    // after another successful instrument update, never from a cached live bit.
+    _heartbeat() {
+        if (!this.live) return;
+        try {
+            const why = this._unavailable(this._control.connectedRender() && this._control.renderStatus);
+            if (why) return this._say(false, why);
+            if (this._refreshAt !== null && this._now() - this._refreshAt <= TICK_MS) this._say(true, '');
+        } catch (err) {
+            this._say(false, 'heartbeat failed: ' + (err && err.message));
+        }
     }
 
     _say(live, why) {
+        this._refreshAt = null;
+        if (!live) this._heartbeatAt = null;
+        if (!live) this._stats = null;
+        else if (!this._stats) this._stats = new DashboardStats(this._now());
         if (live || this.live) {
             try {
-                this._control.sendDash(live, live ? COVER_TEXT : '');
+                this._control.sendDash(live, live ? COVER_TEXT : '', live ? this._stats.heartbeat(this._now()) : undefined);
+                if (live) this._heartbeatAt = this._now();
             } catch (e) {
                 /* the render's own timeout puts the gauges back */
             }
@@ -699,12 +788,8 @@ class Dashboard {
         this._why = why;
     }
 
-    _refs() {
-        return this._shapes.concat(ITEMS.map((it) => this._texts[it.key] && this._texts[it.key].ref));
-    }
-
     _allShown() {
-        return this._refs().every((r) => r && this._states[r] === 'shown');
+        return this._required.length > 0 && this._required.every((r) => r && this._states[r] === 'shown');
     }
 
     /* The song's pill: its text and width from the reading now, shown
@@ -909,33 +994,112 @@ class Dashboard {
         return r && r.value && typeof r.value === 'object' ? r.value : null;
     }
 
-    /* Each readout's text and colour from the readings now. */
-    _write() {
-        this._writeSong();
-        this._writeMode();
-        this._writeOdo();
-        this._writeAcc();
-        const levels = { range: rangeLevel(this._vehicle.reading('battery')),
-            power: powerLevel(powerKw(this._vehicle.reading('power'), this._vehicle.reading('powerKw'))) };
-        Object.keys(this._bars).forEach((k) => {
-            if (this._levels[k] !== levels[k]) {
-                this._levels[k] = levels[k];
-                this._cr.uniform(this._bars[k], 'u_level', [levels[k]]);
+    _writeBar(key, level) {
+        if (this._levels[key] !== level) {
+            this._levels[key] = level;
+            this._cr.uniform(this._bars[key], 'u_level', [level]);
+        }
+    }
+
+    _holdPowerBar(level) {
+        if (this._powerAnim) {
+            this._cr.stop(this._bars.power, this._powerAnim);
+            this._powerAnim = 0;
+            // stop restores the last static uniform, possibly an older level.
+            delete this._levels.power;
+        }
+        this._writeBar('power', level);
+    }
+
+    /* A three-tap triangular filter on display samples only. A step
+     * reaches 25%, 75%, then 100%. Never carry the old sign into a
+     * reversal. Missing data and source changes start a new history. */
+    _displayPower(reading, direct, now) {
+        const raw = direct ? reading.value : powerKwExact(reading, null);
+        const prev = this._powerHistory;
+        const active = this._shown && this._cr.ready && this._cr.texts && raw !== null;
+        const smooth = active && prev && prev.direct === direct && now >= prev.at &&
+            now - prev.at <= 2.5 * FAST_TICK_MS;
+        this._powerHistory = active ? { raw, older: smooth ? prev.raw : raw, at: now, direct } : null;
+        let value = raw;
+        if (smooth) {
+            value = (prev.older + 2 * prev.raw + raw) / 4;
+            if (value * raw < 0 || this._lastPowerKw * raw < 0) value = 0;
+        }
+        const kw = value === null ? null : Math.round(value * 10) / 10;
+        const level = powerLevel(kw), from = this._levels.power;
+        // The renderer interpolates the fill between ticks. Replacing
+        // the same animation keeps one track even during rapid changes.
+        if (smooth && from >= 0 && from !== level && !this._powerStatic && this._cr.animate) {
+            const anim = this._cr.animate(this._bars.power, { anim: this._powerAnim, property: 'uniform',
+                name: 'u_level', keys: [[0, from], [FAST_TICK_MS, level]] });
+            if (anim) {
+                this._powerAnim = anim;
+                this._levels.power = level;
+                return kw;
             }
-        });
-        const shown = { decimal: decimalMark(this._language()) };
-        ITEMS.forEach((it) => {
-            const t = this._texts[it.key];
-            if (!t) {
-                return;
-            }
-            t.set(it.text(this._vehicle, shown));
-            const c = it.color ? it.color(this._vehicle) : WHITE;
-            if (this._colors[it.key] !== c) {
-                this._colors[it.key] = c;
-                t.color(c);
-            }
-        });
+        }
+        this._holdPowerBar(level);
+        return kw;
+    }
+
+    _writeItem(it, shown) {
+        const t = this._texts[it.key];
+        if (!t) return false;
+        const text = it.text(this._vehicle, shown);
+        const changed = this._labels[it.key] !== text;
+        if (changed) {
+            if (t.set(text) === false && it.key === 'speed') throw new Error('speed text rejected');
+            this._labels[it.key] = text;
+        }
+        // The gear colour can change even when its label stays the same.
+        const c = it.color ? it.color(this._vehicle, shown) : WHITE;
+        if (this._colors[it.key] !== c) {
+            this._colors[it.key] = c;
+            t.color(c);
+        }
+        return changed;
+    }
+
+    _write(fastOnly = false) {
+        const v = this._vehicle, start = this._now();
+        const speed = v.fresh('speed', SPEED_FRESH_MS) ? v.reading('speed') : null;
+        if (!speed && this.live) this._say(false, 'no speed from the car');
+        const stats = this._stats;
+        const wall = stats ? (v.now ? v.now() : Date.now()) : 0;
+        const shown = { speed, previousSpeed: this._lastSpeed };
+        const changed = this._writeItem(SPEED_ITEM, shown);
+        const visible = this._shown && this._cr.ready && this._cr.texts;
+        this._lastSpeed = visible ? this._labels.speed : undefined;
+        const powerStart = this._now();
+        if (stats) stats.speed.record(speed, wall, powerStart - start, changed);
+
+        const battery = v.reading('powerKw');
+        const direct = !!battery && Number.isFinite(battery.value);
+        const power = direct ? battery : v.reading('power');
+        shown.kw = this._displayPower(power, direct, powerStart);
+        let written = false;
+        if (!fastOnly || shown.kw !== this._lastPowerKw) {
+            shown.decimal = decimalMark(this._language());
+            written = this._writeItem(POWER_ITEM, shown);
+        }
+        this._lastPowerKw = shown.kw;
+        if (stats) stats.power.record(power, wall + powerStart - start, this._now() - powerStart, written);
+        if (!fastOnly) {
+            SLOW_ITEMS.forEach((it) => this._writeItem(it, shown));
+            this._writeBar('range', rangeLevel(v.reading('battery')));
+            this._writeMode();
+            this._writeOdo();
+            this._writeAcc();
+            this._writeSong();
+        }
+        this._refreshAt = visible && speed ? start : null;
+        // A completed instrument update is also a safe opportunity to renew
+        // the native lease when CPU contention delays the pulse timer.
+        if (this.live && this._refreshAt !== null &&
+            (this._heartbeatAt === null || this._now() - this._heartbeatAt >= HEARTBEAT_MS)) {
+            this._heartbeat();
+        }
     }
 
     _draw() {
@@ -944,8 +1108,24 @@ class Dashboard {
         this._states = {};
         this._shown = null;
         this._colors = {};
-        cr.on('layer', (ref, state) => { this._states[ref] = state; });
-        cr.on('disconnected', () => { this._states = {}; });
+        this._labels = {};
+        cr.on('layer', (ref, state) => { if (this._cr === cr) this._states[ref] = state; });
+        cr.on('disconnected', () => {
+            if (this._cr !== cr) return;
+            this._states = {};
+            this._labels = {};
+            this._lastSpeed = undefined;
+            this._lastPowerKw = undefined;
+            this._refreshAt = null;
+            this._powerHistory = null;
+            if (this._powerAnim) this._holdPowerBar(this._levels.power);
+        });
+        cr.on('refused', (op, ref) => {
+            if (this._cr === cr && op === 'animate' && ref === this._bars.power) {
+                this._powerStatic = true;
+                this._holdPowerBar(this._levels.power);
+            }
+        });
         this._fonts = { big: this._makeFont('BIG'), small: this._makeFont('SMALL') };
         const refs = { big: this._fonts.big.asset(cr, 'panel'), small: this._fonts.small.asset(cr, 'panel') };
         this._song = null;
@@ -953,14 +1133,19 @@ class Dashboard {
         this._odo = null;
         this._nerd = null;
         this._acc = null;
-        this._shapes = BOXES.map((b) => cr.effect({ target: 'panel', klass: 'overlay', x: b.x, y: b.y, w: b.w, h: b.h,
+        const required = BOXES.map((b) => cr.effect({ target: 'panel', klass: 'overlay', x: b.x, y: b.y, w: b.w, h: b.h,
             fs: boxFs(b.w, b.h), visible: false })).concat([cr.effect({ target: 'panel', klass: 'overlay', x: BAND.x, y: BAND.y,
             w: BAND.w, h: BAND.h, fs: BAND_FS, visible: false }), cr.effect(Object.assign({ target: 'panel', klass: 'overlay', z: 1,
             fs: LINE_FS, visible: false }, SONG_LINE))]);
         const bar = (r, fs) => cr.effect(Object.assign({ target: 'panel', klass: 'overlay', z: 1, fs: fs(r.w, r.h), visible: false }, r));
         this._bars = { range: bar(RANGE_BAR, rangeBarFs), power: bar(POWER_BAR, powerBarFs) };
         this._levels = {};
-        this._shapes.push(this._bars.range, this._bars.power);
+        this._lastPowerKw = undefined;
+        this._lastSpeed = undefined;
+        this._powerHistory = null;
+        this._powerAnim = 0;
+        this._powerStatic = false;
+        required.push(this._bars.range, this._bars.power);
         this._texts = {};
         ITEMS.forEach((it) => {
             const c = it.color ? it.color(this._vehicle) : WHITE;
@@ -968,6 +1153,7 @@ class Dashboard {
             this._texts[it.key] = this._makeText(cr, this._fonts[it.font], refs[it.font], Object.assign({ target: 'panel',
                 klass: 'overlay', z: 1, align: it.align || 'center', maxGlyphs: it.maxGlyphs || 16, color: c, visible: false }, it.rect));
         });
+        this._required = required.concat(ITEMS.map((it) => this._texts[it.key] && this._texts[it.key].ref));
         this._drawSong(cr, refs.small);
         this._drawAcc(cr, refs.small);
         cr.connect();
@@ -1054,7 +1240,7 @@ class Dashboard {
         }
         this._cr = null;
         this._fonts = {};
-        this._shapes = [];
+        this._required = [];
         this._bars = {};
         this._levels = {};
         this._texts = {};
@@ -1073,7 +1259,7 @@ class Dashboard {
             return;
         }
         this._shown = on;
-        this._refs().forEach((r) => { if (r) this._cr.set(r, { visible: on }); });
+        this._required.forEach((r) => { if (r) this._cr.set(r, { visible: on }); });
     }
 }
 

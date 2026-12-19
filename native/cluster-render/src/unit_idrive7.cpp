@@ -120,6 +120,7 @@ int start(const cld::Config &cfg, char **)
     };
     Governor *gov = &service.compositor().governor();
     SlotManager *slots = &service.slots();
+    service.heartbeat_reply_ms = [&link]() { return link.take_slowest_heartbeat_ms(); };
     port.on_link = [gov, slots](bool silent, int64_t now_ms) {
         if (!silent)
             return;

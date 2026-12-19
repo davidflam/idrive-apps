@@ -8,13 +8,11 @@
   "words": {
     "Patch": "Terapkan patch",
     "Remove patch": "Hapus patch",
-    "Zoom out": "Perkecil",
-    "Zoom in": "Perbesar",
     "General": "Umum",
     "Logs": "Log",
     "Restart head unit": "Mulai ulang head unit",
     "Hide BMW's turn box": "Sembunyikan petunjuk belok BMW",
-    "Turn card: {0}": "Kartu belokan: {0}",
+    "Turn card": "Kartu belokan",
     "Below the arrow": "Di bawah panah",
     "At the top": "Di atas",
     "Show an example": "Tampilkan contoh",
@@ -51,6 +49,7 @@
     "Error": "Error",
     "Frozen": "Membeku",
     "Waiting for the phone": "Menunggu ponsel",
+    "Hidden while BMW navigation guides": "Disembunyikan selama navigasi BMW memandu",
     "Zoom: {0}": "Zoom: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "Sembunyikan kartu belok ponsel",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "Hanya jika resolusi adaptif mati",
     "Only with adaptive resolution on": "Hanya jika resolusi adaptif aktif",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; tekan untuk mengganti",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; tekan untuk mengganti",
     "Adaptive resolution": "Resolusi adaptif",
     "Adjusts map detail to keep motion smooth": "Menyesuaikan detail peta agar gerakan tetap mulus",
     "Reduce on the GPU (experimental)": "Perkecil di GPU (eksperimental)",
@@ -145,6 +145,13 @@
     "Quality": "Kualitas",
     "Balanced": "Seimbang",
     "Performance": "Performa",
-    "Profile: {0}": "Profil: {0}"
+    "Profile: {0}": "Profil: {0}",
+    "Auto": "Otomatis",
+    "Cluster map colours": "Warna peta di panel",
+    "Light": "Terang",
+    "Dark": "Gelap",
+    "Same Apple Maps view on both screens": "Tampilan Apple Maps sama di kedua layar",
+    "(from next connection)": "(mulai koneksi baru)",
+    "Turned off: CarPlay kept disconnecting": "Dimatikan: CarPlay terus terputus"
   }
 }

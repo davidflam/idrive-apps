@@ -43,7 +43,7 @@ bool valid_scale(const std::string &v, unsigned *out)
 
 bool valid_fps(const std::string &v, unsigned *out)
 {
-    if (v != "20" && v != "25" && v != "30")
+    if (v != "20" && v != "24" && v != "25" && v != "30")
         return false;
     *out = (v[0] - '0') * 10 + v[1] - '0';
     return true;

@@ -65,7 +65,7 @@ WOC_SRC = src/main.cpp src/refused.cpp src/video_producer.cpp src/freeze_watch.c
           src/route_box.cpp src/guidance_hook.cpp src/guidance_link.cpp \
           src/keys.cpp src/map_state.cpp src/opt_in.cpp src/glprobe_run.cpp \
           src/udp_source.cpp src/avb_source.cpp src/framing_probe.cpp src/rtp_h264.cpp src/sps_info.cpp \
-          src/decoder_msdk.cpp src/nal_reader.cpp src/stream_health.cpp $(KIT)/map_geometry.cpp $(KIT)/yuv_atlas.cpp \
+          src/decoder_msdk.cpp src/nal_reader.cpp src/stream_health.cpp src/keyframe_ask.cpp $(KIT)/map_geometry.cpp $(KIT)/yuv_atlas.cpp \
           $(KIT)/block_pack.cpp
 CR_SRC  = $(CR)/client/client.cpp $(CR)/client/protocol.cpp
 SRC     = $(WOC_SRC) $(CR_SRC) $(CR)/src/config.cpp $(CR)/src/log.cpp $(CR)/src/head_unit.cpp
@@ -75,7 +75,8 @@ SRC     = $(WOC_SRC) $(CR_SRC) $(CR)/src/config.cpp $(CR)/src/log.cpp $(CR)/src/
 CPP_TESTS = $(BUILD)/host/nal_reader_test $(BUILD)/host/rtp_h264_test $(BUILD)/host/udp_probe_test \
 		$(BUILD)/host/map_feed_test $(BUILD)/host/keyframe_wait_test $(BUILD)/host/freeze_watch_test \
 		$(BUILD)/host/alt_screen_test $(BUILD)/host/packet_queue_test \
-		$(BUILD)/host/stream_health_test $(BUILD)/host/source_crop_test \
+		$(BUILD)/host/stream_health_test $(BUILD)/host/keyframe_ask_test $(BUILD)/host/source_crop_test \
+		$(BUILD)/host/frame_timing_test \
 		$(BUILD)/host/map_rect_test $(BUILD)/host/guide_setting_test $(BUILD)/host/perf_setting_test $(BUILD)/host/turn_card_test $(BUILD)/host/route_box_test $(BUILD)/host/guidance_hook_test \
 		$(BUILD)/host/cluster_nav_view_test \
 		$(BUILD)/host/arrival_test \
@@ -107,8 +108,8 @@ test-bin: $(CPP_TESTS)
 # The patchers, patchd and boot recovery under the umask an installer may
 # set (077): every file they replace keeps the mode its service needs.
 NODE_TESTS = locate permissions file_mode mutation undo rollback_conf patch patchd_patch patchd_activate \
-	patchd_hud patchd_cluster_size patchd_packed patchd_profile patchd_profile_write patchd_dlt patchd_reboot patchd_wifi wifi_band projection dlt_capture capture_host recovery recovery_watcher recovery_boot \
-	recovery_lock recmgr_list inmem journal_keep journal_keep_native logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit coding patch_report
+	patchd_hud patchd_cluster_size patchd_packed patchd_profile patchd_profile_write patchd_dlt patchd_reboot patchd_wifi patchd_view wifi_band projection dlt_capture capture_host recovery recovery_watcher recovery_boot \
+	recovery_lock recmgr_list inmem journal_keep journal_keep_native logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit coding patch_report cinemo_view_locate
 NODE_RUNS = $(addprefix node-,$(NODE_TESTS)) $(addprefix node-rollback.,$(ROLLBACK_PART_IDS))
 
 test-node: $(DAEMONS_HOST)
@@ -212,7 +213,7 @@ $(BUILD)/host/udp_probe_test: test/udp_probe_test.cpp src/framing_probe.cpp src/
 # The map feed against the shared renderer's service on fake display
 # backends, over its socket, with the freeze watch driving it: every service
 # source but the units' backends, the starter and its main.
-CR_CORE = $(filter-out $(addprefix $(CR)/src/,main.cpp settings.cpp graph_ramses19.cpp dcsm2_link.cpp config.cpp log.cpp \
+CR_CORE = $(filter-out $(addprefix $(CR)/src/,main.cpp rgb_worker.cpp settings.cpp graph_ramses19.cpp dcsm2_link.cpp config.cpp log.cpp \
                          unit_idrive7.cpp ramses_dlt.cpp unit_idrive8.cpp graph_ramses27.cpp launch.cpp generation.cpp refused.cpp head_unit.cpp), \
           $(wildcard $(CR)/src/*.cpp)) $(wildcard $(KIT)/*.cpp)
 # Each of its sources compiles once, with its header dependencies.
@@ -245,7 +246,7 @@ $(BUILD)/host/keyframe_wait_test: test/keyframe_wait_test.cpp src/keyframe_wait.
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/keyframe_wait_test.cpp
 
-$(BUILD)/host/app_note_test: test/app_note_test.cpp src/app_note.h
+$(BUILD)/host/app_note_test: test/app_note_test.cpp src/app_note.h src/dash_stats.h
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/app_note_test.cpp
 
@@ -280,9 +281,17 @@ $(BUILD)/host/packet_queue_test: test/packet_queue_test.cpp src/packet_queue.h
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/packet_queue_test.cpp -lpthread
 
+$(BUILD)/host/frame_timing_test: test/frame_timing_test.cpp src/frame_timing.h $(KIT)/frame_clock.h
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -Isrc -I$(KIT) -o $@ test/frame_timing_test.cpp
+
 $(BUILD)/host/stream_health_test: test/stream_health_test.cpp src/stream_health.cpp src/stream_health.h $(CR)/src/log.cpp
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -I$(CR)/src -o $@ test/stream_health_test.cpp src/stream_health.cpp $(CR)/src/log.cpp -lpthread
+
+$(BUILD)/host/keyframe_ask_test: test/keyframe_ask_test.cpp src/keyframe_ask.cpp src/keyframe_ask.h
+	mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/keyframe_ask_test.cpp src/keyframe_ask.cpp
 
 $(BUILD)/host/refused_test: test/refused_test.cpp src/refused.cpp src/refused.h src/control.cpp src/control.h \
 		$(CR)/src/config.cpp $(CR)/src/log.cpp
@@ -353,7 +362,7 @@ target: daemons-target
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w" -v "$(abspath $(CR)):/cr" -w /w $(IMAGE) \
 		make -s -j$(JOBS) BUILD=$(BUILD) CR=/cr target-in-docker
 
-target-in-docker: $(T)/waze-on-cluster $(T)/woc-aa-relays $(T)/woc-glprobe $(T)/libwocpatch.so
+target-in-docker: $(T)/waze-on-cluster $(T)/woc-aa-relays $(T)/woc-glprobe $(T)/woc-gpu-probe $(T)/libwocpatch.so
 
 # The daemons for the head unit: static (musl), in the image
 # daemon/docker/Dockerfile pins, the crates Cargo.lock names; each checked
@@ -369,12 +378,14 @@ daemons-target:
 			mkdir -p /w/$(T); cp $$f /w/$(T)/$$b; echo "$(T)/$$b: static"; done'
 
 # The in-memory carplay/aapd patch (preload/wocpatch.c, PATCH.md "In memory"):
-# C, no C++ runtime, libc and libdl only; exports only the open functions its
-# redirects take, setsockopt, and the two its guidance hooks take.
+# C, no C++ runtime, libc, libdl and libpthread only; exports only the open
+# functions its redirects take, setsockopt, the two its guidance hooks take
+# and CinemoCreateCarPlay, which its cluster view hooks take.
 PRELOAD_FLAGS = -std=gnu99 -Os -msse4.2 -mpopcnt -mtune=intel -Wall -Wextra -Werror -fPIC -fvisibility=hidden -D_FORTIFY_SOURCE=2 -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables
 PRELOAD_LINK = -shared -Wl,-z,now -Wl,-z,relro -Wl,--no-undefined -Wl,--gc-sections
-# dlsym (the redirects' next open functions) is in libdl on glibc 2.27
-PRELOAD_LIBS = -ldl
+# dlsym (the redirects' next open functions) is in libdl on glibc 2.27, the
+# cluster view's thread and mutex calls in libpthread
+PRELOAD_LIBS = -ldl -lpthread
 
 $(T)/libwocpatch.so: preload/wocpatch.c
 	@mkdir -p $(@D)
@@ -395,9 +406,20 @@ test-preload-in-docker: $(BUILD)/preload/libwocpatch.so $(BUILD)/preload/libwocp
 	gcc -std=gnu99 -O2 -fPIC -shared -o $(BUILD)/preload/libcinemo.so preload/test/cinemo.c -lstdc++
 	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/guide preload/test/guide.c -ldl \
 		-L$(BUILD)/preload -lcinemo -lstdc++ -Wl,-rpath,'$$ORIGIN'
+	gcc -std=gnu99 -O2 -fPIC -shared -o $(BUILD)/preload/libkfcinemo.so preload/test/kf_cinemo.c -lstdc++
+	mkdir -p $(BUILD)/preload/bare
+	gcc -std=gnu99 -O2 -fPIC -shared -DKF_BARE -o $(BUILD)/preload/bare/libkfcinemo.so preload/test/kf_cinemo.c -lstdc++
+	gcc -std=gnu99 -O2 -fPIC -shared -o $(BUILD)/preload/libkfloop.so preload/test/kf_loop.c
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/keyframe preload/test/keyframe.c -ldl -lpthread \
+		-L$(BUILD)/preload -lkfcinemo -lkfloop -lstdc++ -Wl,-rpath,'$$ORIGIN'
 	g++ -std=c++14 -O2 -fPIC -shared -isystem $(CR)/dcsm/third_party/vsomeip/interface -o $(BUILD)/preload/libvsomeip-standin.so preload/test/vsomeip.cpp
 	g++ -std=c++14 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -isystem $(CR)/dcsm/third_party/vsomeip/interface -o $(BUILD)/preload/someip \
 		preload/test/someip.cpp -L$(BUILD)/preload -lvsomeip-standin -Wl,-rpath,'$$ORIGIN'
+	gcc -std=gnu99 -O2 -Wall -Wextra -Werror -fno-optimize-sibling-calls -fPIC -shared -Wl,--build-id -o $(BUILD)/preload/libcinemocp.so preload/test/cinemo_cp.c -lpthread -ldl -lstdc++
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/view preload/test/view.c -ldl \
+		-L$(BUILD)/preload -lcinemocp -lstdc++ -Wl,-rpath,'$$ORIGIN'
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/view-kf preload/test/view.c -ldl \
+		-L$(BUILD)/preload -lcinemocp -Wl,--no-as-needed -lkfloop -Wl,--as-needed -lstdc++ -Wl,-rpath,'$$ORIGIN'
 	sh preload/test/preload_test.sh $(abspath $(BUILD)/preload/libwocpatch.so) $(abspath $(BUILD)/preload/target) $(abspath $(BUILD)/preload/work)
 
 # A test build that aborts once it has applied: an armed start that crashes.
@@ -492,6 +514,21 @@ $(T)/stub/$(RAMSES_SONAME): $(CR)/abi/libramses19.symbols
 	mkdir -p $(@D)
 	$(PYTHON) $(CR)/tools/ramses_abi.py stub-source $< > $(@D)/ramses_stub.c
 	gcc -shared -Wl,-soname,$(RAMSES_SONAME) -o $@ $(@D)/ramses_stub.c
+
+.PHONY: test-gpu-rgb
+test-gpu-rgb: $(BUILD)/host/gpu_rgb_test
+	$(PYTHON) test/gpu_rgb_test.py $<
+
+$(BUILD)/host/gpu_rgb_test: src/gpu_probe_egl.cpp src/gpu_rgb_shader.h $(KIT)/rgb_compute_shader.h $(KIT)/headless_gles.h $(KIT)/block_pack.cpp $(KIT)/block_pack.h
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -I$(KIT) -DGPU_PROBE_STANDALONE -o $@ src/gpu_probe_egl.cpp $(KIT)/block_pack.cpp -ldl -pthread
+
+GPU_PROBE_SRC = src/gpu_probe.cpp src/gpu_probe_egl.cpp src/gpu_probe_cl.cpp $(KIT)/block_pack.cpp
+$(T)/woc-gpu-probe: $(GPU_PROBE_SRC) src/gpu_rgb_shader.h $(KIT)/rgb_compute_shader.h $(KIT)/headless_gles.h $(KIT)/block_pack.h component.json
+	@mkdir -p $(@D)
+	g++ $(WOC_FLAGS) $(WOC_LINK) -DWOC_VERSION='"$(VERSION)"' -o $@ $(GPU_PROBE_SRC) -ldl
+	strip $@
+	$(PYTHON) $(CR)/dcsm/tools/abi.py check $@ $(CR)/dcsm/abi/libvsomeip3.so.3.symbols
 
 $(T)/woc-glprobe: src/glprobe.cpp $(CR)/src/ramses_dlt.cpp $(CR)/src/ramses_dlt.h $(CR)/src/log.cpp $(CR)/src/ramses_dlt.list \
 		$(T)/stub/$(RAMSES_SONAME)

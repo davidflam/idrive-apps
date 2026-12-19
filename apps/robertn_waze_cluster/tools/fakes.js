@@ -24,7 +24,8 @@
  * runDpi, runCard), or nothing waits when aapd runs it already; a Zoom or
  * card change while Android Auto's patch is not planned is only saved;
  * aaStart() is that head-unit start; status -> the current state; a command
- * while one runs -> refused, to its asker; reboot -> restarting, or with
+ * while one runs, or a Zoom or card change with `aaRefuse` set (the reason,
+ * as patchd gives one moments after the last), -> refused, to its asker; reboot -> restarting, or with
  * `rebootFails` set, failed with that code. The map settings per driver
  * profile as patchd keeps them: `map` the settings in effect, `shared` and
  * `own` (by id) the rest, `current` the profile last told; profile and
@@ -187,6 +188,8 @@ class FakeRender extends LineServer {
                 s.map_kb = this.mapKb;
             }
         }
+        /* BMW's own route guides: the tool's feeds off, the settings kept */
+        if (this.bmwRoute) Object.assign(s, { state: 'off', reason: '', hud_state: 'off', bmw_route: 1 });
         if (this.hide !== null) {
             s.hide_bmw_guidance = this.hide;
             s.guide_disabled = this.guideDisabled;
@@ -250,7 +253,7 @@ class FakeRender extends LineServer {
                 if (k === 'profile') {
                     if (['0', '1', '2'].includes(msg.profile)) this.perf.profile = Number(msg.profile);
                 } else if (k === 'fixed_fps') {
-                    if (['20', '25', '30'].includes(msg.fixed_fps)) this.perf.fixed_fps = Number(msg.fixed_fps);
+                    if (['20', '24', '25', '30'].includes(msg.fixed_fps)) this.perf.fixed_fps = Number(msg.fixed_fps);
                 } else if (k === 'scale') {
                     if (['100', '110', '125', '150', '175', '200'].indexOf(msg.scale) >= 0) this.perf.scale = Number(msg.scale);
                 } else if (msg[k] === '0' || msg[k] === '1') {
@@ -297,6 +300,7 @@ class FakePatch extends LineServer {
         this.rebootFails = null;   /* 'refused' | 'stayed' | 'error': the restart fails so */
         this.mute = false;         /* commands received and not answered */
         this.holdAa = false;       /* an Android Auto change stays busy until releaseAa(failure) */
+        this.aaRefuse = null;      /* a Zoom or card change refused with this reason */
         this.releaseAa = null;
         this.map = { cluster: 1, hud: 0, hud_width_pct: 0, hud_offset_x: 0, hud_offset_y: 0, hud_keep_shown: 0 };
         this.clusterSize = undefined;   /* 'center' | 'full'; undefined: a daemon without cluster-size */
@@ -307,6 +311,9 @@ class FakePatch extends LineServer {
         this.active = null;
         this.current = undefined;
         this.profileMute = false;
+        /* CarPlay's cluster map view: {colours, same_view, dropped, supported, hooks_why, panels_info}; undefined: a daemon without it */
+        this.carplayView = undefined;
+        this.viewMute = false;     /* carplay-view commands received and not answered */
         this._rebooting = false;
         this._timer = null;
     }
@@ -357,7 +364,30 @@ class FakePatch extends LineServer {
             pending: this.pending, conflict: this.conflict, recovered: this.recovered, removed: this.removed, aa: this.aa,
             removable: this.removable !== null ? this.removable : this.pending === 'apply' || (!this.pending && ['patched', 'unknown', 'error'].includes(this.state)),
             busy: this.busy ? 'carplay' : this.aa.state === 'busy' ? 'aa' : this._rebooting ? 'restart' : null,
-            restart: this.restart, wifi: this.wifi, own_settings: this._ownSettings(), cluster_size: this.clusterSize, packed: this.packed };
+            restart: this.restart, wifi: this.wifi, own_settings: this._ownSettings(), cluster_size: this.clusterSize, packed: this.packed,
+            ...(this.carplayView !== undefined ? { carplay_view: this.carplayView } : {}) };
+    }
+
+    /* The preload's report changes, as patchd sends it: a status. */
+    setCarplayView(v) {
+        this.carplayView = Object.assign({}, this.carplayView, v);
+        this._broadcast(this._status());
+    }
+
+    /* patchd's carplay-view: saved, answered, a status to every client. */
+    _carplayView(msg, socket) {
+        if (this.carplayView === undefined) return;
+        if (('colours' in msg && !['auto', 'day', 'night'].includes(msg.colours)) || ('same_view' in msg && ![0, 1].includes(msg.same_view))) {
+            this._send(socket, { ev: 'carplay-view-reply', ok: false, reason: 'a bad value' });
+            return;
+        }
+        const v = Object.assign({}, this.carplayView);
+        if ('colours' in msg) v.colours = msg.colours;
+        if ('same_view' in msg) v.same_view = msg.same_view;
+        if (msg.same_view === 1) v.dropped = false;
+        this.carplayView = v;
+        this._send(socket, { ev: 'carplay-view-reply', ok: true, carplay_view: this.carplayView });
+        this._broadcast(this._status());
     }
 
     _ownSettings() {
@@ -421,6 +451,10 @@ class FakePatch extends LineServer {
             else if (!this.profileMute) this._profile(msg, socket);
             return;
         }
+        if (msg.cmd === 'carplay-view') {
+            if (!this.viewMute) this._carplayView(msg, socket);
+            return;
+        }
         const MAP = { cluster: ['cluster'], hud: ['hud'], 'hud-size': ['hud_width_pct'], 'hud-pos': ['hud_offset_x', 'hud_offset_y'],
             'hud-keep-shown': ['hud_keep_shown'] };
         if (MAP[msg.cmd]) {
@@ -457,6 +491,10 @@ class FakePatch extends LineServer {
         }
         if (this.busy || this.aa.state === 'busy' || this._rebooting) {
             this._send(socket, { ev: 'refused', cmd: msg.cmd, reason: 'another operation is running' });
+            return;
+        }
+        if (this.aaRefuse && /^aa-(density|card)$/.test(msg.cmd)) {
+            this._send(socket, { ev: 'refused', cmd: msg.cmd, reason: this.aaRefuse });
             return;
         }
         clearTimeout(this._timer);

@@ -36,6 +36,8 @@ public:
 
     bool start(const Options &o, std::string *err);
     void stop();
+    /* The slowest heartbeat reply since the last call, in ms; -1: none. */
+    int64_t take_slowest_heartbeat_ms();
 
     /* Readable when something is queued; then drain() on the render thread. */
     int fd() const { return wake_[0]; }

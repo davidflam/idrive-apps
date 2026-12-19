@@ -107,11 +107,29 @@ bool crs::service_config(const cld::Config &cfg, int generation, ServiceConfig *
     sc.socket_mode = (unsigned)std::strtoul(cfg.str("socket_mode").c_str(), nullptr, 8);
     sc.socket_group = cfg.str("socket_group");
     sc.status_path = cfg.str("status_path");
+    sc.hybrid_rgb = generation == 7 && cfg.num("hybrid_rgb") == 1;
+    const long v2 = cfg.num("map_v2"), mib = cfg.num("map_cache_mib");
+    if ((v2 != 0 && v2 != 1) || !valid_cache_mib(mib)) {
+        *err = "map_v2 (0 or 1) or map_cache_mib (0, 1, 4, 16, 32, 64 or 128) out of range";
+        return false;
+    }
+    const long rd = cfg.num("map_rd");
+    if (rd < 0 || rd > 1 || (rd && v2)) {
+        *err = "map_rd requires 0 or 1 and cannot be combined with map_v2";
+        return false;
+    }
+    sc.map_rd = generation == 7 ? unsigned(rd) : 0;
+    sc.map_v2 = generation == 7 && v2;
+    sc.map_cache_mib = generation == 7 && !sc.hybrid_rgb ? unsigned(mib) : 0;
     sc.backend = generation == 8 ? "id8" : "id7";
     sc.ceiling.path = "/var/opt/cluster-render/state/upload-ceiling";
     sc.ceiling.user_set = ceiling_set;
     sc.ceiling.firmware = firmware_id("/etc");
     sc.tcp_tables = {"/proc/net/tcp", "/proc/net/tcp6"};
+    if (generation != 8) {
+        sc.link_probe = true;
+        sc.snmp_path = "/proc/net/snmp";
+    }
     return true;
 }
 

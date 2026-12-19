@@ -8,13 +8,11 @@
   "words": {
     "Patch": "החלת תיקון",
     "Remove patch": "הסרת תיקון",
-    "Zoom out": "הקטנה",
-    "Zoom in": "הגדלה",
     "General": "כללי",
     "Logs": "יומנים",
     "Restart head unit": "הפעלה מחדש של המערכת",
     "Hide BMW's turn box": "הסתרת תיבת הפניות של BMW",
-    "Turn card: {0}": "כרטיס פנייה: {0}",
+    "Turn card": "כרטיס פנייה",
     "Below the arrow": "מתחת לחץ",
     "At the top": "למעלה",
     "Show an example": "הצג דוגמה",
@@ -51,6 +49,7 @@
     "Error": "שגיאה",
     "Frozen": "קפוא",
     "Waiting for the phone": "ממתין לטלפון",
+    "Hidden while BMW navigation guides": "מוסתרת בזמן שהניווט של BMW מנחה",
     "Zoom: {0}": "זום: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "הסתרת כרטיס הפניות של הטלפון",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "רק כשהרזולוציה המסתגלת כבויה",
     "Only with adaptive resolution on": "רק כשהרזולוציה המסתגלת פועלת",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; לחצו להחלפה",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; לחצו להחלפה",
     "Adaptive resolution": "רזולוציה מסתגלת",
     "Adjusts map detail to keep motion smooth": "התאמת רמת הפירוט במפה לתנועה חלקה",
     "Reduce on the GPU (experimental)": "הקטנה ב-GPU (ניסיוני)",
@@ -145,6 +145,13 @@
     "Quality": "איכות",
     "Balanced": "מאוזן",
     "Performance": "ביצועים",
-    "Profile: {0}": "פרופיל: {0}"
+    "Profile: {0}": "פרופיל: {0}",
+    "Auto": "אוטומטי",
+    "Cluster map colours": "צבעי המפה בלוח המחוונים",
+    "Light": "בהיר",
+    "Dark": "כהה",
+    "Same Apple Maps view on both screens": "אותה תצוגת Apple Maps בשני המסכים",
+    "(from next connection)": "(מהחיבור הבא)",
+    "Turned off: CarPlay kept disconnecting": "כובה: CarPlay התנתק שוב ושוב"
   }
 }

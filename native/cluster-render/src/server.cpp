@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 Robert Nisipeanu */
 #include "server.h"
+#include "hybrid_pack.h"
 
 #include "curves.h"
 
@@ -24,6 +25,20 @@
 namespace crs {
 
 namespace {
+
+unsigned memory_available_mib()
+{
+    FILE *f = std::fopen("/proc/meminfo", "re");
+    if (!f)
+        return 0;
+    char line[128];
+    unsigned kb = 0;
+    while (std::fgets(line, sizeof line, f))
+        if (std::sscanf(line, "MemAvailable: %u kB", &kb) == 1)
+            break;
+    std::fclose(f);
+    return kb / 1024;
+}
 
 /* CLOCK_BOOTTIME, which goes on through a suspend; the loop's clock does
  * not. */
@@ -503,16 +518,119 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
         const uint64_t writes = t.writes - timing.writes;
         if (frames || bytes || holds || writes || w.failed != baseline.failed || cld::log_verbose)
             log_info("map layer %u: %ux%u at %u fps, %llu frames, %llu bytes, %llu holds in %lld ms, "
-                     "%.1f ms mean offer to flush, blocks flat %llu two %llu luma %llu rgb %llu",
+                     "%.1f ms mean offer to flush, blocks flat %llu two %llu luma %llu rgb %llu tail %llu",
                      id, p.w, p.h, fps, (unsigned long long)frames, (unsigned long long)bytes,
                      (unsigned long long)holds, (long long)elapsed,
                      frames ? double(w.age_ms - baseline.age_ms) / frames : 0.0,
                      (unsigned long long)(t.blocks.flat - timing.blocks.flat),
                      (unsigned long long)(t.blocks.two - timing.blocks.two),
                      (unsigned long long)(t.blocks.luma - timing.blocks.luma),
-                     (unsigned long long)(t.blocks.rgb - timing.blocks.rgb));
+                     (unsigned long long)(t.blocks.rgb - timing.blocks.rgb),
+                     (unsigned long long)(t.blocks.tail - timing.blocks.tail));
+        const auto &cycle = t.cycle, &prev_cycle = timing.cycle;
+        if (p.native_detail && (cycle.fresh != prev_cycle.fresh || cycle.gaps != prev_cycle.gaps)) {
+            auto delta = [&](uint64_t CycleTotals::*field) {
+                return (unsigned long long)(cycle.*field - prev_cycle.*field);
+            };
+            log_info("cycle layer %u: %llu fresh us total %llu image %llu timer %llu ready %llu "
+                     "work %llu diag %llu cpu %llu queue %llu sync %llu gaps %llu", id,
+                     delta(&CycleTotals::fresh), delta(&CycleTotals::total), delta(&CycleTotals::image),
+                     delta(&CycleTotals::timer), delta(&CycleTotals::ready), delta(&CycleTotals::work),
+                     delta(&CycleTotals::diag), delta(&CycleTotals::cpu), delta(&CycleTotals::queue),
+                     delta(&CycleTotals::sync), delta(&CycleTotals::gaps));
+        }
+        const uint64_t samples = t.diagnostic_samples - timing.diagnostic_samples;
+        const auto &c = t.chroma, &old = timing.chroma;
+        if (samples && c.sampled != old.sampled) {
+            std::string ranges;
+            unsigned long long count = 0, identical = 0, over8 = 0;
+            uint64_t error = 0;
+            unsigned i = 0;
+            for (int limit : {0, 1, 2, 4, 8}) {
+                const auto &a = c.bins[i], &b = old.bins[i];
+                count += a.count - b.count;
+                identical += a.identical - b.identical;
+                over8 += a.over8 - b.over8;
+                error += a.abs_error - b.abs_error;
+                ++i;
+                // Keep the thresholds used by map_trace in normal logs.
+                // The full diagnostic histograms are available in verbose mode.
+                if (!cld::log_verbose && limit != 8)
+                    continue;
+                char buf[96];
+                std::snprintf(buf, sizeof buf, " t%d=%llu/%llu/%.3f/%llu", limit, count, identical,
+                              count ? error / (48.0 * count) : 0.0, over8);
+                ranges += buf;
+            }
+            log_info("chroma layer %u: %llu blocks same %llu near2 %llu near4 %llu, mean us %.1f,"
+                     " eligible/equal/mae/over8%s", id, (unsigned long long)(c.sampled - old.sampled),
+                     (unsigned long long)(c.same - old.same), (unsigned long long)(c.near2 - old.near2),
+                     (unsigned long long)(c.near4 - old.near4), double(t.chroma_us - timing.chroma_us) / samples,
+                     ranges.c_str());
+        }
+        if (samples && t.regions.sizes[0].samples != timing.regions.sizes[0].samples) {
+            std::string sizes;
+            for (unsigned i = 0; i < (cld::log_verbose ? 3u : 1u); ++i) {
+                const auto &a = t.regions.sizes[i], &b = timing.regions.sizes[i];
+                char buf[144];
+                std::snprintf(buf, sizeof buf, " s%u=%llu/%llu/%llu/%llu/%llu/%llu", 4u << i,
+                              (unsigned long long)(a.samples - b.samples), (unsigned long long)(a.flat - b.flat),
+                              (unsigned long long)(a.within2 - b.within2), (unsigned long long)(a.within4 - b.within4),
+                              (unsigned long long)(a.within8 - b.within8), (unsigned long long)(a.repeat - b.repeat));
+                sizes += buf;
+            }
+            log_info("regions layer %u: mean us %.1f, samples/flat/le2/le4/le8/repeat%s",
+                     id, double(t.region_us - timing.region_us) / samples, sizes.c_str());
+        }
         if (p.native_detail && writes) {
             const double divisor = 1000.0 * writes;
+            if (t.filtered != timing.filtered)
+                log_info("map filter layer %u: %llu frames, mean ms %.2f (included in plan) "
+                         "reused_strips %llu/%llu", id,
+                         (unsigned long long)(t.filtered - timing.filtered),
+                         (t.filter_us - timing.filter_us) / (1000.0 * (t.filtered - timing.filtered)),
+                         (unsigned long long)(t.filter_reused - timing.filter_reused),
+                         (unsigned long long)(t.filtered - timing.filtered) * map_denoise::Changes::strips);
+            const uint64_t budget_target = t.budget_target - timing.budget_target;
+            const uint64_t budget_actual = t.budget_actual - timing.budget_actual;
+            const uint64_t budget_tiles = t.budget_tiles - timing.budget_tiles;
+            const uint64_t budget_deferred = t.budget_deferred - timing.budget_deferred;
+            if (budget_target || budget_actual || budget_tiles || budget_deferred)
+                log_info("detail budget layer %u: target %llu actual %llu bytes, optional %llu sent %llu deferred",
+                         id, (unsigned long long)budget_target, (unsigned long long)budget_actual,
+                         (unsigned long long)budget_tiles, (unsigned long long)budget_deferred);
+            // Reserve space in the normal file budget for cycle and key timings.
+            if (cld::log_verbose)
+                log_info("rectangle DP layer %u: %llu fewer writes, %llu extra bytes",
+                         id, (unsigned long long)(t.grouped_writes - timing.grouped_writes),
+                         (unsigned long long)(t.grouped_extra_bytes - timing.grouped_extra_bytes));
+            const auto &idx = t.dictionary;
+            const auto &old = timing.dictionary;
+            log_info("dictionary layer %u: decisions %llu indexed %llu direct_bytes %llu chosen_bytes %llu "
+                     "probes %llu parallel %llu candidates %llu hits %llu serial_us %llu parallel_us %llu "
+                     "paired %llu pair_rebuilds %llu pair_fallbacks %llu squares %llu pair_recycled %llu pair_cache_hits %llu",
+                     id, (unsigned long long)(idx.decisions - old.decisions),
+                     (unsigned long long)(idx.indexed - old.indexed),
+                     (unsigned long long)(idx.direct_bytes - old.direct_bytes),
+                     (unsigned long long)(idx.indexed_bytes - old.indexed_bytes),
+                     (unsigned long long)(idx.probes - old.probes),
+                     (unsigned long long)(idx.parallel - old.parallel),
+                     (unsigned long long)(idx.candidates - old.candidates),
+                     (unsigned long long)(idx.hits - old.hits),
+                     (unsigned long long)(idx.serial_us - old.serial_us),
+                     (unsigned long long)(idx.parallel_us - old.parallel_us),
+                     (unsigned long long)(idx.paired - old.paired),
+                     (unsigned long long)(idx.pair_rebuilds - old.pair_rebuilds),
+                     (unsigned long long)(idx.pair_fallbacks - old.pair_fallbacks),
+                     (unsigned long long)(idx.squares - old.squares),
+                     (unsigned long long)(idx.pair_recycled - old.pair_recycled),
+                     (unsigned long long)(idx.pair_cache_hits - old.pair_cache_hits));
+            if (cld::log_verbose)
+                log_info("prefetch layer %u: started %llu used %llu ready_at_offer %llu early %llu", id,
+                         (unsigned long long)(t.prefetched - timing.prefetched),
+                         (unsigned long long)(t.prefetch_used - timing.prefetch_used),
+                         (unsigned long long)(t.prefetch_ready - timing.prefetch_ready),
+                         (unsigned long long)(t.prefetch_early - timing.prefetch_early));
             log_info("native layer %u: %llu writes, mean ms plan %.2f mark %.2f shift %.2f "
                      "pack %.2f index %.2f upload %.2f flush %.2f, %llu searches, %llu over target",
                      id, (unsigned long long)writes, (t.plan - timing.plan) / divisor,
@@ -521,6 +639,117 @@ void MapLogWindow::sample(uint32_t id, const VideoParams &p, unsigned fps, int64
                      (t.upload - timing.upload) / divisor, (t.flush - timing.flush) / divisor,
                      (unsigned long long)(t.searches - timing.searches),
                      (unsigned long long)(t.over - timing.over));
+            log_info("cpu layer %u: main us/write plan %.0f prepare %.0f pack %.0f index %.0f upload %.0f flush %.0f",
+                     id, double(t.cpu_plan - timing.cpu_plan) / writes,
+                     double(t.cpu_prepare - timing.cpu_prepare) / writes,
+                     double(t.cpu_pack - timing.cpu_pack) / writes,
+                     double(t.cpu_index - timing.cpu_index) / writes,
+                     double(t.cpu_upload - timing.cpu_upload) / writes,
+                     double(t.cpu_flush - timing.cpu_flush) / writes);
+            const auto *a = t.pack_runs, *b = timing.pack_runs;
+            log_info("pack layer %u: calls/blocks/us serial %llu/%llu/%llu dual %llu/%llu/%llu "
+                     "severe %llu/%llu rows %llu/%llu late %llu join_us %llu fast_policy_tiles %llu", id,
+                     (unsigned long long)(a[0].calls - b[0].calls),
+                     (unsigned long long)(a[0].blocks - b[0].blocks),
+                     (unsigned long long)(a[0].wall_us - b[0].wall_us),
+                     (unsigned long long)(a[1].calls - b[1].calls),
+                     (unsigned long long)(a[1].blocks - b[1].blocks),
+                     (unsigned long long)(a[1].wall_us - b[1].wall_us),
+                     (unsigned long long)(t.severe_calls[0] - timing.severe_calls[0]),
+                     (unsigned long long)(t.severe_calls[1] - timing.severe_calls[1]),
+                     (unsigned long long)(t.dual_caller_rows - timing.dual_caller_rows),
+                     (unsigned long long)(t.helper_rows - timing.helper_rows),
+                     (unsigned long long)(t.late_helpers - timing.late_helpers),
+                     (unsigned long long)(t.join_us - timing.join_us),
+                     (unsigned long long)(t.fast_policy_tiles - timing.fast_policy_tiles));
+            // Group measurements in one line to stay within the file budget.
+            const auto *paths = t.pack_paths, *prev = timing.pack_paths;
+            log_info("codec layer %u: rgb_flat %llu rgb_fit %llu full/mask/batch %llu/%llu/%llu "
+                     "%llu/%llu/%llu %llu/%llu/%llu cache_off %llu/%llu/%llu cache_on %llu/%llu/%llu", id,
+                     (unsigned long long)(t.blocks.rgb_flat - timing.blocks.rgb_flat),
+                     (unsigned long long)(t.blocks.rgb_fit - timing.blocks.rgb_fit),
+                     (unsigned long long)(paths[0].calls - prev[0].calls),
+                     (unsigned long long)(paths[0].blocks - prev[0].blocks),
+                     (unsigned long long)(paths[0].wall_us - prev[0].wall_us),
+                     (unsigned long long)(paths[1].calls - prev[1].calls),
+                     (unsigned long long)(paths[1].blocks - prev[1].blocks),
+                     (unsigned long long)(paths[1].wall_us - prev[1].wall_us),
+                     (unsigned long long)(paths[2].calls - prev[2].calls),
+                     (unsigned long long)(paths[2].blocks - prev[2].blocks),
+                     (unsigned long long)(paths[2].wall_us - prev[2].wall_us),
+                     (unsigned long long)(idx.pair_cache_calls[0] - old.pair_cache_calls[0]),
+                     (unsigned long long)(idx.pair_cache_groups[0] - old.pair_cache_groups[0]),
+                     (unsigned long long)(idx.pair_cache_us[0] - old.pair_cache_us[0]),
+                     (unsigned long long)(idx.pair_cache_calls[1] - old.pair_cache_calls[1]),
+                     (unsigned long long)(idx.pair_cache_groups[1] - old.pair_cache_groups[1]),
+                     (unsigned long long)(idx.pair_cache_us[1] - old.pair_cache_us[1]));
+        }
+        if (p.native_detail && p.rd)
+            log_info("map RD layer %u profile %u plans %llu borrowed %llu join_us p95/p99 scan %u/%u fit %u/%u", id, p.rd,
+                     (unsigned long long)(t.rd_plans - timing.rd_plans),
+                     (unsigned long long)(t.rd_borrowed - timing.rd_borrowed),
+                     t.scan_p95, t.scan_p99, t.fit_p95, t.fit_p99);
+        if (p.native_detail && (p.map_v2 || p.fit_cache))
+            log_info("map v2 layer %u: compute %llu cache_mib %u hits %llu probes %llu", id,
+                     (unsigned long long)(t.compute_plans - timing.compute_plans),
+                     p.fit_cache ? unsigned(p.fit_cache->bytes() >> 20) : 0,
+                     (unsigned long long)(t.fit_hits - timing.fit_hits),
+                     (unsigned long long)(t.fit_probes - timing.fit_probes));
+        if (p.native_detail && (writes || t.plan_parallel != timing.plan_parallel)) {
+            const auto &a = t.dictionary, &b = timing.dictionary;
+            auto diff = [](uint64_t end, uint64_t begin) { return (unsigned long long)(end - begin); };
+            // These are worker deltas and the caller's overlapping synchronization.
+            log_info("helpers layer %u: cpu/wait/join_us scan %llu/%llu/%llu pack %llu/%llu/%llu "
+                     "keys %llu/%llu/%llu rows %llu/%llu groups %llu/%llu prep %llu/%llu/%llu "
+                     "serial %llu/%llu/%llu dual %llu/%llu/%llu probes %llu busy %llu chunks %llu", id,
+                     diff(t.scan_helper_cpu_us, timing.scan_helper_cpu_us),
+                     diff(t.scan_helper_wait_us, timing.scan_helper_wait_us),
+                     diff(t.scan_join_us, timing.scan_join_us),
+                     diff(t.pack_helper_cpu_us, timing.pack_helper_cpu_us),
+                     diff(t.pack_helper_wait_us, timing.pack_helper_wait_us),
+                     diff(t.join_us, timing.join_us),
+                     diff(a.pair_prepare_helper_cpu_us, b.pair_prepare_helper_cpu_us),
+                     diff(a.pair_prepare_helper_wait_us, b.pair_prepare_helper_wait_us),
+                     diff(a.pair_prepare_join_us, b.pair_prepare_join_us),
+                     diff(t.scan_caller_rows, timing.scan_caller_rows),
+                     diff(t.scan_helper_rows, timing.scan_helper_rows),
+                     diff(a.pair_prepare_caller_groups, b.pair_prepare_caller_groups),
+                     diff(a.pair_prepare_helper_groups, b.pair_prepare_helper_groups),
+                     diff(a.pair_prepare_parallel, b.pair_prepare_parallel),
+                     diff(a.pair_prepare_calls, b.pair_prepare_calls),
+                     diff(a.pair_prepare_us, b.pair_prepare_us),
+                     diff(a.pair_prepare_mode_calls[0], b.pair_prepare_mode_calls[0]),
+                     diff(a.pair_prepare_mode_groups[0], b.pair_prepare_mode_groups[0]),
+                     diff(a.pair_prepare_mode_us[0], b.pair_prepare_mode_us[0]),
+                     diff(a.pair_prepare_mode_calls[1], b.pair_prepare_mode_calls[1]),
+                     diff(a.pair_prepare_mode_groups[1], b.pair_prepare_mode_groups[1]),
+                     diff(a.pair_prepare_mode_us[1], b.pair_prepare_mode_us[1]),
+                     diff(a.pair_prepare_probes, b.pair_prepare_probes),
+                     diff(a.pair_prepare_contended, b.pair_prepare_contended),
+                     diff(t.chunk_rows, timing.chunk_rows));
+        }
+        const uint64_t plans = t.plan_calls - timing.plan_calls;
+        if (p.native_detail && plans) {
+            const double divisor = 1000.0 * plans;
+            const uint64_t parallel = t.plan_parallel - timing.plan_parallel;
+            const uint64_t serial = plans - parallel;
+            log_info("load layer %u: sched_samples %llu contended_plans %llu single_pass %llu batched_rows %llu",
+                     id, (unsigned long long)(t.sampled - timing.sampled),
+                     (unsigned long long)(t.contended - timing.contended),
+                     (unsigned long long)(t.single_pass - timing.single_pass),
+                     (unsigned long long)(t.blocks.batched - timing.blocks.batched));
+            log_info("planner layer %u: %llu plans %llu idle %llu parallel, mean ms slot %.2f sample %.2f "
+                     "scan %.2f policy %.2f merge %.2f serial_total %.2f parallel_total %.2f",
+                     id, (unsigned long long)plans,
+                     (unsigned long long)(t.plan_idle - timing.plan_idle),
+                     (unsigned long long)(t.plan_parallel - timing.plan_parallel),
+                     (t.plan_slot - timing.plan_slot) / divisor,
+                     (t.plan_sample - timing.plan_sample) / divisor,
+                     (t.plan_scan - timing.plan_scan) / divisor,
+                     (t.plan_policy - timing.plan_policy) / divisor,
+                     (t.plan_merge - timing.plan_merge) / divisor,
+                     serial ? (t.plan_total[0] - timing.plan_total[0]) / (1000.0 * serial) : 0.,
+                     parallel ? (t.plan_total[1] - timing.plan_total[1]) / (1000.0 * parallel) : 0.);
         }
     }
     ms = now;
@@ -1254,6 +1483,31 @@ void Server::op_layer(Client &c, const cr::Json &j, int64_t now_ms)
         vp.upscale = k[16].cur != 0;
         vp.map_updates = k[17].cur != 0;
         vp.native_detail = k[18].cur != 0;
+        if (hybrid_enabled_ && vp.native_detail && vp.map_updates && vp.always_packed &&
+            !vp.palette && vp.w == 1920 && vp.h == 720) {
+            if (!hybrid_)
+                hybrid_ = std::make_shared<HybridPack>();
+            vp.hybrid = hybrid_;
+        }
+        if (vp.native_panel()) {
+            vp.map_v2 = map_v2_;
+            vp.rd = map_rd_;
+            if (vp.stats && (map_v2_ || map_rd_)) {
+                if (!history_)
+                    history_ = std::make_shared<MapHistory>();
+                vp.history = history_;
+            }
+            // Only the service may enable a cache. The layer owns its lifetime,
+            // so removing the map also releases the optional working set.
+            if (map_cache_mib_ && map_cache_.expired() &&
+                cache_room(memory_available_mib(), map_cache_mib_)) {
+                auto cache = std::make_shared<crk::BlockCache>();
+                if (cache->set_mib(map_cache_mib_)) {
+                    map_cache_ = vp.fit_cache = cache;
+                    next_memory_check_ = now_ms + 1000;
+                }
+            }
+        }
         id = comp_->add_video(c.id, target, lp, vp, now_ms, &err);
     } else if (kind == "image") {
         double iw = lp.rect.w, ih = lp.rect.h, fps = 30;
@@ -1597,6 +1851,7 @@ void Server::op_shm(Client &c, uint32_t ref, Layer *l, const cr::Json &j)
             m.map.reset(static_cast<uint8_t *>(p), [size](uint8_t *base) { munmap(base, size); });
             m.slot_bytes = slot_bytes;
             m.slots = slots;
+            m.publish_after_copy = str(j, "publish_after_copy") == "1";
         }
     }
     if (fd >= 0)
@@ -1628,7 +1883,8 @@ void Server::handle_slot(Client &c, uint32_t ref, Layer *l, unsigned k, int64_t 
         if (buf.slots > 1 && video->video().map_updates && !video->source() &&
             __atomic_load_n(busy, __ATOMIC_ACQUIRE)) {
             // The mapping can be replaced while its last frame is waiting.
-            video->offer(px, now_ms, std::shared_ptr<uint32_t>(buf.map, busy));
+            video->offer(px, now_ms, std::shared_ptr<uint32_t>(buf.map, busy),
+                         buf.map, buf.publish_after_copy ? buf.slots : 0);
         } else {
             video->offer(px, now_ms);
             __atomic_store_n(busy, 0u, __ATOMIC_RELEASE);
@@ -2392,6 +2648,16 @@ void Server::on_mesh(Client &c, const char *body, size_t n, int64_t now_ms)
 
 void Server::report(int64_t now_ms)
 {
+    // The server runs between compositor turns, after pack workers join.
+    if (map_cache_mib_ && now_ms >= next_memory_check_) {
+        next_memory_check_ = now_ms + 1000;
+        auto cache = map_cache_.lock();
+        if (cache && cache->bytes() && !cache_room(memory_available_mib(), 0)) {
+            cache->set_mib(0);
+            log_warn("native map: released optional RGB cache under memory pressure");
+        }
+    }
+    bool native_stats = false;
     /* What each hosted target's event says now (PROTOCOL.md "host"), made
      * again only when the compositor's hosts may have changed (hosts_gen_);
      * a client is compared with it only then: nothing hosted, nothing
@@ -2563,6 +2829,8 @@ void Server::report(int64_t now_ms)
             const VideoLayer *v = comp_->video_layer(kv.second);
             if (!v || !v->video().stats)
                 continue;
+            native_stats = native_stats || (v->video().map_updates && v->video().always_packed &&
+                                             v->video().native_detail);
             Client::StatsSent &sent = c.stats_sent[kv.first];
             if (sent.ms >= 0 && now_ms - sent.ms < kVideoStatsMs)
                 continue;
@@ -2591,6 +2859,14 @@ void Server::report(int64_t now_ms)
             sent.holds = w.holds;
         }
     }
+    const ThreadStatsResult threads = thread_stats_.sample(now_ms, native_stats);
+    if (threads.warning == "sampling recovered")
+        log_info("thread load: %s", threads.warning.c_str());
+    else if (!threads.warning.empty())
+        log_warn("thread load: %s", threads.warning.c_str());
+    if (!threads.threads.empty())
+        log_info("thread load: %lld ms cpu_us/wait_us/voluntary/involuntary%s",
+                 (long long)threads.interval_ms, threads.compact(getpid()).c_str());
     for (size_t i = clients_.size(); i-- > 0;)
         if (clients_[i].closing)
             drop_client(i);

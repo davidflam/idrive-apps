@@ -50,6 +50,11 @@ void Dcsm2Link::push_log(char level, const char *fmt, ...)
     push(std::move(e));
 }
 
+int64_t Dcsm2Link::take_slowest_heartbeat_ms()
+{
+    return client_ ? client_->takeSlowestHeartbeatReplyMs() : -1;
+}
+
 bool Dcsm2Link::start(const Options &o, std::string *err)
 {
     if (wake_[0] < 0) {

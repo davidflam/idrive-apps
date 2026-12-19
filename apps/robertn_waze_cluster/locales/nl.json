@@ -10,13 +10,11 @@
   "words": {
     "Patch": "Patchen",
     "Remove patch": "Patch verwijderen",
-    "Zoom out": "Uitzoomen",
-    "Zoom in": "Inzoomen",
     "General": "Algemeen",
     "Logs": "Logs",
     "Restart head unit": "Headunit herstarten",
     "Hide BMW's turn box": "BMW-afslaginfo verbergen",
-    "Turn card: {0}": "Afslagkaart: {0}",
+    "Turn card": "Afslagkaart",
     "Below the arrow": "Onder de pijl",
     "At the top": "Bovenaan",
     "Show an example": "Voorbeeld tonen",
@@ -53,6 +51,7 @@
     "Error": "Fout",
     "Frozen": "Bevroren",
     "Waiting for the phone": "Wachten op telefoon",
+    "Hidden while BMW navigation guides": "Verborgen tijdens BMW-routebegeleiding",
     "Zoom: {0}": "Zoom: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "Afslagkaart van telefoon verbergen",
@@ -139,6 +138,7 @@
     "Only with adaptive resolution off": "Alleen met adaptieve resolutie uit",
     "Only with adaptive resolution on": "Alleen met adaptieve resolutie aan",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; druk om te wijzigen",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; druk om te wijzigen",
     "Adaptive resolution": "Adaptieve resolutie",
     "Adjusts map detail to keep motion smooth": "Past kaartdetails aan voor vloeiende bewegingen",
     "Reduce on the GPU (experimental)": "Verkleinen op de GPU (experimenteel)",
@@ -147,6 +147,13 @@
     "Quality": "Kwaliteit",
     "Balanced": "Gebalanceerd",
     "Performance": "Prestaties",
-    "Profile: {0}": "Profiel: {0}"
+    "Profile: {0}": "Profiel: {0}",
+    "Auto": "Automatisch",
+    "Cluster map colours": "Kaartkleuren in paneel",
+    "Light": "Licht",
+    "Dark": "Donker",
+    "Same Apple Maps view on both screens": "Apple Maps op beide schermen gelijk",
+    "(from next connection)": "(vanaf volgende verbinding)",
+    "Turned off: CarPlay kept disconnecting": "Uitgeschakeld: CarPlay bleef de verbinding verbreken"
   }
 }

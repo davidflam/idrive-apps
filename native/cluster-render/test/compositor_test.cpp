@@ -60,9 +60,11 @@
 #include <string>
 #include <vector>
 
+#include "cluster_render/protocol.h"
 #include "../kit/block_pack.h"
 #include "../kit/yuv_atlas.h"
 #include "../src/compositor.h"
+#include "../src/map_denoise.h"
 #include "../src/curves.h"
 #include "../src/server.h"
 #include "../src/log.h"
@@ -481,10 +483,69 @@ static void map_uploads()
     ok("a new scene cannot reuse a previous scene's bank", send(0, true) >= 65280);
 }
 
-// A large Compact Blocks plane can have more tiles than 16-bit ids.
-// Switch layouts twice and verify the actual bytes sent to the texture.
+// Keep chroma and region diagnostics opt-in, bounded and independent of
+// the retired global-motion estimator.
+static void map_diagnostics()
+{
+    const int w = 640, h = 320;
+    std::vector<uint8_t> old(w*h*3/2, 128), cur(old);
+    for (int y = 16; y < h - 16; y += 24)
+        for (int x = 16; x < w - 16; x += 24)
+            std::fill_n(cur.begin() + y*w + x, 8, 208);
+    for (bool stats : {false, true}) {
+        Rig r;
+        VideoParams vp;
+        vp.w = w; vp.h = h; vp.level_bits = vp.dirty_threshold = 0;
+        vp.always_packed = vp.map_updates = true;
+        vp.stats = stats;
+        r.gpu.reject = "u_indexed";
+        std::string err;
+        auto id = r.comp->add_video(1, r.panel, params(Klass::Content, R(0, 0, w, h)), vp, r.now, &err);
+        auto *v = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
+        ok("map diagnostics: test layer admitted", v != nullptr);
+        if (!v)
+            continue;
+        v->offer(old.data(), r.now);
+        r.run(200);
+        ok("map diagnostics: first fill has no reference", !v->timing().diagnostic_samples);
+        v->offer(cur.data(), r.now);
+        r.run(100);
+        const auto &t = v->timing();
+        ok("map diagnostics: stats opt-in bounded chroma sample",
+           stats ? t.diagnostic_samples == 1 && t.chroma.sampled && t.chroma.sampled <= 64
+                 : !t.diagnostic_samples && !t.chroma.sampled);
+        ok("map diagnostics: regions share chroma anchors",
+           t.regions.sizes[0].samples == t.chroma.sampled &&
+           t.regions.sizes[1].samples == t.chroma.sampled &&
+           t.regions.sizes[2].samples == t.chroma.sampled);
+        v->offer(old.data(), r.now);
+        r.run(600);
+        ok("map diagnostics: rate limited and silent while idle",
+           t.diagnostic_samples == unsigned(stats));
+    }
+}
+
 static void map_log_window()
 {
+    MapCycle cycles;
+    CycleTotals totals;
+    cycles.commit(totals, true, 5, 10, 50, 0, 1);
+    cycles.offer(20);
+    cycles.offer(40);
+    cycles.commit(totals, true, 55, 80, 100, 3, 6);
+    ok("cycle: first offer, pacing, ready and diagnostic time are disjoint",
+       totals.fresh == 1 && totals.total == 70 && totals.image == 10 && totals.timer == 30 &&
+       totals.ready == 5 && totals.work == 22 && totals.diag == 3 && totals.sync == 5);
+    cycles.commit(totals, false, 105, 110, 120, 0, 7);
+    ok("cycle: defer incomplete refinement intervals", totals.total == 70);
+    cycles.offer(130);
+    cycles.commit(totals, true, 132, 150, 160, 1, 8);
+    ok("cycle: include refinement and avoid double charging late offers",
+       totals.fresh == 2 && totals.total == 140 && totals.image == 30 && totals.timer == 50 &&
+       totals.ready == 12 && totals.work == 44 && totals.diag == 4 && totals.sync == 7);
+    cycles.commit(totals, true, 1100000, 1200000, 1300000, 0, 12);
+    ok("cycle: long pauses restart the baseline", totals.gaps == 1 && totals.total == 140);
+
     MapLogWindow window;
     VideoParams p;
     p.native_detail = true;
@@ -500,11 +561,63 @@ static void map_log_window()
         w.age_ms += i * 15;
         w.bytes += 1000;
         t.writes += 2;
+        t.prefetched += 2;
+        ++t.prefetch_used;
+        ++t.prefetch_ready;
+        ++t.prefetch_early;
+        t.cpu_pack += 1000;
+        t.pack_runs[1].calls += 2;
+        t.pack_runs[1].blocks += 50000;
+        t.pack_runs[1].wall_us += 5000;
+        t.join_us += 40;
+        ++t.severe_calls[1];
+        ++t.cycle.fresh;
+        t.cycle.total += 50;
+        t.cycle.timer += 20;
+        t.cycle.work += 30;
+        t.dual_caller_rows += 200;
+        t.helper_rows += 160;
+        t.dictionary.pair_recycled += 5;
+        t.dictionary.decisions += 2;
+        ++t.dictionary.indexed;
+        ++t.dictionary.paired;
+        ++t.dictionary.squares;
+        t.dictionary.direct_bytes += 1200;
+        t.dictionary.indexed_bytes += 1000;
+        t.budget_target += 800;
+        t.budget_actual += 900;
+        t.budget_tiles += 5;
+        ++t.budget_deferred;
+        t.grouped_writes += 1;
+        t.grouped_extra_bytes += 4;
+        t.plan_calls += 3;
+        ++t.sampled;
+        t.contended += 2;
+        ++t.single_pass;
+        ++t.blocks.batched;
+        t.plan_idle += 1;
+        t.plan_parallel += 2;
+        t.plan_total[0] += 1500;
+        t.plan_total[1] += 2000;
+        t.plan_scan += 900;
+        t.scan_helper_cpu_us += 100;
+        t.scan_helper_wait_us += 20;
+        t.scan_join_us += 15;
+        t.pack_helper_cpu_us += 300;
+        t.pack_helper_wait_us += 30;
+        t.dictionary.pair_prepare_helper_cpu_us += 80;
+        t.dictionary.pair_prepare_helper_wait_us += 5;
+        t.dictionary.pair_prepare_join_us += 3;
         t.pack += 5000;
         t.blocks.flat += 10;
         t.blocks.two += 4;
         t.blocks.luma += 5;
         t.blocks.rgb += 8;
+        t.blocks.rgb_flat += 2;
+        t.blocks.rgb_fit += 6;
+        ++t.dictionary.pair_cache_calls[0];
+        t.dictionary.pair_cache_groups[0] += 80;
+        t.dictionary.pair_cache_us[0] += 30;
         window.sample(77, p, 20, i * 1000, w, t);
     }
     cld::log_lines_since(&seq, &lines);
@@ -513,9 +626,27 @@ static void map_log_window()
     cld::log_lines_since(&seq, &lines);
     ok("map log: aggregate codec paths in the same window", !lines.empty() &&
        lines[0].find("blocks flat 40 two 16 luma 20 rgb 32") != std::string::npos);
-    ok("map log: real interval and weighted means", lines.size() == 2 &&
-       lines[0].find("10 frames, 4000 bytes, 0 holds in 5100 ms, 15.0 ms") != std::string::npos &&
-       lines[1].find("8 writes") != std::string::npos && lines[1].find("pack 2.50") != std::string::npos);
+    const auto logged = [&](const char *text) {
+        return std::any_of(lines.begin(), lines.end(), [text](const std::string &line) {
+            return line.find(text) != std::string::npos;
+        });
+    };
+    ok("map log: real interval and weighted means", lines.size() == 11 &&
+       logged("cycle layer 77: 4 fresh us total 200 image 0 timer 80 ready 0 work 120 diag 0") &&
+       logged("helpers layer 77: cpu/wait/join_us scan 400/80/60 pack 1200/120/160 keys 320/20/12") &&
+       logged("codec layer 77: rgb_flat 8 rgb_fit 24") &&
+       logged("cache_off 4/320/120 cache_on 0/0/0") &&
+       logged("main us/write plan 0 prepare 0 pack 500") &&
+       logged("dual 8/200000/20000 severe 0/4 rows 800/640 late 0 join_us 160") &&
+       logged("sched_samples 4 contended_plans 8 single_pass 4 batched_rows 4") &&
+       logged("10 frames, 4000 bytes, 0 holds in 5100 ms, 15.0 ms") && logged("8 writes") && logged("pack 2.50"));
+    ok("map log: grouping and planner phase denominators", !logged("rectangle DP layer") &&
+       logged("12 plans 4 idle 8 parallel") && logged("scan 0.30") && logged("serial_total 1.50 parallel_total 1.00"));
+    ok("map log: prefetch, final byte budget and dictionary totals",
+       !logged("prefetch layer") &&
+       logged("dictionary layer 77: decisions 8 indexed 4 direct_bytes 4800 chosen_bytes 4000") &&
+       logged("paired 4 pair_rebuilds 0 pair_fallbacks 0 squares 4 pair_recycled 20") &&
+       logged("detail budget layer 77: target 3200 actual 3600 bytes, optional 20 sent 4 deferred"));
     lines.clear();
     window.sample(77, p, 20, 10100, w, t);
     cld::log_lines_since(&seq, &lines);
@@ -532,6 +663,57 @@ static void map_log_window()
     cld::log_verbose = old;
     cld::log_lines_since(&seq, &lines);
     ok("map log: verbose restores one-second idle detail", lines.size() == 1);
+    lines.clear();
+    t.diagnostic_samples = 2;
+    t.chroma.sampled = 3;
+    t.chroma.same = 1;
+    t.chroma.bins[0].count = t.chroma.bins[0].identical = 1;
+    t.chroma.bins[2].count = t.chroma.bins[2].over8 = 1;
+    t.chroma.bins[2].abs_error = 48;
+    t.chroma_us = 90;
+    t.region_us = 42;
+    t.regions.sizes[0] = {3, 1, 1, 2, 3, 0};
+    t.regions.sizes[1] = {2, 0, 1, 1, 2, 1};
+    cld::log_verbose = 1;
+    window.sample(77, p, 20, 21100, w, t);
+    cld::log_verbose = old;
+    window.sample(77, p, 20, 26100, w, t);
+    cld::log_lines_since(&seq, &lines);
+    ok("chroma: cumulative thresholds and mean cost, silent on idle",
+       lines.size() == 3 && lines[1].find("chroma layer 77: 3 blocks same 1 near2 0 near4 0, mean us 45.0") != std::string::npos &&
+       lines[1].find("t0=1/1/0.000/0 t1=1/1/0.000/0 t2=2/1/0.500/1 t4=2/1/0.500/1 t8=2/1/0.500/1") != std::string::npos);
+    ok("regions: per-size counters and mean cost, silent on idle",
+       lines.size() == 3 && lines[2].find("regions layer 77: mean us 21.0") != std::string::npos &&
+       lines[2].find("s4=3/1/1/2/3/0 s8=2/0/1/1/2/1 s16=0/0/0/0/0/0") != std::string::npos);
+    lines.clear();
+    ++t.diagnostic_samples;
+    ++t.regions.sizes[0].samples;
+    t.region_us += 9;
+    window.sample(77, p, 20, 31100, w, t);
+    cld::log_lines_since(&seq, &lines);
+    ok("regions: next window only reports new samples", lines.size() == 1 &&
+       lines[0].find("mean us 9.0") != std::string::npos && lines[0].find("s4=1/0/0/0/0/0") != std::string::npos);
+    lines.clear();
+    ++t.diagnostic_samples;
+    t.chroma.sampled += 3;
+    ++t.chroma.bins[0].count;
+    ++t.chroma.bins[0].identical;
+    ++t.chroma.bins[4].count;
+    t.chroma.bins[4].abs_error += 96;
+    window.sample(77, p, 20, 36100, w, t);
+    cld::log_lines_since(&seq, &lines);
+    ok("chroma: normal t8 includes each bin once and only new samples",
+       lines.size() == 1 && logged("3 blocks") && logged("t8=2/1/1.000/0") && !logged("t0="));
+    lines.clear();
+    ++t.writes;
+    ++t.prefetched;
+    ++t.grouped_writes;
+    cld::log_verbose = 1;
+    window.sample(77, p, 20, 37100, w, t);
+    cld::log_verbose = old;
+    cld::log_lines_since(&seq, &lines);
+    ok("map log: verbose retains prefetch and grouping",
+       logged("prefetch layer 77: started 1") && logged("1 fewer writes, 0 extra bytes"));
 }
 
 static void fused_map()
@@ -564,6 +746,146 @@ static void fused_map()
     }
 }
 
+static void parallel_native_planner()
+{
+    const unsigned w = 1920, h = 720;
+    crk::UploadPlanner serial(w, h*3/2, 1, 16, 16, 8, 150, 1);
+    crk::UploadPlanner parallel(w, h*3/2, 1, 16, 16, 8, 150, 2);
+    std::vector<uint8_t> shown(w*h*3/2, 100), cur, a, b;
+    auto equal = [](const crk::UploadPlan &x, const crk::UploadPlan &y) {
+        if (x.whole != y.whole || x.dirty_tiles != y.dirty_tiles || x.quiet_tiles != y.quiet_tiles ||
+            x.settled_tiles != y.settled_tiles || x.deferred != y.deferred ||
+            x.hidden_tiles != y.hidden_tiles || x.bytes != y.bytes || x.rects.size() != y.rects.size() ||
+            std::memcmp(x.delta_tiles, y.delta_tiles, sizeof x.delta_tiles))
+            return false;
+        for (size_t i = 0; i < x.rects.size(); ++i)
+            if (std::memcmp(&x.rects[i], &y.rects[i], sizeof x.rects[i]))
+                return false;
+        return true;
+    };
+    bool exact = true, used = true;
+    for (unsigned frame = 0; frame < 5; ++frame) {
+        cur = shown;
+        if (frame == 1) {
+            const std::vector<crk::PixelRect> cover{{0, 0, 640, 320}};
+            serial.set_cover(cover, h);
+            parallel.set_cover(cover, h);
+        }
+        if (frame == 4) {
+            for (size_t i = 0; i < cur.size(); ++i)
+                cur[i] = (uint8_t)(i*29 + frame);
+        } else {
+            for (size_t i = frame*17; i < cur.size(); i += 193-frame*17)
+                cur[i] ^= (uint8_t)(3 + i%41);
+        }
+        const size_t budget = frame == 2 ? 120000 : 0;
+        auto pa = serial.plan(shown.data(), cur.data(), frame*100, nullptr, nullptr, false,
+                              h, budget, h, &a);
+        auto pb = parallel.plan(shown.data(), cur.data(), frame*100, nullptr, nullptr, false,
+                                h, budget, h, &b);
+        exact &= equal(pa, pb) && a == b;
+        used &= pb.parallel_scan && pb.scan_us < 1000000;
+        crk::copy_rects(shown.data(), cur.data(), w, 1, pa.rects);
+    }
+    ok("native planner: persistent two-thread scan is byte-for-byte equivalent", exact);
+    ok("native planner: sparse, pressured, covered and dense scans use two threads", used);
+    // Strong and optional changes in the same 16x16 tile row. The reference
+    // asks for exact peaks, so it cannot take the >32 SIMD admission shortcut.
+    {
+        const unsigned width = 320, height = 160;
+        crk::UploadPlanner ref(width, height*3/2, 1, 16, 16, 8, 150, 1);
+        crk::UploadPlanner fast(width, height*3/2, 1, 16, 16, 8, 150, 2);
+        std::vector<uint8_t> base(width*height*3/2, 100), image, expected, mask;
+        bool correct = true;
+        const unsigned levels[] = {0, 1, 8, 9, 24, 25, 32, 33, 145};
+        for (unsigned pass = 0; pass < 16; ++pass) {
+            image = base;
+            for (unsigned i = 0; i < 200; ++i) {
+                const unsigned y = (i/20)*16 + (pass/4)*4;
+                const unsigned x = (i%20)*16 + (pass%4)*4;
+                image[y*width+x] += levels[(i+pass)%9];
+                if (i % 3 == 0)
+                    image[width*height + (y/2)*width + x/2] ^= 64;
+            }
+            auto a0 = ref.plan(base.data(), image.data(), pass*50, nullptr, nullptr, true,
+                               height, 15000, height, &expected);
+            auto b0 = fast.plan(base.data(), image.data(), pass*50, nullptr, nullptr, false,
+                                height, 15000, height, &mask, 0, true);
+            std::memset(a0.delta_tiles, 0, sizeof a0.delta_tiles);
+            correct &= equal(a0, b0) && b0.parallel_scan && expected == mask && !mask.empty();
+            auto next = base;
+            crk::copy_rects(next.data(), image.data(), width, 1, b0.rects);
+            for (unsigned y = 0; y < height/4 && correct; ++y)
+                for (unsigned x = 0; x < width/4; ++x)
+                    correct &= bool(mask[y*width/4+x]) ==
+                               crk::block_differs(base.data(), next.data(), width, height, x, y);
+            base.swap(next);
+        }
+        ok("native planner: SIMD admission and fused Y/UV marks preserve the exact policy", correct);
+    }
+    auto contended = parallel.plan(shown.data(), shown.data(), 500, nullptr, nullptr, false,
+                                   0, 0, h, &b, 0, true, true);
+    ok("contended scan: shared queue stays eligible and covers each row once",
+       contended.parallel_scan && contended.rects.empty() &&
+       contended.scan_caller_rows + contended.scan_helper_rows == (h * 3 / 2 + 15) / 16);
+    ok("contended scan: helper timing is bounded by scan wall time",
+       contended.scan_join_us <= contended.scan_us &&
+       contended.scan_helper_cpu_us <= contended.scan_us &&
+       contended.scan_helper_wait_us <= contended.scan_us);
+    crk::UploadPlanner adaptive(w, h*3/2, 1, 16, 16, 8, 150, 0);
+    bool schedule = true;
+    for (unsigned i = 0; i < 8; ++i) {
+        auto idle = adaptive.plan(shown.data(), shown.data(), i*50, nullptr, nullptr, false, 0, 0, h, &a);
+        schedule &= idle.parallel_scan == bool(i%2) && idle.rects.empty();
+    }
+    ok("native planner: alternate serial and parallel calibration without writes", schedule);
+    bool contended_schedule = true;
+    for (unsigned i = 0; i < 8; ++i) {
+        auto idle = adaptive.plan(shown.data(), shown.data(), 500+i*50, nullptr, nullptr, false,
+                                  0, 0, h, &a, 0, true);
+        contended_schedule &= idle.parallel_scan == bool(i%2) && idle.rects.empty();
+    }
+    ok("native planner: contention has an independent adaptive history", contended_schedule);
+}
+
+static void faint_map_changes()
+{
+    // Exercise every 4x4 position, both chroma planes and the short final
+    // row. Height 40 also puts the Y/UV boundary inside a planner tile.
+    const unsigned w = 64;
+    for (unsigned h : {32u, 40u, 48u}) {
+        bool exact = true;
+        std::vector<uint8_t> a(w*h*3/2, 100), b, mask;
+        crk::UploadPlanner planner(w, h*3/2, 1, 16, 16, 8, 150);
+        for (unsigned y = 0; y < h; y += 4)
+            for (unsigned x = 0; x < w; x += 4) {
+                const unsigned pos = y*w + x;
+                for (unsigned state = 0; state < 3; ++state) {
+                    for (unsigned j = 0; j < 4; ++j)
+                        std::fill_n(a.data()+pos+j*w, 4, state == 0 ? 100 : 0);
+                    if (state == 1)
+                        a[pos+3*w+3] = 100;
+                    const unsigned uv = (h+y/2+1)*w + x/2+1;
+                    for (unsigned at : {pos+3*w+3, uv, uv+w/2}) {
+                        b = a;
+                        b[at] += 3;
+                        planner.reset();
+                        const auto plan = planner.plan(a.data(), b.data(), 0, nullptr, nullptr, false,
+                                                       h, 1, h, &mask);
+                        auto accepted = a;
+                        crk::copy_rects(accepted.data(), b.data(), w, 1, plan.rects);
+                        exact &= accepted == (state == 2 ? b : a) && mask.size() == w*h/16;
+                        if (mask.size() == w*h/16)
+                            exact &= mask[y/4*(w/4)+x/4] == (state == 2);
+                    }
+                }
+                for (unsigned j = 0; j < 4; ++j)
+                    std::fill_n(a.data()+pos+j*w, 4, 100);
+            }
+        ok("native planner: only fully black blocks expose faint Y, U or V changes immediately", exact);
+    }
+}
+
 static void packed_cover()
 {
     const unsigned w = 1280, h = 480;
@@ -587,6 +909,109 @@ static void packed_cover()
 
 static void native_detail()
 {
+    MapCost cost;
+    ok("map cost starts without imposing a target", !cost.tiles(24));
+    cost.observe(5000, 10000, 2000);
+    ok("map cost reserves planning before tile admission", cost.tiles(24) == 4000);
+    cost.observe(100000, 50000, 4);
+    ok("tiny refinements do not train the cost model", cost.tiles(24) == 4000);
+    cost.observe(100000, 20000, 2000);
+    ok("mandatory work survives an exhausted budget", cost.tiles(24) == 1 && !cost.tiles(0));
+    ok("optional memory needs headroom and a supported capacity",
+       !cache_room(0, 0) && !cache_room(1279, 128) && cache_room(1280, 128) &&
+       !cache_room(1023, 0) && cache_room(1024, 0) && !valid_cache_mib(-1) &&
+       !valid_cache_mib(129) && !valid_cache_mib(24) && valid_cache_mib(32));
+    auto history = std::make_shared<MapHistory>();
+    for (unsigned i = 0; i < MapHistory::capacity + 2; ++i)
+        history->add(12, i, true, 1300, 17, 1, 2, 3, 8, 1, 9, 2);
+    const auto trace = history->text();
+    ok("frame trace retains bounded chronological numeric records",
+       history->changed() && std::count(trace.begin(), trace.end(), '\n') == MapHistory::capacity + 1 &&
+       trace.find("\n2,12,2,1,1300,17,1,2,3,8,1,9,2\n") == trace.find('\n') &&
+       trace.find("\n2049,12,2049,") != std::string::npos);
+    history->published();
+    ok("frame trace waits for new observations", !history->changed());
+    MapLoad load;
+    ok("load: at most two packing threads from the first frame",
+       VideoLayer::kPackThreads == 2 && load.threads(8191) == 1 &&
+       load.threads(8192) == 2 && load.threads(86400) == 2);
+    load.sample(0, 0);
+    load.sample(250, 150000);
+    ok("load: transient queue spikes do not disable workers", !load.contended() && !load.due(499));
+    load.sample(500, 300000);
+    ok("load: severe delay conserves workers", load.severe() &&
+       load.conserve_workers() && load.choose(86400) == 1 && load.threads(50000) == 1);
+    load.sample(750, 400000);
+    ok("load: severe delay does not oscillate after one recovery sample", load.severe());
+    ok("load: sustained contention and hysteresis", load.contended() &&
+       load.threads(8191) == 1 && load.threads(50000) == 1);
+    load.sample(1000, 450000);
+    ok("load: moderate contention restores helpers", !load.severe() && load.contended() &&
+       load.threads(12000) == 2 && load.threads(50000) == 2);
+    load.sample(1250, 500000);
+    ok("load: return to parallel after two low waits without a third thread",
+       !load.contended() && load.threads(12000) == 2 && load.threads(50000) == 2);
+    load.sample(1500, 700000);
+    load.sample(1750, 900000);
+    load.sample(2000, -1);
+    ok("load: unavailable schedstat restores normal decisions", !load.contended() && !load.due(2250));
+    MapLoad ab;
+    bool alternated = true;
+    for (unsigned i = 0; i < 10; ++i) {
+        const unsigned n = ab.choose(20000);
+        alternated &= n == 1 + i % 2;
+        ab.packed(20000, n, n == 1 ? 12000 : 9000);
+        ab.packed(32000, ab.choose(32000), i % 2 ? 18000 : 14000);
+    }
+    ok("load: train independent complexity ranges after warmup", alternated &&
+       ab.choose(20000) == 2 && ab.choose(32000) == 1 && ab.choose(5000) == 1);
+    for (int i = 10; i < 31; ++i)
+        ab.packed(20000, 2, 9000);
+    ok("load: periodic serial probe after parallel wins", ab.choose(20000) == 1);
+    ab.packed(20000, 1, 12000);
+    ab.sample(0, 0);
+    ab.sample(250, 140000);
+    ab.sample(500, 280000);
+    ok("load: pressure has independent history", ab.contended() && !ab.severe() && ab.choose(20000) == 1);
+    ab.packed(20000, 1, 10000);
+    ab.packed(20000, 1, 10000);
+    ok("load: failed helper does not train dual", ab.choose(20000) == 2);
+    ab.sample(750, 450000);
+    ab.sample(1000, 620000);
+    ok("load: severe samples force serial work", ab.severe() && ab.conserve_workers() &&
+       ab.choose(20000) == 1);
+    for (unsigned i = 0; i < 10; ++i) {
+        ab.packed(20000, ab.choose(20000), i % 2 ? 14000 : 11000);
+        ab.packed(32000, ab.choose(32000), i % 2 ? 12000 : 15000);
+    }
+    ok("load: severe contention keeps one worker regardless of learned winners",
+       ab.choose(20000) == 1 && ab.choose(32000) == 1 && ab.choose(8191) == 1);
+    for (unsigned i = 10; i < 31; ++i)
+        ab.packed(20000, 1, 11000);
+    ok("load: severe mode suppresses periodic helper probes", ab.choose(20000) == 1);
+    ab.frame(80000, 20);
+    ok("load: batching has its own history", ab.choose(32000) == 1);
+    ab.frame(30000, 20);
+    ab.sample(1250, -1);
+    ok("load: missing schedstat exits severe mode and restores learned costs",
+       !ab.severe() && ab.choose(20000) == 2);
+    MapLoad forced;
+    forced.sample(0, 0);
+    forced.sample(250, 160000);
+    forced.sample(500, 320000);
+    for (unsigned i = 0; i < 20; ++i)
+        forced.packed(20000, 1, 10000);
+    forced.sample(750, 430000);
+    forced.sample(1000, 540000);
+    const unsigned first = forced.choose(20000);
+    forced.packed(20000, first, 10000);
+    ok("load: forced serial samples do not train helper history",
+       !forced.severe() && first == 1 && forced.choose(20000) == 2);
+    load.frame(42000, 24);
+    load.frame(39000, 24);
+    ok("load: batched packing persists near the deadline", load.batch());
+    load.frame(32000, 24);
+    ok("load: resume normal packing with headroom", !load.batch());
     const uint32_t w = 1920, h = 720;
     std::vector<uint8_t> base(w * h * 3 / 2, 100), next = base;
     crk::UploadPlanner planner(w, h * 3 / 2, 1, 16, 16, 8, 1000);
@@ -628,6 +1053,25 @@ static void native_detail()
     crk::copy_rects(base.data(), next.data(), w, 1, p.rects);
     ok("native: deadline overrides even an exhausted budget", base == next && !planner.quiet());
 
+    // Final encoded feedback may be more expensive than the geometric
+    // estimate. Admit the sharper peripheral tile first and leave the weaker
+    // one for the progressive refresh.
+    std::vector<uint8_t> feedback_base(w * h * 3 / 2, 100), feedback_next = feedback_base, feedback_mask;
+    feedback_next[16] += 20;
+    feedback_next[96] += 30;
+    crk::UploadPlanner feedback(w, h * 3 / 2, 1, 16, 16, 8, 1000);
+    p = feedback.plan(feedback_base.data(), feedback_next.data(), 900, nullptr, nullptr, false,
+                      h, 170, h, &feedback_mask, 170 * 256);
+    crk::copy_rects(feedback_base.data(), feedback_next.data(), w, 1, p.rects);
+    ok("native: final-byte feedback admits stronger peripheral detail first",
+       p.optional_tiles == 2 && p.optional_admitted == 1 && p.deferred == 1 &&
+       feedback_base[96] == feedback_next[96] && feedback_base[16] != feedback_next[16]);
+    p = feedback.plan(feedback_base.data(), feedback_next.data(), 1050, nullptr, nullptr, false,
+                      h, 1, h, &feedback_mask, 170 * 256);
+    crk::copy_rects(feedback_base.data(), feedback_next.data(), w, 1, p.rects);
+    ok("native: progressive peripheral detail still converges at its deadline",
+       feedback_base == feedback_next && p.dirty_tiles == 1 && !feedback.quiet());
+
     for (bool detail : {false, true}) {
         Rig r(5500 * 1024, CompositorLimits(), false, true);
         VideoParams vp;
@@ -637,6 +1081,7 @@ static void native_detail()
         vp.level_bits = 0;
         vp.always_packed = vp.map_updates = true;
         vp.native_detail = detail;
+        vp.stats = detail;
         std::string err;
         r.gpu.reject = "u_indexed";  // compare the direct GPU bytes to a full reference
         auto id = r.comp->add_video(1, r.panel, params(Klass::Content, R(0, 0, w, h)), vp, r.now, &err);
@@ -720,14 +1165,14 @@ static void native_detail()
 
 // Exercise the indexed path used on the panel, including the late
 // side refresh. Compare the GPU dictionary lookup with scalar packing.
-static void native_indexed()
+static void native_indexed(unsigned fps, unsigned layout)
 {
     Rig r(5500 * 1024, CompositorLimits(), false, true);
     const uint32_t w = 1920, h = 720;
     VideoParams vp;
     vp.w = w;
     vp.h = h;
-    vp.fps = 20;
+    vp.fps = fps;
     vp.level_bits = 0;
     vp.native_detail = vp.map_updates = vp.always_packed = true;
     std::string err;
@@ -749,19 +1194,391 @@ static void native_indexed()
         bool match = false;
         for (const auto &q : g->shown.quads) {
             const auto it = q.second.uniforms.find("u_indexed");
-            if (it == q.second.uniforms.end() || it->second[0] != 1)
+            if (it == q.second.uniforms.end() || it->second[0] != layout)
                 continue;
             const auto &buf = g->shown.buffers.at(q.second.textures.at("u_image")).px;
             const size_t prefix = ((h / 4 + 3) / 4) * (w / 4) * 8;
             match = buf.size() == expected.size();
             for (size_t i = 0; match && i < expected.size() / 8; ++i) {
-                const size_t off = prefix + 8 * (buf[2 * i] + 256 * buf[2 * i + 1]);
+                size_t pos = 2 * i;
+                if (layout == 3) {
+                    // The first 12 rows address 2x2 squares. Rows 12..44
+                    // hold four little-endian colour IDs for each square.
+                    const size_t entry = 2 * (i / 960 * 240 + i % 480 / 2);
+                    const size_t square = buf[entry] + 256 * buf[entry + 1];
+                    if (square >= 33 * 480) {
+                        match = false;
+                        break;
+                    }
+                    pos = 12 * 3840 + 8 * square + 4 * (i / 480 % 2) + 2 * (i % 2);
+                }
+                const size_t off = prefix + 8 * (buf[pos] + 256 * buf[pos + 1]);
                 match = off + 8 <= buf.size() && !std::memcmp(buf.data() + off, expected.data() + 8 * i, 8);
             }
         }
         ok("native: indexed panel matches scalar colours and selectors", match);
     }
     ok("native: index planning recorded separately", v->timing().index && v->timing().writes >= 3);
+}
+
+static void native_filter()
+{
+    constexpr unsigned w = 1920, h = 720;
+    std::vector<uint8_t> src(w*h*3/2), ref(src.size()), result(src.size());
+    uint32_t rng = 42;
+    auto random_byte = [&]() {
+        rng = rng * 1664525 + 1013904223;
+        return uint8_t(rng >> 24);
+    };
+    for (unsigned i = 0; i < src.size(); ++i) {
+        // Include saturated samples, flat areas, two narrow bands and
+        // spans at both thresholds, in adjacent groups of four lanes.
+        const unsigned group = (i/4) % 6;
+        const int a = random_byte();
+        src[i] = group == 0 ? a : group == 1 ? a%9 : group == 2 ? 255-a%9 :
+                 group == 3 ? (a & 1 ? 200 : 40) + a%9 : a%(group == 4 ? 17 : 18);
+    }
+    map_denoise::scalar(src.data(), ref.data(), w, h*3/2);
+    map_denoise::filter(src.data(), result.data(), w, h*3/2);
+    bool bounded = true;
+    for (size_t i = 0; i < src.size(); ++i)
+        bounded &= std::abs(int(src[i])-result[i]) <= 4;
+    ok("native filter: scalar parity and four-level error bound", result == ref && bounded && ref != src);
+
+    for (int limit : {28, 40}) {
+        std::fill_n(src.data(), 4*w, 0);
+        const int step = limit == 28 ? 4 : 8;
+        for (int y = 0; y < 4; ++y) {
+            std::fill_n(&src[y*w], 2, limit);
+            std::fill_n(&src[y*w+8], 4, 242);
+        }
+        src[4] = limit+1;
+        map_denoise::average_scalar(src.data(), ref.data(), w, h*3/2, limit, step);
+        map_denoise::average(src.data(), result.data(), w, h*3/2, limit, step);
+        ok("grouped filter: mean up to the limit, preserve the next edge, SIMD parity",
+           ref == result && result[0] == (limit == 28 ? 16 : 24) && result[3] == result[0] &&
+           result[4] == (limit == 28 ? 28 : 40) && result[5] == 0 && result[8] == 242);
+    }
+    // Dirty ranges at both sides of each plane, plus an interior seam.
+    // The cached result must always equal a complete scalar encode.
+    {
+        map_denoise::Changes changes;
+        const unsigned all = changes.strips;
+        std::vector<uint8_t> front(src.size());
+        auto compare = [&](bool compact, unsigned skipped) {
+            if (compact) {
+                map_denoise::average_scalar(front.data(), ref.data(), w, h, 40, 8);
+                map_denoise::average_scalar(front.data()+w*h, ref.data()+w*h, w, h/2, 28, 4);
+            } else {
+                map_denoise::scalar(front.data(), ref.data(), w, h*3/2);
+            }
+            return changes.apply(front.data(), result.data(), compact) == skipped && result == ref;
+        };
+        changes.replace(front.data(), src.data(), 2, false);
+        ok("filter strips: first frame", compare(false, 0));
+        changes.replace(front.data(), src.data(), 2, false);
+        ok("filter strips: repeated rounded levels", compare(false, all));
+        for (unsigned i : {0u, 63u, 64u, w*h-1, w*h, w*h+w/2, w*h*3/2-1})
+            src[i] ^= 128;
+        changes.replace(front.data(), src.data(), 2, false);
+        ok("filter strips: boundaries and chroma seam", compare(false, all-6));
+        changes.replace(front.data(), src.data(), 2, false);
+        ok("filter strips: mode change invalidates reuse", compare(true, 0));
+        src[4*w+72] ^= 128;
+        changes.replace(front.data(), src.data(), 2, false);
+        ok("filter strips: compact sparse patch", compare(true, all-1));
+        changes.replace(front.data(), src.data(), 2, false);
+        src[19] ^= 128;
+        changes.replace(front.data(), src.data(), 2, false);
+        ok("filter strips: superseded input invalidates reuse", compare(true, 0));
+        auto flag = std::make_shared<uint32_t>(1);
+        SlotPrefetch copy(src.size(), 2);
+        src.back() ^= 128;
+        bool ready = false;
+        ok("filter strips: prefetched slot keeps the same reference",
+           copy.start(flag, src.data()) && copy.take(flag.get(), src.data(), front, ready, &changes) &&
+           compare(true, all-1));
+        changes.reset();
+        changes.replace(front.data(), src.data(), 2, false);
+        ok("filter strips: whole swap invalidates reuse", compare(true, 0));
+    }
+    FakeGraph graph;
+    crk::UploadPacer pacer(5500*1024, 250);
+    VideoParams vp;
+    vp.w = w;
+    vp.h = h;
+    vp.level_bits = 0;
+    vp.native_detail = vp.map_updates = vp.always_packed = true;
+    for (unsigned fps : {20u, 24u}) {
+        struct BusyLayer : VideoLayer {
+            using VideoLayer::VideoLayer;
+            void contend()
+            {
+                load_.sample(0, 0);
+                load_.sample(250, 150000);
+                load_.sample(500, 300000);
+            }
+        };
+        vp.fps = fps;
+        FakeGraph display;
+        crk::UploadPacer budget(5500*1024, 250);
+        vp.stats = true;
+        BusyLayer busy(1, 0, 1, budget, 1, 2, vp, 0, true, true);
+        vp.stats = false;
+        std::string why;
+        if (!busy.attach(&display, 0, &why)) {
+            ok("native grouped map: attach", false);
+            return;
+        }
+        busy.arrange(true, 0);
+        busy.contend();
+        std::vector<uint8_t> frame(w*h*3/2, 128);
+        for (int now : {500, 600, 700}) {
+            std::fill_n(frame.begin(), w*180, uint8_t(now / 5));
+            busy.offer(frame.data(), now);
+            const bool wrote = busy.stage(now) == Stage::Wrote;
+            if (wrote)
+                busy.committed(display.flush(now), now);
+            ok("native grouped map: fresh frame", wrote);
+        }
+        const auto &t = busy.timing();
+        const auto &c = t.cycle;
+        ok("native: each fresh interval accounted once",
+           c.fresh == 2 && c.total == c.image + c.timer + c.ready + c.work + c.diag && !c.gaps);
+        busy.offer(frame.data(), 701);
+        ok("native: preserve clock, wake promptly if poll crosses deadline",
+           busy.stage(701) == Stage::Idle && busy.wake_in_ms(701) > 1 && busy.wake_in_ms(800) == 1);
+        budget.spend(10000000);
+        ok("native: a missed clock cannot bypass upload debt or poll repeatedly",
+           busy.wake_in_ms(800) > 1 && busy.stage(800) == Stage::Idle && busy.wake_in_ms(800) != 1);
+        ok("native 20/24 fps: grouped IDs survive dense updates under contention",
+           vp.pair_ids() && t.dictionary.squares == 3 && busy.write_stats().frames == 3);
+        ok("native 20/24 fps: severe contention conserves workers and covers each row",
+           t.severe_calls[0] == 3 && !t.severe_calls[1] && !t.pack_runs[1].calls);
+        ok("native 20/24 fps: serial scan and single-pass dictionary under severe contention",
+           t.contended == 3 && !t.plan_parallel && t.single_pass == 2 && !t.dictionary.probes);
+    }
+    {
+        FakeGraph display;
+        crk::UploadPacer budget(5500*1024, 250);
+        VideoParams rd = vp;
+        rd.fps = 24;
+        rd.rd = 1;
+        rd.stats = true;
+        VideoLayer active(1, 0, 1, budget, 1, 2, rd, 0, true, true);
+        std::string why;
+        if (!active.attach(&display, 0, &why)) {
+            ok("RD layer attaches", false);
+            return;
+        }
+        active.arrange(true, 0);
+        const auto put = [&](int t, bool fail) {
+            if (active.stage(t) != Stage::Wrote)
+                return false;
+            active.committed(!fail && display.flush(t), t);
+            return true;
+        };
+        auto exact_rd = [&] { return !std::memcmp(active.taken(), src.data(), src.size()); };
+        std::fill(src.begin(), src.end(), 128);
+        active.offer(src.data(), 0);
+        ok("RD first image uses the unfiltered path", put(0, false) && exact_rd());
+        src[w * 333 + 826] = 155;
+        auto slot = std::make_shared<uint32_t>(1);
+        auto shared = src;
+        active.offer(shared.data(), 100, slot);
+        ok("RD commits a quantized update and releases its offer",
+           put(100, false) && !*slot && !exact_rd() && active.timing().rd_plans == 1);
+        std::fill(shared.begin(), shared.end(), 0);
+        active.repeat(200);
+        ok("RD repeats keep the original available at the deadline",
+           !put(200, false) && put(350, false) && exact_rd());
+        src[w * 333 + 826] = 77;
+        shared = src;
+        *slot = 1;
+        active.offer(shared.data(), 500, slot, {}, 3);
+        ok("RD retains a published original across a failed flush", put(500, true) && *slot);
+        ok("RD failed flush retries the original and clears the pending refinement",
+           put(650, false) && !*slot && exact_rd() && !put(950, false));
+        shared[w * 333 + 826] = 115;
+        *slot = 1;
+        active.offer(shared.data(), 1000, slot, {}, 3);
+        ok("RD borrows a published original during motion", put(1000, false) && *slot);
+        src[w * 333 + 826] = 201;
+        auto next = std::make_shared<uint32_t>(1);
+        active.offer(src.data(), 1100, next, {}, 3);
+        ok("RD releases the superseded slot", !*slot && put(1100, false) && *next);
+        active.repeat(1200);
+        ok("RD materializes a borrowed original at rest", put(1350, false) && !*next && exact_rd() &&
+           active.timing().rd_borrowed == 3);
+    }
+    // Keep exercising the individual-ID filter and recovery path at a lower rate.
+    vp.fps = 19;
+    ok("native map: individual IDs below 20 fps", !vp.pair_ids());
+    VideoLayer layer(1, 0, 1, pacer, 1, 2, vp, 0, true, true);
+    std::string err;
+    if (!layer.attach(&graph, 0, &err)) {
+        ok("native filter: attach", false);
+        return;
+    }
+    layer.arrange(true, 0);
+    auto step = [&](int now, bool fail = false) {
+        const auto stage = layer.stage(now);
+        if (stage == Stage::Wrote)
+            layer.committed(!fail && graph.flush(now), now);
+        return stage == Stage::Wrote;
+    };
+    auto exact = [&]() {
+        std::vector<uint8_t> expected(w*h/2);
+        crk::pack_blocks_scalar(src.data(), w, h, expected.data());
+        return graph.shown.buffers.begin()->second.px == expected;
+    };
+    for (int t = 0; t < 3; ++t) {
+        for (auto &v : src)
+            v = random_byte();
+        layer.offer(src.data(), t*150);
+        ok("native filter: dense write", step(t*150));
+    }
+    ok("native filter: activated after excess bytes only", layer.timing().filtered == 1 &&
+       layer.wake_in_ms(300) == 250 && !exact());
+    layer.repeat(450);
+    ok("native filter: repeat leaves original available", !step(450));
+    ok("native filter: full reference restored without another offer", step(550) && exact());
+    for (int t : {700, 850}) {
+        for (auto &v : src)
+            v = random_byte();
+        layer.offer(src.data(), t);
+        step(t, t == 850);
+    }
+    ok("native filter: failed flush retries original and leaves no stale deadline",
+       layer.timing().filtered == 2 && step(1000) && exact() && !step(1200));
+}
+
+static void native_prefetch()
+{
+    const uint32_t w = 1920, h = 720;
+    const size_t bytes = w*h*3/2;
+    Rig r(5500 * 1024, CompositorLimits(), false, true);
+    VideoParams vp;
+    vp.w = w;
+    vp.h = h;
+    vp.fps = 20;
+    vp.level_bits = 2;
+    vp.native_detail = vp.map_updates = vp.always_packed = true;
+    std::string err;
+    const auto id = r.comp->add_video(1, r.panel, params(Klass::Content, R(0, 0, w, h)), vp, r.now, &err);
+    auto *v = id ? static_cast<VideoLayer *>(r.comp->layer(1, id)) : nullptr;
+    ok("prefetch: native layer admitted", v != nullptr);
+    if (!v)
+        return;
+    auto make_map = [&] {
+        return std::shared_ptr<uint8_t>(new uint8_t[cr::kShmHeader + 2*bytes](), std::default_delete<uint8_t[]>());
+    };
+    // Reuse the helper after swapping into an initially empty destination.
+    {
+        auto flag = std::make_shared<uint32_t>(1);
+        SlotPrefetch copy(256, 2);
+        std::vector<uint8_t> src(256), expected(256), result;
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            for (unsigned i = 0; i < src.size(); ++i)
+                src[i] = uint8_t(i + pass);
+            crk::round_levels(expected.data(), src.data(), src.size(), 2);
+            bool ready = false;
+            ok("prefetch: single pending copy matches serial rounding byte for byte",
+               copy.start(flag, src.data()) && !copy.start(flag, src.data()) &&
+               copy.take(flag.get(), src.data(), result, ready) && result == expected && *flag == 1);
+        }
+    }
+    auto map = make_map();
+    auto *busy = reinterpret_cast<uint32_t *>(map.get());
+    auto *px = map.get() + cr::kShmHeader;
+    auto offer = [&](unsigned k, unsigned published) {
+        v->offer(px + k*bytes, r.now, std::shared_ptr<uint32_t>(map, busy + k), map, published);
+    };
+    std::memset(px, 100, bytes);
+    std::memset(px + bytes, 201, bytes);
+    busy[0] = busy[1] = 1;
+    offer(0, 2);
+    r.run(200);
+    ok("prefetch: only the announced slot is released before the next message",
+       !busy[0] && busy[1] && v->timing().prefetched == 1 && !v->timing().prefetch_used);
+    offer(1, 2);
+    ok("prefetch: matching message consumes the prepared atlas and releases its slot",
+       !busy[1] && v->timing().prefetch_used == 1);
+    r.run(150);
+    ok("prefetch: the next picture was written", v->write_stats().frames == 2);
+    // Change a wide band and leave a single published successor. The
+    // helper must run during the fit and retain the producer's slot.
+    std::memcpy(px, px+bytes, bytes);
+    std::memset(px, 80, 1920*180);
+    busy[0] = busy[1] = 1;
+    offer(0, 2);
+    r.run(150);
+    ok("prefetch: dense patch starts the copy before flush",
+       v->timing().prefetch_early == 1 && !busy[0] && busy[1]);
+    offer(1, 2);
+    r.run(150);
+    ok("prefetch: early copy waits for the matching message",
+       v->timing().prefetch_used == 2 && !busy[1]);
+    busy[0] = busy[1] = 1;
+    offer(0, 0);
+    r.run(150);
+    ok("prefetch: legacy slot flags never trigger a speculative read",
+       !busy[0] && busy[1] && v->timing().prefetched == 2);
+    busy[0] = 1;
+    offer(1, 2);
+    r.run(150);
+    auto replacement = make_map();
+    auto *other = reinterpret_cast<uint32_t *>(replacement.get());
+    *other = 1;
+    v->offer(replacement.get() + cr::kShmHeader, r.now, std::shared_ptr<uint32_t>(replacement, other), replacement, 2);
+    r.run(150);
+    ok("prefetch: a replacement mapping cannot consume a stale copy or release the old slot",
+       v->timing().prefetched == 3 && v->timing().prefetch_used == 2 && busy[0] && !*other);
+}
+
+static void compact_runs()
+{
+    const unsigned cols = 48, rows = 64, n = cols * rows;
+    MapUpload plane(cols * 4, rows * 4);
+    MapUpload::Bytes raw(n * 8), gpu(n * 8), mask(n, 1);
+    const crk::PixelRect all{0, 0, cols, rows};
+    auto put = [&](unsigned i, unsigned value) {
+        const uint64_t key = value * 0x928aff07bd5132ebULL;
+        std::memcpy(raw.data() + 8*i, &key, 8);
+    };
+    auto check = [&](bool first) {
+        const auto p = plane.patch(raw, {all}, 0, true, first ? nullptr : mask.data());
+        if (!plane.indexed(0))
+            return false;
+        crk::copy_rects(gpu.data(), plane.pixels(0).data(), plane.width(), 4, p.rects);
+        plane.commit(0, true);
+        for (unsigned i = 0; i < n; ++i) {
+            const size_t off = n * 2 + 8 * (gpu[2*i] + 256 * gpu[2*i+1]);
+            if (off + 8 > gpu.size() || std::memcmp(gpu.data()+off, raw.data()+8*i, 8))
+                return false;
+        }
+        return true;
+    };
+    // Leave one free entry in a row far beyond the index prefix.
+    for (unsigned i = 0; i < n; ++i)
+        put(i, i % (cols * 12 - 1));
+    bool same = check(true);
+    std::fill(mask.begin(), mask.end(), 0);
+    for (unsigned i = n-16; i < n; ++i) {
+        mask[i] = 1 + (i & 1);
+        put(i, 700);
+    }
+    ok("compact runs: repeat a two-byte ID in the last partial dictionary row", same && check(false));
+    raw.back() ^= 128;
+    ok("compact runs: last selector breaks a run and appends a new row", check(false));
+    for (unsigned i = n-16; i < n; ++i)
+        put(i, 432);
+    ok("compact runs: existing IDs need only index changes", check(false));
+    for (unsigned i = n-16; i < n; ++i)
+        put(i, 431 + (i & 1));
+    ok("compact runs: alternating IDs preserve their exact selectors", check(false));
+    const auto unchanged = plane.patch(raw, {all}, 0, true, mask.data());
+    ok("compact runs: repeated masked update sends no bytes", plane.indexed(0) && !unchanged.bytes);
 }
 
 static void compact_updates()
@@ -4885,8 +5702,45 @@ static void value_keys()
        g->made_by[1] == 2 * key_bytes(big) && g->made_by[2] == key_bytes(layer_keys));
 }
 
+// Independent calls may overlap, but only one dual job may own the shared
+// helper at a time. Exercise partial last batches and masked/retained rows.
+static void pack_queue()
+{
+    auto check = [](unsigned rows) {
+        const unsigned w = 128, h = rows * 4;
+        std::vector<uint8_t> atlas(w*h*3/2), mask(w*h/16);
+        for (size_t i = 0; i < atlas.size(); ++i)
+            atlas[i] = uint8_t(i * 37 + i / 41);
+        std::vector<uint8_t> ref(w*h/2);
+        crk::pack_blocks_scalar(atlas.data(), w, h, ref.data());
+        for (unsigned round = 0; round < 48; ++round) {
+            std::vector<uint8_t> out(ref.size(), 213);
+            for (size_t i = 0; i < mask.size(); ++i)
+                mask[i] = round % 3 == 0 ? 1 : (i + round) % 3;
+            crk::PackStats stats;
+            crk::PackRun run;
+            crk::pack_marked(atlas.data(), w, h, round % 3 ? mask.data() : nullptr, out.data(),
+                             2, &stats, round % 2, &run);
+            if (run.caller_rows + run.helper_rows != rows ||
+                stats.flat + stats.two + stats.luma + stats.rgb !=
+                    uint64_t(std::count(mask.begin(), mask.end(), uint8_t(1))))
+                return false;
+            for (size_t i = 0; i < out.size(); ++i)
+                if (out[i] != (mask[i/8] == 1 ? ref[i] : 213))
+                    return false;
+        }
+        return true;
+    };
+    bool peer_ok = false;
+    std::thread peer([&] { peer_ok = check(37); });
+    const bool local_ok = check(7);
+    peer.join();
+    ok("dynamic packing: overlapping clients retain exact rows, masks and counts", local_ok && peer_ok);
+}
+
 int main()
 {
+    pack_queue();
     {
         FakeGraph g;
         const int buf = g.buffer(TexFormat::R8, 8, 8, Sampling::Nearest);
@@ -4905,11 +5759,19 @@ int main()
     video_basics();
     packed_motion();
     map_uploads();
+    map_diagnostics();
     map_log_window();
     fused_map();
+    parallel_native_planner();
+    faint_map_changes();
     packed_cover();
     native_detail();
-    native_indexed();
+    native_prefetch();
+    native_indexed(19, 1);
+    native_indexed(20, 3);
+    native_indexed(24, 3);
+    native_filter();
+    compact_runs();
     compact_updates();
     panel_updates();
     map_stream();

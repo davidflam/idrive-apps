@@ -9,6 +9,420 @@ that need it, and there is nothing to set up. If something an app draws doesn't
 show, follow that app's instructions; for Maps on cluster, see
 [If the map doesn't show](../../apps/robertn_waze_cluster/README.md#if-the-map-doesnt-show).
 
+## Experimental native panel update planning
+
+The 1920×720 iDrive 7 panel plans changes in 16×16 tiles of the YUV
+atlas. Eligible scans use either the compositor alone or the compositor
+and one persistent thread claiming tile rows from the same queue. The
+compositor withdraws work if it finishes before the helper wakes. Only
+the compositor updates deadlines, final block masks and the upload budget.
+Normal and contended scans learn independently, with separate histories
+for early-exit scans and scans building exact change masks. Each alternates the first eight eligible calls,
+discards the first pair for warm-up and uses two threads when their
+smoothed total planning time is at least 5% lower. Every 32nd call tries
+the other mode. Hidden regions use the serial path.
+
+For native shared slots, the compositor samples its own run-queue delay
+from `/proc/thread-self/schedstat` at most four times per second. Two
+samples above 50% of the interval select the contended scan history,
+a single dictionary pass and delayed prefetch until flush.
+Two samples below 35% restore normal scheduling. Unavailable or reset
+counters restore the normal policy. Missing counters are retried after 5 s.
+Two consecutive samples with at least 600 ms/s of runnable delay select
+the severe load history. Two below 500 ms/s leave it. All three load
+bands can try both modes starting at 8,192 blocks. No process priority or system-wide scheduling setting changes.
+
+Eligible native CPU packs compare elapsed microseconds per block for one
+and two threads. Histories are separate by load, batching and block count
+(cuts at 16,384, 24,576 and 40,960). Alternate ten eligible calls, discard
+the first pair for warm-up and try the other mode every 32nd call. A
+helper must save 5% to win and must remain faster to stay selected.
+Small jobs and unavailable helpers do not train the comparison.
+Both threads claim four block rows at a time on the native panel.
+The caller drains unclaimed rows even when the helper starts late or
+loses its CPU. It waits for an outstanding claim before returning.
+
+With native map statistics enabled, the renderer samples the main thread
+and map helpers under `/proc/self/task` every five seconds. After a
+baseline, one `thread load` line lists the main thread and active map
+helpers. For each name and TID the four deltas are CPU and run-queue
+microseconds, then voluntary and involuntary context switches. New
+threads and counters that move backwards need a fresh baseline.
+
+`cpu layer` reports main-thread CPU microseconds per write. Preparation
+includes marking and shift search. Upload includes remaining staging
+work. Flush covers the interval through commit. CPU time and run-queue
+delay overlap the existing stage wall times. `pack layer` gives calls,
+blocks and elapsed microseconds for serial and dual CPU packs. `severe`
+splits severe calls by serial/dual dispatch. `rows` splits dual block rows
+by caller/helper. `late` counts dual dispatches with no helper rows.
+`join_us` is included in dual time. `fast_policy_tiles` counts direct
+admissions under contention.
+
+`codec layer` splits packing calls/blocks/us by full, masked and batched
+masked dispatch. `rgb_flat` counts uniform shortcuts and `rgb_fit` the
+remaining fits. With statistics enabled, grouped dictionary resolution
+alternates the recent-ID cache off/on for eight passes per layout, reuse
+mode and size band, then enables it once per 16 passes. Compare
+`cache_off` and `cache_on` calls/groups/us at similar group counts.
+These times are part of indexing. With statistics off the cache stays off.
+
+Grouped dictionary keys are prepared in 256-group batches by the caller
+and the existing index worker for at least 4,096 selected groups. If the
+worker starts late the caller can finish every batch. The release and
+allocation passes still walk the original group order to keep IDs stable.
+
+In `helpers layer`, each triple for `scan`, `pack` and `keys` gives
+worker CPU time, worker runnable delay during the job, and caller join
+time in microseconds. Wait counters require Linux schedstat. Missing
+or reset counters contribute zero. These times overlap stage wall time.
+The `rows` and `groups` pairs give caller/worker work shares for the
+tile scan and grouped keys. `prep` gives parallel dispatches, total
+preparations and their elapsed microseconds.
+
+For exact masks, unchanged tiles skip the policy and changes above 32
+bypass the side budget when its maximum threshold is 32. Weak changes
+retain the normal settling and budget decisions. On SSE2 a full 16×16
+luma tile produces its sixteen 4×4 change flags during the delta scan.
+The bounded policy tests the vector against 32 before computing the
+exact peak for weak changes. The chroma footprint and partial tiles
+keep their exact per-byte masks.
+
+When smoothed processing time exceeds one frame interval, convert dense
+masked rows in one RGB span and fit only the marked blocks. This avoids
+small conversion tails. A row needs at least one third of its blocks marked.
+Fully marked rows keep the constant-chroma shortcuts. Stop batching below
+80% of the interval. Both paths preserve the same packed pixels.
+`load layer` reports successful scheduler samples, plans under contention,
+single-pass indexing requests and CPU rows converted in batches.
+
+In the renderer log, `planner layer` counts all plans including empty
+ones. Times are in milliseconds. `slot` covers acquiring the frame,
+`sample` the initial density estimate, `scan` the separate parallel scan,
+`policy` the ordered tile decisions (including comparison on serial
+calls), and `merge` the budget pass, rectangle construction and deadlines.
+`serial_total` and `parallel_total` are means for each mode, excluding
+slot acquisition. Zero calls in a mode produce a zero mean. Compare
+similar scenes. The older `native layer` plan time covers only writes
+and includes preparation outside the planner.
+
+On C++ clients that publish shared frames after copying, the renderer
+can prepare one waiting atlas while it flushes the previous frame.
+On fresh patches with at least 8,192 marked blocks it also looks for a
+published successor before RGB packing and again before indexing.
+The `early` count records copies started before the flush pass. The
+helper never releases a slot or changes the displayed frame.
+Only the slot message makes it eligible to display. Read `prefetch layer`
+for copies started, matching pictures used and copies ready at arrival.
+A copy started in one reporting window may be used in the next.
+
+On large masked updates the renderer probes immutable dictionary entries
+with one or two threads. It reuses a helper and compares time per block.
+With two threads the helper and compositor claim chunks of 512 candidate
+indices. A 16-bit tag rejects unrelated keys before fetching the block.
+A match still requires exact equality. Misses are inserted on the
+compositor thread in a stable order.
+`dictionary layer` compares the direct fallback plan with the selected
+plan in bytes. Switching out of an indexed texture may require a full
+direct upload. The two byte counts describe those alternatives before
+the flush. Probe times are totals in microseconds and form part of
+`native layer` index time.
+
+On encoded rows up to 25% dirty, dynamic programming compares contiguous groups
+of changed spans. The cost is bytes plus 64 equivalent bytes per write.
+The renderer compares complete plans after vertical coalescing and
+keeps the original on a tie. The 64-write limit and coarse fallback
+remain in effect. `rectangle DP layer` reports the reduction in planned
+writes and the extra clean bytes included in selected groups.
+
+### Grouping block IDs on the native panel
+
+At a requested rate of 20 fps or higher, a fixed 1920×720 map with
+dictionary support can send one ID per 2×2 square of 4×4 blocks. A
+square stores two horizontal pairs of original block IDs. The shader
+reads only the pair for the current row. Colours and selectors stay
+unchanged. Both grouped layouts cost one extra texture lookup compared
+with individual IDs and share up to 525.25 KiB of additional CPU storage
+when the cache is enabled.
+
+The 960×180 RGBA texture keeps its colour dictionary at row 45. Both
+ES 2 and ES 3 use `u_indexed` to select a layout. Each group ID is a
+little-endian 16-bit value.
+
+| Value | Layout | ID rows | Group table |
+|---|---|---|---|
+| 3 | 21,600 squares | 0–11 | Rows 12–44, up to 15,840 squares |
+| 2 | 43,200 horizontal pairs | 0–22 | Rows 23–44, up to 21,120 pairs |
+| 1 | 86,400 individual blocks | 0–44 | None |
+| 0 | Direct blocks | None | None |
+
+Sparse patches retain the current groups. The CPU releases references
+from changed selectors before allocating replacements. Only unreferenced
+IDs can be recycled. The `pair_recycled` counter includes both layouts.
+After more than 8,192 deleted hash entries, the CPU compacts its search
+table without changing the IDs visible to the shader. If the group
+table fills up, the encoder rebuilds it from all current IDs, trying
+squares first, then pairs and finally individual IDs. It restores unused bytes from the
+texture mirror so a failed append cannot force uploads of discarded
+entries. A full colour dictionary can still fall back to direct blocks.
+
+In `dictionary layer`, `paired` counts both grouped layouts within
+`indexed`, and `squares` counts the subset using two rows per group.
+`pair_rebuilds` counts retries after exhausting the table or probe limit,
+and `pair_fallbacks` counts attempts that still needed individual IDs.
+
+On entering noise filtering after a large direct upload, the renderer
+refreshes the filtered reference in one pass so the first frame's chroma
+noise cannot keep filling the dictionary until the settle deadline.
+
+### Reducing map noise under upload pressure
+
+If a fresh update exceeds 90% of the current per-frame byte allowance,
+the native indexed map can smooth small variations before planning the
+next update. For ungrouped maps a 4×4 group in each Y, U or V plane with a range up to eight
+levels uses its midpoint. With a range over sixteen, the two bands within
+eight levels of either extreme are treated separately. Other samples
+remain unchanged. A component moves by at most four levels before RGB
+packing. The final RGB error also depends on the codec and tile decisions.
+
+For grouped maps, a large direct upload first triggers the narrow
+filter above. If an indexed upload exceeds its budget, the renderer
+uses a stronger filter until rest. It averages each 4×4 patch when its
+range is at most 40 luma levels or 28 chroma levels. It preserves the
+individual samples in patches with greater contrast, then rounds luma
+to multiples of eight and chroma to multiples of four with saturation.
+Patches that were already constant retain their original value.
+This favours repeated colours at the cost of some low-contrast detail.
+When this filter is available the native planner uses a threshold of
+three to catch four-level changes on moving edges.
+
+The filter needs a dictionary, cache space for one additional atlas,
+a dirty threshold of at least eight and settling enabled. The renderer
+retains the original frame. After 250 ms without another filtered write
+(or the configured settle time, if shorter), the next eligible update
+restores the original compact image, subject to the same pacer. A failed
+flush retries with the original. The log reports filtered frames and
+mean filtering time under `map filter layer`, included in planning time.
+
+The filter compares the incoming rounded atlas with the last original
+during slot acquisition. A 64×4 strip spans whole filter kernels and
+never crosses the U/V seam. The retained result is reused only for a
+byte-identical strip in the same mode. A second unprocessed offer or
+a whole buffer swap invalidates the comparison. `reused_strips` reports
+skips out of 8,100 strips per filtered frame. The comparison uses the
+existing frame buffers and a 270-word mask.
+
+### Native map experiments
+
+The [0.9.3 map lab](MAP-LAB.md) describes the native map planner,
+shared slots, pressure replay and perceptual checks. The service ships
+with the experimental planner disabled. The 0.9.3 test package enables it.
+
+### Primary benchmark — Google Maps CarPlay at 24 fps
+
+Use the full [Google Maps navigation demo](https://blog.google/products-and-platforms/products/maps/ask-maps-immersive-navigation/)
+at its original 1920×720 and 24 fps. From this directory run
+
+```sh
+bash tools/map_videos.sh --google24
+make -j6 build/host/map_bench
+MAP_RD=1 build/host/map_bench --nv12 24 build/map-videos/google24.nv12 --heavy >build/google24.csv
+python3 -B tools/check_google24.py build/google24.csv
+```
+
+Preparation uses curl, sha256sum and FFmpeg (or set `FFMPEG` to an
+absolute path). It verifies the source clip and writes about 1 GiB
+under `build/map-videos`. The evaluator verifies the decoded NV12 bytes
+as well. A different decoder or colour conversion may produce a different
+hash. The reference was decoded with FFmpeg n9.0.2-17-g2a571b6068.
+See [the field replay](MAP-LAB.md) for calibrated timings and stricter quality checks.
+
+The first 12 of 499 frames warm up the renderer. All 487 measured ticks
+must produce fresh writes, with no holds, no gaps over 42 ms, at most
+4950 KiB/s mean map traffic, sampled PSNR of at least 32 dB and exact
+block and settling checks. The clock uses absolute deadlines so that
+24 ticks take 1000 ms. The 5500 KiB/s cap reserves 10% for other layers,
+leaving 206.25 KiB per map frame. This tests the simulated upload budget.
+It does not measure wall-clock throughput or the car's display latency.
+
+### Reproducing the native map benchmark
+
+From this directory run `make -j6 map-bench` on a host with a C++14
+compiler. Run `build/host/map_bench --soak` for a simulated minute of
+dense turns at 25 fps (1,500 measured frames) with noise and the
+decoder's default two-bit rounding. Run `build/host/map_bench --extra`
+for three additional cases with reverse rotation and a dark map palette
+using a different noise seed. All use the same pacing and quality checks.
+The benchmark is separate from general tests because host speed matters.
+
+The test feeds synthetic 1920×720 YUV street maps to the real video layer,
+planner, CPU packer, dictionary and upload pacer. A fake graph applies writes
+and flushes. Each of the six cases has 12 warm-up frames and 120 measured
+offers at 40 ms intervals, followed by 1.2 seconds to settle. The pacer
+charges a constant 10% of 5500 KiB/s for other layers, leaving 198 KiB
+per map update. The test requires every offer to flush and the sum of mean
+host work and simulated transfer time to fit within 40 ms. It reports p95
+host work separately. For each offer, the benchmark also adds host work
+to that offer's simulated transfer time and reports the p95, p99 and
+number over 40 ms. These estimates expose bursts even when the pacer
+has enough credit to flush every frame. Input generation and verification
+are outside timing.
+
+Each flush must preserve the current marker's luma and match a scalar
+encode of every block in the admitted atlas. RGB sampled every 53rd block
+must reach 32 dB PSNR relative to an unfiltered compact encode over the run.
+Once stopped, every block must match that unfiltered reference exactly.
+The simulation excludes phone capture, decoding, hardware GPU work,
+RAMSES transport, panel scanout and competition from other car processes.
+Use logs from the car to assess those costs and real map content.
+
+### Inspecting native map traffic
+
+Read a local WOC archive with Python 3.10 or later. Select the frame rate
+configured on the car. The first command reports the latest session. The
+second groups the measured windows by workload and CPU scheduling delay.
+
+```sh
+python3 -B tools/map_trace.py logs.tar.gz --fps 24
+python3 -B tools/map_trace.py logs.tar.gz --fps 24 --empirical >build/distribution.csv
+```
+
+### Replaying navigation videos
+
+From this directory, prepare the three public demos with Bash, curl,
+sha256sum and FFmpeg (`FFMPEG` can specify its absolute path). The
+preparation script downloads about 35 MiB, checks the source hashes
+and writes about 2.8 GiB of decoded data under `build/map-videos`.
+The renderer consumes uncompressed frames directly.
+
+```sh
+bash tools/map_videos.sh
+make -j6 build/host/map_bench
+for clip in waze apple google; do
+    MAP_RD=1 build/host/map_bench --nv12 25 "build/map-videos/$clip.nv12"
+done
+```
+
+| Public demo | How the 8:3 input is obtained |
+| --- | --- |
+| [Waze school zones](https://blog.google/waze/conversational-reporting-waze/) | From 6.6 seconds, enlarge a 384×144 map crop of the phone demo after the editorial zoom. |
+| [Apple Maps](https://www.apple.com/maps/) | Centre-crop the 2880×1800 3D showcase to 2880×1080, then downsample. Includes cuts and flyovers. |
+| [Google Maps immersive navigation](https://blog.google/products-and-platforms/products/maps/ask-maps-immersive-navigation/) | Keep the full 1920×720 CarPlay view, including its controls. The source runs at 24 fps. |
+
+Compare revisions **within** each clip. The crops, original pixel density,
+scene complexity and source frame rates differ. A native panel recording
+is preferable for predicting car behaviour. To test a local 8:3 clip on
+one host build, use the following commands. For other aspect ratios,
+crop to the active map at 8:3 before scaling.
+
+```sh
+make -j6 build/host/map_bench
+python3 -B tools/test_map_video.py
+ffmpeg -i map.mp4 -map 0:v:0 -vf 'fps=25,scale=1920:720:out_color_matrix=bt601:out_range=full,format=nv12' -f rawvideo build/map.nv12
+build/host/map_bench --nv12 25 build/map.nv12
+```
+
+The input is tightly packed full-range BT.601 NV12 at 1920×720. Specify
+20, 24 or 25 fps consistently in the conversion and benchmark. The first 12
+frames warm up the renderer. The test converts each frame to the usual
+atlas with two-bit rounding and panel masking. It leaves the video free
+of synthetic markers. Identical visible frames advance the clock without
+another offer. The renderer can still spend that tick on pending work.
+
+The CSV reports measured `ticks`, changed inputs, fresh frames from the
+renderer counter, all writes including refinements, and budget holds.
+`fresh_fps` uses the full measured duration, including repeated samples.
+Gap metrics are simulated milliseconds between consecutive fresh writes,
+zero with fewer than two. The mean KiB/s can briefly exceed the map's
+4950 KiB/s share by spending accumulated credit. Each measured write is
+checked against the scalar encode of the admitted atlas. Visible sampled
+PSNR must reach 32 dB relative to compact encoding of the source. A run
+also requires a fresh update and exact settling after 1.2 seconds.
+The simulated clock excludes decoding, host processing delays, transport
+latency and scanout. It measures the upload policy under real image changes.
+
+## Experimental native panel RGB packing
+
+RGB packing uses the CPU by default on iDrive 7. Set `hybrid_rgb = 1`
+in the renderer local configuration to try the GPU worker. This switch
+does not change video decoding or scaling. In hybrid mode the fixed native
+1920x720 compact map uses one isolated worker per renderer. It compiles
+the compute shader and warms up while the CPU continues to draw.
+Other sizes, initial fills, palette pictures and refinements use the CPU.
+
+The worker uses a private shader cache under `/run/cluster-render/gpu-cache`
+when available. Look for `startup context`, `startup warm-up` and
+`startup ready` in the journal. The worker has a 45-second startup
+watchdog. The parent checks a 50-second deadline while polling for
+readiness. If initialization fails, one retry is allowed after one
+second on an eligible update. These limits are separate from the
+millisecond deadline for individual packing jobs.
+
+At startup, `dma_buf_verified 1` means a synthetic 16×16 RGBA pattern
+survived GBM mapping, DMA-BUF export, EGL import and GLES readback.
+Zero means unavailable or failed. After a successful test the worker
+can export a linear 480×1080 texture with four atlas bytes per texel.
+The parent maps that DMA-BUF, synchronises CPU access and copies the
+selected rows directly into it. The GPU reads them in the packing shader.
+Block IDs and results still travel through the shared control mapping.
+When parent mapping or synchronisation fails, the worker can map the
+owning GBM buffer, copy the selected shared rows and unmap before dispatch.
+This adds a CPU copy. If that mapping also fails, the same job can read
+the shared memfd through an SSBO. The CPU still verifies the output.
+
+The worker uploads the IDs of selected 4x4 blocks and only the atlas rows
+between the first and last selected block, including the chroma filter halo.
+It returns eight bytes per selected block through anonymous shared memory.
+Unchanged and motion-copied blocks stay intact. The CPU retains indexing,
+the dictionary, the upload budget and presentation.
+
+Production frames use CPU change detection only. The fused shader
+comparison remains available to the worker tests. The first two jobs
+and every 60th job thereafter compare all materialized blocks with
+the CPU and keep its result. For live jobs the renderer checks
+up to 32 distributed blocks before copying the output. This sampling
+cannot catch every possible mismatch. A mismatch or worker error
+disables the GPU until the next service start. A job timeout discards
+the worker and its mapping. The CPU completes any missing blocks.
+Timeouts delay the next eligible restart by 1, 2, 4, 8, 16, 32 and then
+60 seconds. The CPU continues drawing while the worker warms up. Each
+restart after a timeout retains the cost model and requires a full CPU
+audit before using GPU output. Eight successful jobs reset the delay.
+The adaptive 12–32 ms worker budget includes
+parallel CPU time. When the budget expires, poll once without waiting.
+
+Below 8,192 changed blocks the CPU handles the whole update. The first
+eligible job requests all changed blocks for comparison. The second
+checks half and the third tries a live 50/50 split. Every request is capped
+at 32,768 GPU blocks. The CPU handles the rest. The cost model then
+estimates microseconds for GPU shares of 0, 25, 50, 75 and 100 percent.
+It models the selected atlas rows, upload rate, recent prediction
+errors and CPU cost below and above 32,768 changed blocks.
+It adds staging overhead to the slower of the concurrent CPU and GPU
+branches and requires a predicted 5% saving over CPU alone. After 47
+eligible CPU-only choices it retries a half split. The CPU works on
+the outer ranges of changed block IDs while the GPU takes the middle.
+
+In `cluster-render.log`, look for `hybrid RGB:` and `rgb GPU worker disabled`.
+Check `dma_buf_input` for texture support and `dma_source` on jobs for
+the effective input path (`parent-map`, `worker-map` or `memfd`). The
+decoder still produces a CPU atlas. With `async_pipeline`, up to four
+chunks of 8,192 blocks alternate between two buffer sets within one
+update. Each slot waits on its own fence before reuse.
+
+`worker_us` includes upload, dispatch and synchronized readback.
+`dispatch_us` measures submission. `read_wait_us` includes fence wait
+(`sync_us`) and mapped output readback (`copy_us`). Without fences the
+latter includes implicit synchronization. `gpu_ns` measures GPU elapsed
+time for the dispatches when supported and available, otherwise zero.
+It can overlap host work. The renderer also reports staging, waiting
+for the worker and checking/merging the result in microseconds.
+Audit wall time includes the parallel CPU reference.
+Live wall time includes copying, verification and merging. CPU block
+classification counters exclude GPU-only conversions. Run
+`make test-hybrid-gl` on a host with Mesa GLES 3.1 to compare the merged
+output byte for byte, including unchanged and moved blocks.
+
 ## For developers
 
 The one renderer every app on a BMW iDrive 7 or iDrive 8 head unit (MGU)
@@ -224,11 +638,23 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
 
 - The cap starts at the ceiling: `upload_kb_per_s` (5500 KB/s), or the
   remembered ceiling below it. When the link shows congestion (a shown
-  scene removed, heartbeat replies stalling, refused or slow flushes) it
+  scene removed, heartbeat replies stalling or slow, the display not
+  taking data, refused or slow flushes) it
   steps down by 500 KB/s, to 2000 KB/s at the least, and recovers slowly, up
   to the ceiling. A shown scene the KOMBI removes while the cap is above
   4000 KB/s lowers the ceiling for the rest of the drive. Clients get a
   `budget` event when the cap changes.
+- **Link loss.** The display service gone with a target shown, within 5 s
+  of heartbeat replies going silent while writes went, and not back within
+  2 min of the head unit awake, counts as a removal at the cap (the cap
+  before a step down with no removal in the 30 s before the loss: the
+  link slowing as the KOMBI stops is the same loss). On the car
+  the KOMBI then stopped answering the head unit until the next drive. A
+  switch-off (heartbeats silent with nothing being written, or the head
+  unit asleep) and a KOMBI that restarts (back within 2 min) are not
+  counted. A loss still waiting when the service stops (the head unit
+  restarted by hand) is kept in `upload-ceiling.lost` beside the remembered
+  ceiling and counted at the next start within 10 min.
 - **Remembered ceiling.** A removal also lowers the ceiling for later
   drives to one step below the level it came at, kept in
   `/var/opt/cluster-render/state/upload-ceiling`. After 3 clean drives at
@@ -243,9 +669,23 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   cluster). On a removal, and when the display service goes away while a
   target is shown, the 30 s before it second by second: KB written, budget
   holds, offer-to-flush time and the deepest TCP send queue on the head
-  unit with its peer; once a minute, a summary of the same. In the car
-  logs none of these rose reliably before a removal, so none steers the
-  cap.
+  unit with its peer; once a minute, a summary of the same. With them, on
+  iDrive 7:
+  - The TCP connection the writes go over (the one whose send queue held
+    the most in a second of writes), read from `/proc/net/tcp` every
+    100 ms while writes go (`src/link_probe.h`): how low its queue came,
+    how long it went without draining to 16 KB, its retransmission
+    timeouts in a row, time with a window probe pending, and its
+    congestion window.
+  - The head unit's TCP segments retransmitted (`/proc/net/snmp`).
+  - The slowest reply to a DCSM heartbeat.
+
+  A second with a sign a healthy link does not show is evidence that the
+  link to the display falls behind (3 points, as a heartbeat silence; two
+  within 30 s step the cap down): a heartbeat reply of 500 ms to 1.5 s
+  (14-40 ms on a test unit at full upload; slower ones are left to the
+  heartbeat silence), a retransmission timeout on that
+  connection, or window probes pending 500 ms or more in the second.
 - Within the cap the top layers write first. A video frame whose exact
   write the budget cannot cover (on the HUD: while the cluster's writes
   wait, below) goes as packed 4x4 blocks (with `pan_blocks`), the exact
@@ -312,10 +752,29 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   support is unavailable. The switch also controls instanced meshes
   and text derivatives.
 - **Native packing.** Sparse updates use one thread below 8192 blocks
-  needing a fit, two below 32768 and up to three above that. Workers
-  own separate rows. Indexed updates reuse exact block masks, including
+  needing a fit. Larger batches may enlist one
+  persistent helper according to the load and measured costs above.
+  On SSE4.1 the RGB row transposition recognizes uniform blocks and packs
+  them directly. Nonuniform blocks reuse unpacked channel vectors in both
+  selector passes. The two-entry cache of recent pair or square IDs is
+  enabled only for the diagnostic trials above. `pair_cache_hits` counts avoided
+  hash lookups. Indexed updates reuse exact block masks, including
   vertically moved blocks. A dictionary rebuild always considers the
   full image. The upload budget and wire format stay the same.
+  For a masked compact update on SSE2, a fully marked run of 16
+  identical blocks shares one dictionary lookup. When IDs stay stable,
+  the upload planner skips complete comparison tiles containing only
+  old dictionary entries. Retained compact dictionaries reuse consecutive
+  identical IDs. Their changed index pixels and appended entries are
+  planned independently. New rows include padding to keep the texture
+  mirror accurate for later rebuilds.
+- **GPU block decoding.** On ES 3 with sharpening off, equal RGB565
+  endpoints determine the pixel without reading the selector texel.
+  Sharpening keeps the original interpolation to preserve rounding.
+  The ES 2 sharpening shader now reuses the centre block for neighbours
+  within the same 4x4 square, as the ES 3 shader already does. These
+  changes run on the display GPU. The host CPU maintains the dictionary
+  and can share RGB packing with the head unit GPU as described above.
 - **Native panel detail.** Fixed 1920×720 compact maps with
   `native_detail` use 16×16 atlas tiles. A hold, a fresh upload over
   90% of the per-frame allowance or a smoothed staging time above 60%
@@ -325,8 +784,12 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   The middle half of each plane keeps its usual threshold. With the
   default threshold of 8, side differences of 9–16 can wait and 17–32
   use the remaining estimated space after the centre, stronger changes
-  and due tiles. Overruns reduce this space by up to half. Extra delayed
-  tiles are due within 150 ms even without another picture. The pacer
+  and due tiles. The renderer estimates bytes per tile from committed
+  encoded writes. It prioritises changes of 25–32 before 17–24 and
+  rotates the starting tile. Slow writes can reduce the soft target to
+  one quarter. `detail budget layer` compares target and final bytes
+  for pressured writes. Extra delayed tiles are due within 150 ms even
+  without another picture. The pacer
   charges actual uploads and can delay the write further.
 - **Map diagnostics.** With statistics enabled, the log groups samples
   into five-second windows, skipping completely idle windows. A short
@@ -345,6 +808,34 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   the remaining time through successful commit, including other layers
   on the same target. The line also counts searches and fresh updates
   over the staging target after the initial fill.
+  A `chroma layer` line samples up to 64 marked positions on a fresh
+  compact-map update, at most twice a second. It includes all packing
+  paths. On SSE4.1 the `tail` field of `map layer` counts the subset of
+  `rgb` blocks left outside complete groups of four in a run. Other RGB
+  blocks belong to groups that failed the joint constant-chroma check.
+
+  - `same` counts repacked blocks identical to their previous eight bytes.
+    Among the remaining blocks, `near2` and `near4` count those where no
+    decoded channel changed by more than two or four levels respectively.
+    These counts overlap. `mean us` is the extra cost per diagnostic
+    sample, excluded from the staging budget.
+  - For each 4x4 block, measure the larger of the U and V ranges including
+    filter taps. At each inclusive limit (`t0`, `t1`, `t2`, `t4`, `t8`),
+    replace each plane by its rounded midpoint in a private trial fit.
+    The four values give eligible blocks, byte-identical fits, mean absolute
+    error over all 48 RGB channels per eligible block, and blocks with any
+    channel error above eight. The trial never changes the map.
+
+  Normal logs retain `t8` and `s4` for trace calibration. Verbose logs
+  include every threshold and size. Idle prefetch counters are also
+  omitted in normal logs.
+
+  The `regions layer` line uses the same anchors as the chroma trial. For
+  each sampled 4x4 block, it inspects the aligned 4x4, 8x8 and 16x16
+  squares containing it in the current packed image. `mean us` is the
+  extra time per diagnostic sample, excluded from the staging budget.
+  Each size reports samples, flat, within two, four and eight levels, and
+  repeated blocks.
 - **Bandwidth for a layer.** A layer sent with `others_fps` (PROTOCOL.md
   "Bandwidth for a layer"; only to a service whose hello has `others_fps`
   1) holds every other client's videos to at most that many writes a
@@ -377,6 +868,44 @@ why it is what it is, and the remembered ceiling.
 every layer has written since the start (`upload: bytes=… frames=…
 holds=…`), rewritten each second something is written, for the upload's
 rate a second.
+
+### Stage timing
+
+`/run/cluster-render/stages.txt` shows where the video layers' uploads
+spend their time, in windows of 10 s. It holds the last 30 windows that had
+any upload or flush, oldest first, a blank line between them, and is
+rewritten as each window closes. It lives in RAM and "Save logs" collects
+it with the other files of `/run/cluster-render`. A window:
+
+```
+window: unix=1797606266 ms=10000 frames=287 writes=290 bytes=31457280 loop_cpu_ms=1734
+take: n=287 wall_mean=812 wall_p95=1203 wall_max=2101 cpu_mean=800 cpu_p95=1190 cpu_max=2080
+tiles: n=290 ...
+pack: n=12 ... pool_mean=4100 pool_p95=5200 pool_max=6020
+```
+
+- `window:` the time of day it closed (`unix`, seconds), its length in ms,
+  the new frames and the writes (frames, settled tiles, the exact atlas
+  coming back) that flushes carried, their bytes, and the CPU time of the
+  service's loop thread over the window.
+- One line a step that ran in the window: `n` samples, then the mean, 95th
+  percentile and largest of their wall time (`wall_…`) and of the CPU time
+  of the loop thread they ran on (`cpu_…`), all in µs. The 95th percentile
+  is taken from the window's first 4096 samples of a step; the count, mean
+  and largest from all of them.
+
+| Step | What it times |
+|---|---|
+| `take` | copying a frame into the layer, rounding its levels on the way (one pass): out of its shared slot when the layer stages it, or out of the client's message or slot when it arrives |
+| `tiles` | comparing the frame with what the buffer holds, 64x64 tile by tile, and planning the write (whole, rects, quiet tiles); also the packed picture's comparison and held tiles' check |
+| `trim` | narrowing a map's planned rects to the bytes that differ (`map_updates`) |
+| `pack` | packing 4x4 blocks: the picture's blocks on the loop thread and two helpers, or with `always_packed` finding the blocks that changed and packing those; `pool_…` is the CPU time of every packing thread together |
+| `map` | the map's block dictionary and its diff with the bank written before (`map_updates`) |
+| `write` | handing the rects to the renderer (`setData`), each rect's rows gathered first |
+| `stage` | a layer's update once its frame clock and the budget let it go, the steps above included (`take` only for a frame from a shared slot); updates that find nothing to write count too |
+| `flush` | every target's flush to the display, all its layers' writes together |
+
+Timing costs a few clock reads a step and is always on.
 
 ### Layers
 

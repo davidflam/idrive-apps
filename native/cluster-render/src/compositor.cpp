@@ -652,7 +652,12 @@ uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp
     // Two destination banks and scratch, or physical rows, the previous
     // upload and scratch for each persistent plane. Leave room for the HUD.
     const size_t plane = vp.palette ? base - crk::kPaletteTextureBytes : crk::block_bytes(vp.w, vp.h);
-    const size_t extra = map ? 3 * plane + (vp.fovea ? 2 : 1) * MapUpload::kTable * sizeof(uint16_t) : 0;
+    // The native filter holds a fourth atlas alongside front, shown and
+    // prefetch. Reserve it only with the optional map cache that uses it.
+    const size_t filtered = vp.can_filter() ? size_t(vp.w) * crk::atlas_height(vp.h) : 0;
+    const size_t pairs = vp.pair_ids() ? MapUpload::kPairBytes : 0;
+    const size_t extra = map ? 3 * plane + filtered + pairs +
+                               (vp.fovea ? 2 : 1) * MapUpload::kLookupBytes : 0;
     const int64_t delta = (int64_t)composites - (int64_t)now_composites;
     const bool cache = map && (int64_t)(memory() + base + extra) + delta <= (int64_t)limits_.pixel_bytes;
     const size_t bytes = base + (cache ? extra : 0);
@@ -691,7 +696,9 @@ uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp
     }
     const bool indexed = cache && map_fx_[kind] && (vp.palette || edge_fx_[2]);
     const int effect = indexed ? map_fx_[kind] : block_effect_for(vp);
-    e.layer.reset(new VideoLayer(id, target, ++seq_, pacer_for(target), atlas_fx_, effect, vp, now_ms, indexed, cache));
+    VideoLayer *v = new VideoLayer(id, target, ++seq_, pacer_for(target), atlas_fx_, effect, vp, now_ms, indexed, cache);
+    v->time_steps(&stage_times_);
+    e.layer.reset(v);
     e.layer->params = lp;
     e.owner = owner;
     e.pixel_bytes = bytes;
@@ -2990,7 +2997,9 @@ bool Compositor::flush(int ti, Target &t, int64_t now_ms)
     if (t.graph)
         t.graph->key_allowance(!keyed ? UINT64_MAX : uint64_t(std::max<int64_t>(0, t.key_tokens)));
     /* A graph over a file flushes the file's scene, edits and all. */
+    const StageTimes::Mark m = StageTimes::now();
     const bool ok = t.graph ? t.graph->flush(++t.tag) : t.file->flush(++t.tag);
+    stage_times_.end(Step::Flush, m);
     if (t.graph) {
         const uint64_t made = t.graph->take_animation_bytes();
         if (made && keyed)
@@ -4358,6 +4367,7 @@ void Compositor::reconcile_make(int ti, const VideoPlan &pl)
             log_error("composite on %s: %s", slots_->targets()[ti].name.c_str(), err.c_str());
         t.composite.reset(new CompositeVideo(ti, pacer_for(ti), atlas_view_fx_, block_view_fx_, pl.vp, pl.x, pl.y,
                                              pl.clip, now_ms_));
+        t.composite->time_steps(&stage_times_);
         t.composite_bytes = pl.bytes;
         t.composite_made_ms = now_ms_;
         t.composite->set_fade(t.applied);

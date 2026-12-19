@@ -8,13 +8,11 @@
   "words": {
     "Patch": "تطبيق التصحيح",
     "Remove patch": "إزالة التصحيح",
-    "Zoom out": "تصغير",
-    "Zoom in": "تكبير",
     "General": "عام",
     "Logs": "السجلات",
     "Restart head unit": "إعادة تشغيل الوحدة الرئيسية",
     "Hide BMW's turn box": "إخفاء مربع الانعطاف من BMW",
-    "Turn card: {0}": "بطاقة المنعطف: {0}",
+    "Turn card": "بطاقة المنعطف",
     "Below the arrow": "أسفل السهم",
     "At the top": "في الأعلى",
     "Show an example": "عرض مثال",
@@ -51,6 +49,7 @@
     "Error": "خطأ",
     "Frozen": "متجمدة",
     "Waiting for the phone": "بانتظار الهاتف",
+    "Hidden while BMW navigation guides": "مخفية أثناء توجيه ملاحة BMW",
     "Zoom: {0}": "التكبير: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "إخفاء بطاقة الانعطاف من الهاتف",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "فقط عند إيقاف الدقة التكيفية",
     "Only with adaptive resolution on": "فقط عند تشغيل الدقة التكيفية",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}؛ اضغط للتغيير",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}؛ اضغط للتغيير",
     "Adaptive resolution": "دقة تكيفية",
     "Adjusts map detail to keep motion smooth": "يضبط تفاصيل الخريطة للحفاظ على سلاسة الحركة",
     "Reduce on the GPU (experimental)": "التصغير على وحدة GPU (تجريبي)",
@@ -145,6 +145,13 @@
     "Quality": "الجودة",
     "Balanced": "متوازن",
     "Performance": "الأداء",
-    "Profile: {0}": "الملف الشخصي: {0}"
+    "Profile: {0}": "الملف الشخصي: {0}",
+    "Auto": "تلقائي",
+    "Cluster map colours": "ألوان خريطة لوحة العدادات",
+    "Light": "فاتح",
+    "Dark": "داكن",
+    "Same Apple Maps view on both screens": "نفس عرض Apple Maps على الشاشتين",
+    "(from next connection)": "(من الاتصال التالي)",
+    "Turned off: CarPlay kept disconnecting": "أُوقف: انقطع اتصال CarPlay مرارًا"
   }
 }

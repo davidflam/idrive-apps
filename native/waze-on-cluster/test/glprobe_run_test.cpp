@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <fcntl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -98,6 +99,51 @@ int main()
         r.set_timeout_ms(GlProbeRun::kTimeoutMs);
         e = run(r, script("junk.sh", "echo junk > \"$1\""));
         CHECK(!e.done && e.error == "its results could not be read");
+    }
+    // Optional GPU helpers write plain lines to stdout. Keep the previous
+    // report out of the next run, even if a driver hangs or exits early.
+    {
+        GlProbeRun r;
+        auto probe = [&](const char *body, const char *arg) {
+            GlProbeRun::End e;
+            std::string err;
+            CHECK(r.start(script("gpu.sh", body), dir + "/gpu.txt", now_ms(), &err, arg));
+            for (int i = 0; i < 300 && !r.poll(now_ms(), &e); ++i)
+                usleep(10000);
+            CHECK(!r.running());
+            return e;
+        };
+        auto e = probe("echo GPU \"$1\"; echo ignored >&2", "--egl");
+        CHECK(e.done && e.report == "GPU --egl\n");
+        e = probe("echo \"$1\"; exit 3", "--cl");
+        CHECK(!e.done && e.report == "--cl\n" && e.error == "exit 3");
+        e = probe("exit 0", "--cl");
+        CHECK(!e.done && e.report.empty());
+        r.set_timeout_ms(250);
+        e = probe("echo started; exec sleep 30", "--egl");
+        CHECK(!e.done && e.report == "started\n" && !e.error.empty());
+        CHECK(run(r, script("again.sh", "printf 'ramses\\t19\\nes100\\t1\\t\\n' > \"$1\"")).done);
+    }
+    /* A diagnostic can read anonymous sample records from stdin. The
+     * caller keeps no descriptor after spawn. */
+    {
+        const std::string input = dir + "/samples.bin";
+        const int fd = open(input.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0600);
+        const uint32_t record[] = {1920, 720, 0x04030201};
+        CHECK(fd >= 0);
+        CHECK(write(fd, record, sizeof record) == (ssize_t)sizeof record);
+        CHECK(lseek(fd, 0, SEEK_SET) == 0);
+        GlProbeRun r;
+        std::string err;
+        CHECK(r.start(script("stdin.sh", "od -An -tu4 <&0"), dir + "/stdin.txt", now_ms(), &err, "--egl", fd));
+        close(fd);
+        GlProbeRun::End e;
+        for (int i = 0; i < 300 && !r.poll(now_ms(), &e); ++i)
+            usleep(10000);
+        CHECK(e.done);
+        CHECK(e.report.find("1920") != std::string::npos);
+        CHECK(e.report.find("720") != std::string::npos);
+        CHECK(e.report.find("67305985") != std::string::npos);
     }
     /* the parser */
     {

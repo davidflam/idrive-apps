@@ -131,7 +131,7 @@ ok(!i18n.setHmiLanguage('DEUTSCH'), 'the same language: no change');
 eq(i18n.t('Status: {0}', i18n.t('Patched')), 'Zustand: Gepatcht', 'the name and the value each translated');
 eq(i18n.t('Status: {0}', '{1} Failed'), 'Zustand: {1} Failed', 'arguments are data');
 eq(i18n.t('Possible in {0} min', 8), 'Möglich in 8 Min.', 'a number in its place');
-eq(i18n.t('Zoom out'), 'Zoom out', 'a word the language lacks: its English');
+eq(i18n.t('Turn card'), 'Turn card', 'a word the language lacks: its English');
 eq(i18n.t('Not a word the app has'), 'Not a word the app has', 'an unknown word: itself');
 [['FLAEMISCH', 'nl'], ['KANTONESISCH_SIMPLE', 'zh-CN'], ['KANTONESISCH_TRADITIONELL', 'zh-TW'], ['PORTUGIESISCH__BR', 'pt-BR'],
     ['SPANISCH__US', 'es-US'], ['FRANZOESISCH__CA', 'fr-CA'], ['NORWEGISCH', 'nb'], ['ARABISCH', 'ar']].forEach(([h, code]) => {

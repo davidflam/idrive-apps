@@ -8,13 +8,11 @@
   "words": {
     "Patch": "패치 적용",
     "Remove patch": "패치 제거",
-    "Zoom out": "축소",
-    "Zoom in": "확대",
     "General": "일반",
     "Logs": "로그",
     "Restart head unit": "헤드 유닛 재시작",
     "Hide BMW's turn box": "BMW 방향 안내 숨기기",
-    "Turn card: {0}": "회전 카드: {0}",
+    "Turn card": "회전 카드",
     "Below the arrow": "화살표 아래",
     "At the top": "상단",
     "Show an example": "예시 표시",
@@ -51,6 +49,7 @@
     "Error": "오류",
     "Frozen": "멈춤",
     "Waiting for the phone": "휴대폰 대기 중",
+    "Hidden while BMW navigation guides": "BMW 내비게이션 안내 중 숨김",
     "Zoom: {0}": "줌: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "휴대폰 방향 안내 카드 숨기기",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "적응형 해상도가 꺼져 있을 때만",
     "Only with adaptive resolution on": "적응형 해상도가 켜져 있을 때만",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; 눌러서 변경",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; 눌러서 변경",
     "Adaptive resolution": "적응형 해상도",
     "Adjusts map detail to keep motion smooth": "지도의 세부 수준을 조절해 움직임을 부드럽게 유지합니다",
     "Reduce on the GPU (experimental)": "GPU로 축소(실험적 기능)",
@@ -145,6 +145,13 @@
     "Quality": "화질",
     "Balanced": "균형",
     "Performance": "성능",
-    "Profile: {0}": "프로필: {0}"
+    "Profile: {0}": "프로필: {0}",
+    "Auto": "자동",
+    "Cluster map colours": "계기판 지도 색상",
+    "Light": "라이트",
+    "Dark": "다크",
+    "Same Apple Maps view on both screens": "두 화면에 같은 Apple Maps 보기",
+    "(from next connection)": "(다음 연결부터)",
+    "Turned off: CarPlay kept disconnecting": "꺼짐: CarPlay 연결이 계속 끊김"
   }
 }

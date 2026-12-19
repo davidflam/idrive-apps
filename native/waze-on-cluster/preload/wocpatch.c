@@ -64,11 +64,19 @@
  * In aapd (a plan that redirects /etc/aapd.conf), it also skips the Android
  * Auto library's own 16 KB receive buffer on each phone connection, which
  * keeps the kernel's receive-buffer autotuning on ("Android Auto's receive
- * buffer" below).
+ * buffer" below). In carplay it also asks the phone for a keyframe of the
+ * cluster stream when waze-on-cluster's render requests one ("CarPlay's
+ * keyframe request" below).
  *
- * Built with the unit's toolchain (gcc 7.5, glibc 2.27). Exports the open
- * functions above, setsockopt, CinemoCreateIAP and
- * vsomeip_v3::application_impl::send, and nothing else.
+ * A carplay plan may also hold a `cp-view` line: the CarPlay cluster map
+ * then takes Maps on cluster's colours and view settings ("The cluster's
+ * map colours and view" below); what those hooks rely on in Cinemo's
+ * CarPlay library comes from the line (the patcher's cinemo_view_locate.js).
+ *
+ * Built with the unit's toolchain (gcc 7.5, glibc 2.27): libc, libdl and
+ * libpthread. Exports the open functions above, setsockopt, CinemoCreateIAP,
+ * CinemoCreateCarPlay and vsomeip_v3::application_impl::send, and nothing
+ * else.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -78,17 +86,23 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <link.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #define PLAN_MAX (32 * 1024)
@@ -115,6 +129,17 @@ struct edit {
     int prot;               /* the segment's protection */
 };
 
+/* The plan's cp-view line: the cluster view's settings and state files,
+ * and what its hooks rely on in Cinemo's CarPlay library ("The cluster's
+ * map colours and view" below). */
+#define VIEW_FACTS 30
+struct view_plan {
+    char conf[PATH_MAX_], state[PATH_MAX_];
+    unsigned char id[ID_MAX];       /* libNmeCarPlay's GNU build-id */
+    size_t id_len;
+    uintptr_t f[VIEW_FACTS];        /* cinemo_view_locate.js FACTS, in its order */
+};
+
 struct plan {
     unsigned char build_id[ID_MAX];
     size_t build_id_len;
@@ -122,6 +147,8 @@ struct plan {
     int n;
     struct redirect redirects[REDIRECTS_MAX];
     int nr;
+    struct view_plan view;
+    int has_view;
 };
 
 /* The redirects in force: set once, by the constructor, after every edit
@@ -232,6 +259,8 @@ static const char *field(const char **at, const char *end, size_t *len) {
 
 static int is(const char *s, size_t len, const char *word) { return len == strlen(word) && memcmp(s, word, len) == 0; }
 
+static int parse_view(struct view_plan *v, const char *p, const char *nl);
+
 /* The plan (the patcher's plan, "wocplan 1"):
  *   wocplan 1
  *   build-id <hex>
@@ -239,6 +268,9 @@ static int is(const char *s, size_t len, const char *word) { return len == strle
  *   redirect <from> <to>                                  (any number up to
  *                                                          REDIRECTS_MAX;
  *                                                          absolute paths)
+ *   cp-view <settings> <state> <build-id hex> <fact hex>...
+ *                                                         (at most one;
+ *                                                          carplay's: parse_view)
  *   end <edit count>
  * Any other line, kind or version refuses the plan. */
 static int parse_plan(struct scratch *s, const char *text, size_t size) {
@@ -293,6 +325,10 @@ static int parse_plan(struct scratch *s, const char *text, size_t size) {
             memcpy(r->from, from, l2);
             memcpy(r->to, to, l3);
             pl->nr++;
+        } else if (is(k, l1, "cp-view")) {
+            if (pl->has_view) { because(s, "plan: more than one cp-view line"); return -1; }
+            if (parse_view(&pl->view, p, nl) < 0) { because(s, "plan: bad cp-view line %d", lines); return -1; }
+            pl->has_view = 1;
         } else if (is(k, l1, "end")) {
             const char *v = field(&p, nl, &l2);
             char num[16];
@@ -1295,6 +1331,1116 @@ static void guidance_init(void) {
     __atomic_store_n(&guide_mode, mode, __ATOMIC_RELEASE);
 }
 
+/* ---- CarPlay's keyframe request ----------------------------------------- *
+ *
+ * (PATCH.md "Keyframe cadence".) The phone sends SPS, PPS and an IDR only
+ * when its cluster stream starts; carplay asks it for a keyframe once, in
+ * requestStream. While waze-on-cluster's render has no picture to decode on
+ * that stream, it writes a request (keyframe_ask.h in the tool) to the file
+ * `request` in KF_DIR (WOC_KEYFRAME_DIR in the tests), and this library, in
+ * carplay, asks the phone through Cinemo's own ICinemoCarPlay:
+ *
+ *   - carplay makes its ICinemoCarPlay with the Cinemo SDK's
+ *     CinemoCreateCarPlay(ICinemoCarPlay **), bound by name, which this
+ *     library exports: it calls the SDK's and, when the object's class is
+ *     CinemoCarPlay with ICinemoCarPlay a public base at offset 0 (its
+ *     RTTI), finds ForceKeyframe and ShowUI among its vtable's slots by the
+ *     log text each function loads, "[0x%p]->ForceKeyframe(...)" and
+ *     "[0x%p]->ShowUI(...)" (any argument list of up to KF_ARGS
+ *     characters: Cinemo's builds differ there), each one string found
+ *     once in the library that defines the class: within KF_SCAN bytes of
+ *     the slots' functions in that library, exactly one rip-relative lea
+ *     loads the text, and its slot is the one whose function starts
+ *     nearest before it (one slot only). It then points the object at a
+ *     copy of its vtable whose two slots are ours: each keeps what carplay
+ *     passes (ShowUI's URL and uuid, ForceKeyframe's uuid; carplay's
+ *     requestStream calls both for the cluster display when it starts the
+ *     stream) and calls Cinemo's with the same arguments, returning its
+ *     result. A slot is called by this library only after carplay itself
+ *     called it with a uuid;
+ *   - the request's folder is watched (inotify) from glib's default main
+ *     context, which carplay's Qt iterates on carplay's main thread (the
+ *     first callback checks it runs there, or stops). A folder that is not
+ *     there, or goes away, is looked for again every KF_RETRY_MS;
+ *   - each request (`request` renamed into place or written and closed),
+ *     on carplay's main thread: "keyframe <seq>" calls
+ *     ForceKeyframe(<uuid>); "showui <seq>" calls ShowUI(<url>, <uuid>),
+ *     then ForceKeyframe(<uuid>), with the uuid and URL carplay last gave
+ *     the cluster display (a uuid: 36 characters, hex digits and four
+ *     dashes). ForceKeyframe goes at most once every KF_FORCE_MS and
+ *     ShowUI once every KF_SHOWUI_MS, whatever the requests; nothing is
+ *     called before carplay first starts the cluster stream. A result
+ *     other than 0 is said on stderr and changes nothing (carplay's own
+ *     calls throw it; ours never do).
+ *
+ * What does not check is said once on stderr, and nothing is asked: an
+ * object that is not as above keeps its vtable; where the watch cannot be
+ * set up or glib's main context runs on another thread, the object's two
+ * slots still only pass carplay's calls on. */
+
+#define KF_DIR "/run/waze-on-cluster/keyframe"
+#define KF_NAME "request"
+#define KF_SCAN 0x100
+#define KF_STR 256
+#define KF_FORCE_MS 1500
+#define KF_SHOWUI_MS 30000
+#define KF_RETRY_MS 2000
+#define KF_IO_IN 1     /* glib's G_IO_IN, G_IO_ERR, G_IO_HUP */
+#define KF_IO_ERR 8
+#define KF_IO_HUP 16
+
+/* The log texts' starts; each text is one string: the start, at most
+ * KF_ARGS characters of an argument list, ")". */
+static const char kf_force_text[] = "[0x%p]->ForceKeyframe(";
+static const char kf_show_text[] = "[0x%p]->ShowUI(";
+#define KF_ARGS 16
+
+typedef int (*kf_gio_fn)(void *, int, void *);
+typedef int (*kf_gsrc_fn)(void *);
+typedef int (*kf_force_fn)(void *, const char *);
+typedef int (*kf_show_fn)(void *, const char *, const char *);
+
+static int kf_on;                 /* set once by the constructor */
+static char kf_dir[PATH_MAX_];
+static void *(*kf_g_chan)(int);
+static unsigned (*kf_g_watch)(void *, int, kf_gio_fn, void *);
+static unsigned (*kf_g_timeout)(unsigned, kf_gsrc_fn, void *);
+static int kf_force, kf_show;     /* the slots, set by kf_obj_ok */
+static const char *kf_why = "";
+static struct vt_types kf_types;
+static void *kf_obj;              /* the ICinemoCarPlay hooked */
+static int kf_watching, said_kf_obj, said_kf_copy;
+/* carplay's main thread only: */
+static int kf_fd = -1, kf_wd = -1, kf_retrying, kf_main, kf_forced, kf_shown, kf_last_r, said_kf_none, said_kf_text;
+static long kf_force_at, kf_show_at;
+static unsigned kf_calls;
+
+/* Under kf_lock: the URL and uuid of carplay's last ShowUI, the uuid of its
+ * last ForceKeyframe and the URL of a ShowUI to that uuid before it. */
+static int kf_lock;
+static char kf_show_url[KF_STR], kf_show_uuid[KF_STR], kf_uuid[KF_STR], kf_url[KF_STR];
+
+static void __attribute__((format(printf, 1, 2))) kf_say(const char *fmt, ...) {
+    char line[400];
+    const int l = snprintf(line, sizeof line, "wocpatch: keyframe: ");
+    const size_t cap = sizeof line - (size_t)l - 1;   /* one byte kept for the newline */
+    va_list ap;
+    va_start(ap, fmt);
+    int m = vsnprintf(line + l, cap, fmt, ap);
+    va_end(ap);
+    if (m < 0) return;
+    size_t n = (size_t)l + ((size_t)m < cap ? (size_t)m : cap - 1);
+    line[n++] = '\n';
+    int saved = errno;
+    (void)!write(2, line, n);
+    errno = saved;
+}
+
+static long kf_now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* A string carplay passes into out (KF_STR bytes): printable ASCII with no
+ * space, 1 to KF_STR - 1 bytes. 0 when it is one. */
+static int kf_take(char *out, const char *s) {
+    char b[KF_STR];
+    long n = s ? safe_cstr(b, s, sizeof b) : -1;
+    if (n <= 0 || n >= (long)sizeof b) return -1;
+    for (long i = 0; i < n; i++) if (b[i] < 0x21 || b[i] > 0x7e) return -1;
+    memcpy(out, b, (size_t)n);
+    out[n] = 0;
+    return 0;
+}
+
+/* Whether s (from kf_take) is a uuid: 8-4-4-4-12 hex digits. */
+static int kf_uuid_shaped(const char *s) {
+    for (int i = 0; i < 36; i++) {
+        int dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? s[i] != '-' : hexval((unsigned char)(s[i] | 0x20)) < 0) return 0;
+    }
+    return s[36] == 0;
+}
+
+/* ICinemoCarPlay's ShowUI and ForceKeyframe, as carplay calls them. */
+static int kf_show_call(void *self, const char *url, const char *uuid) {
+    char u[KF_STR], id[KF_STR];
+    if (kf_take(u, url) == 0 && kf_take(id, uuid) == 0 && kf_uuid_shaped(id)) {
+        lock(&kf_lock);
+        memcpy(kf_show_url, u, sizeof u);
+        memcpy(kf_show_uuid, id, sizeof id);
+        unlock(&kf_lock);
+    }
+    return ((kf_show_fn)orig_of(*(void ***)self)[kf_show])(self, url, uuid);
+}
+static int kf_force_call(void *self, const char *uuid) {
+    char id[KF_STR];
+    if (kf_take(id, uuid) == 0 && kf_uuid_shaped(id)) {
+        lock(&kf_lock);
+        memcpy(kf_uuid, id, sizeof id);
+        if (strcmp(kf_show_uuid, id) == 0) memcpy(kf_url, kf_show_url, sizeof kf_url);
+        else kf_url[0] = 0;
+        unlock(&kf_lock);
+    }
+    return ((kf_force_fn)orig_of(*(void ***)self)[kf_force])(self, uuid);
+}
+
+/* The loaded object holding the address a: its load address and program
+ * headers (phdr NULL when none holds it). */
+struct kf_lib { uintptr_t a, base; const ElfW(Phdr) *phdr; int phnum; };
+static int kf_lib_of(struct dl_phdr_info *info, size_t size, void *data) {
+    struct kf_lib *k = data;
+    (void)size;
+    for (int i = 0; i < info->dlpi_phnum; i++) {
+        const ElfW(Phdr) *p = &info->dlpi_phdr[i];
+        uintptr_t lo = info->dlpi_addr + p->p_vaddr;
+        if (p->p_type == PT_LOAD && k->a >= lo && k->a - lo < p->p_memsz) {
+            k->base = info->dlpi_addr;
+            k->phdr = info->dlpi_phdr;
+            k->phnum = info->dlpi_phnum;
+            return 1;
+        }
+    }
+    return 0;
+}
+/* Whether a lies in an executable segment of lib. */
+static int kf_in_code(const struct kf_lib *lib, const void *a) {
+    for (int i = 0; i < lib->phnum; i++) {
+        const ElfW(Phdr) *p = &lib->phdr[i];
+        uintptr_t lo = lib->base + p->p_vaddr;
+        if (p->p_type == PT_LOAD && (p->p_flags & PF_X) && (uintptr_t)a >= lo && (uintptr_t)a - lo < p->p_filesz) return 1;
+    }
+    return 0;
+}
+/* Whether the string at s (before end) is start, then at most KF_ARGS
+ * printable characters other than ')', then ")" and its NUL. */
+static int kf_log_text(const char *s, const char *end, const char *start, size_t len) {
+    if ((size_t)(end - s) < len || memcmp(s, start, len) != 0) return 0;
+    for (const char *c = s + len; c < end && c <= s + len + KF_ARGS; c++) {
+        if (*c == ')') return c + 1 < end && c[1] == 0;
+        if (*c < 0x20 || *c > 0x7e) return 0;
+    }
+    return 0;
+}
+/* The address of the log text with the start text (len bytes, no NUL) in
+ * lib's readable segments, a whole string (a NUL before it), when there is
+ * one; 0 when there is none or more than one. */
+static uintptr_t kf_text_in(const struct kf_lib *lib, const char *text, size_t len) {
+    uintptr_t at = 0;
+    int n = 0;
+    for (int i = 0; i < lib->phnum; i++) {
+        const ElfW(Phdr) *p = &lib->phdr[i];
+        if (p->p_type != PT_LOAD || !(p->p_flags & PF_R)) continue;
+        const char *seg = (const char *)(lib->base + p->p_vaddr), *s = seg, *end = seg + p->p_filesz, *hit;
+        while (s < end && (hit = memmem(s, (size_t)(end - s), text, len))) {
+            if (hit > seg && hit[-1] == 0 && kf_log_text(hit, end, text, len)) {
+                at = (uintptr_t)hit;
+                n++;
+            }
+            s = hit + 1;
+        }
+    }
+    return n == 1 ? at : 0;
+}
+/* The instructions loading text (lea r64,[rip+disp32]) in the first
+ * KF_SCAN bytes from fn, inside its segment: how many, the address of the
+ * last in *at; -1 when the bytes cannot be read. */
+static int kf_loads(const void *fn, uintptr_t text, uintptr_t *at) {
+    unsigned char b[KF_SCAN];
+    uintptr_t end = segment_end(fn);
+    size_t n = sizeof b;
+    if (!end || end <= (uintptr_t)fn) return -1;
+    if (end - (uintptr_t)fn < n) n = end - (uintptr_t)fn;
+    if (safe_copy(b, fn, n) < 0) return -1;
+    int hits = 0;
+    for (size_t i = 0; i + 7 <= n; i++) {
+        if ((b[i] != 0x48 && b[i] != 0x4c) || b[i + 1] != 0x8d || (b[i + 2] & 0xc7) != 0x05) continue;
+        int32_t d;
+        memcpy(&d, b + i + 3, sizeof d);
+        if ((uintptr_t)fn + i + 7 + (uintptr_t)(intptr_t)d == text) { *at = (uintptr_t)fn + i; hits++; }
+    }
+    return hits;
+}
+
+/* The one lea loading text from the first KF_SCAN bytes of the n slot
+ * functions s (those in lib's code) belongs to the slot whose function
+ * starts nearest before it: that slot, or -1 when no lea or more than one
+ * does, or two slots share that function; -2 when code cannot be read. */
+static int kf_slot_of(void *const *s, int n, const struct kf_lib *lib, uintptr_t text) {
+    uintptr_t at = 0, a = 0;
+    int slot = -1;
+    for (int i = 0; i < n; i++) {
+        if (!kf_in_code(lib, s[i])) continue;
+        int k = kf_loads(s[i], text, &a);
+        if (k < 0) return -2;
+        if (k > 1 || (k && at && a != at)) return -1;
+        if (k) at = a;
+    }
+    if (!at) return -1;
+    for (int i = 0; i < n; i++)
+        if (kf_in_code(lib, s[i]) && (uintptr_t)s[i] <= at && (slot < 0 || (uintptr_t)s[i] > (uintptr_t)s[slot])) slot = i;
+    for (int i = 0; slot >= 0 && i < n; i++)
+        if (i != slot && s[i] == s[slot]) return -1;
+    return slot;
+}
+
+/* The object: its class CinemoCarPlay, an ICinemoCarPlay at offset 0, and
+ * one slot each loading ForceKeyframe's and ShowUI's log text. */
+static int kf_obj_ok(void **vt, void *obj) {
+    const void *h[2];
+    void *s[VT_MAX];
+    struct kf_lib lib = { 0, 0, NULL, 0 };
+    (void)obj;
+    if (vt_head(vt, h) != 0 || h[0] || !ti_named(h[1], "13CinemoCarPlay") || !derives(h[1], "14ICinemoCarPlay", 4)) {
+        kf_why = "its class is not CinemoCarPlay with ICinemoCarPlay at offset 0";
+        return 0;
+    }
+    int n = slots_of(vt, VT_MAX);
+    if (n <= 0 || n > VT_MAX || safe_copy(s, vt, (size_t)n * sizeof *s) < 0) { kf_why = "its vtable cannot be read"; return 0; }
+    lib.a = (uintptr_t)h[1];
+    dl_iterate_phdr(kf_lib_of, &lib);
+    uintptr_t ft = lib.phdr ? kf_text_in(&lib, kf_force_text, sizeof kf_force_text - 1) : 0;
+    uintptr_t st = lib.phdr ? kf_text_in(&lib, kf_show_text, sizeof kf_show_text - 1) : 0;
+    if (!ft || !st) { kf_why = "its library does not hold ForceKeyframe's and ShowUI's log texts once each"; return 0; }
+    int force = kf_slot_of(s, n, &lib, ft), show = kf_slot_of(s, n, &lib, st);
+    if (force == -2 || show == -2) { kf_why = "a slot's code cannot be read"; return 0; }
+    if (force < 0 || show < 0 || force == show) { kf_why = "not one slot each for ForceKeyframe and ShowUI"; return 0; }
+    kf_force = force;
+    kf_show = show;
+    return 1;
+}
+
+/* A request, on carplay's main thread. */
+static void kf_request(void) {
+    char path[PATH_MAX_ + sizeof KF_NAME + 1], text[64], uuid[KF_STR], url[KF_STR];
+    size_t len;
+    snprintf(path, sizeof path, "%s/%s", kf_dir, KF_NAME);
+    if (read_file(path, text, sizeof text - 1, &len) < 0) return;   /* replaced again: the next event reads it */
+    text[len] = 0;
+    int showui = strncmp(text, "showui ", 7) == 0;
+    if (!showui && strncmp(text, "keyframe ", 9) != 0) {
+        if (!said_kf_text) kf_say("a request that is neither keyframe nor showui: nothing asked");
+        said_kf_text = 1;
+        return;
+    }
+    unsigned long seq = strtoul(text + (showui ? 7 : 9), NULL, 10);
+    void *obj = __atomic_load_n(&kf_obj, __ATOMIC_ACQUIRE), **vt = NULL;
+    void **orig = obj && safe_copy(&vt, obj, sizeof vt) == 0 ? orig_of(vt) : NULL;   /* still our copy */
+    lock(&kf_lock);
+    memcpy(uuid, kf_uuid, sizeof uuid);
+    memcpy(url, kf_url, sizeof url);
+    unlock(&kf_lock);
+    if (!orig || !uuid[0]) {
+        if (!said_kf_none) kf_say("request %lu: carplay has not started the cluster stream: nothing asked", seq);
+        said_kf_none = 1;
+        return;
+    }
+    said_kf_none = 0;
+    long now = kf_now();
+    if (showui && url[0] && (!kf_shown || now - kf_show_at >= KF_SHOWUI_MS)) {
+        int r = ((kf_show_fn)orig[kf_show])(obj, url, uuid);
+        kf_shown = 1;
+        kf_show_at = now;
+        kf_say("request %lu: ShowUI(\"%s\", \"%s\") returned 0x%x", seq, url, uuid, (unsigned)r);
+    }
+    if (kf_forced && now - kf_force_at < KF_FORCE_MS) return;
+    int r = ((kf_force_fn)orig[kf_force])(obj, uuid);
+    kf_forced = 1;
+    kf_force_at = now;
+    kf_calls++;
+    if (kf_calls <= 3 || r != kf_last_r || kf_calls % 20 == 0)
+        kf_say("request %lu: ForceKeyframe(\"%s\") returned 0x%x (%u calls)", seq, uuid, (unsigned)r, kf_calls);
+    kf_last_r = r;
+}
+
+static int kf_add(void) {
+    kf_wd = inotify_add_watch(kf_fd, kf_dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_ONLYDIR);
+    return kf_wd;
+}
+static int kf_retry(void *data) {
+    (void)data;
+    if (kf_add() < 0) return 1;
+    kf_retrying = 0;
+    kf_say("watching %s", kf_dir);
+    return 0;
+}
+static int kf_io(void *chan, int cond, void *data) {
+    char buf[2048] __attribute__((aligned(8)));
+    int hit = 0, gone = 0;
+    (void)chan;
+    (void)data;
+    if (!kf_main) {
+        long tid = syscall(SYS_gettid);
+        if (tid != (long)getpid()) {
+            kf_say("glib's main context runs on thread %ld, not carplay's main thread: off", tid);
+            return 0;
+        }
+        kf_main = 1;
+    }
+    for (;;) {
+        ssize_t n = read(kf_fd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        for (ssize_t i = 0; i + (ssize_t)sizeof(struct inotify_event) <= n;) {
+            const struct inotify_event *e = (const struct inotify_event *)(buf + i);
+            if (e->wd == kf_wd && (e->mask & IN_IGNORED)) gone = 1;
+            else if (e->wd == kf_wd && (e->mask & (IN_CLOSE_WRITE | IN_MOVED_TO)) && e->len && strcmp(e->name, KF_NAME) == 0) hit = 1;
+            i += (ssize_t)(sizeof *e + e->len);
+        }
+    }
+    if (hit) kf_request();
+    if (gone) {
+        kf_wd = -1;
+        if (!kf_retrying) {
+            kf_retrying = 1;
+            if (!kf_g_timeout(KF_RETRY_MS, kf_retry, NULL)) kf_retrying = 0;
+        }
+    }
+    return !(cond & (KF_IO_ERR | KF_IO_HUP));
+}
+
+/* The watch, once an object is hooked. */
+static void kf_watch_start(void) {
+    if (__atomic_exchange_n(&kf_watching, 1, __ATOMIC_ACQ_REL)) return;
+    kf_fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+    void *chan = kf_fd >= 0 ? kf_g_chan(kf_fd) : NULL;
+    if (!chan || !kf_g_watch(chan, KF_IO_IN | KF_IO_ERR | KF_IO_HUP, kf_io, NULL)) {
+        kf_say("glib took no watch of %s: off", kf_dir);
+        if (kf_fd >= 0) close(kf_fd);
+        kf_fd = -1;
+        return;
+    }
+    if (kf_add() >= 0) {
+        kf_say("on: ForceKeyframe slot %d, ShowUI slot %d; watching %s", kf_force, kf_show, kf_dir);
+        return;
+    }
+    kf_say("on: ForceKeyframe slot %d, ShowUI slot %d; %s is not there (%s), looked for every %d s", kf_force, kf_show, kf_dir,
+           strerror(errno), KF_RETRY_MS / 1000);
+    kf_retrying = 1;
+    if (!kf_g_timeout(KF_RETRY_MS, kf_retry, NULL)) kf_retrying = 0;
+}
+
+/* carplay's ICinemoCarPlay, made: the keyframe hook's slots. */
+static void kf_hook(void *obj) {
+    void **vt;
+    if (((uintptr_t)obj & 7) || safe_copy(&vt, obj, sizeof vt) < 0 || !vt || ((uintptr_t)vt & 7) || orig_of(vt)) return;
+    if (!checked(&kf_types, vt, obj, kf_obj_ok)) {
+        if (!__atomic_exchange_n(&said_kf_obj, 1, __ATOMIC_ACQ_REL)) kf_say("carplay's ICinemoCarPlay does not check (%s): off", kf_why);
+        return;
+    }
+    int n = slots_of(vt, VT_MAX);
+    const int repl[] = { kf_force, kf_show };
+    void *const fns[] = { (void *)kf_force_call, (void *)kf_show_call };
+    void **copy = n > 0 && n <= VT_MAX ? copy_of(vt, n, repl, fns, 2) : NULL;
+    if (!copy) {
+        if (!__atomic_exchange_n(&said_kf_copy, 1, __ATOMIC_ACQ_REL)) kf_say("no copy of carplay's ICinemoCarPlay vtable: off");
+        return;
+    }
+    __atomic_store_n((void ***)obj, copy, __ATOMIC_RELEASE);
+    __atomic_store_n(&kf_obj, obj, __ATOMIC_RELEASE);
+    kf_watch_start();
+}
+
+/* Once the plan is applied, in a program that makes an ICinemoCarPlay
+ * (silent in any other): what the hook needs looked up, then switched on. */
+static void kf_init(void) {
+    if (!dlsym(RTLD_NEXT, "CinemoCreateCarPlay")) return;
+    const char *dir = getenv("WOC_KEYFRAME_DIR"), *off = NULL;
+    if (!dir) dir = KF_DIR;
+    size_t len = strlen(dir);
+    kf_g_chan = (void *(*)(int))dlsym(RTLD_DEFAULT, "g_io_channel_unix_new");
+    kf_g_watch = (unsigned (*)(void *, int, kf_gio_fn, void *))dlsym(RTLD_DEFAULT, "g_io_add_watch");
+    kf_g_timeout = (unsigned (*)(unsigned, kf_gsrc_fn, void *))dlsym(RTLD_DEFAULT, "g_timeout_add");
+    if (dir[0] != '/' || len >= sizeof kf_dir) off = "the request's folder is not an absolute path that fits";
+    else if (!kf_g_chan || !kf_g_watch || !kf_g_timeout) off = "no glib main loop in this program";
+    else if (getenv("QT_NO_GLIB") && getenv("QT_NO_GLIB")[0]) off = "QT_NO_GLIB is set: carplay's Qt runs no glib main loop";
+    if (!off) {
+        char a = 1, b = 0;
+        while (npipes < PIPES && pipe2(pipes[npipes], O_CLOEXEC | O_NONBLOCK) == 0) npipes++;
+        if (!npipes || safe_copy(&b, &a, 1) < 0 || b != 1) off = "no pipe to read through";
+    }
+    if (!si_type && !vmi_type) {
+        void **si = dlsym(RTLD_DEFAULT, "_ZTVN10__cxxabiv120__si_class_type_infoE");
+        void **vmi = dlsym(RTLD_DEFAULT, "_ZTVN10__cxxabiv121__vmi_class_type_infoE");
+        si_type = si ? si + 2 : NULL;
+        vmi_type = vmi ? vmi + 2 : NULL;
+    }
+    if (!off && !vmi_type) off = "no libstdc++ typeinfo classes in this program";
+    if (off) { kf_say("off: %s", off); return; }
+    memcpy(kf_dir, dir, len + 1);
+    __atomic_store_n(&kf_on, 1, __ATOMIC_RELEASE);
+}
+
+/* ---- The cluster's map colours and view ---------------------------------- *
+ *
+ * (PATCH.md "The cluster's map colours and view".) A carplay plan with a
+ * cp-view line gives the CarPlay cluster map the owner's colours (Maps on
+ * cluster's Map colours: Auto, Day or Night) at once, and, with Same map
+ * view on both screens, describes the displays to the phone so that it
+ * takes the cluster for a second centre screen, from the phone's next
+ * connection. What the hooks rely on in Cinemo's CarPlay library
+ * (libNmeCarPlay) comes from the line (the patcher's cinemo_view_locate.js,
+ * from the library on disk, in the order of its FACTS); none of it is used
+ * unless the library loaded is the build the line names (GNU build-id).
+ *
+ *   - carplay makes its ICinemoCarPlay with the Cinemo SDK's
+ *     CinemoCreateCarPlay(ICinemoCarPlay **), bound by name, which this
+ *     library exports. It calls the SDK's and then, once: takes the library
+ *     the object's vtable lies in, which must be the line's build; finds
+ *     the one slot of that vtable holding the line's SetNightMode; checks
+ *     that the line's call site is a `call rel32` to its
+ *     AirPlayCopyServerInfo. Then it points the object at a copy of its
+ *     vtable whose SetNightMode is ours (or sets that slot in the copy
+ *     another hook made), points the call site at a jump to our /info
+ *     builder (a page of ours within 2 GB of it), and starts a thread of
+ *     its own. Anything that does not check leaves all of it as it ships;
+ *   - SetNightMode (BMW's, the car's day or night for every display) calls
+ *     the library's, keeps the mode and wakes the thread;
+ *   - the /info builder calls AirPlayCopyServerInfo. When its displays are
+ *     two (the centre screen first, the cluster), each a dictionary with a
+ *     uuid string, it keeps the cluster's uuid and sets the cluster's
+ *     nightMode to the colours in effect (Auto: the car's, when known). With
+ *     Same map view on, it builds displayPanels, one panel a display: uid,
+ *     widthPixels, heightPixels, widthPhysical and heightPhysical (the
+ *     display's, each a whole number in range), properties (the cluster's
+ *     ["Instrument Cluster"]) and initialVideoStreams [{originXPixels 0,
+ *     originYPixels 0, uuid, zIndex 0}]; reads each value back from what it
+ *     built, and only then adds it. Anything that does not check leaves the
+ *     dictionary as Cinemo made it;
+ *   - the thread watches the settings file's folder (inotify) and looks at
+ *     the session every 0.5 s; a state file made empty after carplay started
+ *     (patchd starts later at boot) gets the state then. It sends the phone the cluster's nightMode
+ *     ({type: setNightMode, params: {nightMode, uuid: <cluster>}}, through
+ *     the library's AirPlayReceiverSessionSendCommand under the
+ *     implementation's mutex, as the library's own SetNightMode sends its
+ *     command) when the colours change, when the car's mode changes while
+ *     they are Auto, and when a session starts (its state 2, or another
+ *     session object);
+ *   - Same map view's safeguard: a phone that does not take the panels
+ *     tears its session down and connects again. When an /info answer
+ *     would carry panels after PANELS_TRIES - 1 that did, all within
+ *     PANELS_WINDOW s, with no session lasting PANELS_LONG s since the first
+ *     of them, the panels are left out and the state file says so (patchd
+ *     turns the setting off), until the settings turn them on again.
+ *
+ * The settings file (patchd's, read whole): "wocview 1", "colours
+ * auto|day|night", "panels 0|1", "end"; any other text, or none, leaves the
+ * cluster's colours as carplay has them (no command, /info's own) and no
+ * panels. The state file (made by patchd for carplay's user; written whole,
+ * in one write, never created here): "wocviewstate 1", "pid <carplay's>",
+ * "hooks on" or "hooks off <why>", "panels-info 0|1|-" (what the last
+ * /info had), "panels-dropped 0|1", "end". */
+
+enum { VF_NIGHT, VF_IMPL, VF_MUTEX, VF_STATE, VF_SESSION, VF_VALID, VF_MODE, VF_COMMAND, VF_DICT, VF_KEYCB, VF_VALCB, VF_SET,
+       VF_RELEASE, VF_TRUE, VF_FALSE, VF_INFO, VF_SITE, VF_GET, VF_CSTR, VF_CPTR, VF_SETINT, VF_ARRAY, VF_ARRAYCB, VF_APPEND,
+       VF_TYPED, VF_COUNT, VF_TYPEDAT, VF_GETINT, VF_ARRAYTYPE, VF_DICTTYPE };
+
+#define VIEW_UTF8 0x8000100u
+#define PANELS_TRIES 6
+#define PANELS_WINDOW 180
+#define PANELS_LONG 20
+#define VIEW_TICK_MS 500
+#define UUID_LEN 36
+
+/* A cp-view line's fields after its kind: 0, or -1 when one is missing or
+ * malformed, or there is one more. Field offsets: the implementation, its
+ * mutex and session 8-aligned, its state 4-aligned, all below 64 KiB;
+ * addresses not 0. */
+static int parse_view(struct view_plan *v, const char *p, const char *nl) {
+    size_t l1 = 0, l2 = 0, l3 = 0, more = 0;
+    const char *c = field(&p, nl, &l1), *st = field(&p, nl, &l2), *id = field(&p, nl, &l3);
+    if (!c || !st || !id || l1 >= PATH_MAX_ || l2 >= PATH_MAX_ || c[0] != '/' || st[0] != '/' || memchr(c, 0, l1) || memchr(st, 0, l2)) return -1;
+    long n = unhex(id, l3, v->id, ID_MAX);
+    if (n <= 0) return -1;
+    for (int i = 0; i < VIEW_FACTS; i++) {
+        size_t l;
+        const char *f = field(&p, nl, &l);
+        uintptr_t x = 0;
+        if (!f || l > 2 * sizeof x) return -1;
+        for (size_t k = 0; k < l; k++) {
+            int h = hexval((unsigned char)f[k]);
+            if (h < 0) return -1;
+            x = x << 4 | (uintptr_t)h;
+        }
+        if (!x) return -1;
+        v->f[i] = x;
+    }
+    if (field(&p, nl, &more)) return -1;
+    const uintptr_t *f = v->f;
+    if ((f[VF_IMPL] & 7) || (f[VF_MUTEX] & 7) || (f[VF_SESSION] & 7) || (f[VF_STATE] & 3) || f[VF_IMPL] > 0xfff8 || f[VF_MUTEX] > 0xfff8 ||
+        f[VF_SESSION] > 0xfff8 || f[VF_STATE] > 0xfffc || f[VF_VALID] > 0xffff || f[VF_MODE] > 0xffff) return -1;
+    memcpy(v->conf, c, l1);
+    v->conf[l1] = 0;
+    memcpy(v->state, st, l2);
+    v->state[l2] = 0;
+    v->id_len = (size_t)n;
+    return 0;
+}
+
+typedef void *(*cf3_fn)(void *, void *, void *);
+typedef void *(*cfdict_fn)(void *, long, const void *, const void *);
+typedef void *(*cfarray_fn)(void *, long, const void *);
+typedef void (*cfset_fn)(void *, const void *, const void *);
+typedef int (*cfsetint_fn)(void *, const void *, int64_t);
+typedef void (*cfrel_fn)(const void *);
+typedef void (*cfappend_fn)(void *, const void *);
+typedef void *(*cfstr_fn)(void *, const char *, unsigned);
+typedef const char *(*cfptr_fn)(const void *, unsigned);
+typedef void *(*cfget_fn)(const void *, const void *);
+typedef void *(*cftyped_fn)(const void *, const void *, unsigned long, int *);
+typedef long (*cfcount_fn)(const void *);
+typedef void *(*cftypedat_fn)(const void *, long, unsigned long, int *);
+typedef int64_t (*cfgetint_fn)(const void *, const void *, int *);
+typedef unsigned long (*cftype_fn)(void);
+typedef int (*cmd_fn)(void *, void *, void *, void *);
+typedef int (*night_fn)(void *, int);
+typedef void *(*info_fn)(void *, void *, void *);
+
+static struct view_plan vp;      /* set once by the constructor */
+static int view_armed;           /* the line checked; CinemoCreateCarPlay not yet taken */
+static uintptr_t view_base;      /* libNmeCarPlay's load address, once taken */
+static void *view_obj;           /* the ICinemoCarPlay hooked */
+static int view_slot;            /* SetNightMode's slot */
+static int view_wake = -1;       /* the thread's pipe: a write wakes it */
+#define VA(i) ((void *)(view_base + vp.f[i]))
+
+/* The settings in effect: colours -1 none (the cluster's as carplay has
+ * them), 0 Auto, 1 Day, 2 Night; panels 0 or 1. */
+static int view_colours = -1, view_panels;
+/* The car's mode as BMW last set it (-1: not set) */
+static int car_mode = -1;
+/* The cluster's uuid, as the last /info had it */
+static char cluster_uuid[UUID_LEN + 1];
+static int uuid_lock;
+/* the keys, made once; the string objects' first two header bytes */
+enum { K_DISPLAYS, K_UUID, K_UID, K_NIGHT, K_TYPE, K_SETNIGHT, K_PARAMS, K_PANELS, K_WPX, K_HPX, K_WMM, K_HMM, K_PROPS, K_STREAMS,
+       K_OX, K_OY, K_Z, K_CLUSTER, KEYS };
+static const char *const key_text[KEYS] = { "displays", "uuid", "uid", "nightMode", "type", "setNightMode", "params", "displayPanels",
+    "widthPixels", "heightPixels", "widthPhysical", "heightPhysical", "properties", "initialVideoStreams", "originXPixels",
+    "originYPixels", "zIndex", "Instrument Cluster" };
+static void *key[KEYS];
+static unsigned char str_head[2];
+/* Same map view's safeguard: when each of the last /info answers with
+ * panels went out, whether they are left out, and when a session that
+ * started last lasted PANELS_LONG s */
+static long panels_at[PANELS_TRIES];
+static int panels_n, panels_dropped, panels_said, panels_info = -1;
+static long long_at;
+static int state_lock;
+static char view_why[160];
+
+static long mono_s(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long)t.tv_sec;
+}
+
+static void __attribute__((format(printf, 1, 2))) view_say(const char *fmt, ...) {
+    char line[300];
+    int n = snprintf(line, sizeof line, "wocpatch: cluster view: ");
+    va_list ap;
+    va_start(ap, fmt);
+    int m = vsnprintf(line + n, sizeof line - (size_t)n - 1, fmt, ap);
+    va_end(ap);
+    if (m < 0) return;
+    n += m < (int)(sizeof line - (size_t)n - 1) ? m : (int)(sizeof line - (size_t)n - 2);
+    line[n++] = '\n';
+    int saved = errno;
+    (void)!write(2, line, (size_t)n);
+    errno = saved;
+}
+
+/* The state file, whole, in one write. */
+static void view_state(void) {
+    char out[300];
+    lock(&state_lock);
+    int info = panels_info, dropped = panels_dropped;
+    int n = snprintf(out, sizeof out, "wocviewstate 1\npid %ld\nhooks %s%s\npanels-info %s\npanels-dropped %d\nend\n", (long)getpid(),
+                     view_why[0] ? "off " : "on", view_why, info < 0 ? "-" : info ? "1" : "0", dropped);
+    unlock(&state_lock);
+    if (n <= 0 || n >= (int)sizeof out) return;
+    int saved = errno, fd = open(vp.state, O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW);
+    if (fd >= 0) { (void)!write(fd, out, (size_t)n); close(fd); }
+    errno = saved;
+}
+
+static void view_off(const char *why) {
+    lock(&state_lock);
+    snprintf(view_why, sizeof view_why, "%s", why);
+    for (char *c = view_why; *c; c++) if (*c == '\n') *c = ' ';
+    unlock(&state_lock);
+    view_say("off: %s", why);
+    view_state();
+}
+
+/* The settings file: 0 when it is whole and one of its forms; else -1,
+ * colours -1 and no panels. */
+static int view_read(int *colours, int *panels) {
+    static const char *const names[3] = { "auto", "day", "night" };
+    char t[128], want[128];
+    size_t n;
+    *colours = -1;
+    *panels = 0;
+    if (read_file(vp.conf, t, sizeof t - 1, &n) < 0) return -1;
+    t[n] = 0;
+    for (int c = 0; c < 3; c++)
+        for (int p = 0; p < 2; p++) {
+            snprintf(want, sizeof want, "wocview 1\ncolours %s\npanels %d\nend\n", names[c], p);
+            if (strcmp(t, want) == 0) { *colours = c; *panels = p; return 0; }
+        }
+    return -1;
+}
+
+/* The cluster's mode for the colours in effect: 0 day, 1 night, -1 not known. */
+static int cluster_mode(void) {
+    int c = __atomic_load_n(&view_colours, __ATOMIC_ACQUIRE);
+    if (c < 0) return -1;
+    if (c == 1) return 0;
+    if (c == 2) return 1;
+    int m = __atomic_load_n(&car_mode, __ATOMIC_ACQUIRE);
+    if (m >= 0) return m;
+    unsigned char vm[2];
+    char *impl = (char *)view_obj + vp.f[VF_IMPL];
+    if (safe_copy(&vm[0], impl + vp.f[VF_VALID], 1) < 0 || safe_copy(&vm[1], impl + vp.f[VF_MODE], 1) < 0) return -1;
+    return vm[0] == 1 && vm[1] <= 1 ? vm[1] : -1;
+}
+
+/* Whether o is a string object of the library's (its header's first two bytes). */
+static int is_string(const void *o) {
+    unsigned char h[2];
+    return o && !((uintptr_t)o & 7) && safe_copy(h, o, 2) == 0 && h[0] == str_head[0] && h[1] == str_head[1];
+}
+
+/* The uuid string of display d into out (UUID_LEN + 1): 0, or -1. */
+static int uuid_of(const void *d, char *out) {
+    void *u = ((cfget_fn)VA(VF_GET))(d, key[K_UUID]);
+    if (!is_string(u)) return -1;
+    const char *p = ((cfptr_fn)VA(VF_CPTR))(u, VIEW_UTF8);
+    if (!p || safe_cstr(out, p, UUID_LEN + 1) != UUID_LEN) return -1;
+    out[UUID_LEN] = 0;
+    for (int i = 0; i < UUID_LEN; i++) {
+        int dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? out[i] != '-' : hexval((unsigned char)(out[i] | 0x20)) < 0) return -1;
+    }
+    return 0;
+}
+
+/* Sends the phone the cluster's mode, from the thread. */
+static void send_cluster(const char *why) {
+    char uuid[UUID_LEN + 1];
+    int m = cluster_mode();
+    lock(&uuid_lock);
+    memcpy(uuid, cluster_uuid, sizeof uuid);
+    unlock(&uuid_lock);
+    if (m < 0 || !uuid[0]) return;
+    char *impl = (char *)view_obj + vp.f[VF_IMPL];
+    void *boolean, *u = ((cfstr_fn)VA(VF_CSTR))(NULL, uuid, VIEW_UTF8);
+    if (!u || safe_copy(&boolean, (void *)(view_base + (m ? vp.f[VF_TRUE] : vp.f[VF_FALSE])), sizeof boolean) < 0 || !boolean) {
+        if (u) ((cfrel_fn)VA(VF_RELEASE))(u);
+        return;
+    }
+    void *cmd = ((cfdict_fn)VA(VF_DICT))(NULL, 0, VA(VF_KEYCB), VA(VF_VALCB));
+    void *params = ((cfdict_fn)VA(VF_DICT))(NULL, 0, VA(VF_KEYCB), VA(VF_VALCB));
+    int r = -1, sent = 0;
+    if (cmd && params) {
+        ((cfset_fn)VA(VF_SET))(cmd, key[K_TYPE], key[K_SETNIGHT]);
+        ((cfset_fn)VA(VF_SET))(params, key[K_NIGHT], boolean);
+        ((cfset_fn)VA(VF_SET))(params, key[K_UUID], u);
+        ((cfset_fn)VA(VF_SET))(cmd, key[K_PARAMS], params);
+        pthread_mutex_t *mx = (pthread_mutex_t *)(impl + vp.f[VF_MUTEX]);
+        pthread_mutex_lock(mx);
+        int state = 0;
+        void *holder = NULL, *session = NULL;
+        if (safe_copy(&state, impl + vp.f[VF_STATE], sizeof state) == 0 && state == 2 &&
+            safe_copy(&holder, impl + vp.f[VF_SESSION], sizeof holder) == 0 && holder && !((uintptr_t)holder & 7) &&
+            safe_copy(&session, holder, sizeof session) == 0 && session) {
+            r = ((cmd_fn)VA(VF_COMMAND))(session, cmd, NULL, NULL);
+            sent = 1;
+        }
+        pthread_mutex_unlock(mx);
+    }
+    if (params) ((cfrel_fn)VA(VF_RELEASE))(params);
+    if (cmd) ((cfrel_fn)VA(VF_RELEASE))(cmd);
+    ((cfrel_fn)VA(VF_RELEASE))(u);
+    if (sent) view_say("the cluster's map %s (%s): sent, %d", m ? "night" : "day", why, r);
+}
+
+/* ICinemoCarPlay::SetNightMode, BMW's. */
+static int view_night(void *self, int mode) {
+    int r = ((night_fn)orig_of(*(void ***)self)[view_slot])(self, mode);
+    if (mode == 0 || mode == 1) __atomic_store_n(&car_mode, mode, __ATOMIC_RELEASE);
+    if (__atomic_load_n(&view_colours, __ATOMIC_ACQUIRE) == 0) { char c = 'n'; (void)!write(view_wake, &c, 1); }
+    return r;
+}
+
+/* One display's panel, built and read back: its dictionary, or NULL. */
+static void *panel_of(const void *d, int cluster) {
+    static const int sizes[4] = { K_WPX, K_HPX, K_WMM, K_HMM };
+    int64_t v[4];
+    char uuid[UUID_LEN + 1];
+    for (int i = 0; i < 4; i++) {
+        int err = 0;
+        v[i] = ((cfgetint_fn)VA(VF_GETINT))(d, key[sizes[i]], &err);
+        if (err || v[i] < 1 || v[i] > 10000) return NULL;
+    }
+    if (uuid_of(d, uuid) < 0) return NULL;
+    void *p = ((cfdict_fn)VA(VF_DICT))(NULL, 0, VA(VF_KEYCB), VA(VF_VALCB));
+    void *u = ((cfstr_fn)VA(VF_CSTR))(NULL, uuid, VIEW_UTF8);
+    void *props = ((cfarray_fn)VA(VF_ARRAY))(NULL, 0, VA(VF_ARRAYCB));
+    void *streams = ((cfarray_fn)VA(VF_ARRAY))(NULL, 0, VA(VF_ARRAYCB));
+    void *st = ((cfdict_fn)VA(VF_DICT))(NULL, 0, VA(VF_KEYCB), VA(VF_VALCB));
+    int ok = p && u && props && streams && st;
+    if (ok) {
+        ((cfset_fn)VA(VF_SET))(p, key[K_UID], u);
+        for (int i = 0; i < 4; i++) ok &= ((cfsetint_fn)VA(VF_SETINT))(p, key[sizes[i]], v[i]) == 0;
+        if (cluster) ((cfappend_fn)VA(VF_APPEND))(props, key[K_CLUSTER]);
+        ((cfset_fn)VA(VF_SET))(p, key[K_PROPS], props);
+        ok &= ((cfsetint_fn)VA(VF_SETINT))(st, key[K_OX], 0) == 0;
+        ok &= ((cfsetint_fn)VA(VF_SETINT))(st, key[K_OY], 0) == 0;
+        ok &= ((cfsetint_fn)VA(VF_SETINT))(st, key[K_Z], 0) == 0;
+        ((cfset_fn)VA(VF_SET))(st, key[K_UUID], u);
+        ((cfappend_fn)VA(VF_APPEND))(streams, st);
+        ((cfset_fn)VA(VF_SET))(p, key[K_STREAMS], streams);
+    }
+    /* read back: every value as set */
+    if (ok) {
+        char back[UUID_LEN + 1];
+        int err = 0;
+        void *uid = ((cfget_fn)VA(VF_GET))(p, key[K_UID]);
+        const char *t = is_string(uid) ? ((cfptr_fn)VA(VF_CPTR))(uid, VIEW_UTF8) : NULL;
+        ok = t && safe_cstr(back, t, UUID_LEN + 1) == UUID_LEN && memcmp(back, uuid, UUID_LEN) == 0;
+        for (int i = 0; ok && i < 4; i++) ok = ((cfgetint_fn)VA(VF_GETINT))(p, key[sizes[i]], &err) == v[i] && !err;
+        void *a = ok ? ((cftyped_fn)VA(VF_TYPED))(p, key[K_PROPS], ((cftype_fn)VA(VF_ARRAYTYPE))(), &err) : NULL;
+        ok = ok && a && !err && ((cfcount_fn)VA(VF_COUNT))(a) == (cluster ? 1 : 0);
+        void *s = ok ? ((cftyped_fn)VA(VF_TYPED))(p, key[K_STREAMS], ((cftype_fn)VA(VF_ARRAYTYPE))(), &err) : NULL;
+        ok = ok && s && !err && ((cfcount_fn)VA(VF_COUNT))(s) == 1;
+        void *e = ok ? ((cftypedat_fn)VA(VF_TYPEDAT))(s, 0, ((cftype_fn)VA(VF_DICTTYPE))(), &err) : NULL;
+        ok = ok && e && !err && ((cfget_fn)VA(VF_GET))(e, key[K_UUID]) == u;
+        for (int i = K_OX; ok && i <= K_Z; i++) ok = ((cfgetint_fn)VA(VF_GETINT))(e, key[i], &err) == 0 && !err;
+    }
+    if (st) ((cfrel_fn)VA(VF_RELEASE))(st);
+    if (streams) ((cfrel_fn)VA(VF_RELEASE))(streams);
+    if (props) ((cfrel_fn)VA(VF_RELEASE))(props);
+    if (u) ((cfrel_fn)VA(VF_RELEASE))(u);
+    if (!ok && p) { ((cfrel_fn)VA(VF_RELEASE))(p); p = NULL; }
+    return p;
+}
+
+/* Same map view's safeguard, at each /info answer with panels: 1 to leave
+ * them out from now on. */
+static int panels_fail(void) {
+    long now = mono_s();
+    lock(&state_lock);
+    if (panels_n && long_at >= panels_at[0]) panels_n = 0;
+    if (panels_n == PANELS_TRIES) { memmove(panels_at, panels_at + 1, sizeof panels_at - sizeof panels_at[0]); panels_n--; }
+    panels_at[panels_n++] = now;
+    while (panels_n && now - panels_at[0] > PANELS_WINDOW) { memmove(panels_at, panels_at + 1, sizeof panels_at - sizeof panels_at[0]); panels_n--; }
+    int drop = panels_n >= PANELS_TRIES;
+    if (drop) panels_dropped = 1;
+    unlock(&state_lock);
+    return drop;
+}
+
+/* AirPlayCopyServerInfo's one call, pointed here. */
+static void *view_info(void *a, void *b, void *c) {
+    void *info = ((info_fn)VA(VF_INFO))(a, b, c);
+    if (!info) return info;
+    int err = 0, panels = 0;
+    char uuid[UUID_LEN + 1];
+    void *arr = ((cftyped_fn)VA(VF_TYPED))(info, key[K_DISPLAYS], ((cftype_fn)VA(VF_ARRAYTYPE))(), &err);
+    long n = arr && !err ? ((cfcount_fn)VA(VF_COUNT))(arr) : -1;
+    void *d[2] = { NULL, NULL };
+    for (int i = 0; n == 2 && i < 2; i++) {
+        err = 0;
+        d[i] = ((cftypedat_fn)VA(VF_TYPEDAT))(arr, i, ((cftype_fn)VA(VF_DICTTYPE))(), &err);
+        if (err) d[i] = NULL;
+    }
+    if (n != 2 || !d[0] || !d[1] || uuid_of(d[1], uuid) < 0) {
+        static int said;
+        if (!__atomic_exchange_n(&said, 1, __ATOMIC_ACQ_REL)) view_say("/info: not two displays with a uuid (%ld): left as it is", n);
+        return info;
+    }
+    lock(&uuid_lock);
+    memcpy(cluster_uuid, uuid, sizeof uuid);
+    unlock(&uuid_lock);
+    int m = cluster_mode();
+    if (m >= 0) ((cfsetint_fn)VA(VF_SETINT))(d[1], key[K_NIGHT], m);
+    if (__atomic_load_n(&view_panels, __ATOMIC_ACQUIRE) && !__atomic_load_n(&panels_dropped, __ATOMIC_ACQUIRE)) {
+        void *list = ((cfarray_fn)VA(VF_ARRAY))(NULL, 0, VA(VF_ARRAYCB));
+        void *p0 = list ? panel_of(d[0], 0) : NULL, *p1 = p0 ? panel_of(d[1], 1) : NULL;
+        if (p0 && p1) {
+            ((cfappend_fn)VA(VF_APPEND))(list, p0);
+            ((cfappend_fn)VA(VF_APPEND))(list, p1);
+            err = 0;
+            if (((cfcount_fn)VA(VF_COUNT))(list) == 2) {
+                if (panels_fail()) view_say("/info: the phone kept ending its sessions after displayPanels: they are left out from now on");
+                else {
+                    ((cfset_fn)VA(VF_SET))(info, key[K_PANELS], list);
+                    panels = 1;
+                }
+            }
+        } else {
+            view_say("/info: the displays' panels did not check: left out");
+        }
+        if (p1) ((cfrel_fn)VA(VF_RELEASE))(p1);
+        if (p0) ((cfrel_fn)VA(VF_RELEASE))(p0);
+        if (list) ((cfrel_fn)VA(VF_RELEASE))(list);
+    }
+    lock(&state_lock);
+    int changed = panels_info != panels || panels_said != panels_dropped;
+    panels_info = panels;
+    panels_said = panels_dropped;
+    unlock(&state_lock);
+    if (changed) view_state();
+    return info;
+}
+
+/* The thread: the settings file, the session, and what to send. */
+static void *view_thread(void *arg) {
+    char dir[PATH_MAX_], buf[2048] __attribute__((aligned(8)));
+    const char *slash = strrchr(vp.conf, '/'), *base = slash + 1, *state_base = strrchr(vp.state, '/') + 1;
+    int restate = 1;
+    size_t dl = slash == vp.conf ? 1 : (size_t)(slash - vp.conf);
+    char *impl = (char *)view_obj + vp.f[VF_IMPL];
+    int fd = (int)(intptr_t)arg, last_state = 0;
+    void *last_session = NULL;
+    long started = 0;
+    memcpy(dir, vp.conf, dl);
+    dir[dl] = 0;
+    int ino = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+    if (ino >= 0 && inotify_add_watch(ino, dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE) < 0) { close(ino); ino = -1; }
+    if (ino < 0) view_say("%s cannot be watched: settings are read every %d ms", dir, VIEW_TICK_MS);
+    for (int reread = 1;;) {
+        if (reread) {
+            int c, p, was_c = __atomic_load_n(&view_colours, __ATOMIC_ACQUIRE);
+            (void)view_read(&c, &p);
+            if (p && !__atomic_load_n(&view_panels, __ATOMIC_ACQUIRE)) {
+                /* turned on again: the safeguard starts afresh */
+                lock(&state_lock);
+                int was = panels_dropped;
+                panels_dropped = panels_n = 0;
+                unlock(&state_lock);
+                if (was) view_state();
+            }
+            __atomic_store_n(&view_colours, c, __ATOMIC_RELEASE);
+            __atomic_store_n(&view_panels, p, __ATOMIC_RELEASE);
+            if (c != was_c) send_cluster("the colours changed");
+            reread = 0;
+        }
+        struct pollfd pf[2] = { { fd, POLLIN, 0 }, { ino, POLLIN, 0 } };
+        int r = poll(pf, ino >= 0 ? 2 : 1, VIEW_TICK_MS);
+        if (r > 0 && (pf[0].revents & POLLIN)) {
+            while (read(fd, buf, sizeof buf) > 0) {}
+            send_cluster("the car's mode");
+        }
+        if (ino >= 0 && r > 0 && (pf[1].revents & POLLIN)) {
+            ssize_t got;
+            while ((got = read(ino, buf, sizeof buf)) > 0)
+                for (ssize_t i = 0; i + (ssize_t)sizeof(struct inotify_event) <= got;) {
+                    const struct inotify_event *e = (const struct inotify_event *)(buf + i);
+                    if ((e->mask & IN_Q_OVERFLOW) || (e->len && strcmp(e->name, base) == 0)) reread = 1;
+                    if (e->len && strcmp(e->name, state_base) == 0) restate = 1;
+                    i += (ssize_t)(sizeof *e + e->len);
+                }
+        }
+        if (ino < 0) reread = restate = 1;
+        /* the state file made after carplay started (patchd's start): written now */
+        struct stat sst;
+        if (restate && stat(vp.state, &sst) == 0 && sst.st_size == 0) view_state();
+        restate = 0;
+        /* the session: started, another one, or lasting */
+        int state = 0;
+        void *session = NULL;
+        if (safe_copy(&state, impl + vp.f[VF_STATE], sizeof state) < 0) state = 0;
+        if (state == 2 && safe_copy(&session, impl + vp.f[VF_SESSION], sizeof session) < 0) session = NULL;
+        if (state == 2 && (last_state != 2 || session != last_session)) {
+            started = mono_s();
+            send_cluster("a session started");
+        }
+        if (state == 2 && started && mono_s() - started >= PANELS_LONG) {
+            lock(&state_lock);
+            long_at = mono_s();
+            unlock(&state_lock);
+            started = 0;
+        }
+        last_state = state;
+        last_session = session;
+    }
+    return NULL;
+}
+
+/* Writes the 4 bytes at a, in a code page of the library (prot its
+ * segment's protection): 0, or -1 with nothing changed. */
+static int code_patch(unsigned char *a, const unsigned char *b, int prot) {
+    static const char msg[] = "wocpatch: a page could not get its protection back; aborting\n";
+    uintptr_t pg = (uintptr_t)a & ~(uintptr_t)(PAGE - 1);
+    size_t len = ((uintptr_t)a + 4 - pg) > PAGE ? 2 * PAGE : PAGE;
+    unsigned char old[4];
+    memcpy(old, a, 4);
+    if (mprotect((void *)pg, len, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) return -1;
+    memcpy(a, b, 4);
+    int ok = memcmp(a, b, 4) == 0;
+    if (!ok) memcpy(a, old, 4);
+    if (mprotect((void *)pg, len, prot) != 0) {
+        memcpy(a, old, 4);
+        if (mprotect((void *)pg, len, prot) != 0) { (void)!write(2, msg, sizeof msg - 1); abort(); }
+        return -1;
+    }
+    return ok ? 0 : -1;
+}
+
+/* The loaded object holding o->a: its image. */
+static int lib_of(struct dl_phdr_info *info, size_t size, void *data) {
+    struct { uintptr_t a; struct image img; } *o = data;
+    (void)size;
+    for (int i = 0; i < info->dlpi_phnum; i++) {
+        const ElfW(Phdr) *p = &info->dlpi_phdr[i];
+        uintptr_t lo = info->dlpi_addr + p->p_vaddr;
+        if (p->p_type == PT_LOAD && o->a >= lo && o->a - lo < p->p_memsz) {
+            o->img.base = info->dlpi_addr;
+            o->img.phdr = info->dlpi_phdr;
+            o->img.phnum = info->dlpi_phnum;
+            o->img.found = 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The protection of the library's executable segment holding [va, va+n), or -1. */
+static int exec_seg(const struct image *img, uintptr_t va, size_t n) {
+    for (int j = 0; j < img->phnum; j++) {
+        const ElfW(Phdr) *p = &img->phdr[j];
+        if (p->p_type == PT_LOAD && (p->p_flags & PF_X) && va >= p->p_vaddr && va - p->p_vaddr <= p->p_filesz && n <= p->p_filesz - (va - p->p_vaddr))
+            return PROT_EXEC | (p->p_flags & PF_R ? PROT_READ : 0);
+    }
+    return -1;
+}
+
+/* A page of ours within 2 GB of a, holding `jmp [rip+0] ; <to>`: its
+ * address, or NULL. */
+static unsigned char *near_stub(uintptr_t a, uintptr_t to) {
+    static const unsigned char jmp[6] = { 0xff, 0x25, 0, 0, 0, 0 };
+    for (uintptr_t d = 1u << 20; d < (1u << 30); d <<= 1) {
+        for (int side = 0; side < 2; side++) {
+            uintptr_t hint = side ? (a & ~(uintptr_t)(PAGE - 1)) + d : (a & ~(uintptr_t)(PAGE - 1)) - d;
+            if (!side && hint > a) continue;
+            unsigned char *s = mmap((void *)hint, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (s == MAP_FAILED) continue;
+            intptr_t dist = (intptr_t)((uintptr_t)s - (a + 5));
+            if (dist > INT32_MAX - PAGE || dist < INT32_MIN + PAGE) { munmap(s, PAGE); continue; }
+            memcpy(s, jmp, sizeof jmp);
+            memcpy(s + sizeof jmp, &to, sizeof to);
+            if (mprotect(s, PAGE, PROT_READ | PROT_EXEC) != 0) { munmap(s, PAGE); return NULL; }
+            return s;
+        }
+    }
+    return NULL;
+}
+
+/* carplay's ICinemoCarPlay, made: every hook set, or none. */
+static void view_take(void *obj) {
+    void **vt;
+    char why[120];
+    struct { uintptr_t a; struct image img; } o;
+    const unsigned char *id;
+    size_t idlen;
+    if (((uintptr_t)obj & 7) || safe_copy(&vt, obj, sizeof vt) < 0 || !vt || ((uintptr_t)vt & 7)) { view_off("the ICinemoCarPlay cannot be read"); return; }
+    void **own = orig_of(vt), **real = own ? own : vt;
+    memset(&o, 0, sizeof o);
+    o.a = (uintptr_t)real;
+    dl_iterate_phdr(lib_of, &o);
+    if (!o.img.found || build_id(&o.img, &id, &idlen) != 0 || idlen != vp.id_len || memcmp(id, vp.id, idlen) != 0) {
+        view_off("libNmeCarPlay is not the build the plan was made for");
+        return;
+    }
+    view_base = o.img.base;
+    int n = slots_of(real, VT_MAX), slot = -1, hits = 0;
+    for (int i = 0; i < n && n <= VT_MAX; i++) {
+        void *f;
+        if (safe_copy(&f, real + i, sizeof f) == 0 && (uintptr_t)f == view_base + vp.f[VF_NIGHT]) { slot = i; hits++; }
+    }
+    unsigned char *site = (unsigned char *)(view_base + vp.f[VF_SITE]);
+    int prot = exec_seg(&o.img, vp.f[VF_SITE], 5);
+    int32_t rel;
+    if (hits != 1) { snprintf(why, sizeof why, "SetNightMode is in %d slots of its vtable", hits); view_off(why); return; }
+    if (prot < 0 || exec_seg(&o.img, vp.f[VF_INFO], 1) < 0 || site[0] != 0xe8 || (memcpy(&rel, site + 1, 4), (uintptr_t)(site + 5 + rel)) != view_base + vp.f[VF_INFO]) {
+        view_off("the /info call site is not a call of AirPlayCopyServerInfo");
+        return;
+    }
+    for (int i = 0; i < KEYS; i++) {
+        key[i] = ((cfstr_fn)VA(VF_CSTR))(NULL, key_text[i], VIEW_UTF8);
+        if (!key[i]) { view_off("no strings"); return; }
+    }
+    if (safe_copy(str_head, key[K_UUID], 2) < 0 || !is_string(key[K_DISPLAYS])) { view_off("its strings cannot be read"); return; }
+    int pf[2];
+    if (pipe2(pf, O_CLOEXEC | O_NONBLOCK) != 0) { view_off("no pipe"); return; }
+    unsigned char *stub = near_stub((uintptr_t)site, (uintptr_t)view_info);
+    if (!stub) { close(pf[0]); close(pf[1]); view_off("no page near the /info call site"); return; }
+    void **copy = NULL;
+    view_slot = slot;
+    view_obj = obj;
+    view_wake = pf[1];
+    if (own) {
+        __atomic_store_n(&vt[slot], (void *)view_night, __ATOMIC_RELEASE);   /* our copy, another hook's */
+    } else {
+        int r1[1] = { slot };
+        void *const fns[] = { (void *)view_night };
+        copy = copy_of(vt, n, r1, fns, 1);
+        if (!copy) { munmap(stub, PAGE); close(pf[0]); close(pf[1]); view_off("no copy of its vtable"); return; }
+    }
+    int32_t to = (int32_t)((intptr_t)stub - (intptr_t)(site + 5));
+    if (code_patch(site + 1, (const unsigned char *)&to, prot) < 0) {
+        if (own) __atomic_store_n(&vt[slot], real[slot], __ATOMIC_RELEASE);
+        munmap(stub, PAGE);
+        close(pf[0]);
+        close(pf[1]);
+        view_off("the /info call site could not be written");
+        return;
+    }
+    if (copy) __atomic_store_n((void ***)obj, copy, __ATOMIC_RELEASE);
+    sigset_t all, old;
+    pthread_attr_t at;
+    pthread_t t;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);
+    int r = pthread_attr_init(&at);
+    if (r == 0) {
+        pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+        pthread_attr_setstacksize(&at, 128 * 1024);
+        r = pthread_create(&t, &at, view_thread, (void *)(intptr_t)pf[0]);
+        pthread_attr_destroy(&at);
+    }
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    if (r != 0) view_say("no thread (%s): the colours apply at the next connection only", strerror(r));
+    view_say("on: SetNightMode slot %d, /info at %p", slot, (void *)site);
+    view_state();
+}
+
+/* The plan's cp-view line, once the plan is applied. */
+static void view_init(const struct view_plan *v) {
+    vp = *v;
+    if (!dlsym(RTLD_NEXT, "CinemoCreateCarPlay")) { view_off("no CinemoCreateCarPlay in this program"); return; }
+    char a = 1, b = 0;
+    while (npipes < PIPES && pipe2(pipes[npipes], O_CLOEXEC | O_NONBLOCK) == 0) npipes++;
+    if (!npipes || safe_copy(&b, &a, 1) < 0 || b != 1) { view_off("no pipe to read through"); return; }
+    __atomic_store_n(&view_armed, 1, __ATOMIC_RELEASE);
+}
+
+/* CinemoCreateCarPlay: the SDK's, then the keyframe hook, then the cluster
+ * view's, which sets its slot in the vtable copy the keyframe hook made
+ * (that one leaves an object whose vtable is already a copy alone). */
+static void *real_create_cp;
+EXPORT int woc_create_cp(void **out) __asm__("CinemoCreateCarPlay");
+int woc_create_cp(void **out) {
+    int r = ((create_fn)next(&real_create_cp, "CinemoCreateCarPlay"))(out);
+    if (r != 0 || !out || !*out) return r;
+    if (__atomic_load_n(&kf_on, __ATOMIC_ACQUIRE)) kf_hook(*out);
+    if (__atomic_exchange_n(&view_armed, 0, __ATOMIC_ACQ_REL)) view_take(*out);
+    return r;
+}
+
 __attribute__((constructor)) static void wocpatch_init(void) {
     resolve_all();
     const char *path = getenv("WOC_PATCH_PLAN");
@@ -1333,6 +2479,8 @@ __attribute__((constructor)) static void wocpatch_init(void) {
             report(s, 1);
             applied = 1;
             guidance_init();
+            kf_init();
+            if (s->plan.has_view) view_init(&s->plan.view);
         }
     }
     munmap(s, sizeof *s);

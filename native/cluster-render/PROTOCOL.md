@@ -217,6 +217,21 @@ hint and at least two slots it can hold the newest slot until upload is due. Wit
 frame goes whole as an `F` frame. A `shm` for a layer that has one replaces
 it; dropping the layer ends it.
 
+With optional `publish_after_copy: 1` in `shm`, the producer writes the
+atlas first, then publishes the busy word with a release store. It keeps
+the bytes immutable until the service clears that word. This lets the
+native map prepare one pending atlas while the previous frame flushes.
+The service still waits for the matching slot message before accepting
+the picture or clearing its word. Older producers retain the original
+message-driven copy path.
+
+For a 1920 by 720 map already rounded by the producer, the C++ client
+requests three slots. With at least three slots and publication after
+copy, the experimental RD path can retain one immutable original across
+the upload. A newer offer releases it. A retry, exact refinement or
+switch to a composite copies it first. This costs one extra 2,073,600-byte
+atlas on the client and leaves two slots for new offers.
+
 ### Choosing a pixel format
 
 | Format | Bytes a pixel | Alpha | Changed after it is sent |

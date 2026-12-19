@@ -26,6 +26,7 @@
 #include "loss_guard.h"
 #include "recv_buffer.h"
 #include "slots.h"
+#include "thread_stats.h"
 
 namespace crs {
 
@@ -48,6 +49,14 @@ public:
 
     Server(Compositor *comp, SlotManager *slots, const std::string &backend);
     ~Server();
+    void map_experiment(bool v2, unsigned mib, unsigned rd)
+    {
+        map_v2_ = v2;
+        map_cache_mib_ = mib;
+        map_rd_ = rd;
+    }
+    MapHistory *map_history() { return history_.get(); }
+    void enable_hybrid_rgb() { hybrid_enabled_ = true; }
 
     /* The systemd-passed socket (fd 3) if there is one, else path. */
     bool listen(const std::string &path, unsigned mode, const std::string &group, std::string *err);
@@ -154,6 +163,7 @@ private:
             std::shared_ptr<uint8_t> map;
             size_t slot_bytes = 0;
             unsigned slots = 0;
+            bool publish_after_copy = false;
             uint64_t frames = 0;   /* taken from it */
         };
         std::map<uint32_t, Shm> shm;
@@ -233,6 +243,14 @@ private:
     Compositor *comp_;
     SlotManager *slots_;
     std::string backend_;
+    bool hybrid_enabled_ = false;
+    bool map_v2_ = false;
+    unsigned map_rd_ = 0;
+    unsigned map_cache_mib_ = 0;
+    int64_t next_memory_check_ = 0;
+    std::weak_ptr<crk::BlockCache> map_cache_;
+    std::shared_ptr<MapHistory> history_;
+    std::shared_ptr<HybridPack> hybrid_;
     SceneFiles scene_files_;
     std::vector<std::string> drop_ins_;
     int listen_fd_ = -1;
@@ -248,6 +266,7 @@ private:
     std::vector<Compositor::FpsRequest> fps_requests_last_;
     std::string fps_requests_;
     uint64_t status_gen_ = 0;
+    ThreadStats thread_stats_;
 
     LossGuard guard_;
     /* When the display service went away (the loop's clock and

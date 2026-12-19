@@ -8,13 +8,11 @@
   "words": {
     "Patch": "Применить патч",
     "Remove patch": "Удалить патч",
-    "Zoom out": "Отдалить",
-    "Zoom in": "Приблизить",
     "General": "Общее",
     "Logs": "Журналы",
     "Restart head unit": "Перезапустить устройство",
     "Hide BMW's turn box": "Скрыть подсказки поворотов BMW",
-    "Turn card: {0}": "Карточка манёвра: {0}",
+    "Turn card": "Карточка манёвра",
     "Below the arrow": "Под стрелкой",
     "At the top": "Вверху",
     "Show an example": "Показать пример",
@@ -51,6 +49,7 @@
     "Error": "Ошибка",
     "Frozen": "Изображение зависло",
     "Waiting for the phone": "Ожидание телефона",
+    "Hidden while BMW navigation guides": "Скрыта во время ведения по маршруту навигацией BMW",
     "Zoom: {0}": "Масштаб: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "Скрыть подсказку поворота телефона",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "Только при выключенном адаптивном разрешении",
     "Only with adaptive resolution on": "Только при включённом адаптивном разрешении",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; нажмите, чтобы сменить",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; нажмите, чтобы сменить",
     "Adaptive resolution": "Адаптивное разрешение",
     "Adjusts map detail to keep motion smooth": "Регулирует детализацию карты для плавного движения",
     "Reduce on the GPU (experimental)": "Уменьшать на GPU (экспериментально)",
@@ -145,6 +145,13 @@
     "Quality": "Качество",
     "Balanced": "Баланс",
     "Performance": "Производительность",
-    "Profile: {0}": "Профиль: {0}"
+    "Profile: {0}": "Профиль: {0}",
+    "Auto": "Авто",
+    "Cluster map colours": "Цвета карты на приборах",
+    "Light": "Светлые",
+    "Dark": "Тёмные",
+    "Same Apple Maps view on both screens": "Один вид Apple Maps на обоих экранах",
+    "(from next connection)": "(с нового подключения)",
+    "Turned off: CarPlay kept disconnecting": "Отключено: CarPlay постоянно отключался"
   }
 }

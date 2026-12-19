@@ -8,13 +8,11 @@
   "words": {
     "Patch": "Εφαρμογή διόρθωσης",
     "Remove patch": "Κατάργηση διόρθωσης",
-    "Zoom out": "Σμίκρυνση",
-    "Zoom in": "Μεγέθυνση",
     "General": "Γενικά",
     "Logs": "Αρχεία καταγραφής",
     "Restart head unit": "Επανεκκίνηση μονάδας",
     "Hide BMW's turn box": "Απόκρυψη οδηγιών στροφής BMW",
-    "Turn card: {0}": "Κάρτα στροφής: {0}",
+    "Turn card": "Κάρτα στροφής",
     "Below the arrow": "Κάτω από το βέλος",
     "At the top": "Στο πάνω μέρος",
     "Show an example": "Εμφάνιση παραδείγματος",
@@ -51,6 +49,7 @@
     "Error": "Σφάλμα",
     "Frozen": "Πάγωσε",
     "Waiting for the phone": "Αναμονή για το τηλέφωνο",
+    "Hidden while BMW navigation guides": "Κρυμμένος όσο καθοδηγεί η πλοήγηση BMW",
     "Zoom: {0}": "Ζουμ: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "Απόκρυψη οδηγιών στροφής τηλεφώνου",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "Μόνο με την προσαρμοστική ανάλυση ανενεργή",
     "Only with adaptive resolution on": "Μόνο με την προσαρμοστική ανάλυση ενεργή",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}· πατήστε για αλλαγή",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}· πατήστε για αλλαγή",
     "Adaptive resolution": "Προσαρμοστική ανάλυση",
     "Adjusts map detail to keep motion smooth": "Ρυθμίζει τη λεπτομέρεια του χάρτη για ομαλή κίνηση",
     "Reduce on the GPU (experimental)": "Σμίκρυνση στη GPU (πειραματική)",
@@ -145,6 +145,13 @@
     "Quality": "Ποιότητα",
     "Balanced": "Ισορροπημένο",
     "Performance": "Απόδοση",
-    "Profile: {0}": "Προφίλ: {0}"
+    "Profile: {0}": "Προφίλ: {0}",
+    "Auto": "Αυτόματα",
+    "Cluster map colours": "Χρώματα χάρτη στα όργανα",
+    "Light": "Φωτεινό",
+    "Dark": "Σκούρο",
+    "Same Apple Maps view on both screens": "Ίδια προβολή Apple Maps στις δύο οθόνες",
+    "(from next connection)": "(στην επόμενη σύνδεση)",
+    "Turned off: CarPlay kept disconnecting": "Απενεργοποιήθηκε: το CarPlay αποσυνδεόταν συνεχώς"
   }
 }

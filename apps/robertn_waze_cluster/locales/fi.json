@@ -8,13 +8,11 @@
   "words": {
     "Patch": "Asenna korjaus",
     "Remove patch": "Poista korjaus",
-    "Zoom out": "Loitonna",
-    "Zoom in": "Lähennä",
     "General": "Yleiset",
     "Logs": "Lokit",
     "Restart head unit": "Käynnistä pääyksikkö uudelleen",
     "Hide BMW's turn box": "Piilota BMW:n kääntymisohje",
-    "Turn card: {0}": "Käännöskortti: {0}",
+    "Turn card": "Käännöskortti",
     "Below the arrow": "Nuolen alla",
     "At the top": "Ylhäällä",
     "Show an example": "Näytä esimerkki",
@@ -51,6 +49,7 @@
     "Error": "Virhe",
     "Frozen": "Jumittunut",
     "Waiting for the phone": "Odotetaan puhelinta",
+    "Hidden while BMW navigation guides": "Piilotettu BMW-navigoinnin opastuksen ajaksi",
     "Zoom: {0}": "Zoomaus: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "Piilota puhelimen kääntymisohje",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "Vain kun mukautuva tarkkuus on pois päältä",
     "Only with adaptive resolution on": "Vain kun mukautuva tarkkuus on päällä",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; vaihda painamalla",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; vaihda painamalla",
     "Adaptive resolution": "Mukautuva tarkkuus",
     "Adjusts map detail to keep motion smooth": "Säätää kartan tarkkuutta liikkeen pitämiseksi tasaisena",
     "Reduce on the GPU (experimental)": "Pienennä GPU:lla (kokeellinen)",
@@ -145,6 +145,13 @@
     "Quality": "Laatu",
     "Balanced": "Tasapainoinen",
     "Performance": "Suorituskyky",
-    "Profile: {0}": "Profiili: {0}"
+    "Profile: {0}": "Profiili: {0}",
+    "Auto": "Automaattinen",
+    "Cluster map colours": "Mittaristokartan värit",
+    "Light": "Vaalea",
+    "Dark": "Tumma",
+    "Same Apple Maps view on both screens": "Apple Maps samana molemmilla näytöillä",
+    "(from next connection)": "(seuraavasta yhteydestä)",
+    "Turned off: CarPlay kept disconnecting": "Poistettu käytöstä: CarPlay katkesi jatkuvasti"
   }
 }

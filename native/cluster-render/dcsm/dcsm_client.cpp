@@ -208,7 +208,7 @@ void Client::unfetch(const ContentId2 &c) {
 
 void Client::requestSlotStatus() { send(kReqSlotStatusUpdate, {}, false); }
 
-void Client::send(vsomeip::method_t method, const uint8_t *data, size_t len, bool expectReply) {
+uint16_t Client::send(vsomeip::method_t method, const uint8_t *data, size_t len, bool expectReply) {
     auto rt = vsomeip::runtime::get();
     std::shared_ptr<vsomeip::message> m = rt->create_request(true);
     m->set_service(kService);
@@ -220,6 +220,8 @@ void Client::send(vsomeip::method_t method, const uint8_t *data, size_t len, boo
     body->set_data(data, static_cast<vsomeip::length_t>(len));
     m->set_payload(body);
     app_->send(m);
+    // vsomeip gives a request its session as it sends it
+    return m->get_session();
 }
 
 void Client::send(vsomeip::method_t method, const std::vector<uint8_t> &payload,
@@ -295,10 +297,11 @@ void Client::heartbeatLoop() {
     while (running_) {
         if (available_) {
             bool request = false;
+            int64_t sentMs = steady_ms();
             if (heartbeatMode_ == HeartbeatMode::kRequest) {
                 std::lock_guard<std::mutex> l(hbMutex_);
                 request = !hb_.refused();
-                if (request) hb_.sent(steady_ms());
+                if (request) hb_.sent(sentMs);
             }
             const uint32_t c = counter++;
             const uint64_t ts = monotonic_ns();
@@ -306,11 +309,22 @@ void Client::heartbeatLoop() {
                 buf[8 + i] = uint8_t(c >> (24 - 8 * i));
             for (int i = 0; i < 8; i++)
                 buf[12 + i] = uint8_t(ts >> (56 - 8 * i));
-            send(kHeartbeat, buf, sizeof buf, request);
-            if (request) checkHeartbeatSilence();
+            const uint16_t session = send(kHeartbeat, buf, sizeof buf, request);
+            if (request) {
+                {
+                    std::lock_guard<std::mutex> l(hbMutex_);
+                    if (session) hb_.session(session, sentMs);
+                }
+                checkHeartbeatSilence();
+            }
         }
         std::this_thread::sleep_for(kHeartbeatPeriod);
     }
+}
+
+int64_t Client::takeSlowestHeartbeatReplyMs() {
+    std::lock_guard<std::mutex> l(hbMutex_);
+    return hb_.takeSlowestReplyMs();
 }
 
 HeartbeatStats Client::heartbeatStats() const {
@@ -324,8 +338,10 @@ void Client::onHeartbeatReply(const std::shared_ptr<vsomeip::message> &m, size_t
     bool tell;
     {
         std::lock_guard<std::mutex> l(hbMutex_);
-        tell = hb_.reply(steady_ms(), uint8_t(m->get_message_type()), uint8_t(m->get_return_code()),
+        const int64_t now = steady_ms();
+        tell = hb_.reply(now, uint8_t(m->get_message_type()), uint8_t(m->get_return_code()),
                          length, &r);
+        if (m->get_session()) hb_.replied(m->get_session(), now);
     }
     if (tell && onHeartbeat) onHeartbeat(r);
 }
@@ -344,6 +360,40 @@ void Client::checkHeartbeatSilence() {
 void HeartbeatTracker::sent(int64_t nowMs) {
     if (firstSentMs_ < 0) firstSentMs_ = nowMs;
     sent_++;
+}
+
+void HeartbeatTracker::took(int64_t ms) {
+    if (ms > slowestMs_) slowestMs_ = ms;
+}
+
+void HeartbeatTracker::session(uint16_t session, int64_t sentMs) {
+    // a reply slower than kReplyKeptMs is not timed; sessions wrap after 65535
+    for (auto *m : {&pending_, &early_})
+        for (auto it = m->begin(); it != m->end();)
+            it = sentMs - it->second > kReplyKeptMs ? m->erase(it) : std::next(it);
+    auto e = early_.find(session);
+    if (e != early_.end()) {
+        took(e->second - sentMs);
+        early_.erase(e);
+        return;
+    }
+    pending_[session] = sentMs;
+}
+
+void HeartbeatTracker::replied(uint16_t session, int64_t nowMs) {
+    auto p = pending_.find(session);
+    if (p == pending_.end()) {
+        if (early_.size() < 64) early_[session] = nowMs;
+        return;
+    }
+    took(nowMs - p->second);
+    pending_.erase(p);
+}
+
+int64_t HeartbeatTracker::takeSlowestReplyMs() {
+    const int64_t v = slowestMs_;
+    slowestMs_ = -1;
+    return v;
 }
 
 HeartbeatStats HeartbeatTracker::stats(int64_t nowMs) const {

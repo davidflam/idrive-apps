@@ -8,13 +8,11 @@
   "words": {
     "Patch": "Yamala",
     "Remove patch": "Yamayı kaldır",
-    "Zoom out": "Uzaklaştır",
-    "Zoom in": "Yakınlaştır",
     "General": "Genel",
     "Logs": "Günlükler",
     "Restart head unit": "Ana üniteyi yeniden başlat",
     "Hide BMW's turn box": "BMW'nin dönüş talimatlarını gizle",
-    "Turn card: {0}": "Dönüş kartı: {0}",
+    "Turn card": "Dönüş kartı",
     "Below the arrow": "Okun altında",
     "At the top": "Üstte",
     "Show an example": "Örnek göster",
@@ -51,6 +49,7 @@
     "Error": "Hata",
     "Frozen": "Dondu",
     "Waiting for the phone": "Telefon bekleniyor",
+    "Hidden while BMW navigation guides": "BMW navigasyonu yol gösterirken gizli",
     "Zoom: {0}": "Yakınlaştırma: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "Telefonun dönüş talimatlarını gizle",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "Yalnızca uyarlanabilir çözünürlük kapalıyken",
     "Only with adaptive resolution on": "Yalnızca uyarlanabilir çözünürlük açıkken",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; değiştirmek için basın",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; değiştirmek için basın",
     "Adaptive resolution": "Uyarlanabilir çözünürlük",
     "Adjusts map detail to keep motion smooth": "Akıcı hareket için harita ayrıntılarını ayarlar",
     "Reduce on the GPU (experimental)": "GPU'da küçült (deneysel)",
@@ -145,6 +145,13 @@
     "Quality": "Kalite",
     "Balanced": "Dengeli",
     "Performance": "Performans",
-    "Profile: {0}": "Profil: {0}"
+    "Profile: {0}": "Profil: {0}",
+    "Auto": "Otomatik",
+    "Cluster map colours": "Gösterge haritası renkleri",
+    "Light": "Açık",
+    "Dark": "Koyu",
+    "Same Apple Maps view on both screens": "İki ekranda aynı Apple Maps görünümü",
+    "(from next connection)": "(sonraki bağlantıda)",
+    "Turned off: CarPlay kept disconnecting": "Kapatıldı: CarPlay sürekli bağlantıyı kesti"
   }
 }

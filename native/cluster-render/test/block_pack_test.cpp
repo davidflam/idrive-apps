@@ -5,6 +5,7 @@
  * its CPU twin); that a flat block and a two-level block come back within
  * the RGB565 step; how close a busy synthetic map frame comes back; and how
  * long a 1088x480 frame takes to pack on this machine. */
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -14,6 +15,7 @@
 
 #include "../kit/block_pack.h"
 #include "../kit/yuv_atlas.h"
+#include "../src/map_rd.h"
 
 using namespace crk;
 
@@ -132,7 +134,7 @@ static void roundtrip(const std::vector<uint8_t> &a, int *worst, double *psnr)
     atlas_to_rgb(a.data(), W, H, rgb.data());
     pack_blocks(a.data(), W, H, packed.data(), 1);
     pack_blocks(a.data(), W, H, split.data(), 3);
-    ok("three threads pack the same bytes as one", split == packed);
+    ok("a larger request capped at two threads packs the same bytes as one", split == packed);
     double se = 0;
     *worst = 0;
     for (uint32_t y = 0; y < H; y++)
@@ -192,11 +194,40 @@ static void test_busy_frame()
     ok(name, psnr > 28.0);
 }
 
+static void test_dynamic_pack_chunks()
+{
+    const unsigned w = 128, h = 128, blocks = w*h/16;
+    std::vector<uint8_t> atlas((size_t)w * atlas_height(h));
+    for (size_t i = 0; i < atlas.size(); ++i)
+        atlas[i] = uint8_t((i*73 + i/19*41) & 255);
+    std::vector<uint8_t> ref(block_bytes(w, h)), out(ref.size());
+    pack_blocks_scalar(atlas.data(), w, h, ref.data());
+    // Repeat before any adaptive job initializes this contention bucket.
+    // With UBSan this also detects indexing samples[4] with the unset sentinel.
+    PackRun tiny;
+    for (int i = 0; i < 16; ++i)
+        pack_marked(atlas.data(), w, 64, nullptr, out.data(), 2, nullptr, false, &tiny, 1);
+    ok("short packs use one row and leave tuning untouched", tiny.chunk_rows == 1);
+    bool exact = true, probed = false;
+    for (unsigned i = 0; i < 17; ++i) {
+        PackRun run;
+        pack_marked(atlas.data(), w, h, nullptr, out.data(), 2, nullptr, false, &run, 1, blocks);
+        exact &= out == ref && run.threads == 2 && run.elapsed_us > 0;
+        if (!i)
+            ok("first adaptive pack keeps the initial chunk after short jobs", run.chunk_rows == 2);
+        probed |= run.chunk_rows != 2;
+    }
+    PackRun severe;
+    pack_marked(atlas.data(), w, h, nullptr, out.data(), 2, nullptr, false, &severe, 2, blocks);
+    ok("dynamic pack chunks remain byte-exact and expose measured runs", exact && out == ref);
+    ok("dynamic pack chunks separate contention and periodically probe", probed && severe.chunk_rows == 1);
+}
+
 static void bench()
 {
     const std::vector<uint8_t> a = busy_frame();
     std::vector<uint8_t> packed(block_bytes(W, H));
-    for (unsigned threads : {1u, 3u}) {
+    for (unsigned threads : {1u, kMaxPackThreads}) {
         pack_blocks(a.data(), W, H, packed.data(), threads);
         const int n = 30;
         const auto t0 = std::chrono::steady_clock::now();
@@ -207,6 +238,17 @@ static void bench()
         std::printf("     packing a 1088x480 frame on %u thread%s takes %.2f ms on this machine\n", threads,
                     threads > 1 ? "s" : "", ms);
     }
+    BlockCache cache;
+    cache.set_mib(16);
+    PackStats warm;
+    pack_marked(a.data(), W, H, nullptr, packed.data(), 1, &warm, false, nullptr, 0, 0, &cache);
+    const int n = 30;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < n; ++i)
+        pack_marked(a.data(), W, H, nullptr, packed.data(), 1, nullptr, false, nullptr, 0, 0, &cache);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / n;
+    std::printf("     packing the repeated frame with a 16 MiB cache takes %.2f ms, %llu/%llu exact hits\n", ms,
+                (unsigned long long)cache.hits(), (unsigned long long)cache.probes());
 }
 
 /* pack_block_rect: a rect of blocks, as pack_blocks gives them; block_differs:
@@ -242,12 +284,13 @@ static void test_rect_and_differs()
     }
     ok("pack_block_rect matches scalar on narrow, edge and right-boundary spans", edges_same);
     bool pool_same = true;
+    static_assert(kMaxPackThreads == 2, "the native packer uses one persistent helper");
     for (unsigned t : {1u, 2u, 3u, 4u, 2u, 3u}) {
         std::vector<uint8_t> out(block_bytes(W, H));
         pack_blocks(a.data(), W, H, out.data(), t);
         pool_same = pool_same && out == scalar;
     }
-    ok("persistent worker pool matches scalar across varying thread counts", pool_same);
+    ok("two-participant worker pool caps larger requests and matches scalar", pool_same);
     std::vector<uint8_t> mask(scalar.size() / 8);
     bool exact = true;
     for (unsigned t : {3u, 1u, 2u, 3u}) {
@@ -259,6 +302,28 @@ static void test_rect_and_differs()
             exact = exact && out[i] == (mask[i / 8] == 1 ? scalar[i] : 77);
     }
     ok("parallel sparse rows match scalar and preserve retained and moved blocks", exact);
+    for (unsigned t : {1u, 2u, 3u}) {
+        std::vector<uint8_t> out(scalar.size(), 77);
+        PackStats stats;
+        pack_marked(a.data(), W, H, mask.data(), out.data(), t, &stats, true);
+        bool same = true;
+        for (size_t i = 0; i < out.size(); ++i)
+            same &= out[i] == (mask[i / 8] == 1 ? scalar[i] : 77);
+        ok("batched RGB rows preserve copied blocks and match the scalar encoder",
+           same && stats.batched && stats.rgb == (size_t)std::count(mask.begin(), mask.end(), 1));
+    }
+    std::fill(mask.begin(), mask.end(), uint8_t(0));
+    for (uint32_t by = 3; by < 19; ++by)
+        for (uint32_t bx = 7; bx < bw - 9; ++bx)
+            mask[(size_t)by * bw + bx] = 1;
+    std::vector<uint8_t> skewed(scalar.size(), 91);
+    PackStats skewed_stats;
+    pack_marked(a.data(), W, H, mask.data(), skewed.data(), 4, &skewed_stats);
+    const size_t skewed_blocks = (size_t)(19 - 3) * (bw - 16);
+    bool skewed_exact = skewed_stats.flat + skewed_stats.two + skewed_stats.luma + skewed_stats.rgb == skewed_blocks;
+    for (size_t i = 0; i < skewed.size(); ++i)
+        skewed_exact = skewed_exact && skewed[i] == (mask[i / 8] ? scalar[i] : 91);
+    ok("two-participant packing balances a concentrated band and keeps exact bytes and statistics", skewed_exact);
     std::vector<uint8_t> b = a;
     b[(size_t)41 * W + 101] ^= 1;   /* a luma pixel of block (25, 10) */
     ok("block_differs: the block of a changed luma pixel, not its neighbour",
@@ -300,6 +365,123 @@ static void test_sharp()
     ok("sharp: the ground beside it no darker", side_s[0] >= side[0]);
 }
 
+static void test_regions()
+{
+    // A repeating pattern is byte-reusable even when it has high contrast.
+    std::vector<uint8_t> blocks(16 * 8);
+    for (unsigned i = 0; i < 16; ++i) {
+        blocks[i*8] = 255;
+        blocks[i*8+4] = 1;
+    }
+    RegionStats pattern;
+    pattern.sample(blocks.data(), 16, 16, 3, 3);
+    ok("regions: repeated texture differs from flat colour",
+       !pattern.sizes[0].within8 && !pattern.sizes[1].within8 && !pattern.sizes[2].within8 &&
+       pattern.sizes[1].repeat && pattern.sizes[2].repeat);
+    blocks[0] = 0;
+    RegionStats nested;
+    nested.sample(blocks.data(), 16, 16, 2, 3);
+    ok("regions: a different sibling only breaks the outer repeat",
+       nested.sizes[1].repeat && !nested.sizes[2].repeat);
+
+    // Green level 1 gives 4 at selector 0 and 1 at selector 3.
+    bool correct = true;
+    for (unsigned anchor = 0; anchor < 16; ++anchor) {
+        for (unsigned k = 0; k < 16; ++k) {
+            std::memset(blocks.data(), 0, blocks.size());
+            blocks[k*8] = 32;
+            RegionStats s;
+            s.sample(blocks.data(), 16, 16, anchor%4, anchor/4);
+            for (unsigned i = 0; i < 3; ++i) {
+                const unsigned side = 1u << i;
+                const bool inside = anchor%4/side == k%4/side && anchor/4/side == k/4/side;
+                const auto &a = s.sizes[i];
+                correct &= a.samples == 1 && a.flat == (!inside || !i) && a.within2 == a.flat &&
+                           a.within4 && a.within8 && a.repeat == (i && !inside);
+            }
+        }
+    }
+    ok("regions: every anchor and outlier position uses aligned squares", correct);
+    std::memset(blocks.data()+15*8+4, 0xff, 4);
+    RegionStats low;
+    low.sample(blocks.data(), 16, 16, 0, 0);
+    ok("regions: unused endpoint ignored and small differences retained",
+       !low.sizes[2].flat && low.sizes[2].within2);
+    blocks[15*8] = 0;
+    RegionStats flat;
+    flat.sample(blocks.data(), 16, 16, 0, 0);
+    ok("regions: same decoded colour can have different bytes", flat.sizes[2].flat && !flat.sizes[2].repeat);
+    RegionStats edge;
+    edge.sample(blocks.data(), 12, 12, 2, 2);
+    edge.sample(blocks.data(), 12, 12, 1, 1);
+    ok("regions: partial edge squares excluded from denominators",
+       edge.sizes[0].samples == 2 && edge.sizes[1].samples == 1 && !edge.sizes[2].samples);
+}
+
+static void test_chroma()
+{
+    const unsigned w = 12, h = 12;
+    std::vector<uint8_t> atlas(w*h*3/2, 128), actual(w*h/2), ref(w*h/2);
+    bool ranges = true, error = true;
+    for (unsigned plane : {0u, w/2}) {
+        for (unsigned row : {1u, 4u}) {
+            for (unsigned d = 0; d <= 9; ++d) {
+                auto &tap = atlas[(h+row)*w+plane+4];
+                tap = 128 + d;
+                pack_blocks_scalar(atlas.data(), w, h, actual.data());
+                ChromaStats s;
+                const auto *block = actual.data() + 32;
+                s.sample(atlas.data(), w, h, 1, 1, block, block);
+                tap = 128;
+                const unsigned index = d <= 2 ? d : d <= 4 ? 3 : d <= 8 ? 4 : 5;
+                for (unsigned i = 0; i < 5; ++i)
+                    ranges &= s.bins[i].count == (i == index);
+                ranges &= s.sampled == 1 && s.same == 1 && !s.near2 && !s.near4;
+                if (d > 8)
+                    continue;
+                auto uniform = atlas;
+                for (unsigned y = h; y < h*3/2; ++y)
+                    std::memset(uniform.data()+y*w+plane, 128+(d+1)/2, w/2);
+                pack_blocks_scalar(uniform.data(), w, h, ref.data());
+                unsigned sum = 0, peak = 0;
+                for (unsigned y = 4; y < 8; ++y)
+                    for (unsigned x = 4; x < 8; ++x) {
+                        uint8_t a[3], b[3];
+                        block_rgb(actual.data(), w, x, y, a);
+                        block_rgb(ref.data(), w, x, y, b);
+                        for (int c = 0; c < 3; ++c) {
+                            unsigned diff = std::abs(a[c]-b[c]);
+                            sum += diff;
+                            if (diff > peak)
+                                peak = diff;
+                        }
+                    }
+                const auto &bin = s.bins[index];
+                error &= bin.abs_error == sum && bin.over8 == (peak > 8) &&
+                         bin.identical == !std::memcmp(block, ref.data()+32, 8);
+            }
+        }
+    }
+    ok("chroma: both planes, vertical halo, right tap and all ranges", ranges);
+    ok("chroma: error matches a full scalar midpoint pack", error);
+    ChromaStats temporal;
+    uint8_t dark[8] = {}, green[8] = {32}, blue[8] = {1};
+    // Selector 3 mixes one third of the first endpoint into black.
+    std::memset(green + 4, 0xff, 4);
+    std::memset(blue + 4, 0xff, 4);
+    temporal.sample(atlas.data(), w, h, 0, 0, dark, green);
+    temporal.sample(atlas.data(), w, h, 0, 0, dark, blue);
+    ok("chroma: temporal thresholds overlap for small channel changes",
+       !temporal.same && temporal.near2 == 1 && temporal.near4 == 2);
+    ChromaStats edges;
+    pack_blocks_scalar(atlas.data(), w, h, actual.data());
+    uint8_t black[8] = {};
+    edges.sample(atlas.data(), w, h, 0, 0, actual.data(), black);
+    edges.sample(atlas.data(), w, h, 2, 2, actual.data()+64, black);
+    ok("chroma: clamp corner taps and reject large temporal changes",
+       edges.bins[0].identical == 2 && !edges.same && !edges.near2 && !edges.near4);
+}
+
 static void test_hybrid()
 {
     // Constant chroma with flat fills, two-tone text and a gradient.
@@ -321,8 +503,29 @@ static void test_hybrid()
     mask[0] = 0;
     mask[n-1] = 2;
     pack_marked(a.data(), w, h, mask.data(), out.data(), 2, &stats);
+#if defined(__SSE4_1__)
+    ok("hybrid: two three-block tails are part of RGB", stats.tail == 6 && stats.rgb == 6);
+#endif
     ok("hybrid: counts exclude retained and moved blocks",
        stats.flat + stats.two + stats.luma + stats.rgb == 2*n - 2);
+    // Dense masked rows bypass the constant-chroma classifier. A uniform
+    // frame therefore exercises the RGB transpose's fused flat-block path.
+    const unsigned fw = 128, fh = 16, fn = fw*fh/16;
+    std::vector<uint8_t> flat_atlas(fw*fh*3/2, 128), flat_ref(fn*8), flat_out(fn*8, 91), flat_mask(fn, 1);
+    for (unsigned i = 5; i < fn; i += fw/4)
+        flat_mask[i] = 0;
+    PackStats fused;
+    pack_blocks_scalar(flat_atlas.data(), fw, fh, flat_ref.data());
+    pack_marked(flat_atlas.data(), fw, fh, flat_mask.data(), flat_out.data(), 1, &fused, true);
+    bool fused_exact = fused.batched &&
+                       fused.rgb == (size_t)std::count(flat_mask.begin(), flat_mask.end(), uint8_t(1));
+    for (size_t i = 0; i < flat_out.size(); ++i)
+        fused_exact &= flat_out[i] == (flat_mask[i / 8] ? flat_ref[i] : 91);
+    ok("hybrid: fused flat RGB blocks match scalar and preserve retained blocks", fused_exact);
+#if defined(__SSE4_1__)
+    ok("hybrid: RGB telemetry separates fused flat blocks from general fits",
+       fused.rgb_flat == fused.rgb && !fused.rgb_fit);
+#endif
     bool same = true;
     for (unsigned plane : {0u, w/2}) {
         for (unsigned y : {1u, 4u}) {
@@ -347,6 +550,161 @@ static void test_hybrid()
         same &= out == ref;
     }
     ok("hybrid: saturated colours and close endpoints match scalar", same);
+
+    // Force the general RGB path across vector batches and a narrow tail.
+    // It includes saturated endpoints, close colours and every selector row.
+    const unsigned nw = 68, nh = 12, nn = nw*nh/16;
+    std::vector<uint8_t> noisy(nw*nh*3/2), noisy_ref(nn*8), noisy_out(nn*8, 0);
+    for (size_t i = 0; i < noisy.size(); ++i)
+        noisy[i] = uint8_t((i*37 + i/17*91 + (i%5)*53) & 255);
+    PackStats noisy_stats;
+    pack_blocks_scalar(noisy.data(), nw, nh, noisy_ref.data());
+    pack_blocks(noisy.data(), nw, nh, noisy_out.data(), 1, &noisy_stats);
+    ok("hybrid: nonuniform vector batches and narrow tails match scalar",
+       noisy_out == noisy_ref && noisy_stats.rgb_flat + noisy_stats.rgb_fit == noisy_stats.rgb &&
+       noisy_stats.rgb_fit == noisy_stats.rgb);
+}
+
+static void test_block_cache()
+{
+    BlockCache cache;
+    ok("cache: unsupported sizes are rejected", !cache.set_mib(2) && !cache.bytes());
+    ok("cache: one MiB profile allocates exactly its budget", cache.set_mib(1) && cache.bytes() == 1024 * 1024);
+
+    uint8_t rgb[48], changed[48], packed[8], found[8]{};
+    for (unsigned i = 0; i < sizeof rgb; ++i)
+        rgb[i] = uint8_t(i * 37 + 11);
+    std::memcpy(changed, rgb, sizeof rgb);
+    changed[47] ^= 1;
+    for (unsigned i = 0; i < sizeof packed; ++i)
+        packed[i] = uint8_t(i * 19 + 3);
+    ok("cache: a miss counts as a probe", !cache.lookup(rgb, found) && cache.probes() == 1 && !cache.hits());
+    cache.remember(rgb, packed);
+    ok("cache: an exact key restores all packed bytes",
+       cache.lookup(rgb, found) && !std::memcmp(found, packed, 8) && cache.hits() == 1);
+    ok("cache: a changed effective RGB byte cannot reuse the entry", !cache.lookup(changed, found));
+    ok("cache: caller and helper tables are independent", !cache.lookup(rgb, found, 1));
+    cache.remember(rgb, packed, 1);
+    ok("cache: helper table restores its own exact entry", cache.lookup(rgb, found, 1));
+    cache.clear();
+    ok("cache: clear drops entries and cumulative counters",
+       !cache.lookup(rgb, found) && cache.probes() == 1 && !cache.hits());
+
+    const unsigned w = 68, h = 16, n = w * h / 16;
+    std::vector<uint8_t> atlas(w * h * 3 / 2), ref(n * 8), out(n * 8);
+    for (size_t i = 0; i < atlas.size(); ++i)
+        atlas[i] = uint8_t(i * 37 + i / 17 * 91 + (i % 5) * 53);
+    pack_blocks_scalar(atlas.data(), w, h, ref.data());
+    cache.clear();
+    PackStats first, second;
+    pack_marked(atlas.data(), w, h, nullptr, out.data(), 1, &first, false, nullptr, 0, 0, &cache);
+    const bool first_exact = out == ref;
+    std::fill(out.begin(), out.end(), 0);
+    pack_marked(atlas.data(), w, h, nullptr, out.data(), 1, &second, false, nullptr, 0, 0, &cache);
+    ok("cache: repeated frame remains byte-exact", first_exact && out == ref);
+    ok("cache: repeated general RGB blocks avoid their fits",
+       second.cached > 0 && second.rgb_fit + second.cached == second.rgb && cache.hits() == second.cached);
+
+    // Exercise concurrent caller/helper access to their disjoint tables.
+    for (unsigned i = 0; i < 8; ++i)
+        pack_marked(atlas.data(), w, h, nullptr, out.data(), 2, nullptr, false, nullptr, 0, n, &cache);
+    ok("cache: dual packing remains exact under repeated concurrent use", out == ref);
+    ok("cache: disabling releases its full budget", cache.set_mib(0) && !cache.bytes());
+}
+
+static void test_map_motion()
+{
+    constexpr unsigned w = 1920, h = 720;
+    constexpr size_t blocks = size_t(w / 4) * (h / 4);
+    std::vector<uint8_t> atlas(size_t(w) * h * 3 / 2);
+    std::vector<uint8_t> scalar(blocks * 8), fast(blocks * 8);
+    unsigned seed = 0x1537a91u;
+    bool same = true;
+    for (unsigned trial = 0; trial < 3 && same; ++trial) {
+        for (auto &value : atlas) {
+            seed = seed * 1664525u + 1013904223u;
+            value = uint8_t(seed >> 24);
+        }
+        pack_map_motion(atlas.data(), nullptr, scalar.data(), false);
+        pack_map_motion(atlas.data(), nullptr, fast.data(), true);
+        same = scalar == fast;
+    }
+    ok("native motion packer matches its scalar reference on arbitrary input", same);
+
+    std::vector<uint8_t> mask(blocks), before(blocks * 8), expected;
+    for (size_t i = 0; i < blocks; ++i)
+        mask[i] = i % 11 == 0 ? 1 : i % 7 == 0 ? 2 : 0;
+    for (auto &value : before) {
+        seed = seed * 1664525u + 1013904223u;
+        value = uint8_t(seed >> 24);
+    }
+    expected = before;
+    fast = before;
+    pack_map_motion(atlas.data(), mask.data(), expected.data(), false);
+    pack_map_motion(atlas.data(), mask.data(), fast.data(), true);
+    bool preserved = fast == expected;
+    for (size_t i = 0; i < blocks && preserved; ++i)
+        if (mask[i] != 1)
+            preserved = !std::memcmp(fast.data() + i * 8, before.data() + i * 8, 8);
+    ok("native motion mask preserves unmarked and copied blocks", preserved);
+
+    fast = before;
+    struct Job { const uint8_t *src, *previous; uint8_t *dst, *mask; };
+    Job fit{atlas.data(), nullptr, fast.data(), mask.data()};
+    PackRun run;
+    run_map_rows([](void *p, unsigned first, unsigned end) {
+        const auto &j = *static_cast<Job *>(p);
+        pack_motion_rows(j.src, j.mask, j.dst, first, end);
+    }, &fit, run);
+    ok("shared motion rows preserve the same masked blocks as scalar",
+       fast == expected && run.caller_rows + run.helper_rows == h / 4);
+
+    using crs::MapRD;
+    auto shown = atlas;
+    for (size_t i = 0; i < shown.size(); i += 73)
+        shown[i] ^= 127;
+    std::vector<uint8_t> serial(atlas.size()), shared(atlas.size()), activity(blocks);
+    MapRD::prepare(atlas.data(), shown.data(), serial.data(), mask.data(), {}, 0, h / 4);
+    Job plan{atlas.data(), shown.data(), shared.data(), activity.data()};
+    run_map_rows([](void *p, unsigned first, unsigned end) {
+        const auto &j = *static_cast<Job *>(p);
+        MapRD::prepare(j.src, j.previous, j.dst, j.mask, {}, first, end);
+    }, &plan, run);
+    ok("shared luma and both chroma planes agree across row boundaries",
+       serial == shared && activity == mask && run.caller_rows + run.helper_rows == h / 4 &&
+       MapRD::count(activity) == unsigned(std::count(mask.begin(), mask.end(), uint8_t(1))));
+
+    // Exercise the weak-edge mode explicitly. Uniform random pixels almost
+    // always select the high-contrast path. Include both ends of the range.
+    std::fill(atlas.begin(), atlas.end(), 128);
+    const uint8_t rows[][4] = {{0, 4, 8, 12}, {112, 120, 136, 148},
+                               {104, 116, 132, 144}, {239, 243, 251, 255}};
+    for (unsigned y = 0; y < 4; ++y)
+        std::memcpy(atlas.data() + y*w, rows, sizeof(rows));
+    pack_map_motion(atlas.data(), nullptr, scalar.data(), false);
+    pack_map_motion(atlas.data(), nullptr, fast.data(), true);
+    ok("native motion preserves edge polarity through the binary span limit",
+       fast == scalar && fast[4] == 0x05 && fast[12] == 0x05 && fast[28] == 0x05);
+    ok("higher contrast retains both intermediate shades", fast[20] == 0x2d);
+    uint8_t dark[3], light[3];
+    block_rgb(fast.data(), w, 12, 0, dark);
+    block_rgb(fast.data(), w, 15, 0, light);
+    ok("bright edge endpoints saturate without wrapping", dark[1] > 224 && light[1] > dark[1]);
+
+    // Contrast selects the chroma grid. A strong edge with the same
+    // chroma retains a tint that a weak edge can share with neutral.
+    std::fill(atlas.begin(), atlas.end(), 128);
+    for (unsigned y = 0; y < 4; ++y)
+        for (unsigned x = 0; x < 24; ++x)
+            if (x % 4 < 2)
+                atlas[y*w+x] = x < 8 ? 112 : 96;
+    for (unsigned y = h; y < h+2; ++y)
+        for (unsigned x = 0; x < 12; ++x)
+            atlas[y*w+x] = x >= 10 ? 160 : x >= 8 ? 156 : x % 4 < 2 ? 128 : 132;
+    pack_map_motion(atlas.data(), nullptr, fast.data());
+    ok("weak chroma ties share an ID and strong edges keep their tint",
+       !std::memcmp(fast.data(), fast.data()+8, 8) && std::memcmp(fast.data()+16, fast.data()+24, 8));
+    ok("saturated chroma retains distinct endpoints", std::memcmp(fast.data()+32, fast.data()+40, 8));
 }
 
 int main()
@@ -354,11 +712,16 @@ int main()
     test_rect_and_differs();
     test_rgb_matches_atlas_shader();
     test_simd_equals_scalar();
+    test_regions();
+    test_chroma();
     test_hybrid();
+    test_block_cache();
+    test_map_motion();
     test_layout();
     test_sharp();
     test_flat_and_two_level();
     test_busy_frame();
+    test_dynamic_pack_chunks();
     bench();
     if (failures) {
         std::printf("%d FAILED\n", failures);

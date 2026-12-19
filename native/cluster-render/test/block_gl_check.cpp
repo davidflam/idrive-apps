@@ -128,7 +128,7 @@ struct Motion {
 
 std::vector<uint8_t> draw(const char *fs_src, const std::vector<uint8_t> &packed, int w, int h,
                           const uint8_t *palette = nullptr, const Motion *motion = nullptr, int qw = 0, int qh = 0,
-                          bool indexed = false, bool side_indexed = false)
+                          float indexed = 0, bool side_indexed = false)
 {
     if (!qw || !qh) {   /* drawn the picture's size unless a quad size is given */
         qw = w;
@@ -176,7 +176,7 @@ std::vector<uint8_t> draw(const char *fs_src, const std::vector<uint8_t> &packed
     } else {
         texture((int)crk::block_texels_w((uint32_t)w), (int)crk::block_texels_h((uint32_t)h), packed.data());
     }
-    gl<void (*)(int, float)>("glUniform1f")(loc("u_indexed"), indexed ? 1.f : 0.f);
+    gl<void (*)(int, float)>("glUniform1f")(loc("u_indexed"), indexed);
     gl<void (*)(int, float)>("glUniform1f")(loc("u_side_indexed"), side_indexed ? 1.f : 0.f);
     const float mvp[16] = {2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, -1, -1, 0, 1};
     gl<void (*)(int, int, unsigned char, const float *)>("glUniformMatrix4fv")(loc("u_mvp"), 1, 0, mvp);
@@ -385,24 +385,43 @@ int main()
     for (auto dim : {std::pair<unsigned, unsigned>{1920, 720}, {1744, 648}, {1536, 576}, {1280, 480},
                      {1096, 408}, {960, 360}, {1088, 480}, {800, 480}, {484, 244}}) {
         const unsigned w = dim.first, h = dim.second;
-        const auto encode = [](unsigned width, unsigned height, bool palette, std::vector<uint8_t> &direct) {
-            crs::MapUpload upload(width, height, palette);
+        const auto encode = [](unsigned width, unsigned height, bool palette, std::vector<uint8_t> &direct,
+                               int layout = 1) {
+            crs::MapUpload upload(width, height, palette, layout > 1);
             direct.resize(palette ? crk::palette_bytes(width, height) : crk::block_bytes(width, height));
             for (size_t i = 0; i < direct.size(); ++i)
                 direct[i] = (uint8_t)((i * 131 + i / (width * 3)) % 251);
+            // Mix equal endpoints with arbitrary selectors into the strip.
+            if (!palette)
+                for (size_t i = 0; i + 8 <= direct.size(); i += 19 * 8) {
+                    direct[i + 2] = direct[i];
+                    direct[i + 3] = direct[i + 1];
+                }
             // Repeat a strip, retaining enough distinct tiles for two-byte ids.
             const size_t strip = (size_t)width * (palette ? 24 : 16);
             for (size_t i = strip; i < direct.size(); ++i)
                 direct[i] = direct[i % strip];
+            if (layout == 2) {
+                // More distinct squares than the table can hold, with a
+                // reused pair on each half. Force the horizontal fallback.
+                for (unsigned y = 0; y < 180; ++y)
+                    for (unsigned x = 0; x < 480; x += 2) {
+                        const uint32_t id = y%2 ? 240 + y/2 : x/2;
+                        std::memcpy(&direct[(y*480+x)*8], &id, sizeof(id));
+                        std::fill_n(&direct[(y*480+x)*8+4], 12, uint8_t(id));
+                    }
+            }
             const auto plan = upload.patch(direct, {{0, 0, width / 4, height / 4}}, 0, true);
             auto result = upload.pixels(0);
-            ok("indexed texture saves bytes", upload.indexed(0) && plan.bytes < direct.size());
+            ok("indexed texture uses expected layout and saves bytes",
+               upload.layout(0) == layout && plan.bytes < direct.size());
             result.resize(direct.size());
             return result;
         };
         char name[130];
         std::vector<uint8_t> raw, small;
         const auto coded = encode(w, h, false, raw);
+
         for (bool sharpen : {false, true}) {
             const auto a = draw(sharpen ? crk::kBlockSharpFragmentShader : crk::kBlockFragmentShader, raw, w, h);
             const auto b = draw(crk::map_block_shader(sharpen).c_str(), coded, w, h, nullptr, nullptr, 0, 0, true);
@@ -414,6 +433,21 @@ int main()
                     const auto c = draw(fs.c_str(), indexed ? coded : raw, w, h, nullptr, nullptr, 0, 0, indexed);
                     std::snprintf(name, sizeof name, "ES 3 %ux%u sharp %d indexed %d matches ES 2", w, h, sharpen, indexed);
                     ok(name, !a.empty() && a == c);
+                }
+            }
+        }
+        if (w == 1920 && h == 720) {
+            for (int layout : {2, 3}) {
+                const auto groups = encode(w, h, false, raw, layout);
+                for (bool sharpen : {false, true}) {
+                    const auto plain = sharpen ? crk::kBlockSharpFragmentShader : crk::kBlockFragmentShader;
+                    const auto a = draw(plain, raw, w, h);
+                    for (int es = 2; es <= (es3 ? 3 : 2); ++es) {
+                        const auto fs = es == 2 ? crk::map_block_shader(sharpen) : crk::map_block_shader300(sharpen);
+                        const auto b = draw(fs.c_str(), groups, w, h, nullptr, nullptr, 0, 0, layout);
+                        std::snprintf(name, sizeof name, "ES %d layout %d sharp %d matches direct", es, layout, sharpen);
+                        ok(name, !a.empty() && a == b);
+                    }
                 }
             }
         }

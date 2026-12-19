@@ -23,7 +23,8 @@ GlProbeRun::~GlProbeRun()
     }
 }
 
-bool GlProbeRun::start(const std::string &exe, const std::string &out_path, int64_t now_ms, std::string *err)
+bool GlProbeRun::start(const std::string &exe, const std::string &out_path, int64_t now_ms, std::string *err,
+                       const char *diagnostic, int input_fd)
 {
     if (pid_ > 0) {
         *err = "already running";
@@ -35,20 +36,26 @@ bool GlProbeRun::start(const std::string &exe, const std::string &out_path, int6
     }
     unlink(out_path.c_str());
     /* posix_spawn, not fork: nothing of this process's memory (its
-     * decoder's mappings) is copied; stdin, stdout and stderr on /dev/null.
+     * decoder's mappings) is copied; unused streams go to /dev/null.
      * The probe lowers its own priority and raises its OOM score first
      * thing (glprobe.cpp). */
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
-    for (int fd = 0; fd <= 2; fd++)
-        posix_spawn_file_actions_addopen(&fa, fd, "/dev/null", fd ? O_WRONLY : O_RDONLY, 0);
+    for (int fd = 0; fd <= 2; fd++) {
+        if (fd == STDIN_FILENO && input_fd >= 0)
+            posix_spawn_file_actions_adddup2(&fa, input_fd, fd);
+        else if (diagnostic && fd == STDOUT_FILENO)
+            posix_spawn_file_actions_addopen(&fa, fd, out_path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
+        else
+            posix_spawn_file_actions_addopen(&fa, fd, "/dev/null", fd ? O_WRONLY : O_RDONLY, 0);
+    }
     posix_spawnattr_t at;
     posix_spawnattr_init(&at);
     sigset_t none;
     sigemptyset(&none);
     posix_spawnattr_setsigmask(&at, &none);
     posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGMASK);
-    char *const argv[] = {const_cast<char *>(exe.c_str()), const_cast<char *>(out_path.c_str()), nullptr};
+    char *const argv[] = {const_cast<char *>(exe.c_str()), const_cast<char *>(diagnostic ? diagnostic : out_path.c_str()), nullptr};
     char *const envp[] = {nullptr};
     pid_t pid = -1;
     const int rc = posix_spawn(&pid, exe.c_str(), &fa, &at, argv, envp);
@@ -61,6 +68,7 @@ bool GlProbeRun::start(const std::string &exe, const std::string &out_path, int6
     pid_ = pid;
     started_ms_ = now_ms;
     killed_ = false;
+    diagnostic_ = diagnostic != nullptr;
     out_path_ = out_path;
     return true;
 }
@@ -78,10 +86,20 @@ bool GlProbeRun::poll(int64_t now_ms, End *end)
         }
         return false;
     }
+    const int wait_error = errno;
+    if (r < 0 && wait_error == EINTR)
+        return false;
     pid_ = -1;
     *end = End();
+    if (diagnostic_) {
+        // Keep partial results after a timeout or driver failure.
+        std::ifstream in(out_path_);
+        char buf[16384];
+        in.read(buf, sizeof buf);
+        end->report.assign(buf, (size_t)in.gcount());
+    }
     if (r < 0) {
-        end->error = std::string("waitpid: ") + strerror(errno);
+        end->error = std::string("waitpid: ") + strerror(wait_error);
         return true;
     }
     if (killed_) {
@@ -94,6 +112,12 @@ bool GlProbeRun::poll(int64_t now_ms, End *end)
     }
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         end->error = "exit " + std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+        return true;
+    }
+    if (diagnostic_) {
+        end->done = !end->report.empty();
+        if (!end->done)
+            end->error = "empty diagnostic report";
         return true;
     }
     std::ifstream in(out_path_);

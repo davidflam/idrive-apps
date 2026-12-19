@@ -966,16 +966,20 @@ class VehicleData extends EventEmitter {
         return { value: { pos: shown, total: g.total }, at: g.at };
     }
 
-    /* Each tick of the readouts: eDrive asked for the battery's charge while
-     * ask (the map on the whole cluster), what it shares read. */
-    poll(ask) {
+    /* Allow a power-only refresh between dashboard ticks. The trip
+     * integrator keeps its own regular sampling interval. */
+    pollPower(ask = true, live = ask) {
         if (this._edrive) {
             try {
-                this._edrive.poll(!!ask && this._running);
+                this._edrive.poll(!!ask && this._running, !!live && this._running);
             } catch (e) {
                 /* never thrown out */
             }
         }
+    }
+
+    poll(ask, live = ask) {
+        this.pollPower(ask, live);
         const kw = this.reading('powerKw'), sp = this._readings.speed;
         const now = this._now();
         this._trip.add(kw ? kw.value : null, this.fresh('speed', SPEED_FRESH_MS) ? sp.value : null, now);

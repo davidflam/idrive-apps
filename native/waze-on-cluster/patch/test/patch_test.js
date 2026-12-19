@@ -806,5 +806,33 @@ function codingAndRecord() {
     }
 }
 
+/* The plan's cp-view line: with Cinemo's CarPlay library of 22.28.3
+ * (CINEMO_CP_LIB) the plan names it and its facts, and asks for a v 4
+ * record; without a library it locates, the plan has no such line. */
+(function () {
+    var vd = tmp.dir(), pt = path.join(vd, 'carplay'), saved = process.env.WOC_CINEMO_CP;
+    PLAN_OUT = path.join(vd, 'carplay.plan');
+    fs.writeFileSync(pt, SRCBUF, { mode: 0o755 });
+    car.coding(7);
+    try {
+        process.env.WOC_CINEMO_CP = path.join(vd, 'no-such-lib.so');
+        var r0 = plan(pt, ['--panel', 'high']), t0 = r0.plan ? fs.readFileSync(r0.plan, 'utf8') : '';
+        ok('plan without the library: no cp-view line, its record as before', r0.code === 0 && t0.indexOf('cp-view') < 0 &&
+            JSON.parse(r0.out.trim().split('\n').pop()).record === undefined, r0.out);
+        if (!process.env.CINEMO_CP_LIB) { process.stdout.write('ok   (the cp-view line with the library: skipped, CINEMO_CP_LIB not set)\n'); return; }
+        process.env.WOC_CINEMO_CP = process.env.CINEMO_CP_LIB;
+        var r1 = plan(pt, ['--panel', 'high']), t1 = r1.plan ? fs.readFileSync(r1.plan, 'utf8') : '', sum = JSON.parse(r1.out.trim().split('\n').pop());
+        var line = t1.split('\n').filter(function (l) { return /^cp-view /.test(l); });
+        ok('plan with the library: one cp-view line, its files, the build-id and 30 facts, a v 4 record', r1.code === 0 && line.length === 1 &&
+            line[0].indexOf('cp-view /run/woc-preload/carplay-view /run/woc-preload/carplay-view.state 7eaabb0fd9fdb8450394dea0a9367f46a2de9c59 151b0 48 7a8 ') === 0 &&
+            line[0].split(' ').length === 34 && sum.record === 4 && sum.view === 'located' && /\ncp-view [^\n]*\nend \d+\n$/.test(t1), r1.out + t1);
+        var o = run(['overlay', '--target', pt, '--plan', r1.plan]);
+        ok('plan with the library: the overlay reads it', o.code === 0 && /^overlay:\s+ok$/m.test(o.out), o.out);
+    } finally {
+        if (saved === undefined) delete process.env.WOC_CINEMO_CP; else process.env.WOC_CINEMO_CP = saved;
+        try { fs.unlinkSync(pt); } catch (e) {}
+    }
+})();
+
 process.stdout.write(fails ? ('\n' + fails + ' check(s) failed\n') : '\nall checks passed\n');
 process.exit(fails ? 1 : 0);

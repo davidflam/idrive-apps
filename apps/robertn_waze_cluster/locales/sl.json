@@ -8,13 +8,11 @@
   "words": {
     "Patch": "Uveljavi popravek",
     "Remove patch": "Odstrani popravek",
-    "Zoom out": "Pomanjšaj",
-    "Zoom in": "Povečaj",
     "General": "Splošno",
     "Logs": "Dnevniki",
     "Restart head unit": "Znova zaženi enoto",
     "Hide BMW's turn box": "Skrij navodila BMW",
-    "Turn card: {0}": "Kartica zavoja: {0}",
+    "Turn card": "Kartica zavoja",
     "Below the arrow": "Pod puščico",
     "At the top": "Zgoraj",
     "Show an example": "Prikaži primer",
@@ -51,6 +49,7 @@
     "Error": "Napaka",
     "Frozen": "Zamrznjen",
     "Waiting for the phone": "Čakanje na telefon",
+    "Hidden while BMW navigation guides": "Skrit med vodenjem navigacije BMW",
     "Zoom: {0}": "Povečava: {0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "Skrij navodila telefona",
@@ -137,6 +136,7 @@
     "Only with adaptive resolution off": "Samo z izklopljeno prilagodljivo ločljivostjo",
     "Only with adaptive resolution on": "Samo z vklopljeno prilagodljivo ločljivostjo",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}; pritisnite za menjavo",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}; pritisnite za menjavo",
     "Adaptive resolution": "Prilagodljiva ločljivost",
     "Adjusts map detail to keep motion smooth": "Prilagodi podrobnosti zemljevida za tekoče premikanje",
     "Reduce on the GPU (experimental)": "Pomanjšaj na GPU (poskusno)",
@@ -145,6 +145,13 @@
     "Quality": "Kakovost",
     "Balanced": "Uravnoteženo",
     "Performance": "Zmogljivost",
-    "Profile: {0}": "Profil: {0}"
+    "Profile: {0}": "Profil: {0}",
+    "Auto": "Samodejno",
+    "Cluster map colours": "Barve zemljevida na armaturi",
+    "Light": "Svetle",
+    "Dark": "Temne",
+    "Same Apple Maps view on both screens": "Enak prikaz Apple Maps na obeh zaslonih",
+    "(from next connection)": "(od naslednje povezave)",
+    "Turned off: CarPlay kept disconnecting": "Izklopljeno: CarPlay se je vedno znova prekinjal"
   }
 }

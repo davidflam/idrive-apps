@@ -145,6 +145,7 @@ struct Rig {
         svc.reset();
         unlink(sc.status_path.c_str());
         unlink((dir + "/counters.txt").c_str());
+        unlink((dir + "/stages.txt").c_str());
         rmdir(dir.c_str());
     }
     void mkdir_p() { ::mkdir(dir.c_str(), 0700); }
@@ -365,7 +366,7 @@ int main(int argc, char **argv)
     if (part == "all" || part == "session")
         session();
     struct stat left;
-    ok("each rig's folder removed, its counters.txt with it",
+    ok("each rig's folder removed, its counters.txt and stages.txt with it",
        stat(("/tmp/crs-idle-test-" + std::to_string(getpid())).c_str(), &left) != 0);
     std::printf("%s\n", failures ? "FAILED" : "PASSED");
     return failures ? 1 : 0;

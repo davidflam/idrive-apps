@@ -12,6 +12,8 @@
  *     that frame's own (VideoFrame::held): 0 when each frame comes out as
  *     it is decoded. A frame the decoder took and never output counts
  *     only for frames already waiting in it.
+ *   - how long each newest picture waited for the main loop to take it,
+ *     and how many ready pictures a newer one replaced first.
  * Counters only. Not thread-safe. */
 #ifndef WOC_FRAME_TIMING_H
 #define WOC_FRAME_TIMING_H
@@ -31,6 +33,8 @@ public:
         uint32_t by_marker = 0, by_timestamp = 0;
         crk::Spread hold_us;   /* last packet's arrival to the hand-off */
         crk::Spread held;      /* access units taken after each frame out's own */
+        crk::Spread ready_us;  /* newest picture ready until the main loop took it */
+        uint32_t superseded = 0;   /* ready pictures replaced before the main loop took them */
     };
 
     /* An RTP access unit handed to the decoder at now_us, its last packet
@@ -53,6 +57,22 @@ public:
         total_.held.add(held);
     }
 
+    /* A newest picture taken by the main loop after waiting ready_us. */
+    void taken(int64_t ready_us)
+    {
+        if (ready_us < 0)
+            return;
+        minute_.ready_us.add(ready_us);
+        total_.ready_us.add(ready_us);
+    }
+
+    /* A ready picture replaced by a newer one before the main loop took it. */
+    void superseded()
+    {
+        minute_.superseded++;
+        total_.superseded++;
+    }
+
     /* The counts since the last call. */
     Minute take_minute()
     {
@@ -69,7 +89,7 @@ public:
      * with nothing to measure are left out. */
     static std::string describe(const Minute &m)
     {
-        char line[320];
+        char line[512];
         int n = std::snprintf(line, sizeof line, "frames ended by the marker bit %u, by the next timestamp %u",
                               m.by_marker, m.by_timestamp);
         if (m.hold_us.n && n > 0 && (size_t)n < sizeof line)
@@ -77,8 +97,15 @@ public:
                                "; handed to the decoder %.1f ms on average after their last packet, %.1f ms at most",
                                (double)m.hold_us.sum / (double)m.hold_us.n / 1000.0, m.hold_us.max / 1000.0);
         if (m.held.n && n > 0 && (size_t)n < sizeof line)
-            std::snprintf(line + n, sizeof line - n, "; the decoder held %.1f frames on average, %lld at most",
-                          (double)m.held.sum / (double)m.held.n, (long long)m.held.max);
+            n += std::snprintf(line + n, sizeof line - n, "; the decoder held %.1f frames on average, %lld at most",
+                               (double)m.held.sum / (double)m.held.n, (long long)m.held.max);
+        if (m.ready_us.n && n > 0 && (size_t)n < sizeof line)
+            n += std::snprintf(line + n, sizeof line - n,
+                               "; pictures waited %.1f ms on average for the main loop, %.1f ms at most",
+                               (double)m.ready_us.sum / (double)m.ready_us.n / 1000.0,
+                               m.ready_us.max / 1000.0);
+        if (m.superseded && n > 0 && (size_t)n < sizeof line)
+            std::snprintf(line + n, sizeof line - n, "; %u replaced before the main loop took them", m.superseded);
         return line;
     }
 

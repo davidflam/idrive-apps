@@ -10,13 +10,11 @@
   "words": {
     "Patch": "应用补丁",
     "Remove patch": "移除补丁",
-    "Zoom out": "缩小",
-    "Zoom in": "放大",
     "General": "常规",
     "Logs": "日志",
     "Restart head unit": "重启主机",
     "Hide BMW's turn box": "隐藏 BMW 转向提示",
-    "Turn card: {0}": "转向卡片：{0}",
+    "Turn card": "转向卡片",
     "Below the arrow": "箭头下方",
     "At the top": "顶部",
     "Show an example": "显示示例",
@@ -53,6 +51,7 @@
     "Error": "错误",
     "Frozen": "画面冻结",
     "Waiting for the phone": "等待手机",
+    "Hidden while BMW navigation guides": "BMW 导航引导期间隐藏",
     "Zoom: {0}": "缩放：{0}",
     "{0} dpi": "{0} dpi",
     "Hide phone's turn card": "隐藏手机转向卡片",
@@ -139,6 +138,7 @@
     "Only with adaptive resolution off": "仅在关闭自适应分辨率时",
     "Only with adaptive resolution on": "仅在开启自适应分辨率时",
     "{0} · {1} · {2}; press to change": "{0} · {1} · {2}；按下切换",
+    "{0} · {1} · {2} · {3}; press to change": "{0} · {1} · {2} · {3}；按下切换",
     "Adaptive resolution": "自适应分辨率",
     "Adjusts map detail to keep motion smooth": "调整地图细节以保持画面流畅",
     "Reduce on the GPU (experimental)": "用 GPU 缩小（实验性）",
@@ -147,6 +147,13 @@
     "Quality": "画质优先",
     "Balanced": "均衡",
     "Performance": "性能优先",
-    "Profile: {0}": "配置：{0}"
+    "Profile: {0}": "配置：{0}",
+    "Auto": "自动",
+    "Cluster map colours": "仪表盘地图颜色",
+    "Light": "浅色",
+    "Dark": "深色",
+    "Same Apple Maps view on both screens": "两块屏幕显示相同 Apple Maps 视图",
+    "(from next connection)": "（下次连接起）",
+    "Turned off: CarPlay kept disconnecting": "已关闭：CarPlay 反复断开连接"
   }
 }

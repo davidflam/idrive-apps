@@ -31,6 +31,7 @@ public:
         bool done = false;
         std::string error;
         std::string ramses;
+        std::string report;
         std::vector<Result> results;
     };
 
@@ -38,7 +39,10 @@ public:
 
     /* Starts exe with out_path; false (and why) if one is running or it
      * could not start. */
-    bool start(const std::string &exe, const std::string &out_path, int64_t now_ms, std::string *err);
+    // With a diagnostic argument, capture the helper's stdout into
+    // out_path instead of reading a RAMSES effect report.
+    bool start(const std::string &exe, const std::string &out_path, int64_t now_ms, std::string *err,
+               const char *diagnostic = nullptr, int input_fd = -1);
     bool running() const { return pid_ > 0; }
     /* tests: a shorter limit */
     void set_timeout_ms(int64_t ms) { timeout_ms_ = ms; }
@@ -53,7 +57,7 @@ private:
     pid_t pid_ = -1;
     int64_t started_ms_ = 0;
     int64_t timeout_ms_ = kTimeoutMs;
-    bool killed_ = false;
+    bool killed_ = false, diagnostic_ = false;
     std::string out_path_;
 };
 
