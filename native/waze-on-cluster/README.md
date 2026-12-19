@@ -180,7 +180,8 @@ build allows it, CarPlay asks the phone for the map alone and centres its
 car arrow in a narrow safe area (PATCH.md, Edit 4 "Safe area" and Edit 6).
 
 **From map app (CarPlay)** selects the full cluster page with a 504x368
-safe area and turns off the overlay. The phone decides which directions
+safe area on the central map or 800x448 on the live iDrive 7 dashboard,
+and turns off the overlay. The phone decides which directions
 to include. This choice (`carplay_card = phone`) leaves the overlay
 position for Android Auto and for builds without that layout intact.
 Off and either overlay position on CarPlay restore the map alone. The HUD
@@ -436,7 +437,8 @@ after the phone connected, or registered again at another size or safe
 area) as the largest rect of its shape in the middle of `woc/panel`, made
 at its size, until the next phone connection; none,
 an unknown one or the host hiding the map: `woc/map`. The unhosted cluster
-uses `woc/map` or, for the map app's own CarPlay card, `woc/phone`. With
+uses `woc/map`, the dashboard areas below or, for the map app's own
+CarPlay card, `woc/phone`. With
 a host's custom layout, the HUD shows the 1088x480 part of it
 around its safe area's centre (or the largest part of that shape it has),
 scaled as `woc/map` is, so the HUD looks the same.
@@ -547,7 +549,8 @@ map (`src/layout_state.h`):
   time it hands Cinemo the areas) lists the session's areas: index, rect of
   the stream, safe area and the layouts each serves, and carplay's process
   id: the render takes it only while that process runs as carplay. `woc/map`
-  (1088x480 at 0,0) is index 0 and the area the phone starts at;
+  (1088x480 on IC_HIGH or 1920x720 on IC_MID, at 0,0) is index 0
+  and the area the phone starts at.
   `woc/panel` is the whole 1920x720. Where present, `woc/phone` has the
   same rect as `woc/map` with the full page's safe area and its own index.
 - carplay sends `view <w> <h> <x> <y> <monotonic ms>` to the datagram socket
@@ -566,8 +569,9 @@ map (`src/layout_state.h`):
   notice's timing picks: the first IDR within three frame intervals of the
   notice, else the first frame arriving a frame interval after it. No
   decoder restart and no keyframe request.
-- `woc/map` and `woc/phone` go out exactly as without layouts: 1088x480, the map's layer
-  and upload. Any other layout goes out at its own size, in a layer of that
+- `woc/map`, `woc/phone`, `woc/dash` and `woc/dash-card` keep the
+  configured map texture size, layer and upload. Other layouts go out
+  at their own size, in a layer of that
   size: in the rect of the app hosting the map, or fitted in the map slot.
 
 On Android Auto (aapd's plan with an `aa-layouts` line, PATCH.md
@@ -699,6 +703,31 @@ key.
 The app's **Map on the whole cluster (experimental)** (CarPlay's rows)
 draws the map on the whole 1920x720 cluster, over the gauges, in place of
 the central 1088x480 map area. Unticked, the default, nothing changes.
+
+**CarPlay on iDrive 7.** On the first phone connection after the
+head-unit restart, compatible IC_MID sessions advertise the following
+areas. The video always fills 1920x720. The phone decides where to place
+the arrow and directions within the requested area.
+
+| When | Layout | Top left (px) | Width × height (px) |
+| --- | --- | --- | --- |
+| Startup or dashboard heartbeat lost | `woc/map` | 708, 153 | 504 × 456 |
+| Instruments visible | `woc/dash` | 552, 152 | 816 × 456 |
+| Local turn card visible, either size | `woc/dash-card` | 552, 272 | 816 × 336 |
+| From map app selected and available | `woc/phone` | 560, 160 | 800 × 448 |
+
+The dashboard leaves 20 pixels on each side between the safe area and
+the instruments. Its bottom edge sits 16 pixels above the band. The
+local card ends at y 254. Changes take effect live. Hosts keep control
+of their layouts and a HUD alone keeps the map. Android Auto and iDrive 8
+keep their existing behavior.
+
+An unrecognized display keeps its original geometry. A permanent
+refusal of a dashboard switch withdraws both dashboard choices for that
+CarPlay process. Check `carplay.session` for available areas and
+`carplay.active` for the selection result. All dashboard areas share
+the same video rectangle, so a successful call cannot confirm where a
+particular map app drew the route.
 
 - **What it does.** patchd keeps the choice (`cluster-size`, `center` or
   `full`, in `/var/opt/waze-on-cluster/`) and, with CarPlay's patch on,

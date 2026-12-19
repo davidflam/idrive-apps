@@ -984,7 +984,7 @@ function cmdPlan(target, panel, capture, sink, res, safe, kombiDir, outFile) {
     if (p.err) die('refusing: ' + p.err);
     var view = config ? { why: 'cluster' } : viewLine();
     if (view.line) p.text = p.text.replace(/\nend (\d+)\n$/, '\n' + view.line + '\nend $1\n');
-    var lay = config ? { why: 'cluster' } : layoutsLine(wantRes);
+    var lay = config ? { why: 'cluster' } : layoutsLine(wantRes, panel === 'mid' && c.showui.state !== 'absent');
     if (lay.line) p.text = p.text.replace(/\nend (\d+)\n$/, '\n' + lay.line + '\nend $1\n');
     var o = overlay(buf, p.text);
     if (o.err || !o.buf.equals(e.out)) die('refusing: the plan does not reproduce the edited image (' + (o.err || 'bytes differ') + ')');
@@ -1021,11 +1021,14 @@ function viewLine() {
  *   cp-layouts <catalogue> <run folder> <view socket> <build-id> <w> <h>
  *              <mm w> <mm h> <safe w> <safe h> <safe x> <safe y> <fact>...
  * (numbers hex, the facts in FACTS' order). { line } or { why } when the
- * plan advertises another size than the map's 1088x480 (a --res, the mid
- * panel or stock geometry) or the library is missing or not located: the
- * plan is then made without it, and the cluster keeps the one layout. */
-function layoutsLine(g) {
-    if (!g || g.w !== RES_DEFAULT.w || g.h !== RES_DEFAULT.h || g.mmw !== RES_DEFAULT.mmw || g.mmh !== RES_DEFAULT.mmh)
+ * plan advertises a custom size, or the library is missing or not
+ * located, the cluster keeps the one layout. IC_MID keeps its factory
+ * geometry. Only its layout description uses the panel's nominal pitch.
+ * The display must match the stock safe area and keeps its physical size. */
+function layoutsLine(g, mid) {
+    if (mid) {
+        g = { w: 1920, h: 720, mmw: 244, mmh: 92, safew: 504, safeh: 456, safex: 708, safey: 153 };
+    } else if (!g || g.w !== RES_DEFAULT.w || g.h !== RES_DEFAULT.h || g.mmw !== RES_DEFAULT.mmw || g.mmh !== RES_DEFAULT.mmh)
         return { why: 'the plan advertises ' + (g ? g.w + 'x' + g.h : 'the build\'s own geometry') + ', not the map\'s ' + RES_DEFAULT.w + 'x' + RES_DEFAULT.h };
     var lib;
     try { lib = fs.readFileSync(CINEMO_CP); } catch (e) { return { why: CINEMO_CP + ': ' + e.code }; }

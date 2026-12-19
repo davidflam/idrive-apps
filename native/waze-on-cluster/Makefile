@@ -410,7 +410,7 @@ PRELOAD_LINK = -shared -Wl,-z,now -Wl,-z,relro -Wl,--no-undefined -Wl,--gc-secti
 # cluster view's thread and mutex calls in libpthread
 PRELOAD_LIBS = -ldl -lpthread
 
-$(T)/libwocpatch.so: preload/wocpatch.c
+$(T)/libwocpatch.so: preload/wocpatch.c preload/panel_layout.h
 	@mkdir -p $(@D)
 	gcc $(PRELOAD_FLAGS) -g0 $(PRELOAD_LINK) -o $@ $< $(PRELOAD_LIBS)
 	strip --strip-unneeded $@
@@ -452,11 +452,11 @@ test-preload-in-docker: $(BUILD)/preload/libwocpatch.so $(BUILD)/preload/libwocp
 	sh preload/test/preload_test.sh $(abspath $(BUILD)/preload/libwocpatch.so) $(abspath $(BUILD)/preload/target) $(abspath $(BUILD)/preload/work)
 
 # A test build that aborts once it has applied: an armed start that crashes.
-$(BUILD)/preload/libwocpatch-crash.so: preload/wocpatch.c
+$(BUILD)/preload/libwocpatch-crash.so: preload/wocpatch.c preload/panel_layout.h
 	@mkdir -p $(@D)
 	gcc $(PRELOAD_FLAGS) -DWOC_TEST_CRASH $(PRELOAD_LINK) -o $@ $< $(PRELOAD_LIBS)
 
-$(BUILD)/preload/libwocpatch.so: preload/wocpatch.c
+$(BUILD)/preload/libwocpatch.so: preload/wocpatch.c preload/panel_layout.h
 	@mkdir -p $(@D)
 	gcc $(PRELOAD_FLAGS) $(PRELOAD_LINK) -o $@ $< $(PRELOAD_LIBS)
 

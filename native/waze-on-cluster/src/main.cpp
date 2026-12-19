@@ -590,7 +590,8 @@ public:
 
     bool has_phone_layout() const { return p_[kCarPlay].state.has_phone_layout(); }
 
-    void tick(int64_t now, const std::string &wanted, bool phone, VideoProducer *producer)
+    void tick(int64_t now, const std::string &wanted, bool phone, bool hosted, bool dashboard, bool dashboard_card,
+              VideoProducer *producer)
     {
         if (now - read_ms_ >= kReadMs) {
             read_ms_ = now;
@@ -647,7 +648,10 @@ public:
         }
         for (int k = 0; k < kProjections; k++) {
             Projection &p = p_[k];
-            p.state.set_desired(k == kCarPlay && phone && wanted.empty() ? kPhoneLayout : wanted);
+            std::string desired = wanted;
+            if (k == kCarPlay)
+                desired = p.state.carplay_layout(wanted, phone, hosted, dashboard, dashboard_card);
+            p.state.set_desired(desired);
             std::string text, err;
             if (p.state.request(now, &text)) {
                 if (write_request(p.request_file, text, &err))
@@ -981,9 +985,14 @@ int serve(Config cfg)
         const int64_t now = now_ms();
         server.tick(now);
         feed.set_bmw_route(guided && guidance.bmw_route());
-        /* Hosts choose their own layout. A HUD on its own keeps the map alone. */
-        const bool phone = card.phone() && feed.cluster() && !feed.cluster()->hosted();
-        if (!id8) layouts.tick(now, server.test_layout().empty() ? feed.host_layout() : server.test_layout(), phone, &producer);
+        /* A HUD on its own keeps the map alone. IC_HIGH can use the phone
+         * card whenever the cluster is on. On IC_MID the phone card and
+         * dashboard layouts both require a live instrument overlay. */
+        const bool phone = card.phone() && feed.cluster() &&
+                           (!feed.full_panel_configured() || feed.whole_panel());
+        const std::string wanted = server.test_layout().empty() ? feed.host_layout() : server.test_layout();
+        if (!id8)
+            layouts.tick(now, wanted, phone, feed.hosted(), feed.whole_panel(), feed.card_visible(), &producer);
         uint64_t id = 0;
         bool same = false;
         OutputPart part;

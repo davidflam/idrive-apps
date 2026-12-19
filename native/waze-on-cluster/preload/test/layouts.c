@@ -134,6 +134,14 @@ int main(int argc, char **argv) {
     put32(c, 0x18, 480); put32(c, 0x1c, 1088); put32(c, 0x20, 61); put32(c, 0x24, 138);
     put64(c, 0x28, (uint64_t)(uintptr_t)UUID);
     put32(area_cl, 0, 1088); put32(area_cl, 4, 480);
+    /* IC_MID already has the full frame. Deliberately use a different
+     * physical pitch than the scaled central display. */
+    const char *mid = getenv("WOC_TEST_MID");
+    if (mid) {
+        put32(c, 0x18, 720); put32(c, 0x1c, 1920); put32(c, 0x20, 88); put32(c, 0x24, 234);
+        put32(area_cl, 0, 1920); put32(area_cl, 4, 720);
+        safe_cl[0] = 504; safe_cl[1] = 456; safe_cl[2] = 708; safe_cl[3] = !strcmp(mid, "wrong") ? 152 : 153;
+    }
     put64(area_cl, 0x10, (uint64_t)(uintptr_t)safe_cl);
     put64(c, 0x40, (uint64_t)(uintptr_t)area_cl); put64(c, 0x48, 1);
     put64(info, 0x38, (uint64_t)(uintptr_t)disp);

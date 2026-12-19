@@ -210,7 +210,10 @@ try {
         ok('another size: no line, said', r.code === 0 && r.plan && fs.readFileSync(r.plan, 'utf8').indexOf('cp-layouts') < 0 &&
             /"layouts":"the plan advertises 1280x480, not the map's 1088x480"/.test(r.out) && /"record":4/.test(r.out), r.out);
         r = plan(tgt, ['--panel', 'mid']);
-        ok('the mid panel: no line', r.code === 0 && r.plan && fs.readFileSync(r.plan, 'utf8').indexOf('cp-layouts') < 0, r.out);
+        pl = r.plan ? fs.readFileSync(r.plan, 'utf8').split('\n') : [];
+        ok('the mid panel: stock safe area, same library, layout record 5',
+            r.code === 0 && pl[pl.length - 3] === LAY.replace('440 1e0 8a 3d 8 170 216 48', '780 2d0 f4 5c 1f8 1c8 2c4 99') &&
+            /"record":5/.test(r.out), r.out);
         process.env.WOC_CINEMO_CP = path.join(dir, 'no-such-lib');
         r = plan(tgt, ['--panel', 'high']);
         ok('no library: no line, said', r.code === 0 && r.plan && fs.readFileSync(r.plan, 'utf8').indexOf('cp-layouts') < 0 && /"layouts":"[^"]*ENOENT"/.test(r.out), r.out);

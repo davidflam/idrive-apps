@@ -30,6 +30,8 @@ const char *const kCatalogueFile = "/var/opt/waze-on-cluster/layouts";
 const char *const kMapLayout = "woc/map";
 const char *const kPhoneLayout = "woc/phone";
 const char *const kPanelLayout = "woc/panel";
+const char *const kDashLayout = "woc/dash";
+const char *const kDashCardLayout = "woc/dash-card";
 
 namespace {
 
@@ -291,6 +293,25 @@ void LayoutState::set_desired(const std::string &id)
     update(-1);
 }
 
+std::string LayoutState::dashboard_layout(bool card) const
+{
+    if (card && has_layout(kDashCardLayout))
+        return kDashCardLayout;
+    if (has_layout(kDashLayout))
+        return kDashLayout;
+    return kMapLayout;
+}
+
+std::string LayoutState::carplay_layout(const std::string &wanted, bool phone, bool hosted, bool dashboard,
+                                        bool card) const
+{
+    if (!wanted.empty() || hosted)
+        return wanted;
+    if (phone)
+        return kPhoneLayout;
+    return dashboard ? dashboard_layout(card) : std::string();
+}
+
 const char *LayoutState::notice(const ViewNotice &n)
 {
     if (!session_.declared)
@@ -420,7 +441,7 @@ void LayoutState::update(int64_t notice_ms)
         } else {
             s.id = a.ids[0];
         }
-        if (s.id == kMapLayout || s.id == kPhoneLayout) {
+        if (s.id == kMapLayout || s.id == kPhoneLayout || s.id == kDashLayout || s.id == kDashCardLayout) {
             s.crop.out_w = map_w_;
             s.crop.out_h = map_h_;
         } else if (from_panel) {

@@ -288,6 +288,8 @@ public:
     /* The map on the whole panel (full_panel, full_live, the panel its
      * target): the turn card drawn large there (turn_card.h). */
     bool whole_panel() const;
+    bool full_panel_configured() const { return cfg_.full_panel; }
+    bool hosted_map() const { return hosted(); }
     /* The map's place on its target now (for the tests and the status). */
     const cr::LayerOptions &placed() const { return lo_; }
     int hud_offset_x() const { return placed_x_; }

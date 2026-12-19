@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+On iDrive 7, the full-screen map asks compatible CarPlay apps to keep
+navigation between the instruments. When a local turn card appears, the
+usable area starts below it. The phone can also draw its own directions
+where the CarPlay session offers that option.
+
 The full-screen map now checks the dashboard independently of music and
 trip updates. Fresh instrument updates also keep the native dashboard lease
 alive when CPU contention delays its timer. Unchanged labels skip repeat

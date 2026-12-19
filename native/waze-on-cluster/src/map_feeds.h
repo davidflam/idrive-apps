@@ -86,6 +86,12 @@ public:
      * cluster's map, kept for a cluster feed made later. */
     void set_perf(const FeedConfig::Perf &p);
     bool full_live() const { return base_.full_live; }
+    bool whole_panel() const { return cluster_ && cluster_->whole_panel(); }
+    bool full_panel_configured() const { return cluster_ && cluster_->full_panel_configured(); }
+    bool hosted() const { return cluster_ && cluster_->hosted_map(); }
+    /* An actual manoeuvre card layer over the cluster map, as opposed to a
+     * saved card setting without guidance or a live map. */
+    bool card_visible() const { return cluster_ && cluster_->card_drawn(); }
     int hud_offset_x() const { return base_.hud_offset_x; }
     int hud_offset_y() const { return base_.hud_offset_y; }
     /* The cluster map layer's guide_hold. */

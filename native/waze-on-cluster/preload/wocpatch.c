@@ -1970,6 +1970,7 @@ enum { LG_W, LG_H, LG_MMW, LG_MMH, LG_SW, LG_SH, LG_SX, LG_SY };
 #define LAY_FILE_MAX (1024 * 1024)   /* catalogue bytes read at most (layouts.js MAX_BYTES) */
 #define LAY_DISPLAYS_MAX 8
 #define LAY_CB_MAX 0x400
+#include "panel_layout.h"
 #define LAY_PANEL_W 1920
 #define LAY_PANEL_H 720
 #define LAY_SHORT_MS 30000
@@ -2003,7 +2004,7 @@ static char lay_gen[24];                  /* the catalogue gen declared */
 static char lay_fell[24];                 /* the built-ins in place of this catalogue ("-": one not read) */
 static char lay_fell_said[24];            /* lay_fell as the session file says it */
 static char lay_refused_gen[24];          /* a catalogue the phone or Cinemo refused */
-static int lay_builtins_refused, lay_cinemo_refused, lay_phone_refused;
+static int lay_builtins_refused, lay_cinemo_refused, lay_phone_refused, lay_dash_refused;
 static const char lay_phone[] = "woc/phone";
 static void *lay_info, *lay_self;         /* carplay's last info and object */
 static int lay_ino = -1, lay_wd_run = -1, lay_wd_view = -1, lay_wd_cat = -1, lay_main, lay_main_bad;
@@ -2124,6 +2125,18 @@ static void lay_drop_table(void) {
 
 /* Cinemo keeps all the indices until disconnect, even if the last area
  * has to be withdrawn from the render during this connection. */
+/* Only the stock iDrive 7 IC_MID display has these dashboard layouts.
+ * The full image stays intact. Only the phone's safe rectangle changes. */
+static int lay_mid(const uint32_t *g) {
+    return g[LG_W] == LAY_PANEL_W && g[LG_H] == LAY_PANEL_H && g[LG_MMW] == 244 && g[LG_MMH] == 92 &&
+           g[LG_SW] == 504 && g[LG_SH] == 456 && g[LG_SX] == 708 && g[LG_SY] == 153;
+}
+
+/* Keep the indices assigned by Cinemo when withdrawing these two built-ins. */
+static int lay_dash(unsigned index) {
+    return (index == 2 || index == 3) && lay_mid(lp.g);
+}
+
 static int lay_available(void) {
     return lay_phone_refused && lay_n && !strcmp(lay_tab[lay_n - 1].ids, lay_phone) ? lay_n - 1 : lay_n;
 }
@@ -2145,6 +2158,7 @@ static void lay_session_file(const char *why) {
     else if (lay_fell[0]) len = appendf(t, cap, len, "gen builtin fallback %s\n", lay_fell);
     else len = appendf(t, cap, len, "gen builtin\n");
     for (int i = 0, n = lay_available(); i < n; i++) {
+        if (lay_dash_refused && lay_dash(i)) continue;
         const struct lay_area *a = &lay_tab[i];
         len = appendf(t, cap, len, "area %d %u %u 0 0 %u %u %u %u %s\n", i, a->w, a->h, a->sw, a->sh, a->sx, a->sy, a->ids);
     }
@@ -2296,11 +2310,17 @@ static struct lay_area *lay_build(int *n, int *kind, char *gen, size_t gcap) {
     else if (got == 0) snprintf(lay_fell, sizeof lay_fell, "%s", gen);
     else if (got == -1 && strncmp(why, "no catalogue", 12) != 0) snprintf(lay_fell, sizeof lay_fell, "%s", gen[0] ? gen : "-");
     if (got == -1) { static char said[160]; if (strcmp(said, why) != 0) { snprintf(said, sizeof said, "%s", why); lay_say("%s: the built-in layouts alone", why); } }
-    struct lay_area *t = calloc((size_t)(*kind == 2 ? ne : 0) + 3, sizeof *t);
+    const int mid = lay_mid(g);
+    struct lay_area *t = calloc((size_t)(*kind == 2 ? ne : 0) + (mid ? 5 : 3), sizeof *t);
     if (!t) { free(e); return NULL; }
     t[0] = (struct lay_area){ g[LG_W], g[LG_H], g[LG_SW], g[LG_SH], g[LG_SX], g[LG_SY], strdup("woc/map") };
     t[1] = (struct lay_area){ LAY_PANEL_W, LAY_PANEL_H, LAY_PANEL_W, LAY_PANEL_H, 0, 0, strdup("woc/panel") };
     int k = 2, dropped = 0, oom = !t[0].ids || !t[1].ids;
+    if (mid) {
+        t[k++] = (struct lay_area){ LAY_PANEL_W, LAY_PANEL_H, PANEL_DASH_W, PANEL_DASH_H, PANEL_DASH_X, PANEL_DASH_Y, strdup("woc/dash") };
+        t[k++] = (struct lay_area){ LAY_PANEL_W, LAY_PANEL_H, PANEL_CARD_W, PANEL_CARD_H, PANEL_CARD_X, PANEL_CARD_Y, strdup("woc/dash-card") };
+        oom = oom || !t[2].ids || !t[3].ids;
+    }
     for (int i = 0; *kind == 2 && !oom && i < ne; i++) {
         int j = 0;
         for (; j < k; j++) {
@@ -2323,14 +2343,13 @@ static struct lay_area *lay_build(int *n, int *kind, char *gen, size_t gcap) {
     }
     free(e);
     if (oom) { lay_free(t, k); return NULL; }
-    /* Only the standard map-alone layout (safe_area.js) needs a second
-     * page. Give it its own index after the catalogue: a host can use
-     * this same geometry with the map alone, and keeps its place. */
-    if (!lay_phone_refused && k < LAY_MAX && g[LG_W] == 1088 && g[LG_H] == 480 &&
-        g[LG_SW] == 8 && g[LG_SH] == 368 && g[LG_SX] == 534 && g[LG_SY] == 72 &&
-        __atomic_load_n(&kf_obj, __ATOMIC_ACQUIRE) == lay_self) {
+    /* The phone page must remain last, so it alone can be withdrawn. */
+    const int central = g[LG_W] == 1088 && g[LG_H] == 480 && g[LG_SW] == 8 && g[LG_SH] == 368 &&
+                        g[LG_SX] == 534 && g[LG_SY] == 72;
+    if (!lay_phone_refused && k < LAY_MAX && (central || mid) && __atomic_load_n(&kf_obj, __ATOMIC_ACQUIRE) == lay_self) {
         char *id = strdup(lay_phone);
-        if (id) t[k++] = (struct lay_area){ 1088, 480, 504, 368, 286, 72, id };
+        if (id) t[k++] = mid ? (struct lay_area){ LAY_PANEL_W, LAY_PANEL_H, PANEL_PHONE_W, PANEL_PHONE_H, PANEL_PHONE_X, PANEL_PHONE_Y, id }
+                             : (struct lay_area){ 1088, 480, 504, 368, 286, 72, id };
     }
     if (dropped) lay_say("the catalogue %s: %d layouts left out, %d areas at most", gen, dropped, LAY_MAX);
     *n = k;
@@ -2396,8 +2415,10 @@ static int lay_cluster(void *info, unsigned char **out, int *n, int *at, char *u
                  lay_u32(e, f[LF_PX] + 4), lay_u32(e, f[LF_PX]), lay_u32(e, f[LF_MM] + 4), lay_u32(e, f[LF_MM]), (unsigned long)an,
                  area && (lay_u32(head, 0) != g[LG_W] || lay_u32(head, 4) != g[LG_H] || lay_u32(head, 8) || lay_u32(head, 12)) ? " (another size)" : "",
                  sa[0], sa[1], sa[2], sa[3], (unsigned long)jn);
-        if (lay_u32(e, f[LF_PX]) != g[LG_H] || lay_u32(e, f[LF_PX] + 4) != g[LG_W] || lay_u32(e, f[LF_MM]) != g[LG_MMH] ||
-            lay_u32(e, f[LF_MM] + 4) != g[LG_MMW] || jn != 0 || !area || !safe)
+        if (lay_u32(e, f[LF_PX]) != g[LG_H] || lay_u32(e, f[LF_PX] + 4) != g[LG_W] || jn != 0 || !area || !safe)
+            continue;
+        const uint32_t mmw = lay_u32(e, f[LF_MM] + 4), mmh = lay_u32(e, f[LF_MM]);
+        if (lay_mid(g) ? (!mmw || !mmh || mmw > 1000 || mmh > 1000) : (mmw != g[LG_MMW] || mmh != g[LG_MMH]))
             continue;
         if (lay_u32(head, 0) != g[LG_W] || lay_u32(head, 4) != g[LG_H] || lay_u32(head, 8) || lay_u32(head, 12) || sa[0] != g[LG_SW] ||
             sa[1] != g[LG_SH] || sa[2] != g[LG_SX] || sa[3] != g[LG_SY])
@@ -2519,11 +2540,14 @@ static int lay_declare(void *self, void *info, int ours) {
     lay_put32(e, f[LF_INIT], 0);
     lay_put64(e, f[LF_ADJ], (uint64_t)(uintptr_t)adj);
     lay_put64(e, f[LF_NADJ], (uint64_t)(n - 1));
-    /* each size as carplay's info holds it: height, then width */
-    lay_put32(e, f[LF_MM], (lp.g[LG_MMH] * LAY_PANEL_H + lp.g[LG_H] / 2) / lp.g[LG_H]);
-    lay_put32(e, f[LF_MM] + 4, (lp.g[LG_MMW] * LAY_PANEL_W + lp.g[LG_W] / 2) / lp.g[LG_W]);
-    lay_put32(e, f[LF_PX], LAY_PANEL_H);
-    lay_put32(e, f[LF_PX] + 4, LAY_PANEL_W);
+    /* IC_MID already has the final pixel size and physical pitch. */
+    if (!lay_mid(lp.g)) {
+        /* each size as carplay's info holds it: height, then width */
+        lay_put32(e, f[LF_MM], (lp.g[LG_MMH] * LAY_PANEL_H + lp.g[LG_H] / 2) / lp.g[LG_H]);
+        lay_put32(e, f[LF_MM] + 4, (lp.g[LG_MMW] * LAY_PANEL_W + lp.g[LG_W] / 2) / lp.g[LG_W]);
+        lay_put32(e, f[LF_PX], LAY_PANEL_H);
+        lay_put32(e, f[LF_PX] + 4, LAY_PANEL_W);
+    }
     /* the displays carplay's info points at: ours for the call, then back */
     void **slot = (void **)((char *)info + f[LF_DISPLAYS]), *was = *slot;
     *slot = disp;
@@ -2694,7 +2718,7 @@ static void lay_select(unsigned long seq, unsigned index) {
     lay_pending = 0;
     /* carplay's own table took over: no area of ours to switch to */
     if (__atomic_load_n(&lay_sir_offmain, __ATOMIC_ACQUIRE)) { lay_active(seq, index, -1); return; }
-    if (!orig || !uuid[0] || index >= (unsigned)lay_available()) {
+    if (!orig || !uuid[0] || index >= (unsigned)lay_available() || (lay_dash_refused && lay_dash(index))) {
         lay_active(seq, index, -1);
         lay_say("select %lu %u: no such area (%d declared)", seq, index, lay_n);
         return;
@@ -2714,13 +2738,22 @@ static void lay_select(unsigned long seq, unsigned index) {
     int r = ((lay_uva_fn)orig[lay_slot_uva])(obj, uuid, 0, index, adj + index + 1, k);
     lay_calls++;
     lay_active(seq, index, r);
+    if (lay_mid(lp.g)) {
+        const struct lay_area *a = &lay_tab[index];
+        lay_say("panel select %lu %.48s safe %ux%u+%u+%u result 0x%x", seq, a->ids, a->sw, a->sh, a->sx, a->sy, (unsigned)r);
+    }
     if (lay_calls <= 3 || r != lay_last_r || lay_calls % 20 == 0)
         lay_say("select %lu: UpdateViewArea(\"%s\", 0, %u, %u others) returned 0x%x (%u calls)", seq, uuid, index, k, (unsigned)r, lay_calls);
     lay_last_r = r;
     int phone = !strcmp(lay_tab[index].ids, lay_phone);
     if (r == 0xd) { lay_pending = 1; lay_pend_seq = seq; lay_pend_index = index; }
     else if (r && phone) lay_event('p');
-    else if (r == 0) {
+    else if (r && lay_dash(index)) {
+        lay_dash_refused = 1;
+        lay_took_index = -1;
+        lay_say("dashboard selection refused, withdrawing both dashboard areas");
+        lay_session_file("");
+    } else if (r == 0) {
         lay_took_index = index;
         lay_took_seq = seq;
         lay_page(obj, orig, uuid, phone);

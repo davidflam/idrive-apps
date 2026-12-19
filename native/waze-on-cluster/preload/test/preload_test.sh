@@ -441,6 +441,37 @@ grep -q '^area 0 1088 480 0 0 8 368 534 72 woc/map$' "$LW/run/carplay.session" &
 grep -q 'layouts: on: SetInitialInfoResponse slot 22, SetCallbacks slot 21, UpdateViewArea slot 31' "$W/err" && grep -q 'layouts: 3 areas declared for the cluster dd44b566' "$W/err" \
     && ok "layouts: stderr names the slots and the areas" || bad "layouts stderr: $(cat "$W/err")"
 
+# Full-panel layouts use the stock display as area zero. Exercise the
+# same-size switches and the two ways negotiation can fall back to it.
+GEOM="780 2d0 f4 5c 1f8 1c8 2c4 99" lplan "$W/mid"
+out=$(export WOC_TEST_MID=1; lrun "$W/mid" 1000 "50:ev=i" "100:ev=s" "150:map" \
+    "220:req=select 1 2" "380:req=select 2 3" "550:req=select 3 4" "710:req=select 4 0")
+case "$out" in *"areas 5 px 1920x720 mm 234x88 init 0 adj 4"*"uva 4 index 0 others 4"*) ;;
+    *) bad "layouts: panel dimensions or transitions: $out $(cat "$W/err")";; esac
+grep -q '^area 0 1920 720 0 0 504 456 708 153 woc/map$' "$LW/run/carplay.session" &&
+    grep -q '^area 2 1920 720 0 0 816 456 552 152 woc/dash$' "$LW/run/carplay.session" &&
+    grep -q '^area 3 1920 720 0 0 816 336 552 272 woc/dash-card$' "$LW/run/carplay.session" &&
+    grep -q '^area 4 1920 720 0 0 800 448 560 160 woc/phone$' "$LW/run/carplay.session" &&
+    grep -q 'panel select 2 woc/dash-card safe 816x336+552+272 result 0x0' "$W/err" &&
+    grep -q '^show cluster maps:/car/instrumentcluster?showETA=yes' "$W/err" &&
+    ok "layouts: IC_MID preserves pitch and switches dashboard, local card, phone page and stock" ||
+    bad "layouts: panel areas $(cat "$LW/run/carplay.session" "$W/err")"
+out=$(export WOC_TEST_MID=wrong; lrun "$W/mid" 250)
+case "$out" in *"areas 1 px 1920x720 mm 234x88"*) ok "layouts: another safe area keeps the original display";;
+    *) bad "layouts: panel mismatch: $out";; esac
+out=$(export WOC_TEST_MID=1 WOC_TEST_LAY=refuse; lrun "$W/mid" 250)
+case "$out" in *"areas 1 px 1920x720 mm 234x88"*"safe 504x456+708+153"*) ok "layouts: refusal restores IC_MID";;
+    *) bad "layouts: panel refusal: $out";; esac
+
+out=$(export WOC_TEST_MID=1 WOC_TEST_LAY=refuse-select; lrun "$W/mid" 750 "50:ev=i" "100:ev=s" "150:map" \
+    "220:req=select 1 2" "370:req=select 2 3" "530:req=select 3 0")
+! grep -q 'woc/dash' "$LW/run/carplay.session" &&
+    grep -q '^area 4 .* woc/phone$' "$LW/run/carplay.session" &&
+    grep -q 'panel select 3 woc/map safe 504x456+708+153 result 0x0' "$W/err" &&
+    echo "$out" | grep -q 'uva 2 index 0 others 4' &&
+    ok "layouts: refused dashboard withdrawn, stale request ignored and stock selectable" ||
+    bad "layouts: panel select refusal: $out $(cat "$W/err")"
+
 mapurl='maps:/car/instrumentcluster/map'
 phoneurl='maps:/car/instrumentcluster?showETA=yes'
 out=$(lrun "$W/pl" 900 "50:ev=i" "100:ev=s" "150:map" "200:req=select 1 0" "300:req=select 2 2" "400:main" "500:recover" "600:map" "700:req=select 3 0" "800:map")

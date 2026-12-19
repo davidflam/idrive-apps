@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Negotiate full-panel CarPlay safe areas for the iDrive 7 dashboard, its
+turn card and the phone's own directions. Keep the original display size
+and restore the stock map layout when the dashboard goes away. Withdraw
+the dashboard layouts if the display rejects a live switch.
+
 Measure how long decoded pictures wait for the main loop and how many are
 replaced there by a newer picture. Keep the latest-picture hand-off unchanged.
 

@@ -1502,8 +1502,9 @@ afresh.
 ### CarPlay's cluster map layouts
 
 The cluster map has several layouts: `woc/map`, the map this tool shows
-(Edit 4's 1088x480 with its safe area), `woc/panel`, the whole 1920x720
-cluster, `woc/phone` for the map app's own turn card where supported, and
+(Edit 4's 1088x480 or IC_MID's stock 1920x720 with its safe area),
+`woc/panel`, the whole 1920x720 cluster, `woc/dash` and `woc/dash-card`
+on the iDrive 7 full panel, `woc/phone` for the map app's own turn card where supported, and
 those apps and tools register (the catalogue below). CarPlay
 carries them as view areas of one 1920x720 cluster stream: the phone learns
 them once, at its connection, and switches between them live, without a
@@ -1511,7 +1512,8 @@ reconnect, when carplay calls `UpdateViewArea`. The render (`src/`) crops
 the active area out of the stream.
 
 **The plan's line.** Where the plan advertises the map's geometry (the high
-panel at 1088x480, any safe area) and Cinemo's CarPlay library is located,
+panel at 1088x480, any safe area, or IC_MID on iDrive 7 with the map
+ShowUI URL) and Cinemo's CarPlay library is located,
 carplay's plan holds one more line before `end`:
 
 ```
@@ -1563,7 +1565,10 @@ is used unless the library loaded is the build the line names.
   started the cluster stream with where it has. Cinemo gets a copy of the
   displays whose cluster entry has the layouts' areas, area 0 initial,
   every other area adjacent, the pixel size 1920x720 and a physical size
-  at the same pitch (244x92 mm). The info's displays pointer points at the
+  at the same pitch (244x92 mm for IC_HIGH). IC_MID must already be
+  1920x720 with safe area 504x456 at (708,153). The plan uses nominal
+  244x92 mm there and the display retains its reported physical size.
+  The info's displays pointer points at the
   copy for the call, as Cinemo copies everything during it, and is put
   back. If Cinemo refuses a table with `woc/phone`, it gets the same
   layouts without that area. When Cinemo refuses the catalogue's areas, the

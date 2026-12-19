@@ -172,6 +172,80 @@ int main()
         expect(!st.has_phone_layout(), "a session without the full page takes the option away");
     }
     {
+        static const char kDashboard[] =
+            "woclayoutsession 1\n"
+            "pid 1\n"
+            "gen dashboard\n"
+            "area 0 1920 720 0 0 504 456 708 153 woc/map\n"
+            "area 1 1920 720 0 0 1920 720 0 0 woc/panel\n"
+            "area 2 1920 720 0 0 816 456 552 152 woc/dash\n"
+            "area 3 1920 720 0 0 816 336 552 272 woc/dash-card\n"
+            "area 4 1920 720 0 0 800 448 560 160 woc/phone\n"
+            "end\n";
+        LayoutState st(1536, 576);
+        st.set_session(session(kDashboard), 1000);
+        const LayoutCrop map_crop = st.serve().crop;
+        expect(st.dashboard_layout(false) == kDashLayout && st.dashboard_layout(true) == kDashCardLayout,
+               "dashboard: its announced layouts selected with and without our card");
+        expect(st.carplay_layout("host/wide", true, true, true, true) == "host/wide" &&
+                   st.carplay_layout("", true, true, true, true).empty(),
+               "dashboard: an explicit host wins and an empty hosted layout stays on the ordinary map");
+        expect(st.carplay_layout("", false, false, false, true).empty(),
+               "dashboard: a HUD-only feed or lost heartbeat leaves the ordinary map selected");
+        expect(st.carplay_layout("", true, false, true, true) == kPhoneLayout &&
+                   st.carplay_layout("", false, false, true, false) == kDashLayout &&
+                   st.carplay_layout("", false, false, true, true) == kDashCardLayout,
+               "dashboard: phone, dashboard and its visible card have their intended priority");
+        std::string req;
+        st.set_desired(st.dashboard_layout(false));
+        expect(st.request(1010, &req) && req == "select 1010 2\n", "dashboard: its area asked");
+        expect(!st.notice(notice(1920, 720, 1020)) && st.serve().id == kDashLayout &&
+                   st.serve().crop == map_crop && st.serve().crop.out_w == 1536 && st.serve().crop.out_h == 576,
+               "dashboard: the map-to-dashboard switch keeps the decoder texture and crop");
+        const LayoutCrop dash_crop = st.serve().crop;
+        st.set_desired(st.dashboard_layout(true));
+        expect(st.request(1030, &req) && req == "select 1030 3\n" && !st.notice(notice(1920, 720, 1040)) &&
+                   st.serve().id == kDashCardLayout && st.serve().crop == dash_crop,
+               "dashboard: the card area switch keeps the decoder texture and crop");
+        st.set_desired(kPhoneLayout);
+        expect(st.request(1050, &req) && req == "select 1050 4\n", "dashboard: the phone's own card takes priority");
+        st.set_desired(st.carplay_layout("", false, false, false, false));
+        expect(st.request(1060, &req) && req == "select 1060 0\n" && !st.notice(notice(1920, 720, 1070)) &&
+                   st.serve().id == kMapLayout && st.serve().crop == map_crop,
+               "dashboard: loss of its live overlay returns to the stock map without a texture change");
+
+        st.set_desired(st.dashboard_layout(true));
+        expect(st.request(1075, &req) && req == "select 1075 3\n", "dashboard: card requested before refusal");
+        st.set_session(session("woclayoutsession 1\npid 1\ngen builtin\n"
+                               "area 0 1920 720 0 0 504 456 708 153 woc/map\n"
+                               "area 1 1920 720 0 0 1920 720 0 0 woc/panel\n"
+                               "area 4 1920 720 0 0 800 448 560 160 woc/phone\nend\n"), 1080);
+        st.set_desired(st.dashboard_layout(true));
+        expect(st.request(1090, &req) && req == "select 1090 0\n" && !st.request(1100, &req),
+               "dashboard: after refusal request stock once, without repeating a rejected switch");
+        st.set_desired(kPhoneLayout);
+        expect(st.request(1110, &req) && req == "select 1110 4\n",
+               "dashboard: withdrawal preserves the original index of the phone page");
+
+        LayoutState old(1536, 576);
+        old.set_session(session("woclayoutsession 1\npid 1\ngen old\n"
+                                "area 0 1920 720 0 0 504 456 708 153 woc/map\n"
+                                "area 1 1920 720 0 0 1920 720 0 0 woc/panel\nend\n"), 1000);
+        expect(old.dashboard_layout(false) == kMapLayout && old.dashboard_layout(true) == kMapLayout,
+               "dashboard: an older session keeps its map safe area instead of asking for the unprotected panel");
+        LayoutState dash_only(1536, 576);
+        dash_only.set_session(session("woclayoutsession 1\npid 1\ngen dash-only\n"
+                                      "area 0 1920 720 0 0 504 456 708 153 woc/map\n"
+                                      "area 2 1920 720 0 0 816 456 552 152 woc/dash\nend\n"), 1000);
+        expect(dash_only.dashboard_layout(true) == kDashLayout,
+               "dashboard: a session without the card variant uses its announced dashboard area");
+        LayoutState map_only(1536, 576);
+        map_only.set_session(session("woclayoutsession 1\npid 1\ngen old\n"
+                                     "area 0 1920 720 0 0 504 456 708 153 woc/map\nend\n"), 1000);
+        expect(map_only.dashboard_layout(true) == kMapLayout,
+               "dashboard: a map-only session is never asked for an unannounced area");
+    }
+    {
         LayoutState st(1088, 480);
         st.set_session(session(kBuiltins), 1000);
         const LayoutServe s0 = st.serve();
