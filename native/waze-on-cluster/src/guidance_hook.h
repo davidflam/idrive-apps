@@ -39,6 +39,7 @@
 #include <stdint.h>
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -100,10 +101,15 @@ public:
      * nothing from now on. */
     void gone(Source s)
     {
+        const bool had_carplay = s == CarPlay && src_[s].pid > 0;
         src_[s] = State();
         if (s == CarPlay) {
             update_ = CarPlayUpdate();
             maneuvers_.clear();
+            described_since_update_.clear();
+            carplay_ended_ = false;
+            if (had_carplay)
+                carplay_epoch_++;
         }
     }
 
@@ -113,6 +119,11 @@ public:
      * guidance state was last inactive). */
     bool active(Source s) const { return src_[s].pid > 0 && src_[s].guiding; }
     int pid(Source s) const { return src_[s].pid; }
+    /* True only after CarPlay explicitly said no route or arrived. */
+    bool carplay_ended() const { return carplay_ended_; }
+    /* Changes whenever cached CarPlay guidance cannot belong to the route
+     * now being described. A caller can discard its own held manoeuvre. */
+    uint64_t carplay_epoch() const { return carplay_epoch_; }
     /* The source whose manoeuvre the card shows for guidingProvider
      * provider: 1 CarPlay's, 2 Android Auto's, each only while it is
      * active. -1: none (any other provider, or not known), the card falls
@@ -133,6 +144,9 @@ private:
     State src_[2];
     CarPlayUpdate update_;
     std::map<uint16_t, CarPlayManeuver> maneuvers_;
+    std::set<uint16_t> described_since_update_;
+    uint64_t carplay_epoch_ = 0;
+    bool carplay_ended_ = false;
 };
 
 }  // namespace woc

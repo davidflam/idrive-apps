@@ -319,15 +319,18 @@ void GuidanceLink::read_hook(int64_t now)
         std::memcpy(&cr, CMSG_DATA(h), sizeof cr);
         if (!hook_uids_.count((uint32_t)cr.uid))
             continue;
-        phone_.on_datagram(hook_buf_.data(), (size_t)n, (int)cr.pid, now);
+        if (card_.receive(hook_buf_.data(), (size_t)n, (int)cr.pid, now))
+            arrival_.clear();
     }
     /* a hook whose process ended says nothing more */
     if (now - alive_checked_ >= 1000) {
         alive_checked_ = now;
         for (PhoneGuidance::Source s : {PhoneGuidance::CarPlay, PhoneGuidance::AndroidAuto}) {
-            const int pid = phone_.pid(s);
+            const int pid = card_.pid(s);
             if (pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) {
-                phone_.gone(s);
+                card_.gone(s);
+                if (s == PhoneGuidance::CarPlay && card_.box.provider() == 1)
+                    arrival_.clear();
                 log_info("guidance: %s's hook ended with its process (%d)", s == PhoneGuidance::CarPlay ? "CarPlay" : "Android Auto",
                          pid);
             }
@@ -345,7 +348,7 @@ void GuidanceLink::on_availability(bool up)
         if (up)
             up_since_ = std::chrono::steady_clock::now();
         else
-            card_.clear_box();   /* no box: nothing to hold either */
+            card_.box.clear_box();   /* no box: nothing to hold either */
     }
     log_info("guidance: the navigation's route box %s", up ? "offered" : "gone");
     wake();
@@ -361,7 +364,7 @@ void GuidanceLink::on_guide_availability(bool up)
         if (up) {
             guide_up_since_ = std::chrono::steady_clock::now();
         } else {
-            card_.set_state(-1);
+            card_.box.set_state(-1);
             card_.set_provider(-1);
             provider_.store(-1);
             guiding_.store(-1);
@@ -475,15 +478,15 @@ void GuidanceLink::on_guiding(const std::shared_ptr<vsomeip::message> &msg, bool
     int was, now, before;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        was = card_.guiding();
-        before = provider ? card_.provider() : card_.state();
+        was = card_.box.guiding();
+        before = provider ? card_.box.provider() : card_.box.state();
         if (provider)
             card_.set_provider(v);
         else
-            card_.set_state(v);
-        now = card_.guiding();
+            card_.box.set_state(v);
+        now = card_.box.guiding();
         guiding_.store(now);
-        bmw_route_.store(card_.bmw_route());
+        bmw_route_.store(card_.box.bmw_route());
         arrival_.guiding(was, now);
         if (provider) {
             arrival_.provider(before, v);
@@ -556,7 +559,7 @@ void GuidanceLink::on_message(const std::shared_ptr<vsomeip::message> &msg)
         }
         /* the list mid-rebuild: the box keeps what it had */
         if (whole)
-            card_.set_box(m, steady_ms());
+            card_.box.set_box(m, steady_ms());
     }
     wake();
 }
@@ -569,7 +572,9 @@ bool GuidanceLink::take(Maneuver *m)
     while (read(wake_[0], buf, sizeof buf) > 0) {
     }
     bool subscribe = false, guide_subscribe = false, kombi_subscribe = false, changed = false, first = false;
-    int source = -1;
+    CardSelection selection;
+    int provider;
+    bool box_present;
     std::set<uint32_t> events, units;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -594,21 +599,14 @@ bool GuidanceLink::take(Maneuver *m)
         units.swap(new_units_);
         logged_events_.insert(events.begin(), events.end());
         logged_units_.insert(units.begin(), units.end());
-        /* the phone's own guidance while its hook reports, else the box's,
-         * each pass, as a hold's time runs out too (guided_card.h) */
         const int64_t now_ms = steady_ms();
         read_hook(now_ms);
-        source = phone_.pick(card_.provider());
-        Maneuver shown;
-        if (source >= 0) {
-            const std::vector<Maneuver> &list = phone_.list((PhoneGuidance::Source)source);
-            if (!list.empty())
-                shown = list.front();
-        } else {
-            shown = card_.shown(now_ms);
-        }
-        on_hook_.store(source >= 0);
-        if (shown.kind != Maneuver::None && card_.guiding() != 0) {
+        selection = card_.select(now_ms, nav_view_.load());
+        provider = card_.box.provider();
+        box_present = card_.box.current().kind != Maneuver::None;
+        Maneuver &shown = selection.turn;
+        on_hook_.store(selection.from_phone());
+        if (shown.kind != Maneuver::None && card_.box.guiding() != 0) {
             shown.arrival = arrival_.time();
             shown.remaining = arrival_.left();
         }
@@ -646,11 +644,11 @@ bool GuidanceLink::take(Maneuver *m)
     }
     if (first)
         log_info("guidance: the first route box for the cluster came");
-    if (source != hook_source_) {
-        hook_source_ = source;
-        log_info("guidance: the turn card follows %s", source == PhoneGuidance::CarPlay       ? "CarPlay's own guidance"
-                                                       : source == PhoneGuidance::AndroidAuto ? "Android Auto's own guidance"
-                                                                                              : "the navigation's route box");
+    if (selection.source != logged_source_ || logged_reason_ != selection.reason) {
+        logged_source_ = selection.source;
+        logged_reason_ = selection.reason;
+        log_info("guidance: turn card source=%s reason=%s provider=%d bmw_box=%d",
+                 selection.name(), selection.reason, provider, box_present ? 1 : 0);
     }
     for (uint32_t k : events)
         log_info("guidance: route box event kind %u, direction %u, not known yet: a plain mark on the card",

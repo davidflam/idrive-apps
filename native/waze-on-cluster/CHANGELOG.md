@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Prefer a usable CarPlay manoeuvre, then the current BMW route box when
+the phone has no instruction. Discard obsolete turns on route changes.
+Log changes in the selected source and why an instruction is missing.
+
 Negotiate full-panel CarPlay safe areas for the iDrive 7 dashboard, its
 turn card and the phone's own directions. Keep the original display size
 and restore the stock map layout when the dashboard goes away. Withdraw

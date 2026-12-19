@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "card_guidance.h"
 #include "event_payload.h"
 #include "guidance_hook.h"
 
@@ -188,12 +189,14 @@ int main()
 
     {
         PhoneGuidance g;
+        ok("a new CarPlay process starts its own lifecycle", g.carplay_epoch() == 0 && !g.carplay_ended());
         /* six manoeuvres, each with its own distance from the one before */
         ok("CarPlay's manoeuvres come before the update that lists them",
            feed(&g, maneuver(4, 2, "Rua Um", "120", 2)) && feed(&g, maneuver(5, 1, "Rua Dois", "450", 2)) &&
                feed(&g, maneuver(6, 49, "Rua Tres", "1.2", 0)) && feed(&g, maneuver(7, 13, "A1", "3", 0)) &&
                feed(&g, maneuver(8, 30, "Rotunda", "800", 2, 0, 90)) && feed(&g, maneuver(9, 12, "", "50", 2, 0, 0x7FFF, "Destino")));
-        ok("before an update: not active", !g.active(PhoneGuidance::CarPlay) && g.pick(1) == -1);
+        ok("before an update: not active", !g.active(PhoneGuidance::CarPlay) && g.pick(1) == -1 &&
+                                                   g.carplay_epoch() == 0);
         feed(&g, update(1, "300", 2, {4, 5, 6, 7, 8, 9}));
         const std::vector<Maneuver> &l = g.list(PhoneGuidance::CarPlay);
         ok("the current list in order, all six", l.size() == 6 && l[0].kind == Maneuver::Right && l[1].kind == Maneuver::Left &&
@@ -216,18 +219,89 @@ int main()
                                                                     g.list(PhoneGuidance::CarPlay)[0].distance == "90 m");
         feed(&g, update(5, "90", 2, {12, 13}));
         ok("rerouting, the new manoeuvres not described yet: an empty list, still active",
-           g.list(PhoneGuidance::CarPlay).empty() && g.active(PhoneGuidance::CarPlay));
+           g.list(PhoneGuidance::CarPlay).empty() && g.active(PhoneGuidance::CarPlay) &&
+               g.carplay_epoch() == 1 && !g.carplay_ended());
+        feed(&g, update(5, "80", 2, {12, 13}));
+        ok("another update in the same recalculation keeps its lifecycle",
+           g.carplay_epoch() == 1 && g.list(PhoneGuidance::CarPlay).empty());
         feed(&g, maneuver(12, 47, "Rua Nova"));
         ok("described: the list again, cut before the one not described",
            g.list(PhoneGuidance::CarPlay).size() == 1 && g.list(PhoneGuidance::CarPlay)[0].kind == Maneuver::SharpLeft);
         feed(&g, update(2, "", 2, {}));
         ok("arrived: no manoeuvre, not active", g.list(PhoneGuidance::CarPlay).empty() && !g.active(PhoneGuidance::CarPlay) &&
-                                                    g.pick(1) == -1);
+                                                    g.pick(1) == -1 && g.carplay_ended() && g.carplay_epoch() == 2);
         feed(&g, update(1, "100", 2, {12}));
-        ok("the manoeuvres forgotten on arriving", g.list(PhoneGuidance::CarPlay).empty());
+        ok("the manoeuvres forgotten on arriving", g.list(PhoneGuidance::CarPlay).empty() && !g.carplay_ended());
         feed(&g, maneuver(12, 47, "Rua Nova"));
         g.gone(PhoneGuidance::CarPlay);
-        ok("its process gone: not active, the route box again", !g.active(PhoneGuidance::CarPlay) && g.pick(1) == -1 && g.pick(-1) == -1);
+        g.gone(PhoneGuidance::CarPlay);
+        ok("its process gone: not active, the route box again",
+           !g.active(PhoneGuidance::CarPlay) && g.pick(1) == -1 && g.pick(-1) == -1 &&
+               g.carplay_epoch() == 3 && !g.carplay_ended());
+    }
+    {
+        PhoneGuidance g;
+        feed(&g, maneuver(7, 1, "Rua Antiga", "500", 2));
+        feed(&g, update(1, "400", 2, {7}));
+        ok("the first route uses the first description", g.list(PhoneGuidance::CarPlay).size() == 1 &&
+                                                                  g.list(PhoneGuidance::CarPlay)[0].road == "Rua Antiga");
+        feed(&g, update(5, "", 2, {}, 1));   /* state only, before the new list */
+        feed(&g, maneuver(7, 2, "Rua Nova", "0.3", 0));
+        feed(&g, update(1, "", 2, {7}, 1 | 128));   /* list and state, no distance or units */
+        ok("a reused index after recalculation has only the new description and no stale next distance",
+           g.list(PhoneGuidance::CarPlay).size() == 1 && g.list(PhoneGuidance::CarPlay)[0].kind == Maneuver::Right &&
+               g.list(PhoneGuidance::CarPlay)[0].road == "Rua Nova" && g.list(PhoneGuidance::CarPlay)[0].distance.empty());
+        Dgram road_only(kHookCarPlayManeuver);
+        road_only.u16(2).u16(7).u8(0).u8(0).u8(0).u16(0).u32(0).u8(0).str("").str("Rua Novíssima").str("").u8(0);
+        feed(&g, road_only);
+        ok("a partial description update keeps the turn and replaces the road",
+           g.list(PhoneGuidance::CarPlay).size() == 1 && g.list(PhoneGuidance::CarPlay)[0].kind == Maneuver::Right &&
+               g.list(PhoneGuidance::CarPlay)[0].road == "Rua Novíssima");
+        feed(&g, update(0, "", 0, {}, 1));
+        const uint64_t ended_epoch = g.carplay_epoch();
+        feed(&g, update(0, "", 0, {}, 1));
+        ok("repeated no-route updates end one lifecycle only",
+           ended_epoch == 2 && g.carplay_epoch() == ended_epoch && g.carplay_ended());
+        feed(&g, maneuver(7, 49, "Terceira Rota"), 101);
+        feed(&g, update(1, "50", 2, {7}), 101);
+        ok("another process cannot reuse the preceding process's decoded item",
+           g.carplay_epoch() == 3 && g.list(PhoneGuidance::CarPlay).size() == 1 &&
+               g.list(PhoneGuidance::CarPlay)[0].kind == Maneuver::SlightLeft &&
+               g.list(PhoneGuidance::CarPlay)[0].road == "Terceira Rota");
+    }
+    {
+        PhoneGuidance g;
+        feed(&g, maneuver(1, 1, "Rota antiga", "900", 2));
+        feed(&g, update(1, "800", 2, {1}));
+        feed(&g, maneuver(2, 2, "Descrição antecipada", "400", 2));
+        feed(&g, update(5, "300", 2, {2}));
+        ok("a fresh description immediately before rerouting belongs to the new route",
+           g.list(PhoneGuidance::CarPlay).size() == 1 && g.list(PhoneGuidance::CarPlay)[0].kind == Maneuver::Right &&
+               g.list(PhoneGuidance::CarPlay)[0].road == "Descrição antecipada");
+        feed(&g, update(1, "", 2, {}, 128));
+        ok("an explicit empty list clears the distance and cached indexes",
+           g.list(PhoneGuidance::CarPlay).empty());
+        feed(&g, update(1, "", 2, {2}, 128));
+        ok("a cached index cannot reappear after an explicit empty list",
+           g.list(PhoneGuidance::CarPlay).empty());
+        feed(&g, maneuver(2, 49, "Depois do vazio"));
+        ok("a fresh description can repopulate the current list",
+           g.list(PhoneGuidance::CarPlay).size() == 1 &&
+               g.list(PhoneGuidance::CarPlay)[0].kind == Maneuver::SlightLeft &&
+               g.list(PhoneGuidance::CarPlay)[0].distance.empty());
+        feed(&g, update(2, "999", 0, {2}));
+        feed(&g, update(1, "", 2, {2}, 1 | 128));
+        ok("fields carried by an arrived packet are not reused by a later route",
+           g.list(PhoneGuidance::CarPlay).empty());
+    }
+    {
+        PhoneGuidance g;
+        feed(&g, maneuver(4, 1, "Rota anterior"));
+        feed(&g, update(1, "200", 2, {4}));
+        feed(&g, maneuver(4, 1, "Ainda a rota anterior"));
+        feed(&g, update(5, "100", 2, {4}));
+        ok("an index in the preceding list is not retained across rerouting",
+           g.list(PhoneGuidance::CarPlay).empty());
     }
     {
         PhoneGuidance g;
@@ -258,6 +332,98 @@ int main()
         ok("a list cut short: ignored", g.list(PhoneGuidance::AndroidAuto).empty() && !g.active(PhoneGuidance::AndroidAuto));
         ok("a payload of garbage: no fault", feed(&g, someip(13, std::vector<uint8_t>(64, 0xFF)), 200, 60));
         ok("another method: nothing changes", feed(&g, someip(12, {0, 0, 0, 1}), 200, 70) && !g.active(PhoneGuidance::AndroidAuto));
+    }
+
+    {
+        PhoneGuidance g;
+        feed(&g, maneuver(1, 2, "Old turn"));
+        feed(&g, update(1, "123", 2, {1}));
+        feed(&g, update(3, "", 0, {}, 1));
+        feed(&g, update(1, "", 0, {1}, 1 | 128));
+        ok("loading another route in the same process forgets the old turn", g.list(PhoneGuidance::CarPlay).empty());
+        feed(&g, update(1, "999", 2, {}));
+        feed(&g, maneuver(1, 1, "Fresh turn"));
+        feed(&g, update(1, "", 0, {1}, 128));
+        const auto &list = g.list(PhoneGuidance::CarPlay);
+        ok("distance on an empty list cannot leak into a later instruction", list.size() == 1 &&
+           list.front().road == "Fresh turn" && list.front().distance.empty());
+    }
+    {
+        CardGuidance g;
+        int64_t now = 100;
+        const auto send = [&](const Dgram &d, int pid = 101) {
+            return g.receive(d.b.data(), d.b.size(), pid, ++now);
+        };
+        const auto pick = [&]() { return g.select(now, kNavViewMap); };
+        Maneuver bmw;
+        bmw.kind = Maneuver::Left;
+        bmw.road = "BMW";
+        g.set_provider(1);
+        g.box.set_box(bmw, now);
+        ok("selection: a BMW turn when the phone sends no guidance", pick().turn == bmw && !pick().from_phone());
+        send(update(1, "", 2, {}));
+        ok("selection: active CarPlay, empty list, live BMW turn",
+           pick().source == CardSelection::BMW && pick().turn == bmw && !strcmp(pick().reason, "carplay_empty"));
+        g.box.set_box(Maneuver(), ++now);
+        ok("selection: never resurrect a held way out, even within the grace period",
+           g.box.shown(now) == bmw && pick().source == CardSelection::None && pick().turn.kind == Maneuver::None);
+        g.box.set_box(bmw, ++now);
+        send(update(1, "", 2, {4, 5}));
+        send(maneuver(5, 2, "Later"));
+        ok("selection: wait for the first description, never jump to the second turn", pick().turn == bmw);
+        send(maneuver(4, 60, ""));
+        ok("selection: unlabelled generic mark is not a direction",
+           pick().turn == bmw && !strcmp(pick().reason, "carplay_incomplete"));
+        ok("selection: blocked BMW views are diagnosed",
+           !strcmp(g.select(now, kNavViewOff).reason, "bmw_view_off") &&
+           !strcmp(g.select(now, kNavViewAssisted).reason, "bmw_assisted_view"));
+        send(maneuver(4, 2, "Phone"));
+        ok("selection: the phone resumes immediately, a real turn need not have a distance",
+           pick().source == CardSelection::CarPlay && pick().turn.kind == Maneuver::Right &&
+           g.select(now, kNavViewOff).from_phone());
+        ok("selection: reroute clears obsolete BMW and phone turns even when the index repeats",
+           send(update(5, "", 2, {4})) && pick().source == CardSelection::None);
+        g.box.set_box(bmw, ++now);
+        send(update(5, "", 2, {4}));
+        ok("selection: fresh BMW turn during recalculation survives repeated state", pick().turn == bmw);
+        send(maneuver(4, 1, "Next"));
+        ok("selection: new description wins", pick().from_phone() && pick().turn.road == "Next");
+        send(update(1, "", 2, {}));
+        ok("selection: losing a phone turn does not uncover an older BMW turn", pick().source == CardSelection::None);
+        g.box.set_box(bmw, ++now);
+        ok("selection: current box restores the card", pick().turn == bmw);
+        send(update(2, "", 2, {}));
+        g.box.set_box(bmw, ++now);
+        ok("selection: arrival suppresses even a late route box", !strcmp(pick().reason, "carplay_ended") &&
+           pick().source == CardSelection::None);
+        send(update(1, "", 2, {}));
+        ok("selection: fresh route ignores delayed box from completed route", pick().source == CardSelection::None);
+        g.box.set_box(bmw, ++now);
+        send(update(0, "", 2, {}));
+        ok("selection: cancellation takes effect while provider still reports CarPlay", pick().source == CardSelection::None);
+        g.set_provider(0);
+        g.set_provider(1);
+        ok("selection: another navigation app inherits no completed route", pick().source == CardSelection::None);
+        send(maneuver(4, 2, "Phone"));
+        send(update(1, "30", 2, {4}));
+        g.box.set_box(bmw, ++now);
+        send(update(1, "", 2, {}), 102);
+        ok("selection: process change discards both caches", pick().source == CardSelection::None);
+        g.box.set_box(bmw, ++now);
+        g.gone(PhoneGuidance::CarPlay);
+        ok("selection: phone process exit invalidates cached BMW data", pick().source == CardSelection::None);
+        send(update(1, "", 2, {1}));
+        send(maneuver(1, 1, "Phone"));
+        g.set_provider(2);
+        send(someip(11, event_list({turn("200", 4, "AA", 5)})), 200);
+        ok("selection: Android Auto retains its own instructions", pick().source == CardSelection::AndroidAuto);
+        g.set_provider(1);
+        ok("selection: switching back does not resurrect a phone turn", pick().source == CardSelection::None);
+        g.set_provider(0);
+        g.box.set_state(2);
+        g.box.set_box(bmw, ++now);
+        g.box.set_box(Maneuver(), ++now);
+        ok("selection: native BMW guidance keeps its usual hold", pick().turn == bmw);
     }
 
     std::printf(failures ? "%d FAILED\n" : "all ok\n", failures);

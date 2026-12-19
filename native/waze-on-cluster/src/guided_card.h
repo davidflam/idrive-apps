@@ -83,6 +83,8 @@ public:
      * and names the phone in guidingProvider. */
     bool bmw_route() const { return state_ == 2 && provider_ <= 0; }
 
+    const Maneuver &current() const { return box_; }
+
     /* The manoeuvre the card shows at now. */
     Maneuver shown(int64_t now) const
     {

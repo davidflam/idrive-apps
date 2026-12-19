@@ -222,8 +222,8 @@ has is a `?`, and a line that does not fit ends in an ellipsis.
 `make build/host/turn_card_preview` writes every kind of card as one
 picture, `scripts` the road names in each pack's script.
 
-What it shows is the phone's own next manoeuvre, whatever the cluster's
-central display area is set to, while the patch's hooks report it
+The local card prefers the phone's own next manoeuvre, whatever the
+cluster's central display area is set to, while the patch's hooks report it
 (`guidance_socket`, `src/guidance_hook.h`): with CarPlay or Android Auto
 patched in memory, `libwocpatch.so` passes on, in carplay, the iAP2 route
 guidance as the phone sends it (the current list of manoeuvres, each with
@@ -244,6 +244,22 @@ phone says no route is set (CarPlay's routeGuidanceState no route or
 arrived, Android Auto's guidance state inactive); the log has each change of
 where the card's manoeuvre comes from.
 
+**CarPlay with a missing turn.** An active route can have an empty list
+or a first manoeuvre whose description has yet to arrive. In that case
+the local card takes the current BMW route box if it has a direction.
+It never advances to the second item or reuses a held BMW instruction.
+When both sources lack a turn the card disappears. The phone takes over
+again as soon as its first usable turn arrives. An explicit cancellation
+or arrival suppresses the card even if a late BMW update arrives.
+The phone's own **From map app** page remains under the app's control.
+
+In exported logs look for `guidance: turn card source=`. With
+`reason=carplay_empty`, `source=bmw` means the route box supplied the
+turn and `source=none` means the card had no current instruction.
+`carplay_incomplete` identifies a generic mark with no text or distance.
+`bmw_view_off` and `bmw_assisted_view` identify a blocked route box.
+The diagnostic reports transitions and includes no road names.
+
 Otherwise (no hook reporting, among them a carplay whose session or route
 guidance the hook does not recognise, the car's own navigation, a
 navigation app that sends CarPlay no route guidance) the card shows the BMW navigation's
@@ -261,7 +277,7 @@ number once, never the road. The box empties now and then while the
 navigation guides (a route's start, a recalculation); the tool also reads
 whether it guides (Guidance 0xFB1A: guidanceState, event 0x8002, for BMW's
 own route, and guidingProvider, event 0x8015, for CarPlay's or Android
-Auto's), and while it does the card keeps an instruction with no distance
+Auto's), and outside the CarPlay fallback the card keeps an instruction with no distance
 (the way out) through those spells and one with a distance for 2.5 s
 (`src/guided_card.h`). The arrival time, `HH:MM` in bold, over the time
 left (`12 min`, `1 h 05`) in a segment of its own after a thin divider at

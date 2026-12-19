@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The local turn card can show the cluster's current direction when
+CarPlay reports an active route without a usable next turn. The card
+returns to the phone's directions as soon as they arrive.
+
 On iDrive 7, the full-screen map asks compatible CarPlay apps to keep
 navigation between the instruments. When a local turn card appears, the
 usable area starts below it. The phone can also draw its own directions

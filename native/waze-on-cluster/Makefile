@@ -352,7 +352,7 @@ $(BUILD)/host/route_box_test: test/route_box_test.cpp test/event_payload.h src/r
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/route_box_test.cpp src/route_box.cpp
 
 $(BUILD)/host/guidance_hook_test: test/guidance_hook_test.cpp test/event_payload.h src/guidance_hook.cpp src/guidance_hook.h src/route_box.cpp \
-		src/route_box.h src/turn_card.h
+		src/route_box.h src/turn_card.h src/card_guidance.h src/guided_card.h src/cluster_nav_view.h
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/guidance_hook_test.cpp src/guidance_hook.cpp src/route_box.cpp
 

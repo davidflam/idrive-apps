@@ -205,26 +205,106 @@ bool PhoneGuidance::on_datagram(const uint8_t *p, size_t n, int pid, int64_t now
     if (kind == kHookCarPlayUpdate || kind == kHookCarPlayManeuver) {
         State &s = src_[CarPlay];
         if (s.pid != pid) {   /* another carplay: nothing of the last one's */
+            if (s.pid > 0)
+                carplay_epoch_++;
             maneuvers_.clear();
+            described_since_update_.clear();
             update_ = CarPlayUpdate();
+            carplay_ended_ = false;
         }
         s.pid = pid;
         s.at = now;
         if (kind == kHookCarPlayUpdate) {
-            /* fields an update leaves out keep their last value */
+            const bool has_state = u.fields & kUpdateState;
+            const bool ended = has_state && (u.state == 0 || u.state == 2);
+            /* Loading a route (3) can be an app switch on the same
+             * connection. Rerouting (5) can also reuse old indices. */
+            const bool new_route = has_state && (u.state == 3 || u.state == 5) && u.state != update_.state;
+            if ((ended && !carplay_ended_) || new_route) {
+                const std::set<uint16_t> preceding(update_.list.begin(), update_.list.end());
+                /* Route indexes are reusable. Nothing decoded for the old
+                 * route may describe this route, even if the new list has
+                 * not arrived yet or reuses the same numeric indexes. */
+                std::map<uint16_t, CarPlayManeuver> next;
+                /* iAP2 commonly describes a new route just before its
+                 * rerouting update. Retain only descriptions received
+                 * since the preceding update; they cannot have been part
+                 * of the preceding current list. An end retains none. */
+                if (new_route)
+                    for (uint16_t index : described_since_update_) {
+                        const auto it = maneuvers_.find(index);
+                        if (!preceding.count(index) && it != maneuvers_.end())
+                            next.insert(*it);
+                    }
+                maneuvers_.swap(next);
+                update_ = CarPlayUpdate();
+                carplay_epoch_++;
+            }
+            if (has_state)
+                carplay_ended_ = ended;
+            /* A new first index denotes a new next manoeuvre. Its distance
+             * must arrive again; otherwise the previous turn's display
+             * string and units would be attached to it. */
+            const bool has_list = u.fields & kUpdateList;
+            const bool another_first = has_list && !u.list.empty() && !update_.list.empty() &&
+                                       u.list.front() != update_.list.front();
+            const bool empty_list = has_list && u.list.empty();
+            if (another_first || empty_list) {
+                update_.fields &= ~(kUpdateDistanceText | kUpdateUnits);
+                update_.distance_text.clear();
+                update_.units = 0;
+            }
+            /* An explicit empty current list invalidates the old distance
+             * and all decoded indexes. Reusing one requires a fresh
+             * ManeuverInformation packet. */
+            if (empty_list) {
+                maneuvers_.clear();
+            } else if (has_list) {
+                /* CurrentList is the complete live/future list. Discard an
+                 * old index unless it was freshly described immediately
+                 * before this update. */
+                const std::set<uint16_t> listed(u.list.begin(), u.list.end());
+                for (auto it = maneuvers_.begin(); it != maneuvers_.end();) {
+                    if (!listed.count(it->first) && !described_since_update_.count(it->first))
+                        it = maneuvers_.erase(it);
+                    else
+                        ++it;
+                }
+            }
+            /* Fields an update leaves out keep their last value. A route
+             * end carries no reusable content, even if the packet has
+             * distance or list bits set. */
             if (u.fields & kUpdateState)
                 update_.state = u.state;
-            if (u.fields & kUpdateDistanceText)
+            if (!ended && !empty_list && (u.fields & kUpdateDistanceText))
                 update_.distance_text = u.distance_text;
-            if (u.fields & kUpdateUnits)
+            if (!ended && !empty_list && (u.fields & kUpdateUnits))
                 update_.units = u.units;
-            if (u.fields & kUpdateList)
+            if (!ended && has_list)
                 update_.list = u.list;
-            update_.fields |= u.fields;
-            if (update_.state == 0 || update_.state == 2)   /* no route, or arrived */
-                maneuvers_.clear();
+            if (ended)
+                update_.fields = kUpdateState;
+            else
+                update_.fields |= empty_list ? u.fields & ~(kUpdateDistanceText | kUpdateUnits) : u.fields;
+            described_since_update_.clear();
         } else if (maneuvers_.size() < kMaxManeuvers || maneuvers_.count(m.index)) {
-            maneuvers_[m.index] = m;
+            /* ManeuverInformation is partial too. Merge fields for the
+             * same item, while a lifecycle epoch prevents an old route's
+             * values from participating in the merge. */
+            CarPlayManeuver &to = maneuvers_[m.index];
+            if (m.fields & kHasType) to.type = m.type;
+            if (m.fields & kHasRoad) to.road = m.road;
+            if (m.fields & kHasDescription) to.description = m.description;
+            if (m.fields & kHasDistanceText) to.distance_text = m.distance_text;
+            if (m.fields & kHasUnits) to.units = m.units;
+            if (m.fields & kHasSide) to.side = m.side;
+            if (m.fields & kHasExitAngle) to.exit_angle = m.exit_angle;
+            to.fields |= m.fields;
+            to.index = m.index;
+            to.distance = m.distance;
+            to.junction = m.junction;
+            to.angles = m.angles;
+            described_since_update_.insert(m.index);
         }
         s.guiding = (update_.fields & kUpdateState) && update_.state != 0 && update_.state != 2;
         rebuild_carplay();

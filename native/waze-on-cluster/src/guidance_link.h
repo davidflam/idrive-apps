@@ -56,9 +56,9 @@
  * guidingProvider's changes, never a road.
  *
  * The phone's own guidance. While libwocpatch's hook in carplay or aapd
- * reports (guidance_hook.h), the card's manoeuvre is the phone's, whatever
- * the cluster shows: from the hook of the phone guidingProvider names, and
- * only then. The hooks send their datagrams to a socket of this process
+ * reports a usable turn (guidance_hook.h), the card follows the phone
+ * named by guidingProvider. During CarPlay gaps it can use a current BMW
+ * route box from this route (card_guidance.h). The hooks send their datagrams to a socket of this process
  * (guidance_socket, made at start() and removed when this link is
  * destroyed; writable by all, each datagram taken only
  * from carplay's or aapd's user, root or this process's own, by the
@@ -81,8 +81,7 @@
 #include <vector>
 
 #include "arrival.h"
-#include "guidance_hook.h"
-#include "guided_card.h"
+#include "card_guidance.h"
 #include "turn_card.h"
 
 namespace vsomeip_v3 { class application; class message; }
@@ -160,7 +159,7 @@ private:
     std::chrono::steady_clock::time_point kombi_up_since_;
     bool kombi_subscribed_ = false;
     bool clock_logged_ = false;
-    GuidedCard card_;
+    CardGuidance card_;
     LocalClock clock_;       /* the car's local time of day (arrival.h) */
     ArrivalShown arrival_;   /* the arrival time and time left (arrival.h) */
     int64_t arrival_ms_ = 0; /* when the last 0x8005 payload came (steady_ms) */
@@ -183,10 +182,10 @@ private:
     std::string hook_path_;
     int hook_fd_ = -1;
     std::set<uint32_t> hook_uids_;   /* the senders taken */
-    PhoneGuidance phone_;
     std::vector<uint8_t> hook_buf_;
     int64_t alive_checked_ = 0;
-    int hook_source_ = -2;   /* the card's source last logged: -1 the route box */
+    CardSelection::Source logged_source_ = CardSelection::None;
+    std::string logged_reason_;
     std::atomic<bool> on_hook_{false};
 };
 
