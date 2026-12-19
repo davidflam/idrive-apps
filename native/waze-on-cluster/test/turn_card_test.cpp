@@ -664,15 +664,42 @@ int main()
     ok("no saved choice: the configuration's off", TurnCardSetting("off", path).mode() == TurnCardSetting::Off);
     {
         TurnCardSetting s("top", path);
-        ok("no saved choice, Android Auto's map (its own turn card): off", s.set_android_auto(true) && s.mode() == TurnCardSetting::Off &&
+        ok("no saved choice, Android Auto's map (its own turn card): off", s.set_projection(true, false) && s.mode() == TurnCardSetting::Off &&
                                                                          std::string(s.name()) == "off");
-        ok("no saved choice, CarPlay's map again: the configuration's top", s.set_android_auto(false) && s.mode() == TurnCardSetting::Top);
-        ok("no change of map: nothing changes", !s.set_android_auto(false));
+        ok("no saved choice, CarPlay's map again: the configuration's top", s.set_projection(false, false) && s.mode() == TurnCardSetting::Top);
+        ok("no change of map: nothing changes", !s.set_projection(false, false));
     }
     ok("the configuration's bottom and top",
        TurnCardSetting("bottom", path).mode() == TurnCardSetting::Bottom &&
            TurnCardSetting("top", path).mode() == TurnCardSetting::Top);
     ok("the configuration's other values: off", TurnCardSetting("1", path).mode() == TurnCardSetting::Off);
+    {
+        TurnCardSetting s("top", path);
+        ok("no layout: no phone option or saved change", !s.offers_phone() && !s.set("phone") && !s.phone());
+        s.set_projection(false, true);
+        ok("phone on CarPlay: no overlay", s.offers_phone() && s.set("phone") && s.phone() && std::string(s.name()) == "off");
+    }
+    {
+        TurnCardSetting s("top", path);
+        ok("after a restart: use the configured position until the layout is declared",
+           s.mode() == TurnCardSetting::Top && s.set_projection(false, true) && s.phone() && s.mode() == TurnCardSetting::Off);
+        s.set_projection(true, true);
+        ok("Android Auto keeps its default even with a CarPlay layout", !s.offers_phone() && !s.set("phone") && s.mode() == TurnCardSetting::Off);
+        ok("a position on Android Auto", s.set("bottom") && s.mode() == TurnCardSetting::Bottom);
+    }
+    {
+        TurnCardSetting s("top", path);
+        ok("the position on Android Auto survives", !s.set_projection(true, true) && s.mode() == TurnCardSetting::Bottom);
+        ok("CarPlay still uses the phone", s.set_projection(false, true) && s.phone());
+        ok("if the layout goes away the overlay works", s.set_projection(false, false) && !s.phone() && s.mode() == TurnCardSetting::Bottom);
+        ok("select Off while on CarPlay", s.set_projection(false, true) && s.phone() && s.set("off") && !s.phone());
+    }
+    {
+        TurnCardSetting s("top", path);
+        s.set_projection(false, true);
+        ok("Off is distinct from the phone after a restart", !s.phone() && s.mode() == TurnCardSetting::Off);
+        ok("select a position on CarPlay", s.set("phone") && s.set("top") && !s.phone() && s.mode() == TurnCardSetting::Top);
+    }
     {
         TurnCardSetting s("off", path);
         ok("the app's bottom", s.set("bottom") && s.mode() == TurnCardSetting::Bottom &&
@@ -684,7 +711,7 @@ int main()
        TurnCardSetting("off", path).mode() == TurnCardSetting::Bottom);
     {
         TurnCardSetting s("top", path);
-        ok("a saved choice over Android Auto's map too", !s.set_android_auto(true) && s.mode() == TurnCardSetting::Bottom);
+        ok("a saved choice over Android Auto's map too", !s.set_projection(true, false) && s.mode() == TurnCardSetting::Bottom);
     }
     {
         TurnCardSetting s("bottom", path);

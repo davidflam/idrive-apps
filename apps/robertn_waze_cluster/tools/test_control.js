@@ -825,6 +825,62 @@ test('a safe area other than the daemon\'s default prompts CarPlay\'s Patch butt
     c.close();
 });
 
+test('iDrive 8: the patch current with no geometry of ours (the cluster gives it), the map shown by the cluster; a geometry other than the wanted one prompts CarPlay\'s Patch button', async (render, patch) => {
+    const c = control();
+    c.open();
+    await until('connected', () => c.connectedPatch() && c.connectedRender());
+    render.idrive8();
+    patch._broadcast({ ev: 'status', state: 'patched', panel: 'high', mode: 'avb', res: null, safe: null });
+    await until('current', () => c.statusText() === 'Status: Patched' && c.mapText() === 'Cluster map: Shown by the cluster');
+    assert.strictEqual(c.canEnable(), false);
+    /* A geometry of ours where the build wants the cluster's (another tool's or an earlier patch). */
+    patch._broadcast({ ev: 'status', state: 'patched', panel: 'high', mode: 'avb', res: '840x720', safe: '840x720+0+0' });
+    await until('outdated', () => c.statusText() === 'Status: Update needed' && c.canEnable());
+    c.close();
+});
+
+test('iDrive 8: the HUD map chosen beside the cluster\'s own map, sized and moved; Standard the widest step; the turn box and Keep over pop-ups unavailable', async (render, patch) => {
+    const c = control();
+    c.open();
+    await until('connected', () => c.connectedPatch() && c.connectedRender());
+    render.idrive8();
+    patch._broadcast({ ev: 'status', state: 'patched', panel: 'high', mode: 'avb', res: null, safe: null });
+    await until('native, the HUD off', () => c.native() && c.shownOn() === 'cluster' && c.canChooseShownOn() &&
+        c.statusText() === 'Status: Patched');
+    assert.strictEqual(c.mapText(), 'Cluster map: Shown by the cluster');
+    assert.strictEqual(c.hudText(), 'HUD map: Off');
+    assert.strictEqual(c.canChangeHudSize(), false, 'the HUD\'s rows greyed while it is off');
+    c.showOn('both');
+    await until('the HUD on beside the cluster', () => render.hud === 1 && patch.map.hud === 1 && c.shownOn() === 'both' &&
+        c.hudText() === 'HUD map: Showing');
+    assert(!render.received.some((m) => m.cmd === 'cluster' && m.on === '0'), 'no cluster off sent');
+    assert.deepStrictEqual([c.hudSizeText(), c.hudSizeStep()], ['Size: Standard', HUD_SIZE_STEPS], 'Standard: 85 %, the widest step');
+    assert.strictEqual(c.canChangeHudSize(), true);
+    c.setHudSizeStep(0);
+    await until('30 %', () => render.hudWidth === 30 && c.hudSizeText() === 'Size: 30 %');
+    c.moveHud('right');
+    await until('moved', () => render.hudX === 10 && c.hudPositionText() === 'Position: 10 px right');
+    assert.strictEqual(c.canKeepHud(), false, 'Keep HUD map over BMW\'s pop-ups unavailable');
+    assert.strictEqual(c.guidanceUnavailable(), true, 'Hide BMW\'s turn box unavailable');
+    c.showOn('cluster');
+    await until('the HUD off again', () => render.hud === 0 && c.shownOn() === 'cluster' && c.hudText() === 'HUD map: Off');
+    assert(!render.received.some((m) => m.cmd === 'cluster' && m.on === '0'), 'no cluster off sent');
+    /* a cluster coded for its IC box: CarPlay built in, the cluster's map shown all the same */
+    patch._broadcast({ ev: 'status', state: 'original', panel: null, mode: null, conflict: 'built in on this cluster (kombi ic_box_high: CarPlay and Android Auto stream the cluster map themselves)' });
+    await until('built in', () => c.statusText() === 'Status: Built in' && c.mapText() === 'Cluster map: Shown by the cluster');
+    assert(c.canChooseShownOn() && !c.canEnable() && !c.canSetTurnCard());
+    render.announce('native', 'Waiting for the phone');
+    await until('built in without a stream', () => c.mapText() === 'Cluster map: Waiting for the phone');
+    c.showOn('off');
+    c.showOn('hud');
+    assert.strictEqual(c.shownOn(), 'cluster');
+    patch._broadcast({ ev: 'status', state: 'original', conflict: 'not supported on this cluster (coding unreadable)' });
+    await until('unreadable coding', () => !c.canChooseShownOn() && !c.canEnable());
+    c.showOn('both');
+    assert.strictEqual(c.shownOn(), 'cluster');
+    c.close();
+});
+
 test('a patch with the URLs the phone is asked for in an earlier release\'s form prompts CarPlay\'s Patch button, which writes them', async (render, patch) => {
     const c = control();
     c.open();
@@ -1377,7 +1433,7 @@ test('the turn card: a pick shown at once, then as the render says; the one show
     c.setTurnCard('off');
     assert.strictEqual(c.turnCard(), 'off', 'at once');
     await until('the render has it', () => render.turnCard === 'off' && c.renderStatus.turn_card === 'off' && c.turnCard() === 'off');
-    ['off', 'left', undefined].forEach((mode) => c.setTurnCard(mode));
+    ['off', 'left', 'phone', undefined].forEach((mode) => c.setTurnCard(mode));
     c.setTurnCard('bottom');
     await until('below the arrow', () => render.turnCard === 'bottom' && c.turnCard() === 'bottom');
     assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'turn_card'), [{ cmd: 'turn_card', mode: 'off' }, { cmd: 'turn_card', mode: 'bottom' }],
@@ -1392,6 +1448,31 @@ test('the turn card: a pick shown at once, then as the render says; the one show
     render.cluster = 1;
     render.announce(render.state, render.reason);
     await until('a render without the card: none, greyed', () => c.turnCard() === null && !c.canSetTurnCard());
+    c.close();
+});
+
+test('a CarPlay card has no overlay, example or manoeuvre hint; a phone switch clears an outstanding choice', async (render) => {
+    const c = control();
+    render.carplayCard = 0;
+    render.turnCardBlocked = 'off';
+    c.open();
+    await until('CarPlay ready', () => c.hasPhoneCard() && c.turnCard() === 'top');
+    c.setTurnCard('phone');
+    assert.strictEqual(c.turnCard(), 'phone');
+    await until('the phone in charge', () => c.renderStatus.carplay_card === 1);
+    assert.strictEqual(c.turnCard(), 'phone');
+    assert.strictEqual(c.turnCardHint(), '');
+    assert(!c.canShowTurnCardExample());
+    c.showTurnCardExample();
+    c.setTurnCard('phone');
+    c.setTurnCard('off');
+    await until('off, including the phone', () => c.renderStatus.carplay_card === 0 && c.turnCard() === 'off');
+    assert.strictEqual(render.count('maneuver'), 0);
+    assert.strictEqual(render.count('turn_card'), 2);
+    c.setTurnCard('phone');
+    c._onRender({ ev: 'status', turn_card: 'bottom', cluster: 1 });
+    assert(!c.hasPhoneCard());
+    assert.strictEqual(c.turnCard(), 'bottom');
     c.close();
 });
 
@@ -1596,6 +1677,23 @@ test('CarPlay Wi-Fi: the band patchd knows, the line to turn the iPhone\'s Wi-Fi
     c.close();
 });
 
+test('map layouts: the line while one waits for the next phone connection; none from a tool before it or without patchd', async (render, patch) => {
+    const c = control();
+    c.open();
+    await until('original', () => c.statusText() === 'Status: Not patched');
+    assert.strictEqual(c.layoutsPendingText(), '', 'a tool without the field: no line');
+    patch.setLayoutsPending(true);
+    await until('pending', () => c.layoutsPendingText() === 'Map layouts: Applies at next phone connection');
+    patch.setLayoutsPending(false);
+    await until('applied', () => c.layoutsPendingText() === '');
+    patch.setLayoutsPending(true);
+    await until('pending again', () => c.layoutsPendingText() !== '');
+    await patch.close();
+    await until('patchd gone', () => !c.connectedPatch());
+    assert.strictEqual(c.layoutsPendingText(), '', 'patchd gone: no line');
+    c.close();
+});
+
 test('the turn card example: its end timer cleared when the page closes', async (render, patch) => {
     const c = control();
     c.open();
@@ -1789,7 +1887,7 @@ test('logs: Save logs saves once, then lists the archive; the address and QR tex
         assert.strictEqual(l.canSave(), false, 'no second save while one runs');
         await until('saved', () => l.statusText() === 'Saved logs: 1');
         assert.strictEqual(logs.count('save'), 1);
-        assert(/^woc-logs-\d{8}T\d{6}Z\.tar\.gz · 412 KB$/.test(l.rows()[0]), l.rows()[0]);
+        assert.strictEqual(l.rows()[0], '2026-11-03 07:00:00 UTC · 412 KB');
         assert.deepStrictEqual(l.rows().slice(1), ['', '', '', '']);
         logs.url = null;
         logs.announce();

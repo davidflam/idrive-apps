@@ -12,23 +12,29 @@
  *
  *   Render control socket (RENDER_PATH)
  *     app  -> tool  {"cmd":"guide","hide":0|1}  BMW's turn box hidden while the map shows, or not
+ *                   {"cmd":"turn_card","mode":"off"|"bottom"|"top"|"phone"}
  *                   {"cmd":"cluster"|"hud","on":"0"|"1"}, {"cmd":"hud","hud_width_pct"|"hud_x","hud_y"|"hud_keep_shown"}
  *                   {"cmd":"dash","live":"0"|"1"[,"cover":"x,y,w,h;..."]}  the readouts over the map on screen (dashboard.js), what they hide whole
  *                    the map's settings (patchd saves them)
- *     tool -> app   {"ev":"status","state":"idle"|"starting"|"showing"|"frozen"|"error"|"unsupported",
+ *     tool -> app   {"ev":"status","state":"idle"|"starting"|"showing"|"frozen"|"error"|"unsupported"|"native",
  *                    "target","page","reason","hide_bmw_guidance","guide_disabled","cluster","hud",
- *                    "hud_state","hud_width_pct","hud_x","hud_y","hud_keep_shown"}
- *                   (hud_keep_shown 0|1, absent from a tool before it)
+ *                    "hud_state","hud_width_pct","hud_standard_pct","hud_x","hud_y","hud_keep_shown"}
+ *                   (hud_keep_shown 0|1, absent from a tool before it; hud_standard_pct:
+ *                    the default size's width where it is not iDrive 7's, as on iDrive 8)
  *                   {"cmd":"perf","adaptive"|"stats"|"gpu":"0"|"1"}: the map's
  *                   flags. Fixed resolution uses scale and fixed_fps. Adaptive
  *                   resolution uses profile. The status's perf_* (0|1) and, with stats,
  *                   map_fps ("9.8") and map_kb (absent from a tool before them)
- *                   (unsupported: the head unit refuses the tool, which stays idle)
+ *                   (unsupported: the head unit refuses the tool, which stays idle;
+ *                    native: iDrive 8, whose cluster draws the map itself; cluster is
+ *                    always 1 there and the HUD map works as on iDrive 7)
  *                   (idle's reason: why a live stream shows no map; hide_bmw_guidance 0|1,
  *                    absent from a tool before the switch; guide_disabled 1: the cluster
  *                    renderer keeps BMW's turn box shown whatever the switch)
  *                   (bmw_route 1: only while BMW's own route guides and the map is off
  *                    on the cluster and the HUD for it)
+ *                   (turn_card: the overlay's position or "off". carplay_card 0|1:
+ *                    the phone's own card, only with a CarPlay layout that supports it)
  *                   (turn_card_blocked "off"|"assisted_driving_view": only while the
  *                    turn card is on, its map shows on the cluster, the navigation guides and the cluster's
  *                    Central display area setting keeps its manoeuvres away)
@@ -85,6 +91,9 @@
  *                        disconnecting; panels_info: the same_view the running
  *                        or last connection got, null for none yet; absent
  *                        from a daemon before it)
+ *                       layouts_pending: true while a map layout an app installed
+ *                        waits for the next phone connection (absent from a
+ *                        daemon before it)
  *                       {"ev":"reboot-reply","ok":true|false,"reason"}
  *                       {"ev":"carplay-view-reply","ok":true|false,"carplay_view","reason"}
  *                       {"ev":"refused","cmd","reason"}  a command not taken
@@ -125,10 +134,8 @@ const RETRY_MS = 1000;
 /* How long the Zoom slider rests after a turn before its density goes to
  * patchd: a turn of several steps sends one. */
 const ZOOM_SETTLE_MS = 500;
-/* The turn card over the map: where the render draws it (Off, Below the
- * arrow, At the top), the choices in their order on the page, and how long
- * the example stays. */
-const TURN_CARD_MODES = ['off', 'bottom', 'top'];
+/* The last choice is present only while CarPlay can show its full page. */
+const TURN_CARD_MODES = ['off', 'bottom', 'top', 'phone'];
 /* The colours of CarPlay's cluster map (Auto, Light, Dark), the choices in their order on the page. */
 const MAP_COLOURS = ['auto', 'day', 'night'];
 const TURN_CARD_EXAMPLE_MS = 10000;
@@ -138,11 +145,14 @@ const RESTART_FAILED = { refused: 'not accepted', stayed: 'the head unit stayed 
 /* The native central-map slot's size, which the patch advertises to the phone. */
 const SIZE = '1088x480';
 /* The HUD map's size: HUD_STEP_PCT steps from HUD_MIN_PCT to HUD_MAX_PCT (85 %, the widest the HUD shows
- * whole), HUD_SIZE_STEPS of them. Standard (0) counts as HUD_STANDARD_PCT, about what the fitted box is. */
+ * whole), HUD_SIZE_STEPS of them. Standard (0) counts as the render's hud_standard_pct, else HUD_STANDARD_PCT,
+ * about what iDrive 7's fitted box is. */
 const HUD_MIN_PCT = 30, HUD_MAX_PCT = 85, HUD_STEP_PCT = 5, HUD_STANDARD_PCT = 57;
 const HUD_SIZE_STEPS = (HUD_MAX_PCT - HUD_MIN_PCT) / HUD_STEP_PCT;
 /* Where the map can show, the choices in their order on the page. */
 const SHOWN_ON = ['cluster', 'hud', 'both', 'off'];
+/* iDrive 8's: its cluster always shows the map, so the HUD map is the choice. */
+const SHOWN_ON_ID8 = ['cluster', 'both'];
 /* The HUD map moved from its centre, HUD_MOVE_PX a press, within +-HUD_MOVE_MAX; the render holds it inside the
  * HUD and reports the offset as far as it went. An asked size or place shows until the render's status has it,
  * HUD_ASKED_MS has passed, the render reconnects or patchd fails to save the size; then the render's own. */
@@ -700,6 +710,8 @@ class WazeClusterControl extends EventEmitter {
     /* A choice goes to the render and is saved by patchd, for the driver
      * profile's settings in effect: both connected, the profile settled. */
     canChooseShownOn() {
+        const conflict = this.patchStatus && this.patchStatus.conflict;
+        if (this.native() && conflict && !/^built in on this cluster/.test(conflict)) return false;
         return this.render.connected() && this.connectedPatch() && this.clusterOn() !== null && this.hudOn() !== null &&
             !!this._writeTarget();
     }
@@ -709,7 +721,7 @@ class WazeClusterControl extends EventEmitter {
      * turned on goes first, so a switch from one display to the other never
      * passes through neither. */
     showOn(choice) {
-        if (!SHOWN_ON.includes(choice) || !this.canChooseShownOn() || choice === this.shownOn()) {
+        if (!(this.native() ? SHOWN_ON_ID8 : SHOWN_ON).includes(choice) || !this.canChooseShownOn() || choice === this.shownOn()) {
             return;
         }
         const want = { cluster: choice === 'cluster' || choice === 'both', hud: choice === 'hud' || choice === 'both' };
@@ -782,14 +794,16 @@ class WazeClusterControl extends EventEmitter {
     }
 
     /* The size as a slider position, 0 (HUD_MIN_PCT) to HUD_SIZE_STEPS
-     * (HUD_MAX_PCT); Standard sits at the step at or below its ~57 %. Null
-     * while the render has not said. */
+     * (HUD_MAX_PCT); Standard sits at the step at or below its width (the
+     * render's hud_standard_pct: 85 % on iDrive 8, else ~57 %). Null while
+     * the render has not said. */
     hudSizeStep() {
         const w = this.hudWidth();
         if (w == null) {
             return null;
         }
-        const pct = Math.max(HUD_MIN_PCT, Math.min(HUD_MAX_PCT, w || HUD_STANDARD_PCT));
+        const rs = this.renderStatus, standard = rs && typeof rs.hud_standard_pct === 'number' ? rs.hud_standard_pct : HUD_STANDARD_PCT;
+        const pct = Math.max(HUD_MIN_PCT, Math.min(HUD_MAX_PCT, w || standard));
         return Math.floor((pct - HUD_MIN_PCT) / HUD_STEP_PCT);
     }
 
@@ -864,9 +878,15 @@ class WazeClusterControl extends EventEmitter {
         const v = this.renderStatus && this.renderStatus.hud_keep_shown;
         return v === 0 || v === 1 ? v === 1 : null;
     }
-    /* Changes as the size and place do. */
+    /* Changes as the size and place do; not on iDrive 8, whose HUD has no
+     * pop-ups the map gives way to. */
     canKeepHud() {
-        return this.canChangeHudSize() && this.hudKeepShown() !== null;
+        return this.canChangeHudSize() && this.hudKeepShown() !== null && !this.native();
+    }
+
+    native() {
+        const rs = this.renderStatus;
+        return !!(rs && rs.state === 'native');
     }
     /* Flips it: the render at once, patchd saves it; the render's next status shows it. */
     toggleHudKeep() {
@@ -1045,7 +1065,9 @@ class WazeClusterControl extends EventEmitter {
     }
 
     _mapState() {
-        if ((!this._inEffect.carplay && !this._inEffect.androidAuto) || this.clusterOn() === false) {
+        /* iDrive 8 coded for its IC box (built in): the cluster shows CarPlay's map without a patch */
+        const ps = this.patchStatus, builtIn = !!(ps && /^built in on this cluster/.test(ps.conflict || ''));
+        if ((!(this.native() && builtIn) && !this._inEffect.carplay && !this._inEffect.androidAuto) || this.clusterOn() === false) {
             return t('Off');
         }
         if (this.render.link !== 'up') {
@@ -1066,6 +1088,8 @@ class WazeClusterControl extends EventEmitter {
             return t('Frozen');
         case 'unsupported':
             return t('Unavailable');
+        case 'native':
+            return rs.reason === 'Waiting for the phone' ? t('Waiting for the phone') : t('Shown by the cluster');
         default:
             return (rs && rs.reason) || t('Waiting for the phone');
         }
@@ -1166,16 +1190,21 @@ class WazeClusterControl extends EventEmitter {
     }
 
     /* ---- the turn card over the map ---- */
-    /* Where the render draws the turn card: 'off', 'bottom' or 'top', the
-     * one asked until the render's status has it, else as the render last
-     * said; null while it has not (not connected, or a tool without the
-     * card). */
-    turnCard() {
-        if (this._turnCardAsked) {
-            return this._turnCardAsked;
-        }
+    hasPhoneCard() {
+        const v = this.renderStatus && this.renderStatus.carplay_card;
+        return v === 0 || v === 1;
+    }
+
+    /* A tool that gives the card to CarPlay reports the overlay off, so
+     * clients that only know the overlay can still choose a position. */
+    _reportedTurnCard() {
         const v = this.renderStatus && this.renderStatus.turn_card;
-        return TURN_CARD_MODES.indexOf(v) >= 0 ? v : null;
+        if (v !== 'off' && v !== 'bottom' && v !== 'top') return null;
+        return this.renderStatus.carplay_card === 1 ? 'phone' : v;
+    }
+
+    turnCard() {
+        return this._turnCardAsked || this._reportedTurnCard();
     }
 
     /* The line under the turn card's rows: the setting to change while one
@@ -1183,6 +1212,7 @@ class WazeClusterControl extends EventEmitter {
      * or "assisted_driving_view"); '' otherwise, and with a tool that does
      * not report it. */
     turnCardHint() {
+        if (this.turnCard() === 'phone') return '';
         const v = this.renderStatus && this.renderStatus.turn_card_blocked;
         return v === 'off' || v === 'assisted_driving_view'
             ? t('Instrument cluster › Central display area: Map view or Route preview') : '';
@@ -1190,12 +1220,11 @@ class WazeClusterControl extends EventEmitter {
 
     /* The card follows the map on the cluster. */
     canSetTurnCard() {
-        return this.turnCard() !== null && this.clusterOn() !== false;
+        return !this.native() && this.turnCard() !== null && this.clusterOn() !== false;
     }
 
-    /* Sets it to 'off', 'bottom' or 'top'; the asked one shows until the
-     * render's status has it. */
     setTurnCard(mode) {
+        if (mode === 'phone' && !this.hasPhoneCard()) return;
         if (this.canSetTurnCard() && TURN_CARD_MODES.includes(mode) && mode !== this.turnCard()) {
             this._turnCardAsked = mode;
             this.render.send({ cmd: 'turn_card', mode });
@@ -1204,7 +1233,7 @@ class WazeClusterControl extends EventEmitter {
     }
 
     canShowTurnCardExample() {
-        return this.canSetTurnCard() && this.turnCard() !== 'off';
+        return this.canSetTurnCard() && ['bottom', 'top'].includes(this.turnCard());
     }
 
     /* An example manoeuvre on the card for TURN_CARD_EXAMPLE_MS, to see
@@ -1231,7 +1260,7 @@ class WazeClusterControl extends EventEmitter {
     /* While patchd's hooks run in carplay. */
     canSetCarplayView() {
         const v = this.carplayView();
-        return !!v && v.supported === true;
+        return !this.native() && !!v && v.supported === true;
     }
 
     /* The colours: the ones asked while patchd has not answered, else
@@ -1333,11 +1362,11 @@ class WazeClusterControl extends EventEmitter {
         return !!this.aa() && !this.busy();
     }
 
-    /* Android Auto's patch is planned for the next start: in effect with
-     * nothing waiting, or a Patch, Zoom or card change waiting. */
-    _aaArmed() {
+    // A pending apply allows both settings before the first restart.
+    // A pending removal disables them even while the map is still running.
+    aaSettingsAvailable() {
         const aa = this.aa();
-        return !!aa && (aa.pending ? aa.pending === 'apply' : aa.state === 'patched');
+        return !!aa && !aa.conflict && (aa.pending ? aa.pending === 'apply' : aa.state === 'patched');
     }
 
     /* A density or card change is refused until aa.changeAt. */
@@ -1376,7 +1405,7 @@ class WazeClusterControl extends EventEmitter {
      * is one of them. */
     canZoom() {
         const aa = this.aa(), d = this._densities();
-        return this._aaFree() && !this._aaSpaced() && !this._aaBlocked() && this._aaArmed() && !!d &&
+        return this._aaFree() && !this._aaSpaced() && this.aaSettingsAvailable() && !!d &&
             aa.dpi != null && aa.dpi >= d[0] && aa.dpi <= d[1];
     }
 
@@ -1426,7 +1455,7 @@ class WazeClusterControl extends EventEmitter {
 
     canToggleCard() {
         const aa = this.aa();
-        return this._aaFree() && !this._aaSpaced() && !this._aaBlocked() && this._aaArmed() && !!aa.diskCard;
+        return this._aaFree() && !this._aaSpaced() && this.aaSettingsAvailable() && !!aa.diskCard;
     }
 
     /* The density shown, marked when the one aapd runs until the next
@@ -1522,6 +1551,15 @@ class WazeClusterControl extends EventEmitter {
         return this.wifiBand() === '2.4' ? t('Audio may cut out. On your iPhone, turn Wi-Fi off and on.') : '';
     }
 
+    /* ---- map layouts ---- */
+    /* The line while a map layout an app installed waits for the next phone
+     * connection (patchd's layouts_pending); empty otherwise, and with a
+     * tool that does not say. */
+    layoutsPendingText() {
+        return this.connectedPatch() && this.patchStatus && this.patchStatus.layouts_pending === true
+            ? t('Map layouts: {0}', t('Applies at next phone connection')) : '';
+    }
+
     /* ---- restart ---- */
     /* True while the daemon reports a written change, CarPlay's or Android
      * Auto's, that takes effect only at the next head-unit start. On a unit
@@ -1593,15 +1631,18 @@ class WazeClusterControl extends EventEmitter {
         return this.connectedPatch() && !this._restartRequested && this.captureState.state !== 'closing';
     }
 
+    capturing() {
+        return ['opening', 'open'].includes(this.captureState.state);
+    }
+
     capture() {
         if (this.canCapture()) {
-            const active = ['opening', 'open'].includes(this.captureState.state);
-            this.patch.send({ cmd: active ? 'capture-stop' : 'capture-start' });
+            this.patch.send({ cmd: this.capturing() ? 'capture-stop' : 'capture-start' });
         }
     }
 
     captureButtonText() {
-        return ['opening', 'open'].includes(this.captureState.state) ? t('Stop capture') : t('Start capture');
+        return this.capturing() ? t('Stop capture') : t('Start capture');
     }
 
     captureText() {
@@ -1740,8 +1781,9 @@ class WazeClusterControl extends EventEmitter {
                 this.emit('change');
             }
         } else if (msg.ev === 'status') {
+            const hadPhoneCard = this.hasPhoneCard();
             this.renderStatus = msg;
-            if (this._turnCardAsked && this._turnCardAsked === msg.turn_card) {
+            if (this._turnCardAsked && (this._turnCardAsked === this._reportedTurnCard() || hadPhoneCard !== this.hasPhoneCard())) {
                 this._turnCardAsked = null;
             }
             if (this._askedShownOn && this._askedShownOn === shownOnOf(msg)) {
@@ -1842,5 +1884,5 @@ class WazeClusterControl extends EventEmitter {
 module.exports = {
     WazeClusterControl, LineSocket,
     RENDER_PATH, PATCH_PATH, PENDING_PATH, AA_PENDING_PATH, BOOT_ID_PATH,
-    SIZE, RESTART_FAILED, SHOWN_ON, HUD_SIZE_STEPS, MAP_COLOURS, TURN_CARD_MODES, renderCommands
+    SIZE, RESTART_FAILED, SHOWN_ON, SHOWN_ON_ID8, HUD_SIZE_STEPS, MAP_COLOURS, TURN_CARD_MODES, renderCommands
 };

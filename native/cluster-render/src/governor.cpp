@@ -69,36 +69,41 @@ void Governor::evidence(Evidence e, int64_t now_ms, const std::string &detail)
     /* each removal logged: two targets may lose their scenes at once */
     const bool say = e == Evidence::Removal || logged_[(int)e].due(now_ms, kEvidenceLogMs, &skipped);
     const std::string more = skipped ? ", " + std::to_string(skipped) + " more not logged" : "";
-    if (last_active_ms_ < 0 || now_ms - last_active_ms_ > kActiveMs) {
+    if (e == Evidence::LinkStall) {
+        stall_ms_ = now_ms;
+        stall_active_ = active(now_ms);
+    }
+    if (!active(now_ms)) {
         if (say)
-            log_info("upload: %s%s%s (no upload going: not counted%s)", evidence_name(e), detail.empty() ? "" : ": ",
-                     detail.c_str(), more.c_str());
+            log_info("upload: %s%s%s (no active upload in the main budget, no points%s)", evidence_name(e),
+                     detail.empty() ? "" : ": ", detail.c_str(), more.c_str());
         return;
     }
     events_.push_back(Event{now_ms, e, detail});
-    if (e == Evidence::LinkStall)
-        stall_ms_ = now_ms;
     healthy_ms_ = 0;
     if (say)
         log_info("upload: %s%s%s (window %d of %d points%s)", evidence_name(e), detail.empty() ? "" : ": ",
                  detail.c_str(), score(now_ms), kThreshold, more.c_str());
 }
 
-void Governor::display_gone(int64_t now_ms)
+void Governor::display_gone(int64_t now_ms, Drawing drawing)
 {
-    if (!cfg_.max_bps || stall_ms_ < 0 || now_ms - stall_ms_ > kLostStallMs)
+    if (!cfg_.max_bps || stall_ms_ < 0 || now_ms - stall_ms_ > kLostStallMs ||
+        drawing == Drawing::None || (drawing == Drawing::Upload && !stall_active_))
         return;
     lost_ms_ = now_ms;
     lost_cap_ = last_down_ms_ >= 0 && now_ms - last_down_ms_ <= kWindowMs && !down_removal_
                     ? std::max(cap_, down_from_)
                     : cap_;
-    log_info("upload: the display service gone %lld ms after heartbeat replies went silent with writes going, at %s: "
+    log_info("upload: the display service gone %lld ms after heartbeat replies went silent %s, at %s: "
              "the link lost if it is not back within %lld s",
-             (long long)(now_ms - stall_ms_), kb(lost_cap_).c_str(), (long long)(kLostMs / 1000));
+             (long long)(now_ms - stall_ms_), drawing == Drawing::Video ? "with recent video" : "with writes going",
+             kb(lost_cap_).c_str(), (long long)(kLostMs / 1000));
 }
 
 void Governor::display_back(int64_t now_ms)
 {
+    stall_ms_ = -1;
     if (lost_ms_ < 0)
         return;
     log_info("upload: the display service back after %lld ms: not a link loss", (long long)(now_ms - lost_ms_));
@@ -107,7 +112,7 @@ void Governor::display_back(int64_t now_ms)
 
 void Governor::slept()
 {
-    stall_ms_ = -1;
+    last_active_ms_ = stall_ms_ = -1;
     if (lost_ms_ < 0)
         return;
     log_info("upload: the head unit slept with the display service away: not a link loss");

@@ -1,73 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
 'use strict';
-/**
- * Runs the app's source modules (mgu-app.json, the entry first) against
- * a fake SDK and HMI built from the shipped uiDescription.json, with its two
- * sockets pointed at tools/fakes.js.
- *
- *   node tools/build.js && node tools/test_page.js
- *
- * Covers: the main page's four sections in order (General, HUD, CarPlay,
- * Android Auto), each under an unfocusable header row, the same in
- * application.xml; no log rows on it; its labels; every row stays on the
- * page through every state (CarPlay showing and waiting, patched and not,
- * Android Auto on, off and not supported, a patch pending), greyed where it
- * cannot act, with the only rows shown and hidden CarPlay Wi-Fi and its
- * line, CarPlay's last, and the restart's two rows, the page's last;
- * CarPlay Wi-Fi: 5 GHz, and 2.4 GHz with the line to turn the iPhone's Wi-Fi
- * off and on, neither while patchd does not know the band; Cluster map
- * colours under CarPlay's Remove patch, a drop-down of Auto, Light and Dark,
- * greyed with a dash in place of Auto until patchd's hooks run in carplay,
- * each pick showing at once and sent to patchd, a greyed one picked going
- * back; Same Apple Maps view on both screens under it, a checkbox greyed
- * alike, ticked as patchd answers, marked (from next connection) until a
- * connection has it,
- * the line under it shown only while the tool turned it off; CarPlay's
- * Patch button
- * enabled only while unpatched and CarPlay's Remove patch button only while patched;
- * pressing every button sends the render nothing; Android Auto's Status,
- * the Zoom slider (a step for each of patchd's densities, its text the
- * density, a turn sent once it rests, patchd's density again after a
- * refusal, greyed where it cannot change) and the Hide phone's turn card
- * checkbox; info rows as Name: Value;
- * the Cluster map row in General; Hide BMW's turn box ticked as the render
- * reports, each press one guide command to the render, greyed and unticked,
- * its label kept, while the cluster renderer holds the box shown; Turn
- * card, a drop-down of Off, Below the arrow and At the top, each pick shown
- * at once and through the render, a dash in place of Off and greyed for a
- * render without it, a greyed one picked going back, Show an example
- * greyed while it is Off; Show on,
- * a drop-down of Cluster, HUD, both and Off in General, Cluster by default,
- * each pick through the render and patchd, the display turned on first;
- * Off from the cluster and from both, Cluster map and HUD map Off, the HUD's
- * rows and the turn box greyed, Off also for a render on neither; the HUD
- * off by default, its size slider and position
- * buttons greyed (a greyed slider turned goes back), the slider a 5 % step
- * a turn, Disabled after errors with the slider and position buttons
- * greyed; Keep HUD map over BMW's pop-ups, a checkbox under HUD map,
- * unticked by default, each press one command to the render and one save,
- * ticked as the render reports, greyed with the size slider and for a render
- * without the setting; Own settings for this driver, a checkbox under Show on, greyed
- * while no driver profile is detected, ticked for a profile with its own
- * map settings, a switch of profile moving the render to that profile's
- * (or the shared) settings, unticked the shared ones back; no label greyed (the HMI's labels have no setEnabled, its
- * drop-downs and sliders only the property);
- * hiding the page closes both sockets; a page opened again reads the
- * render's current state; a pending patch, from the daemon and, before the
- * daemon runs, from its marker; a failed restart on the restart's own line,
- * CarPlay's line unchanged; the restart press restarts once, a greyed
- * button pressed sends nothing. The Logs
- * page: Start capture and the Capture row on it; Logs opens it (a child of the
- * main page), moving there keeps the app shown and its sockets open, it
- * holds the logs socket while shown; Save logs saves once and lists the
- * archive; the address shows as text and as a QR code, a new code replacing
- * the old one when the address changes and a blank one without an address;
- * back from an overlay on the Logs page, the logs socket opens again; a tile
- * launch after leaving on the Logs page opens none. The display language,
- * from HMIContext: a change writes the rows of both pages again in its
- * words, English for a word it lacks, and English again after.
- */
+// Exercise the shipped app against an SDK built from its RHMI description
+// and real socket clients connected to the render, patch and log fakes.
+// Run with node tools/test_page.js.
 const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
@@ -75,11 +11,14 @@ const net = require('net');
 const path = require('path');
 const { FakeRender, FakePatch, FakeLogs, RENDER_PAGE, RENDER_FPS } = require('./fakes.js');
 const { RENDER_PATH, PATCH_PATH, PENDING_PATH, SIZE, HUD_SIZE_STEPS } = require('../src/waze_cluster_control.js');
+const { MAIN, LOGS, HINTS } = require('../src/previews.js');
 const { LOGS_PATH } = require('../src/logs_control.js');
 
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'mgu-app.json'), 'utf8'));
 const PKG = path.join(__dirname, '..', MANIFEST.tree);
-const UI_DIR = path.join(PKG, 'rhmiData', 'uiDescriptions', 'ID7');
+/* WOC_PAGE_HMI=ID8: the same fakes with iDrive 8's description (mainId8) */
+const HMI = process.env.WOC_PAGE_HMI === 'ID8' ? 'ID8' : 'ID7';
+const UI_DIR = path.join(PKG, 'rhmiData', 'uiDescriptions', HMI);
 const UI = JSON.parse(fs.readFileSync(path.join(UI_DIR, 'uiDescription.json'), 'utf8'));
 const XML = fs.readFileSync(path.join(UI_DIR, 'application.xml'), 'utf8');
 const APP_JSON = JSON.parse(fs.readFileSync(path.join(PKG, 'rhmiData', 'application.json'), 'utf8'));
@@ -126,12 +65,12 @@ class FakeComponent extends EventEmitter {
         if (type === 'label') {
             this.setEnabled = undefined;   /* the HMI greys no label */
         }
-        /* the oap-sdk's DropDown and Slider: no setEnabled or setVisible, only
+        /* the oap-sdk's ValueList and Slider: no setEnabled or setVisible, only
          * setProperty; the HMI moves their value itself, the SDK writing it */
-        if (type === 'dropDownMenu' || type === 'slider') {
+        if (type === 'valueList' || type === 'dropDownMenu' || type === 'slider' || type === 'preview') {
             this.setEnabled = this.setVisible = undefined;
         }
-        if (type === 'dropDownMenu') {
+        if (type === 'valueList' || type === 'dropDownMenu') {
             this.on('action', ({ row }) => { this.cells.SelectedItem = row; });
         }
         if (type === 'slider') {
@@ -142,11 +81,14 @@ class FakeComponent extends EventEmitter {
     getId() { return this.id; }
     setValue(...args) {
         const [row, cell, value] = args.length === 3 ? [null, ...args] : args;
+        if (cell === 'ItemText' || cell === 'ItemSelectionText') assert(row < this.desc.rows.length, 'the menu must have the row before writing its text');
         this.cells[row == null ? cell : `${row}:${cell}`] = value;
-        if (cell === 'eParam_RowSelected') {
+        if (cell === 'SelectedItem') {
+            this.closedLabel = this.cells[`${value}:ItemText`];
+        } else if (cell === 'eParam_RowSelected') {
             this.selected = value;
             this.ticks.push(value);
-        } else if (this.desc.type !== 'dropDownMenu' && (this.desc.type !== 'slider' || cell === 'TextDescription')) {
+        } else if (this.desc.type !== 'valueList' && (this.desc.type !== 'slider' || cell === 'TextDescription')) {
             this.text = value;
         }
         return Promise.resolve();
@@ -163,14 +105,14 @@ class FakeComponent extends EventEmitter {
         return this.setValue(0, 'Value', value, 'SInt');
     }
     setProperty(name, value) {
+        if (name === 'Visible') return FakeComponent.prototype.setVisible.call(this, value === 1);
         assert.strictEqual(name, 'Enabled');
-        this.enabled = value === 1;
-        this.enabledSeen.add(this.enabled);
-        return Promise.resolve();
+        return FakeComponent.prototype.setEnabled.call(this, value === 1);
     }
-    /* A drop-down as it shows: its header and its chosen item. */
+    /* A value list as it shows: its header and its chosen item. */
     shown() {
-        return `${this.cells.HeaderText}: ${this.cells[`${this.cells.SelectedItem}:ItemText`]}`;
+        if (this.desc.type === 'dropDownMenu') return `${this.cells.HeaderText}: ${this.closedLabel}`;
+        return `${this.cells.HeaderText}: ${this.cells[`${this.cells.SelectedItem}:ItemSelectionText`]}`;
     }
     /* A press, as the HMI makes it: a checkbox ticks or unticks itself first. */
     press() {
@@ -180,7 +122,7 @@ class FakeComponent extends EventEmitter {
         }
         this.emit('action');
     }
-    /* An item of the drop-down picked; the slider turned a step (Increase 4, Decrease 5). */
+    /* An item of the value list picked; the slider turned a step (Increase 4, Decrease 5). */
     pick(row) { this.emit('action', { row }); }
     turn(dir) { this.emit('action', { row: 0, subType: dir > 0 ? 4 : 5 }); }
     setEnabled(enabled) { this.enabled = enabled; this.enabledSeen.add(enabled); return Promise.resolve(); }
@@ -222,7 +164,8 @@ const logger = {};
 class OnlineApp extends EventEmitter {
     constructor() {
         super();
-        this._packageJson = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
+        /* the oap-sdk's: _packageJson on iDrive 7, packageJson on iDrive 8 */
+        this[HMI === 'ID8' ? 'packageJson' : '_packageJson'] = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
         this.appDescription = APP_JSON;
         this.rhmiApplication = rhmi;
         this.startReason = 'ENTRY_POINT';
@@ -295,13 +238,13 @@ async function main() {
     const xmlIds = (cid) => [...XML.split('<container id="').find((c) => c.startsWith(`${cid}"`))
         .matchAll(/<component id="(\d+)" type="(\w+)"(?: widget="(\w+)")?/g)].map((m) => [m[1], m[2], m[3]]);
     /* application.xml orders the rows; uiDescription holds them by id */
-    const shipped = (d) => (d.type === 'dropDownMenu' ? `${d.cells.HeaderText.value}: ${d.rows[d.cells.SelectedItem.value].ItemText.value}`
+    const shipped = (d) => (d.type === 'valueList' ? `${d.cells.HeaderText.value}: ${d.rows[d.cells.SelectedItem.value].ItemSelectionText.value}`
         : d.type === 'slider' ? d.rows[0].TextDescription.value : d.rows[0].Text.value);
-    const main = xmlIds('1').map(([id]) => [id, components[id].type, components[id].name, shipped(components[id])]);
+    const main = xmlIds('1').filter(([, type]) => type !== 'preview' && type !== 'separator').map(([id]) => [id, components[id].type, components[id].name, shipped(components[id])]);
     assert.deepStrictEqual(main.map(([id, type, name, text]) => (type === 'title' ? name : `${name} ${text}`)), [
         'wocTitle',
-        'wocHeadGeneral General', 'wocShowOn Show on: Cluster', 'wocProfile Own settings for this driver', 'wocProfileStatus ', 'wocMap Cluster map: Off', 'wocPacked Smoother map (experimental)', "wocGuide Hide BMW's turn box", 'wocTurnCard Turn card: Off', 'wocTurnCardShow Show an example', 'wocTurnCardHint ', 'wocLogs Logs', 'wocDiag Diagnostics', 'wocPerf Map performance ›',
-        'wocHeadHud HUD', 'wocHud HUD map: \u2014', "wocHudKeep Keep HUD map over BMW's pop-ups", 'wocHudSize Size: \u2014', 'wocHudPos Position: \u2014', 'wocHudLeft Move left',
+        'wocHeadGeneral General', 'wocShowOn Show on: Cluster', 'wocProfile Own settings for this driver', 'wocProfileStatus ', 'wocMap Cluster map: Off', 'wocLayoutsPending ', 'wocPacked Smoother map (experimental)', "wocGuide Hide BMW's turn box", 'wocTurnCard Turn card: Off', 'wocTurnCardCp Turn card: Off', 'wocTurnCardShow Show an example', 'wocTurnCardHint ', 'wocLogs Logs', 'wocDiag Diagnostics', 'wocPerf Map performance ›',
+        'wocHeadHud Head-up display', 'wocHud HUD map: \u2014', "wocHudKeep Keep HUD map over BMW's pop-ups", 'wocHudSize Size: \u2014', 'wocHudPos Position: \u2014', 'wocHudLeft Move left',
         'wocHudRight Move right', 'wocHudUp Move up', 'wocHudDown Move down', 'wocHudCentre Centre',
         'wocHeadCarPlay CarPlay', 'wocStatus Status: Connecting…', 'wocEnable Patch', 'wocDisable Remove patch', 'wocClusterFull Map on the whole cluster (experimental)', 'wocCpColours Cluster map colours: Auto',
         'wocCpSameView Same Apple Maps view on both screens', 'wocCpSameViewOff ', 'wocWifi ', 'wocWifiHint ',
@@ -323,41 +266,59 @@ async function main() {
         .find((id) => components[id].name === n)].properties.Focusable.value]), Array(4).fill(['0', 0]), 'the section headers take no focus');
     assert.strictEqual(main.find(([, , name]) => focus[name] === '3')[2], 'wocShowOn', 'the first row the controller stops on: Show on');
     assert(!main.some(([, , name]) => /^wocRow|^wocSetup|^wocCapture/.test(name)), 'no log rows, setup line or capture on the main page');
-    assert.deepStrictEqual(['wocAaCard', 'wocGuide', 'wocProfile', 'wocHudKeep', 'wocCpSameView'].map((n) => widgets[n]), Array(5).fill('LT_CheckBox_1Row'),
-        'the on/off settings are checkboxes');
-    assert.deepStrictEqual([widgets.wocShowOn, widgets.wocTurnCard, widgets.wocCpColours, widgets.wocHudSize, widgets.wocAaZoom],
-        ['LT_DropDownMenu_1Row_2Col3070', 'LT_DropDownMenu_1Row_2Col3070', 'LT_DropDownMenu_1Row_2Col3070', 'LT_Slider_LeftJustified_Fill_Steps',
-            'LT_Slider_LeftJustified_Fill_Steps'],
-        'where the map shows, the turn card and CarPlay\'s cluster map colours: drop-downs; the HUD\'s size and Android Auto\'s zoom: sliders');
+    assert.deepStrictEqual([widgets.wocGuide, widgets.wocProfile], Array(2).fill('LT_CheckBox_2Row_1TextDyn'));
+    assert.deepStrictEqual([widgets.wocAaCard, widgets.wocHudKeep, widgets.wocCpSameView], Array(3).fill('LT_CheckBox_3Row_1TextDyn'),
+        'room for long translations and pending changes');
+    // A native value list can hide the state's preview unless it names the pane itself.
+    for (const id of ['62', '40', '74', '95']) {
+        const list = components[id];
+        assert.strictEqual(widgets[list.name], 'LT_ValueList_Regular');
+        assert.deepStrictEqual(list.properties.Preview, { value: 70, type: 'UInt' });
+        const xml = XML.split(`<component id="${id}" `)[1].split('</component>')[0];
+        assert(xml.includes('<property id="4" value="70"/>'), `${list.name} needs its own preview reference`);
+    }
+    assert.deepStrictEqual([widgets.wocHudSize, widgets.wocAaZoom], Array(2).fill('LT_Slider_LeftJustified_Fill_Steps'));
     assert.deepStrictEqual([components['40'].name, components['40'].rows.map((r) => r.ItemText.value)], ['wocTurnCard', ['Off', 'Below the arrow', 'At the top']]);
+    assert.deepStrictEqual(components['74'].rows.map((r) => r.ItemText.value), ['Off', 'Below the arrow', 'At the top', 'From map app (CarPlay)']);
+    assert(/<component id="74" type="valueList" widget="LT_ValueList_Regular">\s*<property id="2" value="0"\/>/.test(XML));
     assert.deepStrictEqual(components['62'].rows.map((r) => r.ItemText.value), ['Cluster', 'HUD (experimental)', 'Cluster and HUD (experimental)', 'Off']);
-    assert.deepStrictEqual([components['139'].name, components['139'].rows.map((r) => r.ItemText.value)], ['wocCpColours', ['Auto', 'Light', 'Dark']]);
+    assert.deepStrictEqual([components['95'].name, components['95'].rows.map((r) => r.ItemText.value)], ['wocCpColours', ['Auto', 'Light', 'Dark']]);
     assert.deepStrictEqual(['MinValue', 'MaxValue', 'NumberOfSteps'].map((k) => components['52'].rows[0][k].value), [0, HUD_SIZE_STEPS, HUD_SIZE_STEPS],
         'the slider: one step for each 5 %');
     assert.deepStrictEqual([components['28'].name].concat(['MinValue', 'MaxValue', 'NumberOfSteps'].map((k) => components['28'].rows[0][k].value)),
         ['wocAaZoom', 0, 25, 25], 'the zoom: one step for each 10 dpi from 150 to 400, as patchd ships');
     /* every info row reads "Name: Value" */
-    assert(main.filter(([, type, name]) => type === 'label' && !/^wocHead|^(wocProfileStatus|wocRestartStatus|wocWifi|wocWifiHint|wocTurnCardHint|wocCpSameViewOff)$/.test(name))
+    assert(main.filter(([, type, name]) => type === 'label' && !/^wocHead|^(wocProfileStatus|wocRestartStatus|wocWifi|wocWifiHint|wocTurnCardHint|wocCpSameViewOff|wocLayoutsPending)$/.test(name))
         .every(([, , , text]) => /^[A-Z][A-Za-z ]+: [A-Z\u2014]/.test(text)), 'info rows as Name: Value');
-    const hidden = Object.values(components).filter((d) => d.properties.Visible.value !== 1).map((d) => d.name);
-    assert.deepStrictEqual(hidden.sort(), ['wocCpSameViewOff', 'wocProfileStatus', 'wocRestart', 'wocRestartStatus', 'wocTurnCardHint', 'wocWifi', 'wocWifiHint'],
-        'every row ships shown but CarPlay Wi-Fi, its line, the restart\'s two, the driver profile\'s line, the turn card\'s line and the line under Same Apple Maps view');
-    assert(/<component id="34" type="button" widget="LT_Button_1Row">\s*<property id="2" value="0"\/>/.test(XML), 'application.xml: the restart, hidden');
-    ['29', '30', '64', '94', '141'].forEach((id) => assert(new RegExp(`<component id="${id}" type="label" widget="LT_Label_1Row">\\s*<property id="2" value="0"\\/>\\s*` +
+    const hidden = Object.values(components).filter((d) => d.properties && d.properties.Visible.value !== 1).map((d) => d.name);
+    assert.deepStrictEqual(hidden.sort(), ['wocCpSameViewOff', 'wocLayoutsPending', 'wocProfileStatus', 'wocRestart', 'wocRestartStatus',
+        'wocTurnCardCp', 'wocTurnCardHint', 'wocWifi', 'wocWifiHint']);
+    assert(/<component id="34" type="button" widget="LT_Button_2Row_1TextDyn">\s*<property id="2" value="0"\/>/.test(XML), 'application.xml: the restart, hidden');
+    ['29', '30', '64', '94', '97', '98'].forEach((id) => assert(new RegExp(`<component id="${id}" type="label" widget="LT_Label_[23]Row_1TextDyn">\\s*<property id="2" value="0"\\/>\\s*` +
         '<property id="3" value="0"\\/>').test(XML), `application.xml: ${components[id].name}, hidden and unfocusable`));
-    console.log('ok   the main page: General, HUD, CarPlay and Android Auto under unfocusable header rows, Show on the first stop; no log rows; ' +
-        'the driver profile\'s line under Own, CarPlay Wi-Fi and its line CarPlay\'s last, the restart\'s rows the page\'s last, all six hidden');
+    console.log('ok   native sections, Show on first, both Turn card lists in place and conditional rows hidden');
     const logsPage = UI.containers['2'];
     assert.strictEqual(logsPage.name, 'ST_OnlineApps_WazeClusterLogs');
     assert.deepStrictEqual(logsPage.properties.ParentState, { value: 1, type: 'UInt' }, 'the Logs page is a child of the main page');
-    assert(/<container id="2" type="state" widget="LT_State_Wide">\s*<property id="9" value="1"\/>/.test(XML));
+    assert(/<container id="2" type="state" widget="LT_State_Regular_ContentHidden">\s*<property id="9" value="1"\/>/.test(XML));
     assert.deepStrictEqual(xmlIds('2').map(([id, type]) => `${id} ${type}`).sort(),
         Object.entries(logsPage.components).map(([id, d]) => `${id} ${d.type}`).sort(), 'application.xml and uiDescription agree on the Logs page');
-    assert.deepStrictEqual(xmlIds('2').map(([id]) => logsPage.components[id].name), ['wocLogsTitle', 'wocCapture', 'wocCaptureStatus',
-        'wocLogsSave', 'wocLogsStatus', 'wocLogsQr', 'wocLogsUrl', 'wocLogsRow1', 'wocLogsRow2', 'wocLogsRow3', 'wocLogsRow4', 'wocLogsRow5']);
-    assert(/<component id="83" type="label" widget="LT_Label_1Graphic_Scalable">/.test(XML), 'the QR code is a graphic');
+    assert.deepStrictEqual(xmlIds('2').map(([id]) => logsPage.components[id].name), ['wocLogsTitle', 'wocLogsPreview', 'wocCapture', 'wocCaptureStatus',
+        'wocLogsSave', 'wocLogsStatus', 'wocLogsUrl', 'wocLogsRow1', 'wocLogsRow2', 'wocLogsRow3', 'wocLogsRow4', 'wocLogsRow5']);
+    for (const [cid, slot] of [['1', 70], ['2', 83]]) {
+        const state = UI.containers[cid];
+        const xml = XML.split(`<container id="${cid}"`)[1].split('</container>')[0];
+        assert(xml.startsWith(' type="state" widget="LT_State_Regular_ContentHidden">'));
+        assert(xml.includes(`<property id="4" value="${slot}"/>`));
+        assert(xml.includes(`<component id="${slot}" type="preview" widget="LT_PreviewTable_1Graphic_1TextBottom"/>`));
+        assert.deepStrictEqual(state.properties.Preview, { value: slot, type: 'UInt' });
+    }
+    assert.deepStrictEqual(xmlIds('1').filter(([, type]) => type === 'separator')
+        .map(([id]) => components[id].name), ['wocSepHud', 'wocSepCarPlay', 'wocSepAa']);
+    assert.deepStrictEqual(Object.keys(focus).filter((n) => focus[n] === '3').sort(), Object.keys(MAIN).sort(),
+        'every setting the controller can focus has a preview');
     assert.strictEqual(APP_JSON.application.entryPoints.length, 1);
-    assert.deepStrictEqual(xmlIds('2').slice(1).map(([id]) => logsPage.components[id].rows[0].Text && logsPage.components[id].rows[0].Text.value)
+    assert.deepStrictEqual(xmlIds('2').slice(2).map(([id]) => logsPage.components[id].rows[0].Text && logsPage.components[id].rows[0].Text.value)
         .slice(0, 4), ['Start capture', 'Capture: Unavailable', 'Save logs', 'Saved logs: Connecting…']);
     console.log('ok   the Logs page: Start capture and its row, Save logs and its row, QR code, address, five archives; a child of the main page');
     const diagPage = UI.containers['3'], resultPage = UI.containers['4'];
@@ -377,7 +338,8 @@ async function main() {
     const { VERSIONS, FEATURES } = require('../src/glprobe.js');
     assert.deepStrictEqual(xmlIds('4').map(([id]) => resultPage.components[id].name), ['wocResultTitle', 'wocResultHead', 'wocResultVersions']
         .concat(VERSIONS.map((_, i) => `wocResultV${i + 1}`), ['wocResultFeatures'], FEATURES.map((_, i) => `wocResultF${i + 1}`)));
-    assert.deepStrictEqual([diagPage.components['96'].rows[0].Text, resultPage.components['103'].rows[0].Text],
+    const named = (page, name) => Object.values(page.components).find((component) => component.name === name);
+    assert.deepStrictEqual([named(diagPage, 'wocDiagTitle').rows[0].Text, named(resultPage, 'wocResultTitle').rows[0].Text],
         [{ value: 'SID_WOC_DIAG', type: 'StringId' }, { value: 'SID_WOC_RESULT', type: 'StringId' }]);
     const perfPage = UI.containers['5'];
     assert.strictEqual(perfPage.name, 'ST_OnlineApps_WazeClusterPerf');
@@ -390,7 +352,7 @@ async function main() {
         'wocPerfProfile LT_Button_1Row', 'wocPerfProfileHint LT_Label_1Row', 'wocPerfScale LT_Button_1Row', 'wocPerfScaleHint LT_Label_1Row',
         'wocPerfGpu LT_CheckBox_1Row', 'wocPerfGpuHint LT_Label_1Row',
         'wocPerfHead2 LT_Label_Header_1Row', 'wocPerfStats LT_CheckBox_1Row', 'wocPerfStatsHint LT_Label_1Row']);
-    assert.deepStrictEqual(perfPage.components['135'].rows[0].Text, { value: 'SID_WOC_PERF', type: 'StringId' });
+    assert.deepStrictEqual(named(perfPage, 'wocPerfTitle').rows[0].Text, { value: 'SID_WOC_PERF', type: 'StringId' });
     console.log('ok   the Map performance page: the adaptive resolution box, the profile and fixed resolution buttons, each with its hint line, under a header; the statistics box and its line under another; a child of the main page');
     console.log('ok   the Diagnostics page (step 1\'s test, step 2\'s grid, the last result) and the Result page (versions, features), ' +
         'children of the main page and of Diagnostics');
@@ -412,6 +374,58 @@ async function main() {
         const status = byName.wocStatus;
         await until('page shows the map', () => byName.wocMap.text === `Cluster map: Showing ${RENDER_PAGE} — ${RENDER_FPS}` && status.text === 'Status: Patched');
         assert(!logs.some((l) => /^error/.test(l)), logs.filter((l) => /^error/.test(l)).join('\n'));
+        const preview = byName.wocPreview.cells;
+        const logsPreview = byName.wocLogsPreview.cells;
+        const images = path.join(PKG, 'rhmiData', 'variantGroups', 'Common', 'images');
+        const bundled = new Set(['preview-logs.png']);
+        function expectPreview(item, text = item.text) {
+            assert.strictEqual(preview['0:Description'], text);
+            const file = `preview-${item.image}.png`;
+            assert.strictEqual(preview['0:Illustration'], file);
+            bundled.add(file);
+        }
+        await until('first selection', () => byName.wocShowOn.shown() === 'Show on: Cluster');
+        expectPreview(MAIN.wocShowOn.choices[0]);
+        const beforeBrowse = [render.received.length, patch.received.length];
+        for (const [name, item] of Object.entries(MAIN)) {
+            const row = byName[name];
+            if (!row.visible) continue;
+            const selection = item.choices ? item.choices[row.cells.SelectedItem] : item;
+            const caption = name.startsWith('wocHud') ? HINTS.hud
+                : name.startsWith('wocCp') ? HINTS.carplay
+                : ['wocAaZoom', 'wocAaCard'].includes(name) ? HINTS.aaPatch : selection.text;
+            row.emit('focus', item.choices ? { row: 0xffffffff } : { value: 1 });
+            expectPreview(selection, caption);
+            if (row.desc.type === 'valueList') {
+                const selected = row.cells.SelectedItem;
+                assert.strictEqual(item.choices.length, row.desc.rows.length);
+                row.desc.rows.forEach((choice, index) => {
+                    assert.strictEqual(choice.ItemText.value, item.choices[index].label);
+                    assert.strictEqual(choice.ItemSelectionText.value, choice.ItemText.value);
+                    const text = name === 'wocCpColours' ? HINTS.carplay : item.choices[index].text;
+                    row.emit('focus', { row: index });
+                    expectPreview(item.choices[index], text);
+                    row.emit('focus', { row: index, value: false });
+                    expectPreview(item.choices[index], text);
+                });
+                assert.strictEqual(row.cells.SelectedItem, selected, 'browsing never selects a choice');
+                row.emit('focus', { row: -1 });
+                expectPreview(selection, caption);
+            }
+        }
+        assert.deepStrictEqual([render.received.length, patch.received.length], beforeBrowse, 'browsing sends no settings');
+
+        byName.wocShowOn.emit('focus', { row: 3, value: true });
+        assert.strictEqual(preview['0:Illustration'], 'preview-off.png');
+        byName.wocGuide.emit('focus', { row: 0, value: 0 });
+        assert.strictEqual(preview['0:Illustration'], 'preview-off.png', 'focus loss cannot replace the next choice');
+        delete preview['0:Description'];
+        rhmi.emit('restoreHmi');
+        expectPreview(MAIN.wocShowOn.choices[3]);
+        console.log('ok   native previews for all settings and open choices, focus loss and restore');
+        byName.wocLogsUrl.emit('focus', { row: 0 });
+        byName.wocLogsRow5.emit('focus', { row: 0 });
+        assert.strictEqual(logsPreview['0:Description'], LOGS.capture, 'layout events are not focus');
         const bound = logs.filter((l) => l.startsWith('info: BIND OK: ')).map((l) => l.split(' ')[3]).sort();
         assert.deepStrictEqual(bound, ['wocAaCard', 'wocAaDisable', 'wocAaEnable', 'wocCapture', 'wocClusterFull', 'wocCpSameView', 'wocDiag', 'wocDisable', 'wocEnable',
             'wocGlprobe', 'wocGlprobeResult', 'wocGuide', 'wocHudCentre', 'wocHudDown', 'wocHudKeep', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocLogs', 'wocLogsSave', 'wocPacked', 'wocPerf',
@@ -442,10 +456,16 @@ async function main() {
         await until('Android Auto off, Patch enabled', () => byName.wocAaStatus.text === 'Status: Not patched' &&
             JSON.stringify(aaRow()) === JSON.stringify([true, false, false, false]) && zoom.text === 'Zoom: —' && zoom.cells['0:Value'] === 0 &&
             byName.wocAaCard.text === "Hide phone's turn card" && byName.wocAaCard.selected === false);
+        zoom.emit('focus', { value: true });
+        expectPreview(MAIN.wocAaZoom, HINTS.aaPatch);
         byName.wocAaEnable.emit('action');
         await until('Android Auto armed, waiting for the restart; Zoom and the card offered meanwhile', () =>
             byName.wocAaStatus.text === 'Status: Patched after restart' && JSON.stringify(aaRow()) === JSON.stringify([false, true, true, true]) &&
             byName.wocRestart.visible === true);
+        expectPreview(MAIN.wocAaZoom);
+        byName.wocRestart.emit('focus', { value: true });
+        expectPreview(MAIN.wocRestart);
+        zoom.emit('focus', { value: true });
         patch.aaStart();
         await until('Android Auto on', () => byName.wocAaStatus.text === 'Status: Patched' &&
             JSON.stringify(aaRow()) === JSON.stringify([false, true, true, true]));
@@ -486,30 +506,50 @@ async function main() {
         await until('not supported', () => byName.wocAaStatus.text === 'Status: Not supported — this cluster' &&
             JSON.stringify(aaRow()) === JSON.stringify([false, false, false, false]) && byName.wocRestart.visible === false &&
             zoom.text === 'Zoom: \u2014' && zoom.cells['0:Value'] === 0);
+        expectPreview(MAIN.wocAaZoom, HINTS.aaStatus);
+        card.emit('focus', { value: true });
+        expectPreview(MAIN.wocAaCard, HINTS.aaStatus);
         await sleep(450);
         zoom.turn(1);
         await until('a greyed slider turned: back where it was', () => zoom.cells['0:Value'] === 0);
         await sleep(600);
         assert.strictEqual(patch.count('aa-density'), 2, 'nothing sent');
-        patch.aa = { state: 'patched', dpi: 160, density: 160, densities: [150, 400, 10] };
+        patch.aa = { state: 'patched', pending: 'revert', dpi: 160, density: 160, diskCard: 'shown', densities: [150, 400, 10] };
+        patch.announce('patched', 'high', null);
+        await until('removal pending', () => byName.wocAaStatus.text === 'Status: Removed after restart' && !card.enabled);
+        expectPreview(MAIN.wocAaCard, HINTS.aaStatus);
+        delete patch.aa.pending;
+        patch.aa.changeAt = Date.now() + 5000;
+        patch.announce('patched', 'high', null);
+        await until('temporary delay', () => byName.wocAaStatus.text === 'Status: Patched' && !card.enabled);
+        expectPreview(MAIN.wocAaCard);
+        delete patch.aa.changeAt;
         patch.announce('patched', 'high', null);
         console.log('ok   Android Auto: its own line, Patch, Remove patch, the Zoom slider and the Hide phone\'s turn card checkbox with their values, marked while waiting; ' +
             'a turn shown at once and sent once it rests, a refused one back to patchd\'s; not supported on this cluster: every row greyed');
 
         {
-            /* the turn card: a drop-down, At the top as shipped; each pick at once and through the render; the example only while it is on */
+            /* the turn card: a value list, At the top as shipped; each pick at once and through the render; the example only while it is on */
             const card = byName.wocTurnCard, show = byName.wocTurnCardShow;
-            const items = () => [0, 1, 2].map((r) => card.cells[`${r}:ItemText`]);
+            const phone = byName.wocTurnCardCp;
+            const items = (menu) => menu.desc.rows.map((_, r) => menu.cells[`${r}:ItemText`]);
             await until('the turn card at the top, its example enabled', () => card.shown() === 'Turn card: At the top' && card.enabled === true && show.enabled === true);
-            assert.deepStrictEqual(items(), ['Off', 'Below the arrow', 'At the top']);
+            assert.deepStrictEqual(items(card), ['Off', 'Below the arrow', 'At the top']);
             card.pick(0);
             assert.strictEqual(card.shown(), 'Turn card: Off', 'at once');
             await until('off', () => render.turnCard === 'off' && card.shown() === 'Turn card: Off' && show.enabled === false);
             await sleep(450);   /* past the press debounce */
+            byName.wocTurnCardShow.emit('focus', { value: true });
+            assert.strictEqual(preview['0:Description'], HINTS.example);
+            card.emit('focus', { row: 1 });
             card.pick(1);
+            card.emit('focus', { row: 0xffffffff });
+            expectPreview(MAIN.wocTurnCard.choices[1]);
             await until('below the arrow', () => render.turnCard === 'bottom' && card.shown() === 'Turn card: Below the arrow' && show.enabled === true);
             show.press();
             await until('the example sent', () => (render.maneuvers || []).length === 1);
+            // The example's 10-second clear would otherwise reach an unrelated settings test.
+            clearTimeout(OnlineApp.instance._control._turnCardExample);
             assert.deepStrictEqual(render.maneuvers[0], { cmd: 'maneuver', kind: 'left', distance: '200 m', road: 'Example street' }, 'the example manoeuvre');
             await sleep(450);
             card.pick(2);
@@ -523,17 +563,56 @@ async function main() {
             render.turnCard = null;
             render.announce(render.state, render.reason);
             await until('none: a dash, greyed', () => card.shown() === 'Turn card: \u2014' && card.enabled === false && show.enabled === false);
-            assert.deepStrictEqual(items(), ['\u2014', 'Below the arrow', 'At the top']);
+            assert.deepStrictEqual(items(card), ['\u2014', 'Below the arrow', 'At the top']);
             await sleep(450);
             card.pick(1);
-            await until('a greyed drop-down picked: back where it was', () => card.cells.SelectedItem === 0);
+            await until('a greyed value list picked: back where it was', () => card.cells.SelectedItem === 0);
             await sleep(100);
-            assert.strictEqual(render.received.filter((m) => m.cmd === 'turn_card').length, 3, 'a greyed drop-down picked sends nothing');
+            assert.strictEqual(render.received.filter((m) => m.cmd === 'turn_card').length, 3, 'a greyed value list picked sends nothing');
             render.turnCard = 'top';
             render.announce(render.state, render.reason);
             await until('at the top', () => card.shown() === 'Turn card: At the top' && card.enabled === true);
+            render.carplayCard = 0;
+            render.announce(render.state, render.reason);
+            await until('CarPlay offers a fourth choice', () => phone.visible && !card.visible);
+            assert.deepStrictEqual(items(phone), ['Off', 'Below the arrow', 'At the top', 'From map app (CarPlay)']);
+            assert.strictEqual(phone.shown(), 'Turn card: At the top');
+            phone.emit('focus', { row: 0xffffffff });
+            expectPreview(MAIN.wocTurnCardCp.choices[2]);
+            phone.emit('focus', { row: 3 });
+            expectPreview(MAIN.wocTurnCardCp.choices[3]);
+            assert.strictEqual(render.carplayCard, 0, 'browsing leaves the saved choice alone');
+            phone.pick(3);
+            assert.strictEqual(phone.shown(), 'Turn card: From map app (CarPlay)');
+            await until('phone draws the card', () => render.carplayCard === 1 && !show.visible && !show.enabled);
+            phone.emit('focus', { row: 0xffffffff });
+            expectPreview(MAIN.wocTurnCardCp.choices[3]);
+            phone.emit('focus', { row: 3 });
+            render.carplayCard = undefined;
+            render.announce(render.state, render.reason);
+            await until('three overlay choices', () => !phone.visible && card.visible && show.visible && show.enabled);
+            assert.deepStrictEqual(items(card), ['Off', 'Below the arrow', 'At the top']);
+            assert.strictEqual(card.shown(), 'Turn card: At the top');
+            expectPreview(MAIN.wocTurnCard.choices[2]);
+            phone.emit('focus', { row: 3 });
+            expectPreview(MAIN.wocTurnCard.choices[2]);
+            render.carplayCard = 1;
+            render.announce(render.state, render.reason);
+            await until('the iPhone returns', () => phone.visible && !card.visible && !show.visible);
+            assert.strictEqual(phone.shown(), 'Turn card: From map app (CarPlay)');
+            expectPreview(MAIN.wocTurnCardCp.choices[3]);
+            await sleep(450);
+            phone.pick(1);
+            await until('the overlay takes over', () => render.carplayCard === 0 && render.turnCard === 'bottom' && show.visible && show.enabled);
+            assert.deepStrictEqual(fs.readdirSync(images).filter((n) => n.startsWith('preview-')).sort(), [...bundled].sort());
+            for (const file of bundled) {
+                const png = fs.readFileSync(path.join(images, file));
+                assert.strictEqual(png.toString('ascii', 1, 4), 'PNG');
+                assert.deepStrictEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [957, 639], file);
+            }
+            console.log('ok   From map app (CarPlay) only when available, the example only for the overlay, the menu follows a phone change');
             render.received = render.received.filter((m) => m.cmd !== 'turn_card' && m.cmd !== 'maneuver');
-            console.log('ok   the turn card: a drop-down of Off, Below the arrow and At the top, At the top as shipped, each pick at once and through the render; ' +
+            console.log('ok   all bundled illustrations, turn card positions and example; ' +
                 'a dash and greyed for a render without it; Show an example sends one, greyed while off');
 
             /* the line under the turn card: what to change in the car while a cluster setting keeps the card empty */
@@ -619,7 +698,7 @@ async function main() {
         render.received.length = 0;
         await sleep(450);
         showOn.pick(1);
-        await until('a greyed drop-down picked: back where it was', () => showOn.shown() === 'Show on: Cluster');
+        await until('a greyed value list picked: back where it was', () => showOn.shown() === 'Show on: Cluster');
         own.press();
         await until('a greyed checkbox pressed: unticked again', () => own.selected === false);
         await sleep(100);
@@ -646,6 +725,10 @@ async function main() {
             byName.wocHud.text === 'HUD map: Showing' && byName.wocMap.text === 'Cluster map: Off' && byName.wocGuide.enabled === false);
         assert.deepStrictEqual(mapWrites().slice(-2), [{ cmd: 'hud', on: 1, profile: GUEST, own: 0 }, { cmd: 'cluster', on: 0, profile: GUEST, own: 0 }],
             'each write names the driver profile and the settings the page showed');
+        byName.wocGuide.emit('focus', { value: 1 });
+        assert.strictEqual(preview['0:Description'], HINTS.cluster);
+        size.emit('focus', { value: true });
+        expectPreview(MAIN.wocHudSize);
         await until('the size and position enabled', () => hudRows().every((e) => e === true));
         assert.deepStrictEqual(render.received, [{ cmd: 'hud', on: '1' }, { cmd: 'cluster', on: '0' }], 'the HUD on, then the cluster off');
         await until('saved', () => patch.map.hud === 1 && patch.map.cluster === 0);
@@ -685,10 +768,13 @@ async function main() {
         showOn.pick(2);
         await until('both', () => render.cluster === 1 && showOn.shown() === 'Show on: Cluster and HUD (experimental)' &&
             byName.wocGuide.enabled === true);
+        byName.wocHudSize.emit('focus', { value: true });
+        expectPreview(MAIN.wocHudSize);
         render.hudState = 'disabled';
         render.announce(render.state, render.reason);
         await until('disabled after errors', () => byName.wocHud.text === 'HUD map: Disabled after errors' &&
             showOn.shown() === 'Show on: Cluster and HUD (experimental)' && hudRows().every((e) => e === false) && byName.wocHudCentre.enabled === false);
+        expectPreview(MAIN.wocHudSize, HINTS.hudDisabled);
         render.hudState = null;
         await sleep(450);
         render.received.length = 0;
@@ -742,7 +828,7 @@ async function main() {
         showOn.pick(0);
         await until('the cluster', () => render.cluster === 1 && showOn.shown() === 'Show on: Cluster');
         render.received.length = 0;
-        console.log('ok   where the map shows: a drop-down, Cluster by default, each choice through the render and patchd, the HUD on first, ' +
+        console.log('ok   where the map shows: a value list, Cluster by default, each choice through the render and patchd, the HUD on first, ' +
             'Off for neither, the HUD\'s rows and the turn box greyed then; the HUD: off by default with its size and position greyed; ' +
             'the size slider, Position and Keep HUD map over BMW\'s pop-ups change it, the checkbox greyed for a render without it; ' +
             'Disabled after errors greys them');
@@ -893,7 +979,7 @@ async function main() {
         assert.strictEqual(patch.count('reboot'), 2, 'a greyed button pressed sends nothing');
         console.log('ok   pressing the restart button restarts the unit once; pressed again while greyed, nothing');
 
-        /* CarPlay's cluster map colours: a drop-down, greyed with a dash in
+        /* CarPlay's cluster map colours: a value list, greyed with a dash in
          * place of Auto from a patchd without them and while its hooks do not
          * run; each pick shows at once and goes to patchd. */
         const colours = byName.wocCpColours;
@@ -905,13 +991,15 @@ async function main() {
         await sleep(50);
         assert.deepStrictEqual([colours.shown(), colours.enabled], ['Cluster map colours: \u2014', false], 'the hooks not known: greyed');
         colours.pick(2);
-        await until('a greyed drop-down picked: back where it was', () => colours.cells.SelectedItem === 0);
+        await until('a greyed value list picked: back where it was', () => colours.cells.SelectedItem === 0);
         await sleep(450);
-        assert.strictEqual(patch.count('carplay-view'), 0, 'a greyed drop-down picked sends nothing');
+        assert.strictEqual(patch.count('carplay-view'), 0, 'a greyed value list picked sends nothing');
         patch.setCarplayView({ supported: true });
         await until('Auto', () => colours.shown() === 'Cluster map colours: Auto' && colours.enabled === true);
         assert.deepStrictEqual(coloursItems(), ['Auto', 'Light', 'Dark']);
         for (const [row, name, value] of [[1, 'Light', 'day'], [2, 'Dark', 'night'], [0, 'Auto', 'auto']]) {
+            colours.emit('focus', { row });
+            expectPreview(MAIN.wocCpColours.choices[row]);
             colours.pick(row);
             assert.strictEqual(colours.shown(), `Cluster map colours: ${name}`, `${name} at once`);
             await until(name, () => colours.shown() === `Cluster map colours: ${name}` && patch.carplayView.colours === value);
@@ -925,7 +1013,7 @@ async function main() {
         await until('patchd\'s Dark', () => colours.shown() === 'Cluster map colours: Dark');
         patch.setCarplayView({ supported: false, hooks_why: 'no colour mode function found' });
         await until('the hooks off: greyed', () => colours.shown() === 'Cluster map colours: \u2014' && colours.enabled === false);
-        console.log('ok   Cluster map colours: a drop-down of Auto, Light, Dark, greyed with a dash until patchd\'s hooks run in carplay; ' +
+        console.log('ok   Cluster map colours: a value list of Auto, Light, Dark, greyed with a dash until patchd\'s hooks run in carplay; ' +
             'each pick at once and through patchd');
 
         /* Same Apple Maps view on both screens: patchd's answer ticks it; marked
@@ -977,14 +1065,19 @@ async function main() {
         await until('unknown', () => wifi.visible === false && hint.visible === false);
         console.log('ok   CarPlay Wi-Fi: 5 GHz alone, 2.4 GHz with the line under it; neither while the band is unknown');
 
-        /* Through every state above, no row came or went but the driver
-         * profile's line, the turn card's line, CarPlay Wi-Fi, its line and
-         * the restart's, and each
-         * button was greyed and enabled in place. */
-        assert.deepStrictEqual([...shownOrHidden].sort(), ['wocCpSameViewOff', 'wocProfileStatus', 'wocRestart', 'wocRestartStatus', 'wocTurnCardHint', 'wocWifi',
-            'wocWifiHint'], 'only the driver profile\'s line, the turn card\'s line, the line under Same Apple Maps view, CarPlay Wi-Fi, its line and the restart\'s rows ' +
-            'are shown and hidden');
-        Object.values(components).filter((d) => !/^(wocRestart|wocWifi|wocProfileStatus|wocTurnCardHint|wocCpSameViewOff)/.test(d.name) && d.type !== 'title')
+        /* The map layouts' line: only while patchd says one waits for the
+         * next phone connection. */
+        const layoutsLine = byName.wocLayoutsPending;
+        assert.strictEqual(layoutsLine.visible, false, 'no line from a tool without it');
+        patch.setLayoutsPending(true);
+        await until('pending', () => layoutsLine.visible === true && layoutsLine.text === 'Map layouts: Applies at next phone connection');
+        patch.setLayoutsPending(false);
+        await until('applied', () => layoutsLine.visible === false);
+        console.log('ok   map layouts: the line only while one waits for the next phone connection');
+
+        assert.deepStrictEqual([...shownOrHidden].filter((n) => !n.startsWith('wocLogsRow')).sort(), ['wocCpSameViewOff', 'wocLayoutsPending', 'wocProfileStatus', 'wocRestart', 'wocRestartStatus',
+            'wocTurnCard', 'wocTurnCardCp', 'wocTurnCardHint', 'wocTurnCardShow', 'wocWifi', 'wocWifiHint'], 'only the conditional rows are shown and hidden');
+        Object.values(components).filter((d) => !/^(wocRestart|wocWifi|wocProfileStatus|wocTurnCard|wocCpSameViewOff|wocLayoutsPending)/.test(d.name) && d.type !== 'title' && d.type !== 'preview')
             .forEach((d) => assert.strictEqual(byName[d.name].visible, true, `${d.name} stays on the page`));
         ['wocEnable', 'wocDisable', 'wocAaEnable', 'wocAaDisable', 'wocAaZoom', 'wocAaCard', 'wocGuide', 'wocTurnCard', 'wocShowOn', 'wocProfile', 'wocHudSize',
             'wocHudLeft', 'wocHudCentre', 'wocHudKeep', 'wocCpColours', 'wocCpSameView']
@@ -992,8 +1085,7 @@ async function main() {
         const valueRow = /^[A-Z][A-Za-z ]+: [A-Z0-9\u2014]/;
         ['wocStatus', 'wocAaStatus', 'wocAaZoom', 'wocMap', 'wocHud', 'wocHudSize', 'wocHudPos', 'wocRestartStatus']
             .forEach((n) => assert(valueRow.test(byName[n].text), `${n}: "${byName[n].text}" as Name: Value`));
-        console.log('ok   no row came or went but CarPlay Wi-Fi, its line and the restart\'s; the buttons were greyed and enabled in place; ' +
-            'info rows as Name: Value');
+        console.log('ok   only conditional rows change visibility, disabled controls stay in place and status labels include their values');
 
         /* ---- the Logs page ---- */
         const lserver = new FakeLogs(LSOCK);
@@ -1015,30 +1107,71 @@ async function main() {
         assert.strictEqual(patch._clients.size, 1, 'and its sockets open');
         await until('logs state shown', () => byName.wocLogsStatus.text === 'Saved logs: None' &&
             byName.wocLogsUrl.text === `Address: ${lserver.url}` && byName.wocLogsSave.enabled === true);
-        const qr1 = byName.wocLogsQr.text;
+        const qr = () => logsPreview['0:Illustration'];
+        const qr1 = qr();
+        assert.strictEqual(logsPreview['0:Description'], LOGS.capture);
+        patch._broadcast({ ev: 'capture', capture: { state: 'refused', error: 'unavailable' } });
+        await until('saving still works without capture', () => byName.wocCaptureStatus.text === 'Capture: Failed' &&
+            byName.wocLogsSave.enabled && logsPreview['0:Description'] === LOGS.failed);
+        patch._broadcast({ ev: 'capture', capture: { state: 'open' } });
+        await until('stop capture', () => byName.wocCapture.text === 'Stop capture' && logsPreview['0:Description'] === LOGS.stop);
+        patch._broadcast({ ev: 'capture', capture: { state: 'closed' } });
+        await until('start capture', () => byName.wocCapture.text === 'Start capture' && logsPreview['0:Description'] === LOGS.capture);
+        byName.wocLogsSave.emit('focus', { value: 1 });
+        assert.strictEqual(logsPreview['0:Description'], LOGS.save);
+        assert.strictEqual(byName.wocLogsRow1.visible, false, 'no empty archives in the list');
         assert(qr1 && rhmi.handles.has(qr1), 'the QR code shown through a resource handle');
-        assert.deepStrictEqual(fs.readFileSync(qr1).slice(0, 8), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+        const png = fs.readFileSync(qr1);
+        assert.strictEqual(png.toString('ascii', 1, 4), 'PNG');
+        assert.deepStrictEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [957, 639]);
+        assert.strictEqual(png.toString('ascii', 37, 41), 'IDAT');
+        const pixels = require('zlib').inflateSync(png.slice(41, 41 + png.readUInt32BE(33)));
+        assert(pixels.slice(419 * (957 * 4 + 1)).every((b) => b === 0), 'transparent underneath the caption');
+        assert(pixels.includes(Buffer.from([0, 0, 0, 255, 255, 255, 255, 255])), 'black modules on white');
         assert.strictEqual(fs.statSync(qr1).mode & 0o777, 0o644, 'the HMI reads it');
         console.log('ok   Logs opens the Logs page; the app stays shown; the page shows the address and its QR code');
 
         byName.wocLogsSave.emit('action');
         ['wocCaptureStatus', 'wocLogsStatus', 'wocLogsUrl'].forEach((n) => assert(/^[A-Z][a-z ]+: [A-Z0-9h]/.test(byName[n].text), byName[n].text));
         await until('saved', () => byName.wocLogsStatus.text === 'Saved logs: 1' &&
-            /^woc-logs-\d{8}T\d{6}Z\.tar\.gz · 412 KB$/.test(byName.wocLogsRow1.text));
+            byName.wocLogsRow1.text === '2026-11-03 07:00:00 UTC · 412 KB');
         assert.strictEqual(lserver.count('save'), 1);
         assert.strictEqual(byName.wocLogsRow2.text, '');
+        assert.strictEqual(byName.wocLogsRow1.visible, true);
+        assert.strictEqual(byName.wocLogsRow2.visible, false);
+        byName.wocLogsRow1.emit('focus', { value: 1 });
+        assert.strictEqual(logsPreview['0:Description'], LOGS.download);
+        assert.strictEqual(qr(), qr1, 'browsing reuses the code');
         console.log('ok   Save logs saves once and lists the archive');
 
         lserver.url = 'http://172.16.222.97:8475/fedcba9876543210fedcba9876543210/';
         lserver.announce();
-        await until('a new QR code', () => byName.wocLogsUrl.text === `Address: ${lserver.url}` && byName.wocLogsQr.text !== qr1);
+        await until('a new QR code', () => byName.wocLogsUrl.text === `Address: ${lserver.url}` && qr() !== qr1 && rhmi.handles.has(qr()));
         await until('the old one gone', () => !fs.existsSync(qr1) && !rhmi.handles.has(qr1));
+        const qr2 = qr();
+        const getBundle = rhmi.getResourceBundle;
+        const bundle = getBundle();
+        let rejectFile;
+        bundle.createResourceHandles = ([file]) => {
+            rejectFile = file;
+            return Promise.reject(new Error('registration failed'));
+        };
+        rhmi.getResourceBundle = () => bundle;
+        rhmi.emit('restoreHmi');
+        await until('failed resource retired', () => rejectFile && !fs.existsSync(rejectFile));
+        assert.strictEqual(qr(), 'preview-logs.png');
+        assert(!fs.existsSync(qr2) && !rhmi.handles.size, 'no code for the old address');
+        rhmi.getResourceBundle = getBundle;
+        lserver.announce();
+        await until('registration retried', () => rhmi.handles.has(qr()));
         lserver.url = null;
         lserver.announce();
         await until('no address', () => byName.wocLogsUrl.text === 'Address: Wi-Fi hotspot off');
-        const blank = byName.wocLogsQr.text;
-        await until('blank code', () => rhmi.handles.has(blank) && fs.existsSync(blank));
-        console.log('ok   a new address gets a new QR code, the old one removed; no address: a blank one');
+        await until('no stale code', () => qr() === 'preview-logs.png' && rhmi.handles.size === 0);
+        assert.strictEqual(logsPreview['0:Description'], LOGS.hotspot);
+        byName.wocLogsUrl.emit('focus', { value: 1 });
+        assert.strictEqual(logsPreview['0:Description'], LOGS.hotspot);
+        console.log('ok   new address replaces the QR, no hotspot gives connection instructions');
 
         /* an overlay takes the screen (ROOT_APP gone) and gives it back; the
          * Logs page says nothing of its own */
@@ -1059,6 +1192,7 @@ async function main() {
         rhmi.emit('applicationStackChanged', { ROOT_APP: 1 });
         await sleep(200);
         assert.strictEqual(lserver._clients.size, 0, 'back on the main page: no logs socket');
+        await until('no QR handle after leaving Logs', () => rhmi.handles.size === 0 && qr() === 'preview-logs.png');
 
         /* left from the Logs page, launched again from the tile: the main
          * page, no logs socket (which would start the page server) */
@@ -1199,7 +1333,8 @@ async function main() {
         assert.deepStrictEqual(hmiContexts, ['de.bmw.infotainment.hmi.hmicontext.HMIContext HMI_CID'], 'HMIContext HMI_CID followed');
         const de = require('../src/locales.js').find((l) => l.code === 'de');
         const deWords = de.words;
-        de.words = { Patch: 'Patchen', 'Remove patch': 'Patch entfernen', General: 'Allgemein', 'Save logs': 'Logs speichern',
+        byName.wocShowOn.emit('focus', { row: 1 });
+        de.words = { [MAIN.wocShowOn.choices[1].text]: 'Nur auf der Windschutzscheibe anzeigen.', Patch: 'Patchen', 'Remove patch': 'Patch entfernen', General: 'Allgemein', 'Save logs': 'Logs speichern',
             'Status: {0}': 'Zustand: {0}', 'Saved logs: {0}': 'Gespeicherte Logs: {0}', "Hide BMW's turn box": 'BMW-Abbiegebox ausblenden',
             'HUD map: {0}': 'Karte im HUD: {0}', 'Show on': 'Anzeigen auf', 'HUD (experimental)': 'HUD (experimentell)', 'Move left': 'Nach links',
             'Cluster map colours': 'Kartenfarben im Kombi', Light: 'Hell' };
@@ -1213,6 +1348,8 @@ async function main() {
             byName.wocShowOn.cells['1:ItemText'] === 'HUD (experimentell)' && byName.wocShowOn.cells['0:ItemText'] === 'Cluster' &&
             byName.wocHudLeft.text === 'Nach links' && byName.wocCpColours.cells.HeaderText === 'Kartenfarben im Kombi' &&
             byName.wocCpColours.cells['1:ItemText'] === 'Hell' && byName.wocCpColours.cells['2:ItemText'] === 'Dark');
+        assert.strictEqual(preview['0:Description'], 'Nur auf der Windschutzscheibe anzeigen.');
+        assert.strictEqual(byName.wocCpColours.cells['1:ItemSelectionText'], 'Hell');
         assert.strictEqual(byName.wocMap.text, before[2], 'a word German lacks: its English');
         assert.strictEqual(byName.wocPerfScaleHint.text, '1x · 1,1x · 1,25x · 1,5x · 1,75x · 2x',
             'the resolutions with German\'s decimal comma');
@@ -1221,6 +1358,7 @@ async function main() {
         await until('English again', () => byName.wocEnable.text === 'Patch' && byName.wocHeadGeneral.text === 'General' &&
             byName.wocLogsSave.text === 'Save logs' && byName.wocGuide.text === "Hide BMW's turn box" && byName.wocStatus.text === before[0] &&
             byName.wocHud.text === before[4] && byName.wocHudLeft.text === 'Move left' && byName.wocCpColours.cells.HeaderText === 'Cluster map colours');
+        expectPreview(MAIN.wocShowOn.choices[1]);
         de.words = deWords;
         console.log('ok   a display language change writes every row again in its words, English for a word it lacks');
         await lserver.close();
@@ -1231,8 +1369,106 @@ async function main() {
     }
 }
 
+async function mainId8() {
+    Object.keys(UI.containers).forEach((cid) => {
+        const props = UI.containers[cid].properties || {};
+        assert(!props.ParentState, `container ${cid}: no ParentState`);
+    });
+    assert.deepStrictEqual(UI.containers['2'].properties, { Preview: { value: 83, type: 'UInt' } }, 'Logs state links its ContentPreview QR component');
+    assert.strictEqual(UI.containers['2'].components['83'].type, 'preview', 'QR code is a preview component');
+    assert(!UI.containers['2'].components['83'].properties, 'preview component has no properties');
+    const widgets = new Set([...XML.matchAll(/widget="(\w+)"/g)].map((m) => m[1]));
+    assert.deepStrictEqual([...widgets].sort(), [
+        'LT_Button_1Row', 'LT_Button_Checkbox', 'LT_Button_Dropdown',
+        'LT_Label_1Row', 'LT_Label_Header_1Row', 'LT_PreviewTable_QRCode',
+        'LT_ScrollLabel', 'LT_Slider_LeftJustified_Fill_Steps',
+        'LT_State_ListTable', 'LT_State_Wide_List'
+    ], 'only iDrive 8 widgets');
+    assert(APP_JSON.application.uiDescriptions.some((d) => d.hmi.includes('ID8') && /ID8\/application\.xml$/.test(d.applicationFilePath)) &&
+        APP_JSON.application.variantGroups[0].hmi.includes('ID8'), 'application.json names iDrive 8\'s description and texts');
+    console.log('ok   iDrive 8\'s description: native widgets, ContentPreview QR, no ParentState');
+
+    const render = new FakeRender(RSOCK);
+    const patch = new FakePatch(PSOCK);
+    const lserver = new FakeLogs(LSOCK);
+    await render.listen();
+    await patch.listen();
+    await lserver.listen();
+    patch.res = null;
+    patch.safe = null;
+    patch.announce('patched', 'high', null);
+    render.idrive8();
+    try {
+        process.exit = (code) => { throw new Error(`process.exit(${code})`); };
+        runSource();
+        await until('page shows the cluster\'s own map', () => byName.wocMap.cells['0:Text'] === 'Cluster map: Shown by the cluster' &&
+            byName.wocStatus.cells['0:Text'] === 'Status: Patched');
+        assert(!logs.some((l) => /^error/.test(l)), logs.filter((l) => /^error/.test(l)).join('\n'));
+        assert.strictEqual(byName.wocEnable.cells['0:Text'], 'Patch', 'button text in Text');
+        assert.strictEqual(byName.wocHeadGeneral.cells['0:Text'], 'General', 'header text in Text');
+        const showOn = byName.wocShowOn;
+        const rows = Object.values(UI.containers).map((c) => Object.values(c.components).find((d) => d.name === 'wocShowOn')).find(Boolean).rows;
+        assert.deepStrictEqual(rows.map((r) => r.ItemText.value), ['Cluster', 'Cluster and HUD (experimental)'], 'Show on: two choices');
+        await until('Show on: Cluster (closed label refreshed)', () => showOn.shown() === 'Show on: Cluster' &&
+            showOn.closedLabel === 'Cluster' && showOn.enabled === true && showOn.cells['1:ItemText'] === 'Cluster and HUD (experimental)' &&
+            showOn.cells['2:ItemText'] === undefined);
+        const size = byName.wocHudSize, keep = byName.wocHudKeep, guide = byName.wocGuide;
+        assert(size.enabled === false && byName.wocHud.cells['0:Text'] === 'HUD map: Off', 'the HUD off: its rows greyed');
+        showOn.pick(1);
+        await until('the HUD picked beside the cluster', () => render.hud === 1 && render.cluster === 1 && patch.map.hud === 1 &&
+            showOn.shown() === 'Show on: Cluster and HUD (experimental)' && showOn.closedLabel === 'Cluster and HUD (experimental)' &&
+            byName.wocHud.cells['0:Text'] === 'HUD map: Showing');
+        assert(!render.received.some((m) => m.cmd === 'cluster' && m.on === '0'), 'no cluster off sent');
+        console.log('ok   iDrive 8: Show on offers Cluster, and Cluster and HUD; the HUD picked beside the cluster\'s own map, its closed label refreshed');
+        for (const name of ['wocTurnCard', 'wocTurnCardShow', 'wocCpColours', 'wocAaZoom', 'wocAaCard']) {
+            assert.strictEqual(byName[name].visible, false, name);
+        }
+        await until('Size slider enabled at Standard', () => size.enabled === true && size.cells['0:TextDescription'] === 'Size: Standard' &&
+            size.cells['0:Value'] === HUD_SIZE_STEPS);
+        size.turn(-1);
+        await until('slider step saved', () => patch.received.some((m) => m.cmd === 'hud-size') && render.hudWidth === 80);
+        byName.wocHudRight.press();
+        await until('moved right', () => render.hudX === 10);
+        assert(keep.enabled === false && guide.enabled === false && guide.selected === false,
+            'Keep HUD map over BMW\'s pop-ups and Hide BMW\'s turn box unavailable');
+        console.log('ok   iDrive 8: Size from Standard (the widest step) and Position act; Keep over pop-ups and the turn box greyed');
+        await sleep(400);
+        showOn.pick(0);
+        await until('the HUD off again', () => render.hud === 0 && render.cluster === 1 && showOn.shown() === 'Show on: Cluster' &&
+            size.enabled === false);
+        /* the checkbox widget itself: its tick in eParam_RowSelected, greyed while unavailable */
+        render.hide = 1;
+        render.guideDisabled = 0;
+        render.stream(true);
+        await until('ticked', () => guide.selected === true && guide.enabled === true);
+        render.guideDisabled = 1;
+        render.stream(true);
+        await until('unavailable', () => guide.selected === false && guide.enabled === false);
+        console.log('ok   iDrive 8: checkBox uses eParam_RowSelected and greys when unavailable');
+
+        /* Logs page: QR code written as Graphic ResourceId on preview component */
+        byName.ST_OnlineApps_WazeCluster.emit('visible', { visible: false });
+        byName.ST_OnlineApps_WazeClusterLogs.emit('visible', { visible: true });
+        await until('logs QR rendered', () => typeof byName.wocLogsPreview.cells['0:Graphic'] === 'string' &&
+            rhmi.handles.has(byName.wocLogsPreview.cells['0:Graphic']));
+        const file = byName.wocLogsPreview.cells['0:Graphic'];
+        const qr = fs.readFileSync(file);
+        assert.strictEqual(qr.readUInt32BE(16), qr.readUInt32BE(20), 'Hmi8 QR preview is square');
+        lserver.url = null;
+        lserver.announce();
+        await until('Hmi8 drops the expired QR code', () => byName.wocLogsPreview.cells['0:Graphic'] === 'preview-logs.png' &&
+            !rhmi.handles.has(file) && !fs.existsSync(file));
+        console.log('ok   iDrive 8: square Logs QR appears in Graphic and clears when the hotspot goes away');
+    } finally {
+        await lserver.close();
+        await render.close();
+        await patch.close();
+        [RSOCK, PSOCK, PENDING, LSOCK].forEach((p) => { try { fs.unlinkSync(p); } catch (e) { /* gone */ } });
+    }
+}
+
 /* The app's sockets keep retrying, so the run ends here. */
-main().then(() => {
+(HMI === 'ID8' ? mainId8 : main)().then(() => {
     console.log('all passed');
     exit(0);
 }, (err) => {

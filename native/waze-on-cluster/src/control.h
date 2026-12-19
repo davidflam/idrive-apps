@@ -23,6 +23,7 @@
  *                  "adaptive":"0"|"1","profile":"0"|"1"|"2","gpu":"0"|"1",
  *                  "fixed_fps":"20"|"24"|"25"|"30","scale":"100"|"110"|"125"|"150"|"175"|"200"}  the map's performance techniques, any of
  *                  them (perf_setting.h)
+ *                  mode may also be "phone" to use the phone's full CarPlay layout
  *                  {"cmd":"maneuver","kind":...,"distance":...,"road":...,"exit":...}  what the card shows
  *                  (turn_card.h's kinds; "exit": a roundabout's, in degrees); kind "none": nothing
  *                  {"cmd":"note","text":...}  a line for this tool's log, "app: <text>", which
@@ -32,12 +33,13 @@
  *   tool -> owner  {"ev":"status",...,"hide_bmw_guidance":0|1,"guide_disabled":0|1,
  *                   "cluster":0|1,"hud":0|1,"hud_state":"off"|"disabled"|"idle"|"starting"|"showing"|...,
  *                   "hud_width_pct":...,"hud_x":...,"hud_y":...,"hud_keep_shown":0|1,
- *                   "turn_card":"off"|"bottom"|"top","always_packed":0|1,
+ *                   "turn_card":"off"|"bottom"|"top"|"phone","always_packed":0|1,
  *                   "perf_stats":0|1,
  *                   "perf_adaptive":0|1,"perf_profile":0|1|2,"perf_effective_scale":...,
  *                   "perf_fixed_fps":20|24|25|30,"perf_scale":100|110|125|150|175|200,"perf_gpu":0|1,"perf_gpu_failed":0|1 (gpu turned off by
  *                   the service, gpu_trial.h, until asked for again)
- *                   [,"map_fps":"9.8","map_kb":214]}  (map_fps, map_kb: with stats, once known)
+ *                   [,"map_fps":"9.8","map_kb":214][,"carplay_card":0|1]}
+ *                  map_fps and map_kb appear with stats; carplay_card appears when the phone's full layout is available
  *                  {"ev":"log","line":...}
  *                  {"ev":"glprobe","state":"running"|"done"|"failed"[,"ramses":...][,"why":...]} and,
  *                  before "done", {"ev":"glprobe","id":...,"ok":0|1,"why":...} per case

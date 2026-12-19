@@ -216,6 +216,7 @@ public:
     Stage stage(int64_t now_ms) override;
     void committed(bool ok, int64_t now_ms) override;
     size_t staged_bytes() const override { return staged_.raw; }
+    bool staged_frame() const { return staged_.fresh && !staged_.settle_only; }
     bool holds_flush() const override { return parked_ && drawn_; }
     int64_t wake_in_ms(int64_t now_ms) const override;
     std::string stats() const override;
@@ -372,7 +373,7 @@ private:
     struct Staged {
         Kind kind = Kind::None;
         bool fresh = false, whole = false, refine = false, was_shown = false, was_parked = false;
-        bool filtered = false;
+        bool filtered = false, settle_only = false;
         bool packed = false;   /* an exact plan written as packed blocks (always_packed) */
         uint64_t diagnostic_us = 0;
         int next_bank = 0;

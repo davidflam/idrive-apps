@@ -42,14 +42,13 @@
  * sat at 5000. At or below kBarAboveBps nothing is barred in the run.
  * Down is quick and up is slow, so the cap does not oscillate.
  *
- * A link loss counts as a removal: the display service gone with a target
- * shown (display_gone()) within kLostStallMs of a counted heartbeat silence
- * (writes going), and not back (display_back()) within kLostMs of the
- * head unit awake. On the car the KOMBI then stopped answering the head
- * unit altogether, with the map's writes at the cap up to that second, and
- * came back only with the next drive. A switch-off is not one: its
- * heartbeat silence comes with no writes going, and a head unit that
- * sleeps (slept()) ends the wait. A KOMBI that restarts is back within
+ * A link loss counts as a removal: within kLostStallMs of a heartbeat
+ * silence the display service goes away with a target shown and drawing,
+ * and stays away for kLostMs of the head unit awake. The target was
+ * writing during active upload or showing moving video (including the HUD)
+ * within kLostVideoMs of the silence report. Recent video qualifies the
+ * loss alone: the silence still scores only during active upload. Sleep
+ * ends the wait, as does a display service that comes back within
  * kLostMs. The loss counts at the cap before a step down taken in the
  * kWindowMs before it with no removal: the link slowing as the KOMBI
  * stops is the same loss, and steps the cap down once in all.
@@ -69,6 +68,7 @@
 
 namespace crs {
 
+enum class Drawing { None, Upload, Video };
 enum class Evidence { Removal, LinkStall, FlushFailure, WriteRefused, SlowFlush, LinkLost, LinkSlow };
 const char *evidence_name(Evidence e);
 
@@ -94,8 +94,8 @@ public:
     static const uint64_t kBarAboveBps = 4000 * 1024;
     /* Writes within this long count as the link being used. */
     static const int64_t kActiveMs = 1000;
-    /* A link loss: the display service gone within kLostStallMs of a
-     * counted heartbeat silence, and away kLostMs. */
+    /* Silence takes 2 s to detect. Allow a second for frame spacing. */
+    static const int64_t kLostVideoMs = 3000;
     static const int64_t kLostStallMs = 5000;
     static const int64_t kLostMs = 120000;
 
@@ -107,7 +107,8 @@ public:
     /* Writes went within kActiveMs of now_ms. */
     bool active(int64_t now_ms) const { return last_active_ms_ >= 0 && now_ms - last_active_ms_ <= kActiveMs; }
     /* The display service went away with a target shown. */
-    void display_gone(int64_t now_ms);
+    void display_gone(int64_t now_ms, Drawing drawing = Drawing::Upload);
+    void heartbeat_resumed() { stall_ms_ = -1; }
     /* The display service is back. */
     void display_back(int64_t now_ms);
     /* The head unit slept since the last call. */
@@ -159,7 +160,8 @@ private:
     int64_t healthy_ms_ = 0;
     int64_t recover_ms_ = kRecoverMs;
     int64_t hold_until_ms_ = -1;   /* no step up before this: the last removal's hold */
-    int64_t stall_ms_ = -1;        /* the last heartbeat silence counted; -1: none */
+    int64_t stall_ms_ = -1;        /* the last heartbeat silence; -1: none */
+    bool stall_active_ = false;
     int64_t lost_ms_ = -1;         /* a possible link loss since; -1: none */
     uint64_t lost_cap_ = 0;        /* the cap it came at */
     uint64_t lost_from_ = 0;       /* lost_cap_ of a LinkLost in the window; 0: none */

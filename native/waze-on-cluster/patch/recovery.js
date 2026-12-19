@@ -1714,7 +1714,7 @@ function retryPlan(name, cb, waitMs, planMs, anyCoding, counter) {
             if (err) {
                 log(name + ': planning failed again: ' + err.message + '; ' + name + ' runs as it ships');
                 if (err.refused) { try { inmem.remove(name); } catch (e) {} }
-                else { try { inmem.planFailed(name, cur.args || [], err.message); } catch (e) {} }
+                else { try { inmem.planFailed(name, cur.args || [], err.message, true); } catch (e) {} }
             } else {
                 log(name + ': in-memory patch planned (' + r.edits.join(', ') + ')');
                 (counter || new Recovery({ target: TARGETS[name] })).resetCount();
@@ -1739,7 +1739,8 @@ function codingMoved(name, cb) {
     var coding = require('./coding.js'), was = typeof rec.coding === 'number' ? rec.coding : 7;
     coding.settled(undefined, function (cd) {
         var cur = inmem.readRecord(name);
-        if (cd.err || coding.NUMBER[cd.kombi] === was || !usable(cur) || cur.planSha256 !== rec.planSha256) { cb(false); return; }
+        if ((cd.err ? headUnit.generation() !== 8 : coding.NUMBER[cd.kombi] === was) || !usable(cur) || cur.planSha256 !== rec.planSha256) { cb(false); return; }
+        if (cd.err) cd = { kombi: 'unreadable' };
         var wasName = Object.keys(coding.NUMBER).filter(function (n) { return coding.NUMBER[n] === was; })[0] || 'KI_KOMBI_VARIANT ' + was;
         log(name + ': the patch was planned for ' + wasName + ' and the car reads ' + cd.kombi + ': planned again for it');
         try {

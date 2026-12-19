@@ -179,6 +179,46 @@ render's status gives `always_packed` as it runs. It is the app's
 "Smoother map (experimental)" checkbox; it takes effect at the next
 head-unit start, and is kept like every opt-in setting (a removal, Undo
 update, a reinstall).
+
+## 0.18.2
+
+On iDrive 8, the experimental HUD map follows the CarPlay cluster stream.
+Cars coded 9 or 10 keep BMW's built-in display. For coding 7, the tool
+checks the installed CarPlay build for a compatible display and variant
+table before offering the high display to the phone. The cluster still
+decides when to request it. Save logs includes the stream requests.
+
+## 0.18.1
+
+Maps on cluster can switch between the centred CarPlay map and the wider
+safe area for the map app's own turn card during a drive. Android Auto
+keeps its turn card settings.
+
+## 0.18.0
+
+Apps that host the map can declare map layouts of their own; the map is
+drawn for that shape from the next phone connection on, and the HUD keeps
+its look.
+
+The map on the cluster can follow the phone from one map layout to another
+within its stream, without restarting the picture.
+
+CarPlay can give the phone several cluster map layouts and switch between
+them without reconnecting.
+
+On Android Auto, the cluster map's layouts switch live too: the phone's
+cluster stream is 1920x1080 from the next head-unit start, with the map
+drawn exactly as before, and each layout a set of margins and insets in it
+that the phone takes without reconnecting. Builds where Cinemo's Android
+Auto library or aapd's listener is not found keep the 1280x720 stream. Save
+logs holds aapd's layout session and its last switch.
+
+## 0.17.2
+
+The Store shows on Maps on cluster's row when the CarPlay or Android Auto
+patch you have on is not working because of the tool itself, with the
+reason, and the line goes once the patch works again.
+
 ## 0.17.1
 
 The CarPlay patch applies, and Maps on cluster can be removed: 0.17.0 left

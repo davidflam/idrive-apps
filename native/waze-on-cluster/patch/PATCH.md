@@ -1,9 +1,12 @@
 # The carplay patch, byte for byte
 
 Seven edits to carplay let waze-on-cluster receive the CarPlay
-instrument-cluster map, at the size and frame rate it displays and from the
-phone's connection, on a head unit coded `KI_KOMBI_VARIANT` 7. This tool applies
-them in carplay's memory at each start it arms, and `/usr/bin/carplay` stays
+instrument-cluster map, at the size it displays and from the phone's
+connection, on a head unit coded `KI_KOMBI_VARIANT` 7. On iDrive 8's
+carplay, which reads its cluster display from carplay.conf, Edit 1 alone
+makes it offer the cluster display to an IC box that draws the map itself
+("carplay.conf" below). This tool applies them in
+carplay's memory at each start it arms, and `/usr/bin/carplay` stays
 as it ships ("In memory"). `carplay_patch.js` locates and checks them and
 makes the plan the preloaded `libwocpatch.so` applies; it also applies,
 verifies and reverts them in the file, as earlier releases did and
@@ -20,7 +23,7 @@ ones, two that disagree, or a command line it cannot read (`head unit:
 unknown variant is not supported (...)`). `head_unit.js` holds
 the rule for the patchers, patchd and boot recovery, cluster-render's
 `src/head_unit.cpp` the same rule for the two native services. The tool
-runs on iDrive 7 only, and also refuses head-unit software without
+also refuses head-unit software without
 vsomeip 3 (no `libvsomeip3.so.3` in `/usr/lib` or `/lib`: 2019 software
 has only vsomeip 2), which `cluster-render-idrive7` and the Android Auto
 relays link (`head unit: software without vsomeip 3 is not supported
@@ -500,6 +503,29 @@ the protocol): the app offers CarPlay's Patch button when `res` is not
 `safe` with 504x368+286+72, find nothing to update either. A high-panel
 binary with stock geometry reads as partially patched.
 
+### View areas: the render's side
+
+With view areas declared, the phone's stream is one 1920x720 picture and
+the render crops the active area from it (README "Map layouts"). The render
+provides what carplay's preload needs for that, at its start:
+
+- `/run/waze-on-cluster/view.sock`, a datagram socket, group `video`
+  (`carplay_group`), mode 0620: carplay sends the view notice to it. A
+  render that has it takes notices; the preload declares areas only when a
+  datagram to it is accepted, so an older render keeps the single 1088x480
+  stream.
+- `/run/waze-on-cluster/layouts/`, group `video`, mode 02775: carplay
+  writes `carplay.session` there, the render `request`.
+
+A render beside an older preload (no session file, no notices) decodes the
+1088x480 stream exactly as without view areas.
+
+The layouts apps and tools register come from patchd's catalogue,
+`/var/opt/waze-on-cluster/layouts` (mode 0644, so carplay's and
+aapd's users read it; README "Map layouts", "The catalogue"). patchd writes
+it, atomically, only when the installed apps' and tools' layouts change;
+carplay takes it at the phone's next connection.
+
 ## Edit 5 — map URL
 
 CarPlay gives the phone the cluster display with an empty initial URL, so
@@ -684,8 +710,8 @@ Edits 5 and 6 is in place and the other stock; `"off"` when both are
 stock, as in a patch of a release without Edit 5, which an update's
 `activate` brings up to date.
 
-carplay 23.12.3 has `setShowUiUrl`, so the edit does not apply there (nor
-do Edits 2–4, whose sites it lacks). On carplay 21.27.4 `probe` says
+carplay 23.12.3 has `setShowUiUrl`, so the edit does not apply there; it
+reads the cluster display from carplay.conf ("carplay.conf" below). On carplay 21.27.4 `probe` says
 whether Edit 6 is found; neither of its sites is on that build's `stock`
 list.
 
@@ -783,21 +809,114 @@ loads another rate, is one such build.
 a second)` or `PATCHED (… 30 frames a second)`, and `verify` `max FPS stock`
 or `30`.
 
-On every carplay build at hand, Edit 7 is found wherever Edits 1–4 are:
+Edit 7 is available on both iDrive 7 builds with Edits 1–4.
 
 | carplay | build-id | Edits 1–4 | Edit 7 |
 |---|---|---|---|
 | 22.28.3 | `5de62156…` | found | stock at `0x207a24` (constant 60) |
 | 21.44.4 | `f14b9b02…` | found | stock at `0x206f14` (constant 60) |
-| 23.12.3 | `b5e23a5a…` | not found (sink, self-start, resolution) | no cluster display builder |
+| 23.12.3 | `b5e23a5a…` | Edit 1 only, native cluster | managed by the cluster |
 | 1.0.0 | `6ede66be…` | not found | no cluster display builder |
 | 2019 builds without a version in their paths | `afd92958…`, `db37da27…` | not found | no cluster display builder |
 
 carplay 23.12.3 gives its cluster display its maximum frame rate through a
 getter returning an immediate (`mov eax,60` before its `ret`), and reads each display's
-`MAX_FPS` from `/etc/carplay.conf` (`KOMBI_DISPLAY` has none); since the
-rest of the patch does not apply to it, the locator does not take that
-form.
+`MAX_FPS` from `/etc/carplay.conf` (`KOMBI_DISPLAY` has none). The native
+cluster path leaves the frame rate alone.
+
+## carplay.conf: carplay 23.12.3
+
+carplay 23.12.3 (iDrive 8) describes the cluster display from
+`/etc/carplay.conf`, or `/etc/carplay_bmw_m.conf` on an M car, and builds
+the second stream's sink and ShowUI's URL from it. Both configurations
+set `2ND_VIDEO_MAIN_SUGGEST_URL` to `maps:/car/instrumentcluster` and
+`2ND_VIDEO_MAP_SUGGEST_URL` to `maps:/car/instrumentcluster/map`.
+Neither configured value is empty. This does not establish which
+suggestion a particular phone sends, or whether the app accepts ShowUI.
+Compare the suggestion, AVAILABLE, the cluster request, decoder readiness
+and first frame in that order. A gap before a request cannot be fixed by
+changing the URL of a later ShowUI.
+
+Its patch is Edit 1 alone: no self-start, no geometry,
+no copy of carplay.conf, and nothing is redirected. In the build with
+build-id `b5e23a5ae24bc38ff295a5c7c56b20bf932c13d5` (6 642 928 bytes,
+sha256 `1df38d19…`; file offset equals virtual address in its first
+`PT_LOAD`):
+
+| | offset | stock | patched |
+|---|---|---|---|
+| variant (slot 7 of 12, table `0x54a114`) | `0x54a130` | `ec b0 ee ff` → OTHER | `bc b0 ee ff` (slot 9's, IC_HIGH) |
+
+**The cluster draws the map.** On iDrive 8 the cluster map is BMW's own
+chain. The coding check found in the head unit is in carplay's converter.
+
+- carplay maps `KI_KOMBI_VARIANT` (byte 0 of the `KOMBI_HUD` coding block,
+  bits 1–6) to its internal variant and offers the cluster display only for
+  IC_HIGH or IC_MID; Edit 1 gives 7 IC_HIGH, the value a car coded 9 has,
+  and nothing else in carplay reads the coding. When the phone suggests
+  the cluster UI, carplay reports the stream AVAILABLE to NavController.
+- DidUi, the service that draws the cluster's map content for the IC box
+  (RAMSES 27), then asks for the stream: once the IC box shows its map
+  content and the stream is available it calls `requestStream` with the
+  size the IC box gives that content (`dcsm::IContentHandler::CategorySizeInfo`),
+  later `resizeStream` when that size changes, and reports the cluster's
+  decoder status. DidUi reads no `KI_KOMBI_VARIANT`; the IC variant it lays
+  its map out for comes from that size (1792x717 is the mid IC box, any
+  other the high one).
+- NavController forwards those requests and the status to carplay
+  (`ProjectedModeGuiding`, `streamCommandChanged`).
+- carplay's `requestStream(const ProjectedModeStreamConfig&)` starts the
+  stream once the decoder status is 1, laid out as asked: the picture
+  stays at 1920×900 on high or 1920×720 on mid, and `resizeStream` picks the view and safe
+  areas of carplay.conf for the size asked (wider than 1106: a road
+  layout, else sport; taller than 475: without a Check Control message,
+  else with one; only `carplay_bmw_m.conf` has more than one), to
+  AVB stream 15 (`avb://media_transport.avb_streaming.15`, `?` and
+  `AVB_URL_OPTIONS`), with ShowUI's URL from `2ND_VIDEO_MAIN_SUGGEST_URL`
+  and `SHOW_UI_OPTIONS` (`showCompass=user&showETA=yes&showSpeedLimit=no`).
+- The IC box decodes the stream and DidUi shows it in the cluster's map
+  area, with BMW's own placeholder while the stream is not running. The IC
+  box (`IC_G5-BOX`) software family alone does not establish a car's capabilities.
+
+Hmi8 is not part of it: its CarPlay applet has no cluster content (its
+projected-mode cluster widget is Android Auto's). So the stream, its size,
+its safe area and when it shows are the IC box's, as on a car coded 9.
+This tool's render draws nothing on iDrive 8's cluster (`state: "native"`,
+the app's `Cluster map: Shown by the cluster`); it joins the stream as one
+more receiver for the HUD map alone (README.md "The HUD on iDrive 8"). What only a car can show: whether an
+IC box in a car coded 7 asks for and decodes the stream as one coded 9
+does.
+
+`KI_KOMBI_VARIANT` does not tell an IC box from iDrive 7's clusters: the
+head unit's coding (CAFD `00003E52` 008.040.032) gives the X5 and X6
+family (main series `G005`) 7, `high_4_1`, the name of that family's
+cluster `IC_HIGH_BO_G4.1` (diagnosed as a DKOMBI4), unconditionally; the X7
+(`G007`) 9, `ic_box_high`, from 07/2022. The 3 Series family also has equipment-dependent
+conditions around the 07/2022 changeover. The 2 Series coupé gets 9
+from 07/2022, the iX, 5 Series and 7 Series always. The X1 family gets
+10, `ic_box_mid`. iDrive 8's software has no Dcsm2 client, the protocol of
+iDrive 7's clusters.
+
+**Found by.** The build reads carplay.conf when its name strings have the
+two-argument `ICSafeAreaProvider` constructor and not the one-argument one;
+the constructor (the function loading its name) must call
+`storeICParameters` (the function loading its name), and
+`/etc/carplay.conf` and `avb://media_transport.avb_streaming.15` must be
+their own strings, each loaded. Edit 1 is found as on any build. `plan`
+refuses `--panel mid`, `--res`, `--safe`, `--sink` and `--capture` on such
+a build.
+
+A plan requires MainApp-21, readable coding 7 and a usable GNU build-id.
+The locator checks the converter and its full mapping in the installed
+binary. It takes the address of slot 7 and the IC_HIGH value from slot 9
+of that same table. Ambiguous converters and unknown layouts are refused.
+The preload checks the build-id and original bytes before applying the
+plan. These checks identify a compatible CarPlay implementation. Only a
+car test can establish whether the cluster requests and decodes the map.
+23.12.3 is the stock iDrive 8 sample tested offline.
+
+Android Auto on iDrive 8 (aapd 23.16.5) is refused: `aapd_patch.js plan`
+says `not supported on this car (Android Auto on iDrive 8)`.
 
 ## Activation
 
@@ -966,6 +1085,27 @@ putting carplay back failed), so the deploy tool rolls the install back or
 keeps the tool installed. Once carplay is put back the hook exits 0, even
 if `/` stayed writable (the next boot mounts it read-only).
 
+**The Store's row.** The Store shows the `problem` of
+`/var/opt/waze-on-cluster/status.json` on the tool's row (mgu-store
+mgu-updater README, "problem"). The `patchd` daemon keeps it from each
+status read of the two patches: while a patch the owner has on (its record
+in memory enabled) does not run because of this tool itself — its patcher
+fails (an exception it does not catch, or an error with nothing read), a
+plan was tried and failed (the record's `failed`), or arming it failed
+(until an arm succeeds) — it holds one line, such as `CarPlay patch not
+working: Cannot find module './cinemo_view_locate.js'` (both patches' in
+one line). A head unit or coding the patch refuses, any other conflict, a
+patch turned off by Remove patch or by boot recovery, a change waiting for
+the next start, no Android Auto, a plan only waiting to be made and a read
+or plan cut off by its timeout or a signal put nothing there; the app
+shows those. Besides the app's status requests and its start, `patchd`
+reads both patches again when a record in memory or an arm error changes
+(boot recovery, the install hooks), checked every 30 s. The file is
+written once both patches were read, again only when the line changes, and
+the field is removed when the patches work again; a `deactivate` that
+succeeds removes it too, so a version that follows a rollback or downgrade
+starts with none.
+
 Removal drops the backup (`carplay_patch.js revert --drop-backup`), so a
 later install patches like a fresh one. A removal passes only when, after
 its step, no edit of ours reads in carplay and its state could be read;
@@ -1004,6 +1144,10 @@ edit selfstart 18176c e8effdffff e89f000000
 end 10
 ```
 
+With the map's geometry and Cinemo's CarPlay library located, one more line
+comes before `end`, `cp-layouts …`, and the record is v 5 ("CarPlay's
+cluster map layouts" below).
+
 `patchd` keeps the plan in `/var/opt/waze-on-cluster/inmem-carplay.plan`
 and its record in `inmem-carplay.json` (`inmem.js`): enabled or not, by
 whom it was turned off (`user`, `recovery`), `proven` or `trial`, the
@@ -1022,9 +1166,10 @@ update, until the Patch button; one boot recovery turned off stays off
 for the file it turned off, and the next install plans another build
 again, on trial.
 
-**The library.** `libwocpatch.so` (C, libc and libdl only, exporting only
-the open functions its redirects take, `setsockopt`, and the two its guidance
-hooks take, below) runs as
+**The library.** `libwocpatch.so` (C, libc, libdl and libpthread only,
+exporting only the open functions its redirects take, `setsockopt`, the two
+its guidance hooks take, `CinemoCreateCarPlay` and
+`CinemoCreateAndroidAuto`, below) runs as
 a constructor of a preloaded library, after the libraries' own
 constructors and before carplay's: its static initialisers (Edit 5's site
 is one) and `main` have not run. It reads the plan and applies every edit
@@ -1066,8 +1211,8 @@ as the library starts; one the C library lacks ends the process), the path
 replaced only for a read of a redirected file in a process the plan was
 applied to. A write, any other path, a process the plan names no build of
 and one where the plan was not applied go through unchanged. Android
-Auto's plan redirects `/etc/aapd.conf` ("Android Auto in memory"); carplay's
-has none. A library of an earlier release refuses a plan with a redirect
+Auto's plan redirects `/etc/aapd.conf` ("Android Auto in memory"), and
+carplay's has none. A library of an earlier release refuses a plan with a redirect
 whole (a kind of line it does not know), so the program runs as it ships.
 
 **The phone's guidance.** Once every edit is applied, and only then, the
@@ -1274,7 +1419,8 @@ line names:
 
 `carplay_patch.js plan` adds the line when `cinemo_view_locate.js` locates
 the library on disk (the facts' order is its `FACTS`); the record of such a
-plan is v 4, which earlier releases do not arm. Without the library, or
+plan is v 4 (v 5 with a `cp-layouts` line too), which earlier releases do
+not arm. Without the library, or
 with one it does not locate, the plan is made as before and the settings
 show greyed. The library is used only when the build loaded is the one the
 line names (GNU build-id).
@@ -1353,6 +1499,244 @@ afresh.
   `panels-dropped 0|1`, `end`. `patchd` takes it only while that process
   runs, so a carplay started without the library shows the settings greyed.
 
+### CarPlay's cluster map layouts
+
+The cluster map has several layouts: `woc/map`, the map this tool shows
+(Edit 4's 1088x480 with its safe area), `woc/panel`, the whole 1920x720
+cluster, `woc/phone` for the map app's own turn card where supported, and
+those apps and tools register (the catalogue below). CarPlay
+carries them as view areas of one 1920x720 cluster stream: the phone learns
+them once, at its connection, and switches between them live, without a
+reconnect, when carplay calls `UpdateViewArea`. The render (`src/`) crops
+the active area out of the stream.
+
+**The plan's line.** Where the plan advertises the map's geometry (the high
+panel at 1088x480, any safe area) and Cinemo's CarPlay library is located,
+carplay's plan holds one more line before `end`:
+
+```
+cp-layouts /var/opt/waze-on-cluster/layouts /run/waze-on-cluster/layouts /run/waze-on-cluster/view.sock 7eaabb0fd9fdb8450394dea0a9367f46a2de9c59 440 1e0 8a 3d 8 170 216 48 38 40 70 28 18 20 40 48 20 10 18 50 58 60 c8 0 8 10 a8
+```
+
+The catalogue, the folder of the select request and of carplay's state,
+the render's view notice socket, the library's GNU build-id, the plan's
+geometry (pixel size, physical size, safe area) and the library's structs
+(hex). `carplay_patch.js plan` reads `/usr/lib/cinemo/libNmeCarPlay.so`
+(`WOC_CINEMO_CP`), and `cinemo_layouts_locate.js` reads each value from the
+code that copies the structs, no list of builds deciding it:
+
+| | in carplay 22.28.3's library |
+|---|---|
+| `SetInitialInfoResponse` (slot 22, `0x18fb0`) | its log text `[0x%p]->SetInitialInfoResponse()`; after `add rdi,0x48` it calls its implementation `0xaa630`, which copies the info with `0xaf9b0` and returns `0xd` while a session initialises |
+| the info | displays at `+0x38`, their count at `+0x40`, `0x70` bytes each (`add rbp,[r15+0x38]` `0xb035d`, `cmp [r15+0x40],rax` `0xb0b5b`) |
+| a display | uuid `+0x28`; features, maxFPS, pixel size (`+0x18`), physical size (`+0x20`), six dwords from `+0x10`, each size its height, then its width (carplay's 1088x480 cluster reads 480, 1088 there, which the library's log prints as `(1088, 480)`); areas `+0x40`, count `+0x48` (`shl rax,5 ; add rax,[rbp+0x40]` `0xb0464`); initial area `+0x50`; adjacent areas `+0x58`, count `+0x60` (`lea rdx,[rdx+r13*4]` `0xb051e`) |
+| an area | `0x20` bytes: w, h, x, y, its safe area pointer `+0x10` (w, h, x, y, drawUIOutsideSafeArea), the transition byte `+0x18` |
+| `SetCallbacks` (slot 21, `0x18940`) | its implementation `0xa5b70` copies `0xc8` bytes and the context; it logs fnInitialize `+0x0`, fnFinalize `+0x8`, fnSessionStarted `+0x10`, fnVideoSetViewArea `+0xa8` |
+| `UpdateViewArea` (slot 31, `0x1c180`) | `(uuid, durationMs, index, adjacent, count)`: it logs `uuid=%s, duration=%u, area=%u` with the first three and calls its implementation `0xa8950` with `(uuid, durationMs, index, count, adjacent)`; under its lock that calls the session's `0xa2b30`, which calls `0x93080`, which reads the `count` dwords of `adjacent`; `0` done, `0xd` no session |
+
+The library of carplay 23.12.3 (`92b581bb…`) has the same structs. The native
+cluster plan omits `cp-layouts`. `cinemo_layouts_locate_test.js` locates both
+libraries and shows copies of 22.28.3's changed where a fact is read
+refused. Without the line (another size, the mid panel, the library missing
+or not located: why in the plan's summary, `layouts`) the plan has no
+`cp-layouts` line, and the cluster keeps its one area. A plan with the line
+is record v 5 (with or without a `cp-view` line), which releases before
+0.18.0 do not read: their library would refuse the line, and with it the
+whole plan. The library is not one of the record's inputs:
+a firmware update that replaced it but not carplay leaves a line naming the
+old build, which the hook then leaves alone.
+
+**The hook** (`preload/wocpatch.c`, "CarPlay's cluster map layouts"). The
+library hooks carplay's `ICinemoCarPlay` with the keyframe request: one copy
+of its vtable, the slots found by their log texts, in which the cluster
+view sets its `SetNightMode` slot; none of the line's facts
+is used unless the library loaded is the build the line names.
+
+- `SetInitialInfoResponse`: carplay hands Cinemo its displays at its start
+  and when it reconfigures, and keeps that info; the phone reads Cinemo's
+  copy at each connection (`GET /info`). When the layouts are on, the
+  session callbacks below are hooked, and the render's view notice socket
+  takes a datagram (`probe <ms>`; an older render has none, and gets
+  today's one area), the hook finds the cluster display: the one display
+  with exactly the plan's geometry (one area of its pixel size at (0,0)
+  with the plan's safe area, no adjacent areas), the uuid carplay last
+  started the cluster stream with where it has. Cinemo gets a copy of the
+  displays whose cluster entry has the layouts' areas, area 0 initial,
+  every other area adjacent, the pixel size 1920x720 and a physical size
+  at the same pitch (244x92 mm). The info's displays pointer points at the
+  copy for the call, as Cinemo copies everything during it, and is put
+  back. If Cinemo refuses a table with `woc/phone`, it gets the same
+  layouts without that area. When Cinemo refuses the catalogue's areas, the
+  built-ins go to it at once, until the catalogue changes; for the
+  built-ins, carplay's info goes to it again as it is, and carplay gets
+  that result; the areas stay off for the rest of carplay's run. Each call
+  writes `/run/waze-on-cluster/layouts/carplay.session`.
+- `SetCallbacks`: Cinemo gets a copy of carplay's callbacks whose
+  fnInitialize, fnFinalize and fnSessionStarted also write one byte to a
+  pipe carplay's main loop reads, and whose fnVideoSetViewArea (BMW leaves
+  it NULL) sends the render `view <w> <h> <x> <y> <monotonic ms>` for the
+  cluster's uuid. Nothing else runs on Cinemo's threads.
+- From glib's main context, on carplay's main thread: each `select <seq>
+  <index>` written to `layouts/request` calls `UpdateViewArea(<cluster
+  uuid>, 0, index, <every other index>)` and writes `active <seq> <index>
+  <result>` to `layouts/carplay.active` (`-1`: no such area declared). The
+  other indices come from one array per table size, `[0..n-1, 0..n-1]`,
+  from `index + 1`, `n - 1` of them, which the hook never frees (at most
+  16 KB each, and a table's size changes only with the catalogue): Cinemo
+  may copy the list or keep it, the list stays valid either way. `0xd`
+  is tried once more when the next session starts, unless other areas were
+  declared since; otherwise the last select Cinemo took (other than area
+  0) is made again when the next session starts with the same areas, as
+  each connection starts at area 0. With no session, the
+  areas go to Cinemo again (carplay's last info) when what is wanted
+  changes: the catalogue, the render's socket, a refusal. Cinemo calls
+  fnFinalize before it sets the session's state back, so a `0xd` then is
+  tried again every 250 ms, 20 times at most. carplay handing Cinemo its
+  info while a session runs keeps that session's areas.
+- A refusal: two sessions in a row of the areas declared each end within
+  30 s before any cluster view notice. The next connection gets the map
+  and panel alone. This leaves out `woc/phone` for the rest of carplay's
+  run and the catalogue's layouts until the catalogue changes. A refusal
+  with only the map and panel leaves carplay's own area for the rest of
+  its run. Nothing is retried in a loop.
+
+**carplay's info** (carplay 22.28.3, `ddb33e33…`): the info carplay hands
+`SetInitialInfoResponse` is its info wrapper itself
+(`getCinemoCarPlayInfoPtr` `0x2263c0` refreshes one array of it with
+`0x226300` and returns the wrapper). The wrapper is made once, by
+`ApplicationPrivate::execute`'s lambda (`0x87590`, run once behind the flag
+at `0x5524f0`: `make_shared` at `0x876c2`, kept in the application at
+`+0x118`, its control block at `+0x120`), and freed only with the
+application. `reconfigureCarplay` (`0x85d80`) fills the same wrapper in
+place (`0x207ca0`) and hands it to `SetInitialInfoResponse` (`0x85e00`), on
+the thread that runs it; `reconfigureIfPossible` (`0x85f30`, its only
+caller) runs it from four lambdas `start()` connects, each on carplay's
+main thread:
+- the mode change (`0x86000`), connected `Qt::AutoConnection` to the
+  application at `0x87cb6`;
+- the reconfiguration update (`0x86160`), connected
+  `Qt::DirectConnection` at `0x88847` to
+  `carplay::Service::reconfigurationPossibleUpdate(bool)`. ServicePrivate's
+  lambda `0x92d60` ("Reconfiguration update:") emits it, connected Direct
+  at `0x95793` to `ConnectivityFsm::reconfigurationPossibleUpdate(bool)`,
+  which the FSM's lambdas `0x155090` and `0x156360` emit, connected Direct
+  at `0x158eb8` and `0x158f58` to a state's `StateNotifier::entered` and
+  `aboutToExit`. Those are emitted only in the states' `onEntry` and
+  `onExit` overrides (`0x161b40`, `0x161850` and five pairs more, reached
+  only through their vtables), so by the FSM's one `QStateMachine`
+  (`fsm+0x60`, made without a parent at `0x156dc5`), which runs its
+  transitions on the thread it belongs to: the one that made it, carplay's
+  main thread (below), as it is never moved (the object moved, at
+  `0x155637`, is the FSM's separate worker `fsm+0x48`, to its thread
+  `fsm+0x38`). Events reach it only through `QStateMachine::postEvent`
+  (`0x176b13`, `0x176b45`, `0x17729e`, `0x177e2a`), which Qt hands to the
+  machine's thread;
+- the provisioning update (`0x86240`), connected Direct at `0x887cc` to
+  `base::config::ProvisioningProxy::provisioningDataUpdated()`, which
+  `processProvisioningData` (`0x2127b0`) emits from the provisioning
+  proxy's events. The proxy is made at `0x2137d8` with
+  `nare::NCommonApiManager::contextForThread` (libnarecore: a context
+  per calling thread, a QObject of that thread), so CommonAPI-SomeIP
+  delivers its events on the event loop of the thread that made it;
+- the language change (`0x86340`), connected Direct at `0x886f2` to
+  `Service::enhancedSiriLanguageChanged`, which lambda `0x92a00` emits
+  (Direct at `0x94abe`) on `EnhancedSiriService::currentLanguageChanged`,
+  from the voice proxy's language attribute (`0x1201f0`). That proxy is
+  made the same way at `0x124364`, in `initEnhancedSiriService`
+  (`0x944e0`), which the ServicePrivate constructor runs (`0x95594`).
+
+`start()` runs inside `execute`'s lambda (`0x87590`): it makes the
+Service (`0x88229`), and with it the FSM (`0x94d9b`) and the voice
+proxy, and the provisioning proxy (`0x88447`). The lambda's slot
+(`0x89230`) is connected Direct at `0x86b27` to
+`ConfigCollector::configInitialized`, emitted (`0x205250`) only by the
+collector's slots `0x207ff0` and `0x2052f0`, connected
+`Qt::AutoConnection` to the collector (`0x206e43`, `0x206ee6`), which
+`ApplicationPrivate::execute` (`0x86850`) makes;
+`main` (`0x567f0`) runs `execute` (`0x86cc7`) just before
+`QCoreApplication::exec()` (`0x86ccc`). None of these objects is moved
+to another thread (carplay's `moveToThread` calls move the FSM's worker
+at `0x155637`, the iAP session's worker at `0x22b25b` and new helper
+objects at `0x1f6c7b` and its five copies), every
+`CommonAPI::Runtime::createProxy` takes a `contextForThread` context
+(`0xe1613` uses `ProxyManager::createProxy`, with its manager's context),
+and carplay calls neither
+`QMetaObject::invokeMethod` nor a string `connect`, so no slot runs
+through another path. Every `SetInitialInfoResponse` carplay makes and
+every refill of the wrapper (`0x207ca0` from `0x85dcb` and `0x8791c`,
+`0x2263c0` from `0x85df5` and `0x87948`) therefore runs on carplay's main
+thread, as do the hook's own calls from glib's main context, one at a
+time. The hook hands Cinemo the areas again with the wrapper it kept;
+should carplay ever call off its main thread, that call goes to Cinemo
+untouched and the hook stops: it never hands Cinemo carplay's info itself
+again in that run and calls no `UpdateViewArea` (`carplay.active` answers
+`-1`). carplay's own table stands; `carplay.session` keeps the areas it
+listed until carplay's next call on its main thread, which writes `off`,
+and the render's `woc/map` is area 0's rect, the one the phone then has.
+carplay's info is a heap object (the wrapper above), read and written
+through the displays pointer field by field.
+
+`woc/panel`'s safe area is the whole panel on every build. With the map
+alone (Edit 6) the safe area only places the car arrow, which a whole-frame
+safe area puts in the frame's middle in Apple Maps, Google Maps and Waze,
+where an app showing the whole cluster wants it; without Edit 6 the phone
+keeps its cluster page's UI inside the safe area, which such an app shows
+uncovered. `woc/map` keeps Edit 4's safe area ("Safe area" above), fitted
+to the part of the map the cluster leaves visible.
+
+**From map app (CarPlay)** uses `woc/phone`. With the standard 8x368 safe
+area and ShowUI available on the same display controller, a free slot
+after the catalogue gets a 1088x480 area with a 504x368 safe area at
+(286,72). It has a separate index even if a host asks for the same geometry.
+Once the phone accepts that area, its cluster page is
+`maps:/car/instrumentcluster?showETA=yes`. Returning to any other area
+restores `maps:/car/instrumentcluster/map`. The selection applies to a
+live map, the cluster's first ShowUI and a replay for stream recovery.
+Other displays and other URLs pass through. If Cinemo refuses the page
+the map URL is tried immediately. A refusal of the area or the page
+other than no session withdraws the choice for the rest of carplay's run.
+
+**The catalogue** (`/var/opt/waze-on-cluster/layouts`, patchd's):
+`woclayouts 1`, `gen <16 hex>`, lines `layout <owner>/<name> <w> <h>
+<safe w> <safe h> <safe x> <safe y>`, `end`; an id
+`^[a-z0-9][a-z0-9._-]{0,63}/[a-z0-9][a-z0-9_-]{0,31}$`, `w` 64–1920 and a
+multiple of 4, `h` an even 32–720 (the cluster renderer's video layer
+sizes), the safe area at least 8x16 inside; at most 8192 layouts and
+1 MiB, which patchd never exceeds. A file missing or not whole: the
+built-ins alone. Catalogue areas are ordered by the id of each one's first
+layout; catalogue layouts of one geometry share an area, `woc/map`'s and
+`woc/panel`'s included; at most 2000 areas (iOS connects with 2000 at the
+first try), the rest left out and said.
+
+**The session file**: `woclayoutsession 1`, `pid <carplay's>`, `gen <the catalogue's, or
+builtin>` (`gen builtin fallback <gen>` when the built-ins stand in for a
+catalogue the phone or Cinemo refused or one that does not check, `-` for
+one without a gen), lines `area <index> <w> <h> <x> <y> <safe w> <safe h> <safe x>
+<safe y> <id>[,<id>...]`, `end`; or `off <why>` in place of the areas.
+carplay writes it (and `carplay.active`) by rename in the render's
+`layouts` folder, `hmi_5000:video` mode `2775`, writable by carplay's
+user (`cia_13002`, group `video`). The boot step
+(`waze-on-cluster-boot.service`) makes it and sets its owner and mode before
+carplay starts, the render
+at its start when it is missing. A folder carplay cannot watch or write is
+said once, and carplay keeps its one area. The render takes the file only
+while the process it names runs as `carplay`.
+
+**The size of `/info`.** Cinemo's reply to `GET /info` has no size limit:
+`AirPlayCopyServerInfo` (`0x7f670`) builds the dictionary, `0x7e5f0`
+serialises it as a binary plist into a buffer of its own size (`0x44740`,
+`malloc`) and `HTTPMessageSetBody` (`0x54b00`) keeps that buffer and its
+length (`Content-Length` printed with `%zu`). The 2000 areas the phone
+connects with stay the limit.
+
+Each line on stderr (carplay's journal) starts `wocpatch: layouts:`: `on:`
+with the three slots, the areas declared and for which cluster uuid, each
+`UpdateViewArea` (its first three, a change of result, then every 20th),
+refusals, why the layouts are off and, when no display has the plan's
+geometry, each display carplay describes. `make test-preload` runs the hook
+against stand-ins of carplay, Cinemo's CarPlay library (22.28.3's structs,
+its session callbacks in Cinemo's order) and glib's main loop.
+
 ### Android Auto in memory
 
 aapd's patch is planned and armed as carplay's (`inmem.js` target
@@ -1372,6 +1756,11 @@ edit readystart 1d3bbf 488b44240864483304252800000075074883c4185b5dc3 4889ef4883
 redirect /etc/aapd.conf /run/aapd.conf
 end 5
 ```
+
+With Cinemo's Android Auto library and aapd's listener located, one more
+line comes before `end`, `aa-layouts …`, the copy of aapd.conf asks for a
+1920x1080 stream, and the record is v 6 ("Android Auto's cluster map
+layouts" below).
 
 **aapd.conf in memory too.** aapd reads its cluster geometry from
 `/etc/aapd.conf`, which earlier releases edited in place. Boot recovery
@@ -1394,7 +1783,8 @@ change plans a new copy; the edits stay the same. The env file names the
 plan and copy it was armed with (`WOC_PATCH_ID`), and `patchd` reads it
 from the running aapd's `/proc/<pid>/environ`: aapd runs the patch while its
 memory holds the plan's bytes and it was started with the record's copy.
-Disarming removes the env file only; the copy stays in `/run` until the
+Disarming removes the env file and the plan's copy in `/run` (an aapd
+started then runs stock); the aapd.conf copy stays in `/run` until the
 next head-unit start, for an aapd that still reads it.
 
 **The receive buffer.** On iDrive 7, aapd's Cinemo Android Auto library
@@ -1892,6 +2282,21 @@ in `waze-on-cluster.conf`, which applies to a 1280x720 sequence only; CarPlay's
 1088x480 is used whole) and scales it 0.85x into the 1088x480 map area. The
 `10.25` entry and `MID_1080P` are left stock.
 
+**The 1920x1080 stream.** A plan with an `aa-layouts` line ("Android Auto's
+cluster map layouts") has the copy ask for the same UI, safe area, density
+and frame rate in a 1920x1080 stream: `CODEC_WIDTH` 1920, `CODEC_HEIGHT`
+1080, `HORIZONTAL_MARGIN_SIZE` 640 and `VERTICAL_MARGIN_SIZE` 516 (360 with
+the card hidden), the viewport, offsets and `SA_*` as above. aapd gives the
+phone the margins as the codec size less the viewport and its offset, and
+the content and stable insets from the safe area less the offset, against
+the viewport (`WIDTH/HEIGHT_TARGET_VIEWPORT`, `0x11c5c0` in 22.39.3), so
+the phone's display is the one it gets from the 1280x720 stream: the
+emulator's Android Auto 18.1 reports `dispWidth=1280, dispHeight=564,
+dispLeft=0, dispTop=0, dpi=180` and the same insets for both, with
+`codecWidth` 1280 or 1920. The decoder takes the map's rect from aapd's
+session file (or the same rect of `src_crop` without it), so `woc/map` is
+the same picture at 1088x480.
+
 **Turn card hidden** (`/var/opt/waze-on-cluster/aa-card`). This aapd has no
 setting for Android Auto's own flag to hide the card, so the UI is the whole
 picture with the safe area from its top (592x672 at 336,0), where Maps pins
@@ -1909,6 +2314,156 @@ removes the file. A render
 that restarts before that start (an update of the tool, a crash) reads the
 new crop early, while the phone still draws the old geometry: the map is
 cropped wrongly until the head-unit start.
+
+### Android Auto's cluster map layouts
+
+The cluster map's layouts (`woc/map`, `woc/panel` and those apps and tools
+register in the catalogue, `/var/opt/waze-on-cluster/layouts`: `woclayouts
+1`, `gen <16 hex>`, lines `layout <owner>/<name> <w> <h> <safe w> <safe h>
+<safe x> <safe y>`, `end`; a file missing or not whole means the built-ins
+alone) are, on Android Auto, sets of margins and insets inside one 1920x1080
+cluster stream: the phone draws its UI in the stream less the margins, and
+keeps its own UI (the turn card) inside the content insets. The stream's
+size is fixed for a session; Cinemo's display can change the margins and
+insets during it, which the phone takes without a reconnect (it redraws in
+the new area, with its own loading screen for 1–5 s).
+
+**The plan's line.** Where Cinemo's Android Auto library and aapd's
+listener are located, aapd's plan holds one more line before `end`:
+
+```
+aa-layouts /var/opt/waze-on-cluster/layouts /run/waze-on-cluster/layouts /run/waze-on-cluster/view.sock 523deb44ffc333af0ee3cdd15f741548cc3bd0eb 780 438 0 0 500 234 150 54 250 1b0 0 0 500 234 6 12 1 f 10 11 1 9011c8 5 9012a0 4 5
+```
+
+The catalogue, the folder of the select request and of aapd's state, the
+render's view notice socket, the library's GNU build-id, then (hex) the
+stream (1920x1080), `woc/map`'s UI, safe area and crop in it (`x y w h`
+each; aapd_conf.js `mapLayout`, by the density and card), and the facts
+`aapd_patch.js plan` locates in `/usr/lib/cinemo/libNmeAndroidAuto.so`
+(`WOC_CINEMO_AA`) and in aapd (`cinemo_aa_layouts_locate.js`), no list of
+builds deciding them:
+
+| | libNmeAndroidAuto `523deb44…` / aapd 22.39.3 |
+|---|---|
+| `SetCallbacks` | slot 6 of `CinemoAndroidAuto` (vtable `0x3c5608`, RTTI `17CinemoAndroidAuto`, `ICinemoAndroidAuto` at 0): of the two slots logging `[0x%p]->SetCallbacks()`, the one forwarding to `0x67100`, which refuses `Mandatory core, audio or video callbacks are missing!` and keeps its three listeners |
+| `GetDisplay` | slot 18 (`0x3f8a0`), its log text |
+| the display | `CinemoAndroidAutoDisplay` (vtable `0x3c3bd8`): `Release` slot 1 (`add rdi,0x10 ; jmp NmeUnknown::Release`); `SetMargins`, `SetContentInsets`, `SetStableContentInsets` slots 15, 16, 17, right after `SetVideoFocus`, each by its log text, each forwarding to a function (`0x75950`, `0x75a10`, `0x75ad0`) that takes the display's lock and returns `0xd` with `Unable to <name>() without active player or correct configuration!` |
+| the cluster display | index 1: `Application::initAlternateDisplays()` calls `GetDisplay` (`[rax+0x90]`) with `mov edx,1` (`0x9a0bd`) |
+| aapd's listeners | `CinemoAndroidAutoEvents` (RTTI `N4aapd5utils6cinemo23CinemoAndroidAutoEventsE`): its base at `+0x18` (vtable `0x9011c8`) has the thunk to `OnEndSession` (`0x2c5e30`) in slot 5; its base at `+0x30` (vtable `0x9012a0`) the thunks to `OnVideoReady(uint32)` (`0x2c7eb0`) in slot 4 and to `OnVideoUiConfigChange(uint32, int, const CinemoAndroidAutoInsets&, int, const CinemoAndroidAutoInsets&, int, const CinemoAndroidAutoInsets&, int, CINEMO_ANDROIDAUTO_UI_THEME)` (`0x2c8030`) in slot 5; each function by the name its logging loads, with that argument list, each thunk adjusting `this` by its base's offset |
+
+`cinemo_aa_layouts_locate_test.js` locates both and refuses copies of them
+changed where a fact is anchored; iDrive 8's library (`945c30d1…`) is
+refused. Without the line (the library missing or not located, aapd's
+listener not located: why in the plan's summary, `layouts`, and the
+record's) the plan and the copy are as above: the 1280x720 stream and one
+layout. A plan with the line is record v 6, which releases before 0.18.0
+do not read: their library would refuse the line, and with it the whole
+plan. The library is not one of the record's inputs: a firmware update that
+replaced it but not aapd leaves a line naming the old build, which the hook
+then leaves alone; the stream stays 1920x1080 with `woc/map` in it.
+
+**The hook** (`preload/wocpatch.c`, "Android Auto's cluster map layouts").
+None of the library's facts is used unless the library loaded is the build
+the line names, and none of aapd's unless aapd's listeners are the vtables
+the line names.
+
+- `CinemoCreateAndroidAuto`, which the library exports: the object, of
+  class `CinemoAndroidAuto` with `ICinemoAndroidAuto` at 0 and its vtable in
+  the line's library, gets a copy of its vtable whose `SetCallbacks` is
+  ours.
+- `SetCallbacks(a, b, c)`: aapd's `CinemoAndroidAutoEvents` constructor
+  calls it with its bases at `+0x10`, `+0x18` and `+0x30` (`0x2c5a35`). The
+  two whose vtables are the line's core and video listeners get a copy each,
+  whose `OnEndSession`, `OnVideoReady` and `OnVideoUiConfigChange` write a
+  byte to a pipe the main loop reads and then call aapd's. For the cluster
+  display (index 1), `OnVideoUiConfigChange` also sends the render `view
+  <w> <h> <x> <y> <monotonic ms>` when the phone's margins and content
+  insets become another area's. Nothing of Cinemo's is called on Cinemo's
+  threads (Cinemo calls the listeners holding the display's lock, which
+  is not recursive).
+- On aapd's main thread (glib's default main context, which aapd's Qt
+  iterates; the first callback checks it; its watches are made when
+  `SetCallbacks` hooks the listeners, never from the library's
+  constructor): at the cluster display's first
+  `OnVideoReady` of a session, the areas are written to
+  `/run/waze-on-cluster/layouts/aa.session` and the phone is taken to be at
+  `woc/map`'s margins and insets, the ones aapd registered. Each `select
+  <seq> <index>` written to `layouts/aa.request` calls `GetDisplay(1)`,
+  then `SetMargins`, `SetContentInsets` and `SetStableContentInsets` with
+  the parts that differ from the phone's (none, or the area the phone's
+  last answer took, whose values it may round, while the phone's margins
+  and content insets are still that area's: nothing is sent), then
+  `Release`, and writes `active <seq> <index> <result>` to
+  `layouts/aa.active` (`-1` no such area, `0xd` no session, `-2`
+  refused). One change is in flight at a time; a request meanwhile waits
+  for its answers and the latest is taken. Each session starts at
+  `woc/map`, which the render is told with a view notice, and takes the
+  area the render asks for once it has read the session's file (the render
+  asks again at each session); a request written before is another
+  session's. A select racing the session's end is harmless: once the
+  session ends Cinemo's setters return `0xd` (they never throw), which is
+  answered `0xd` and ends the session's switching.
+- A refusal: the phone answers with other margins or insets, or within 3 s
+  has not answered every change and is not at the area's margins and
+  content insets (a phone at them has taken it, whatever it answered). The
+  session is sent all of `woc/map`'s margins and insets once and
+  takes no other area; after two such sessions the layouts are off for the
+  rest of aapd's run. Nothing is retried in a loop.
+- `aa.session` names aapd's process (`pid <pid>`, its second line), and
+  says `off <why>` from aapd's start until a session's areas are written,
+  and whenever the hook is off: the stream is the plan's, and the render
+  serves it as `woc/map`. The off file is written by the library's
+  constructor at aapd's start (`off no session yet`, or why the hook is
+  off), and again each time the hook turns off. The hook is off for the
+  rest of aapd's run, each said with its reason, when:
+  - at aapd's start: the program exports no `CinemoCreateAndroidAuto`;
+    it has no glib main loop functions; `QT_NO_GLIB` is set; there is no
+    pipe to read through or no libstdc++ typeinfo classes; no pipe for
+    the listeners' events; no socket for the view notices;
+  - `CinemoCreateAndroidAuto`'s object is not `ICinemoAndroidAuto` of the
+    plan's library build, or its vtable is shorter than the plan's slots;
+    no copy of its vtable can be made;
+  - aapd's listeners are not the vtables the plan names (or no copy of
+    them can be made);
+  - glib takes no watch; the `layouts` folder cannot be watched; glib's
+    main context runs on another thread than aapd's main one;
+  - the cluster display `GetDisplay` returns is not the plan's
+    (`CinemoAndroidAutoDisplay` with `ICinemoAndroidAutoDisplay` at 0, of
+    the plan's library build, its vtable as long as the plan's slots);
+  - there is no memory for a session's areas;
+  - the phone refused a layout in two sessions.
+
+  The `layouts` folder (`hmi_5000:video` mode `2775`) is there before
+  aapd starts: `waze-on-cluster-aa-boot.service` makes it. A file that
+  cannot be written is said once. Writers on any thread take one lock.
+  The render takes the file only while that process runs as `aapd`.
+  Without the file (a stock aapd, whose `HIGH_1080P` stream is 1920x1080
+  too, or a plan without the line) the render takes no layout.
+
+The areas: `woc/map` (index 0) the line's UI and safe area, its rect for
+the render the line's crop; `woc/panel` (1) the stream's top 1920x720, all
+of it safe; each catalogue layout its size at (0,0) with its safe area,
+sorted by id. Margins are the stream less the area, content and stable
+insets the area less its safe area. Layouts with the same margins and
+insets share an area; one with `woc/map`'s margins and insets whose rect
+is not `woc/map`'s crop is left out (the phone could not tell them apart).
+The catalogue is read with carplay's rules and code (`lay_catalogue`); one
+on file that does not check gives the built-ins with `gen builtin fallback
+<its gen, or ->`. The session file is carplay.session's with a `stream
+1920 1080` line after its `pid` line (its third line).
+
+The phone takes each of the three requests on its own (one RESIZE each;
+the emulator's Android Auto 18.1 answers each with `0x800A` within
+0.01–0.25 s), so the notice waits for the answer in which both the margins
+and the content insets are the area's.
+
+Each line on stderr (aapd's journal) starts `wocpatch: aa layouts:`: the
+stream and display, the object and listeners hooked, each session's areas,
+each change sent and its result, refusals, and why the layouts are off.
+`make test-preload` runs the hook against stand-ins of aapd (its listeners
+handed as aapd hands them), Cinemo's Android Auto library (`CinemoAndroidAuto`
+with its ten bases, its display, and a phone answering each change, or not,
+or with other margins) and glib's main loop.
 
 ### Backups and undo
 
@@ -2518,7 +3073,9 @@ tool in the Store, or over SSH with `woc-patch.sh` as above.
 (the repository carries no BMW binary) and are skipped without them:
 `CARPLAY_BIN` (carplay 22.28.3, the SHA above), `CARPLAY_BINS` (other
 carplay builds, separated by `:`), `AAPD_BIN` (aapd 22.39.3),
-`AAPD_CONF` and `AAPD_BINS` (other aapd builds, separated by `:`).
+`AAPD_CONF` and `AAPD_BINS` (other aapd builds, separated by `:`),
+`CINEMO_AA_LIB` (`/usr/lib/cinemo/libNmeAndroidAuto.so` of aapd 22.39.3's
+firmware) and `CINEMO_AA_LIBS` (other builds of it, separated by `:`).
 `TEST_ONLY=<part of a name>` runs only the `recovery_test.js` and
 `recovery_watcher_test.js` tests it names. The tests that run the watcher as
 a process run the native one, built for the host (`WOC_WATCHER`);

@@ -214,6 +214,10 @@ fallback(rec.ExecStart[0], 'woc-recovery', 'recovery.js', '', RECOVERY_MODES);
     assert.strictEqual(b.length, 1);
     fallback(b[0].replace(/^-/, ''), 'woc-recovery', 'recovery.js', 'boot ' + svc, RECOVERY_MODES);
 });
+['waze-on-cluster-boot.service', 'waze-on-cluster-aa-boot.service'].forEach(function (name) {
+    assert.deepStrictEqual(unit(name).ExecStartPre, ["-/bin/sh -c 'd=/run/waze-on-cluster/layouts; " +
+        "mkdir -p \"$$d\" && chown hmi_5000:video \"$$d\" && chmod 2775 \"$$d\"'"], name + ': the layouts folder there before carplay and aapd start');
+});
 assert(c.files.some(function (f) { return f.path === 'woc-recovery' && f.from === 'build/target/woc-recovery' && f.mode === '0755'; }), 'woc-recovery installed');
 assert(c.files.some(function (f) { return f.path === 'recovery.js'; }), 'recovery.js installed: the boot steps, the watcher\'s boot decision, an earlier release\'s unit');
 assert(c.enable.some(function (e) { return e.unit === 'waze-on-cluster-recovery.service'; }) && c.restart.indexOf('waze-on-cluster-recovery.service') >= 0);

@@ -10,7 +10,7 @@
 #                             the opt-in settings, aapd's input relay payloads, the map feed
 #                             against the shared renderer, the kit's tests, patcher,
 #                             the aapd locator on every build in AAPD_BIN and
-#                             AAPD_BINS, patchd patch/install activation/DLT/restart/driver profiles, the CarPlay
+#                             AAPD_BINS, the Android Auto layouts' locator (CINEMO_AA_LIB), patchd patch/install activation/DLT/restart/driver profiles, the CarPlay
 #                             Wi-Fi band, capture, boot-recovery, journal keeper, logs
 #                             page, the logs archive and its firewall rule, unit tests,
 #                             every release's patcher and boot recovery against this one's patch,
@@ -65,18 +65,19 @@ WOC_SRC = src/main.cpp src/refused.cpp src/video_producer.cpp src/freeze_watch.c
           src/route_box.cpp src/guidance_hook.cpp src/guidance_link.cpp \
           src/keys.cpp src/map_state.cpp src/opt_in.cpp src/glprobe_run.cpp \
           src/udp_source.cpp src/avb_source.cpp src/framing_probe.cpp src/rtp_h264.cpp src/sps_info.cpp \
-          src/decoder_msdk.cpp src/nal_reader.cpp src/stream_health.cpp src/keyframe_ask.cpp $(KIT)/map_geometry.cpp $(KIT)/yuv_atlas.cpp \
+          src/decoder_msdk.cpp src/nal_reader.cpp src/stream_health.cpp src/keyframe_ask.cpp src/layout_state.cpp \
+          $(KIT)/map_geometry.cpp $(KIT)/yuv_atlas.cpp \
           $(KIT)/block_pack.cpp
 CR_SRC  = $(CR)/client/client.cpp $(CR)/client/protocol.cpp
 SRC     = $(WOC_SRC) $(CR_SRC) $(CR)/src/config.cpp $(CR)/src/log.cpp $(CR)/src/head_unit.cpp
 
-.PHONY: all test test-bin test-cpp test-node test-x86 test-x86-in-docker test-firmware target target-in-docker daemons-target test-daemon test-preload test-preload-in-docker clean
+.PHONY: all test test-bin test-cpp test-node test-x86 test-msdk-sw test-x86-in-docker test-firmware target target-in-docker daemons-target test-daemon test-preload test-preload-in-docker clean
 
 CPP_TESTS = $(BUILD)/host/nal_reader_test $(BUILD)/host/rtp_h264_test $(BUILD)/host/udp_probe_test \
 		$(BUILD)/host/map_feed_test $(BUILD)/host/keyframe_wait_test $(BUILD)/host/freeze_watch_test \
 		$(BUILD)/host/alt_screen_test $(BUILD)/host/packet_queue_test \
 		$(BUILD)/host/stream_health_test $(BUILD)/host/keyframe_ask_test $(BUILD)/host/source_crop_test \
-		$(BUILD)/host/frame_timing_test \
+		$(BUILD)/host/frame_timing_test $(BUILD)/host/layout_state_test \
 		$(BUILD)/host/map_rect_test $(BUILD)/host/guide_setting_test $(BUILD)/host/perf_setting_test $(BUILD)/host/turn_card_test $(BUILD)/host/route_box_test $(BUILD)/host/guidance_hook_test \
 		$(BUILD)/host/cluster_nav_view_test \
 		$(BUILD)/host/arrival_test \
@@ -108,8 +109,9 @@ test-bin: $(CPP_TESTS)
 # The patchers, patchd and boot recovery under the umask an installer may
 # set (077): every file they replace keeps the mode its service needs.
 NODE_TESTS = locate permissions file_mode mutation undo rollback_conf patch patchd_patch patchd_activate \
-	patchd_hud patchd_cluster_size patchd_packed patchd_profile patchd_profile_write patchd_dlt patchd_reboot patchd_wifi patchd_view wifi_band projection dlt_capture capture_host recovery recovery_watcher recovery_boot \
-	recovery_lock recmgr_list inmem journal_keep journal_keep_native logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit coding patch_report cinemo_view_locate
+	patchd_hud patchd_cluster_size patchd_packed patchd_profile patchd_profile_write patchd_dlt patchd_reboot patchd_wifi patchd_view patchd_problem wifi_band projection dlt_capture capture_host recovery recovery_watcher recovery_boot \
+	recovery_lock recmgr_list inmem journal_keep journal_keep_native logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit coding patch_report cinemo_view_locate cinemo_layouts_locate \
+	layouts patchd_layouts cinemo_aa_layouts_locate conf
 NODE_RUNS = $(addprefix node-,$(NODE_TESTS)) $(addprefix node-rollback.,$(ROLLBACK_PART_IDS))
 
 test-node: $(DAEMONS_HOST)
@@ -188,10 +190,30 @@ $(BUILD)/host/decoder_test: $(DEC_SRC) test/fake_msdk.h src/decoder_msdk.h src/s
 # The producer's picture pace against the fake MSDK, over its UDP source and FIFO.
 VP_SRC = test/video_producer_test.cpp test/fake_msdk.cpp src/video_producer.cpp src/decoder_msdk.cpp src/nal_reader.cpp \
          src/rtp_h264.cpp src/framing_probe.cpp src/sps_info.cpp src/stream_health.cpp src/freeze_watch.cpp \
-         src/h264_source.cpp src/udp_source.cpp src/avb_source.cpp $(KIT)/yuv_atlas.cpp $(CR)/src/log.cpp
+         src/h264_source.cpp src/udp_source.cpp src/avb_source.cpp src/layout_state.cpp $(KIT)/yuv_atlas.cpp $(CR)/src/log.cpp
 $(BUILD)/host/video_producer_test: $(VP_SRC) $(wildcard src/*.h) test/fake_msdk.h $(KIT)/yuv_atlas.h $(KIT)/frame_clock.h
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -I$(KIT) -I$(CR)/src -Iabi/include -o $@ $(VP_SRC) -lpthread
+
+$(BUILD)/host/layout_state_test: test/layout_state_test.cpp src/layout_state.cpp src/layout_state.h src/source_crop.h
+	mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/layout_state_test.cpp src/layout_state.cpp
+
+# The decoder's layouts against the unit's software Media SDK (test/msdk_sw.cpp):
+# MFXSW names a folder with the unit's libmfxsw64.so (copies or links)
+# and libva.so.1 (its /usr/lib); built and run with the unit's toolchain in Docker.
+LSW_SRC = test/layout_sw_test.cpp test/msdk_sw.cpp src/decoder_msdk.cpp src/nal_reader.cpp $(KIT)/yuv_atlas.cpp $(CR)/src/log.cpp
+$(BUILD)/host/layout_sw_test: $(LSW_SRC) src/decoder_msdk.h src/source_crop.h src/nal_reader.h $(KIT)/yuv_atlas.h
+	mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -Isrc -I$(KIT) -I$(CR)/src -Iabi/include -o $@ $(LSW_SRC) -lpthread -ldl
+
+test-msdk-sw:
+	@test -n "$(MFXSW)" || { echo "set MFXSW (a folder with the unit's libmfxsw64.so and libva.so.1)"; exit 2; }
+	$(DOCKER_IMAGE)
+	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w" -v "$(abspath $(CR)):/cr" \
+		-v "$(realpath $(MFXSW)/libmfxsw64.so):/mfxsw/libmfxsw64.so:ro" -v "$(realpath $(MFXSW)/libva.so.1):/mfxsw/libva.so.1:ro" \
+		-w /w $(IMAGE) sh -c 'make -s BUILD=$(BUILD)/x86 CR=/cr CXX=g++ $(BUILD)/x86/host/layout_sw_test && \
+		LD_LIBRARY_PATH=/mfxsw $(BUILD)/x86/host/layout_sw_test test/data/layout_1920x720.h264'
 
 $(BUILD)/host/map_rect_test: test/map_rect_test.cpp src/map_rect.h
 	mkdir -p $(@D)
@@ -379,8 +401,9 @@ daemons-target:
 
 # The in-memory carplay/aapd patch (preload/wocpatch.c, PATCH.md "In memory"):
 # C, no C++ runtime, libc, libdl and libpthread only; exports only the open
-# functions its redirects take, setsockopt, the two its guidance hooks take
-# and CinemoCreateCarPlay, which its cluster view hooks take.
+# functions its redirects take, setsockopt, the two its guidance hooks take,
+# CinemoCreateCarPlay (its keyframe request's, CarPlay layouts' and cluster
+# view's hooks) and CinemoCreateAndroidAuto (its Android Auto layouts').
 PRELOAD_FLAGS = -std=gnu99 -Os -msse4.2 -mpopcnt -mtune=intel -Wall -Wextra -Werror -fPIC -fvisibility=hidden -D_FORTIFY_SOURCE=2 -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables
 PRELOAD_LINK = -shared -Wl,-z,now -Wl,-z,relro -Wl,--no-undefined -Wl,--gc-sections
 # dlsym (the redirects' next open functions) is in libdl on glibc 2.27, the
@@ -412,6 +435,12 @@ test-preload-in-docker: $(BUILD)/preload/libwocpatch.so $(BUILD)/preload/libwocp
 	gcc -std=gnu99 -O2 -fPIC -shared -o $(BUILD)/preload/libkfloop.so preload/test/kf_loop.c
 	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/keyframe preload/test/keyframe.c -ldl -lpthread \
 		-L$(BUILD)/preload -lkfcinemo -lkfloop -lstdc++ -Wl,-rpath,'$$ORIGIN'
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIC -shared -Wl,--build-id -o $(BUILD)/preload/liblaycinemo.so preload/test/lay_cinemo.c -lpthread -lstdc++
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/layouts preload/test/layouts.c \
+		-L$(BUILD)/preload -llaycinemo -lkfloop -lstdc++ -lpthread -Wl,-rpath,'$$ORIGIN'
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIC -shared -Wl,--build-id -o $(BUILD)/preload/libaalcinemo.so preload/test/aal_cinemo.c -lpthread -lstdc++
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/aal preload/test/aal.c \
+		-L$(BUILD)/preload -laalcinemo -lkfloop -lstdc++ -Wl,-rpath,'$$ORIGIN'
 	g++ -std=c++14 -O2 -fPIC -shared -isystem $(CR)/dcsm/third_party/vsomeip/interface -o $(BUILD)/preload/libvsomeip-standin.so preload/test/vsomeip.cpp
 	g++ -std=c++14 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -isystem $(CR)/dcsm/third_party/vsomeip/interface -o $(BUILD)/preload/someip \
 		preload/test/someip.cpp -L$(BUILD)/preload -lvsomeip-standin -Wl,-rpath,'$$ORIGIN'

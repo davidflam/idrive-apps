@@ -1799,6 +1799,9 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
      * scene) left unlike shown_. */
     const bool whole = p.whole || buffer_stale_ || refined_rows_ != 0;
     const size_t raw = whole ? front_.size() : p.bytes;
+    /* A repeat arriving as quiet tiles settle can count as a sent
+     * frame without showing a second picture. */
+    staged_.settle_only = p.settled_tiles && p.settled_tiles == p.dirty_tiles;
     if (fresh && !first_ && p_.pan_blocks && !p_.always_packed && raw > blk_bytes &&
         pack_now(pacer_, raw)) {
         planner_.reset();   /* the atlas is not written: no tile of it is left quiet */

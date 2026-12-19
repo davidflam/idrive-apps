@@ -644,17 +644,18 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   to the ceiling. A shown scene the KOMBI removes while the cap is above
   4000 KB/s lowers the ceiling for the rest of the drive. Clients get a
   `budget` event when the cap changes.
-- **Link loss.** The display service gone with a target shown, within 5 s
-  of heartbeat replies going silent while writes went, and not back within
-  2 min of the head unit awake, counts as a removal at the cap (the cap
-  before a step down with no removal in the 30 s before the loss: the
-  link slowing as the KOMBI stops is the same loss). On the car
-  the KOMBI then stopped answering the head unit until the next drive. A
-  switch-off (heartbeats silent with nothing being written, or the head
-  unit asleep) and a KOMBI that restarts (back within 2 min) are not
-  counted. A loss still waiting when the service stops (the head unit
-  restarted by hand) is kept in `upload-ceiling.lost` beside the remembered
-  ceiling and counted at the next start within 10 min.
+- **Link loss.** The renderer watches for the display service to disappear
+  within 5 s of a heartbeat silence while a target is shown. That target
+  must have written during active upload in the last second or shown two
+  video updates at most a second apart, the last within 3 s of the silence
+  report. The report itself takes at least 2 s. This includes video on the
+  HUD even when the cluster map is off. HUD writes give no congestion points.
+  If the display stays away for 2 min with the head unit awake, the loss
+  counts as a removal. Sleep or a return within 2 min cancels the wait.
+  A step down without a removal in the 30 s before the loss counts toward
+  the same loss, so the cap falls just once. A pending loss is kept in
+  `upload-ceiling.lost` beside the remembered ceiling and counted at the
+  next start within 10 min if the head unit restarts during the wait.
 - **Remembered ceiling.** A removal also lowers the ceiling for later
   drives to one step below the level it came at, kept in
   `/var/opt/cluster-render/state/upload-ceiling`. After 3 clean drives at
@@ -1156,9 +1157,11 @@ show it ([abi/ABI27.md](abi/ABI27.md)). A target's slot is a category and
 `id8_<target>_content` the content offered in it. An offered target is
 `parked` until the cluster shows it; the cluster shows some categories by
 itself (the middle, the HUD, and the head unit's own guiding panel) and a
-widget once it is picked in its widget menu. It takes a shown widget back on every layout
-change and shows it again 1 to 7 s later. There is no take-over and no
-guide hold, and `panel` does not exist (a layer on it is refused).
+widget once it is picked in its widget menu. On `23w50`, KOMBI takes back
+the shown widget on a layout change and leaves it parked. With `remember`,
+the service requests focus to restore the saved widget for the new layout.
+There is no take-over and no guide hold, and `panel` does not exist (a layer
+on it is refused).
 
 | Target | Category | Content | Size | Where |
 |---|---|---|---|---|
@@ -1180,6 +1183,23 @@ guide hold, and `panel` does not exist (a layer on it is refused).
   widget), `_layouts` (a mask of the cluster views it is shown in; 1 is
   ROAD) and `_focus` 1 (the cluster switches to the widget by itself
   when it is offered).
+- **Remember a widget.** Set `remember` to 1 on a layer of a dynamic widget
+  with `_focus = 0`. The default is 0. A visible layer that is ready or
+  prewarmed opts its target in, and `set` can change this while it is offered.
+  The service saves the last widget shown in each layout in
+  `/var/opt/cluster-render/state/widget-selection`; showing a dynamic widget
+  with no layer opted in clears that layout's entry. It asks the cluster for
+  the saved widget 300 ms after the first layout report of a new offer (start
+  or wake), a layout change, a release of the widget while a system overlay
+  hid it, the end of a static-focus pop-up that interrupted it, or the layer
+  opting in while the widget is parked. The request stays, the widget hidden
+  or not, until the cluster releases the shown widget, the layout changes,
+  another widget shows, the layer opts out, the offer stops or a static-focus
+  pop-up is offered. A refused request waits for the next of the moments
+  that ask for the widget. When the cluster reports `NotFocused` while the
+  widget is shown and then releases it, the driver picked another widget:
+  2 s later, unless it is focused again or the layout changes, that layout's
+  entry is cleared, at once if the offer ends or the layer opts out first.
 - **Your own widget.** A target is its keys: `id8_<name>_<field>` for any
   name of lowercase letters and digits, with the fields `category`,
   `content`, `scene_id`, `size`, `linger_ms`, `description`, `order`,

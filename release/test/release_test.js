@@ -41,7 +41,7 @@ const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 const cp = require('child_process');
-const { buildArtifact } = require('../tool_artifact.js');
+const { buildArtifact, writeCatalog } = require('../tool_artifact.js');
 const { components, catalogEntry, catalogTexts, retext, unmetRequires, exportHead, bumpVersion, releaseChangelog, plan, writePlan,
     prLabels, highWater, regression, setHighest, sourceCommit, gateProblem } = require('../release.js');
 const catalog = require('../catalog.js');
@@ -200,17 +200,18 @@ test('the Waze chain: app -> waze-on-cluster -> cluster-render and a hook-runnin
     const tool = byId('waze-on-cluster');
     const renderer = byId('cluster-render');
     assert.ok(app && tool && renderer, 'all three are releasable');
-    assert.deepStrictEqual(app.mguHmi, ['ID7']);
+    assert.deepStrictEqual(app.mguHmi, ['ID7', 'ID8']);
     assert.deepStrictEqual(Object.keys(app.requires), ['waze-on-cluster']);
-    assert.ok(catalog.compareVersions(tool.version, app.requires['waze-on-cluster']) >= 0,
-        'the tool meets the app\'s requirement');
+    const appNeeds = app.requires['waze-on-cluster'];
+    assert.ok(appNeeds === 'next' || catalog.compareVersions(tool.version, appNeeds) >= 0,
+        'the tool meets the app\'s requirement, or is the one released with it');
     assert.deepStrictEqual(Object.keys(tool.requires), ['mgu-deploy', 'cluster-render'], 'the deploy tool installs first');
     assert.strictEqual(tool.requires['mgu-deploy'], '0.8.35', 'hooks, recmgr and crashNames names on the lists, the deactivate before a rollback or downgrade, and recmgr-seen.json');
     const needs = tool.requires['cluster-render'];
     assert.ok(needs === 'next' || (catalog.SEMVER.test(needs) && catalog.compareVersions(renderer.version, needs) >= 0),
         'the renderer released beside it meets the tool\'s minimum, or is the one released with it');
     assert.deepStrictEqual(renderer.requires, { 'mgu-deploy': '0.4.0' });
-    assert.deepStrictEqual(tool.mguHmi, ['ID7']);
+    assert.deepStrictEqual(tool.mguHmi, ['ID7', 'ID8']);
     const c = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'native', 'waze-on-cluster', 'component.json'), 'utf8'));
     assert.deepStrictEqual(c.activate, ['node', 'patchd.js', 'activate']);
     assert.deepStrictEqual(c.deactivate, ['node', 'patchd.js', 'deactivate']);
@@ -441,6 +442,33 @@ test('an app\'s staged tree has no version in its folder name', () => {
     fs.writeFileSync(path.join(dir, 'robertn_x@1.0.0', 'package.json'), '{ "name": "robertn_x", "version": "1.0.0", "mguLocalOnly": true }');
     fs.writeFileSync(path.join(dir, 'mgu-app.json'), '{ "schema": 1, "id": "robertn_x", "version": "1.0.0", "tree": "robertn_x@1.0.0" }');
     assert.throws(() => components(root), /without a version in its name/);
+});
+
+test('a kit\'s own catalog carries its requires, mguHmi and uninstallable (the example tool)', () => {
+    const dir = path.join(__dirname, '..', '..', 'native', 'waze-on-cluster', 'examples', 'cluster-layouts-demo');
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'mgu-rel-test-'));
+    const file = buildArtifact(dir, out);
+    const parsed = catalog.parse(fs.readFileSync(writeCatalog(dir, file, out), 'utf8'));
+    const c = JSON.parse(fs.readFileSync(path.join(dir, 'component.json'), 'utf8'));
+    const e = parsed.components[0];
+    assert.deepStrictEqual([e.id, e.version, e.requires, e.mguHmi, e.uninstallable, e.artifact.name, e.artifact.size],
+        [c.id, c.version, c.requires, c.mguHmi, true, path.basename(file), fs.statSync(file).size]);
+});
+
+test('an app\'s cluster-map-layouts.json must be in its package.json files', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mgu-rel-test-'));
+    const dir = path.join(root, 'apps', 'robertn_x');
+    fs.mkdirSync(path.join(dir, 'package'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'native'));
+    fs.writeFileSync(path.join(dir, 'release.json'), '{ "build": "true" }');
+    fs.writeFileSync(path.join(dir, 'package', 'cluster-map-layouts.json'), '{ "version": 1, "layouts": [] }');
+    const pkg = (files) => fs.writeFileSync(path.join(dir, 'package', 'package.json'),
+        JSON.stringify({ name: 'robertn_x', version: '1.0.0', mguLocalOnly: true, files: files }));
+    pkg(['package.json']);
+    assert.throws(() => components(root), /"files" lacks cluster-map-layouts.json/);
+    pkg(['package.json', 'cluster-map-layouts.json']);
+    /* past the check: the next one wants the app's RHMI title */
+    assert.throws(() => components(root), (e) => !/cluster-map-layouts/.test(e.message));
 });
 
 test('unmetRequires: same-repo requirements must be met; external catalog components like mgu-deploy are allowed', () => {

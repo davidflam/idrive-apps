@@ -12,6 +12,8 @@ void define_keys(cld::Config *cfg)
     cfg->define("tex_size", "1088x480");
     cfg->define("cluster_target", "map");
     cfg->define("src_crop", "");
+    cfg->define("id8_tex_size", "612x352");
+    cfg->define("id8_src_crop", "1920x900:48,58,1376,790");
     cfg->define("map_rect", "");
     cfg->define("dirty_threshold", "8");
     cfg->define("dirty_settle_ms", "1000");

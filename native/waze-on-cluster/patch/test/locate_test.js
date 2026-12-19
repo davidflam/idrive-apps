@@ -841,8 +841,8 @@ var NO_SHOWUI = 'ShowUI URL: ShowUI log text not found';
 var OTHER_BUILDS = {
     '5de62156575d737391ea42254e778a97dbbb51f8': { version: '22.28.3', ok: true, variant: true, showui: 'found', fps: 'stock at 207a24' },
     'f14b9b0225dbcd61b9b78486a5b70e60fc642e28': { version: '21.44.4', ok: true, variant: true, showui: 'found', fps: 'stock at 206f14' },
-    'b5e23a5ae24bc38ff295a5c7c56b20bf932c13d5': { version: '23.12.3', ok: false, variant: true,
-        showui: 'ShowUI URL: not applicable (the build adds carplay.conf\'s SHOW_UI_OPTIONS to it)', fps: NO_BUILDER },
+    'b5e23a5ae24bc38ff295a5c7c56b20bf932c13d5': { version: '23.12.3', ok: true, variant: true,
+        showui: 'ShowUI URL: managed by the cluster', fps: 'max FPS: managed by the cluster' },
     '6ede66be225fab78c43b552b28ddea95dd4f7214': { version: '1.0.0', ok: false, variant: false, showui: NO_SHOWUI, fps: NO_BUILDER },
     'afd92958eb90a8bb29c02e2ee9706faec540781f': { version: null, ok: false, variant: false, showui: NO_SHOWUI, fps: NO_BUILDER },
     'db37da27490655932bfde4b9cb0de0ce623daa64': { version: null, ok: false, variant: false, showui: NO_SHOWUI, fps: NO_BUILDER },

@@ -265,10 +265,15 @@ bool SlotManager::yields(int i, int64_t now_ms)
     return true;
 }
 
-void SlotManager::want(int i, bool wanted, bool contend, bool guide_hold, bool yield, bool preload)
+void SlotManager::want(int i, bool wanted, bool contend, bool guide_hold, bool yield, bool preload, bool remember)
 {
     t_[i].wanted = wanted && !t_[i].refused;
     t_[i].contend = t_[i].wanted && contend;
+    if (t_[i].remember != remember) {
+        t_[i].remember = remember;
+        if (t_[i].requested)
+            port_->set_remember(specs_[i].content, remember);
+    }
     t_[i].guide_hold = guide_hold;
     t_[i].yield = yield;
     t_[i].preload = preload && !t_[i].refused;
@@ -575,6 +580,39 @@ std::string SlotManager::table_text() const
     return s;
 }
 
+void SlotManager::written(int i, bool frame, int64_t now_ms)
+{
+    if (t_[i].status.state != TargetState::Shown)
+        return;
+    Target::Writes &w = t_[i].writes;
+    w.last_ms = now_ms;
+    if (!frame || w.frame_ms == now_ms)
+        return;
+    if (w.frame_ms >= 0 && now_ms - w.frame_ms <= Governor::kActiveMs)
+        w.moving_ms = now_ms;
+    w.frame_ms = now_ms;
+}
+
+/* Snapshot before the display goes: frames arriving after the silence
+ * cannot qualify it. A single picture or a preload is not moving video. */
+void SlotManager::heartbeat_silent(int64_t now_ms)
+{
+    for (size_t i = 0; i < t_.size(); i++) {
+        Target::Writes &w = t_[i].writes;
+        w.at_stall = Drawing::None;
+        if (w.moving_ms >= 0 && now_ms - w.moving_ms <= Governor::kLostVideoMs)
+            w.at_stall = Drawing::Video;
+        else if (!specs_[i].share && w.last_ms >= 0 && now_ms - w.last_ms <= Governor::kActiveMs)
+            w.at_stall = Drawing::Upload;
+    }
+}
+
+void SlotManager::slept()
+{
+    for (Target &t : t_)
+        t.writes = {};
+}
+
 void SlotManager::log_incident(int i, TargetState s, Holder h, const std::string &reason)
 {
     Target &t = t_[i];
@@ -609,8 +647,10 @@ void SlotManager::log_incident(int i, TargetState s, Holder h, const std::string
     log_warn("INCIDENT target %s lost: %s%s, since-shown %lld s", specs_[i].name.c_str(), why.c_str(), budget.c_str(),
              (long long)(t.incident_shown_ms / 1000));
     t.incident_logged = true;
-    if (s == TargetState::Unavailable)
+    if (s == TargetState::Unavailable) {
         gone_logged_ = true;
+        lost_drawing_ = std::max(lost_drawing_, t.writes.at_stall);
+    }
 }
 
 void SlotManager::set(int i, TargetState s, Holder h, const std::string &reason, int64_t now_ms, int64_t retry_ms)
@@ -645,6 +685,8 @@ void SlotManager::set(int i, TargetState s, Holder h, const std::string &reason,
             }
         }
     }
+    if (s != TargetState::Shown)
+        t.writes = {};
     if (st.state != s && !specs_[i].follows.empty())
         log_info("target %s: hold %s (was %s)%s%s; ours 0x%llx; slot 0x%llx %s", specs_[i].name.c_str(),
                  target_state_name(s), target_state_name(st.state), reason.empty() ? "" : ": ", reason.c_str(),
@@ -884,6 +926,8 @@ void SlotManager::acquire(int i, int64_t now_ms)
         note_ahead(i);
     t.watch_ms = now_ms;
     port_->request(spec);
+    if (t.remember)
+        port_->set_remember(spec.content, true);
     set(i, TargetState::Acquiring, Holder::None, "", now_ms);
 }
 
@@ -1173,6 +1217,7 @@ void SlotManager::on_availability(bool up, int64_t now_ms)
     for (Target &t : t_)
         t.verdict = false;
     gone_logged_ = false;
+    lost_drawing_ = Drawing::None;
     /* The display is gone, and with it every mapping: nothing to release. */
     for (size_t i = 0; i < t_.size(); i++) {
         t_[i].requested = false;

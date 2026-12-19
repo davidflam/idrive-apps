@@ -98,6 +98,7 @@ public:
     /* Takes everything off the display and unpublishes the scenes, for a
      * clean exit. */
     void shutdown(int64_t now_ms);
+    void heartbeat(bool silent, int64_t now_ms);
 
     /* The slowest heartbeat reply since the last call, in ms; -1: none.
      * Unset: not read. */
@@ -139,7 +140,8 @@ private:
     std::unique_ptr<CeilingMemory> memory_;
     LinkTrace trace_;
     int64_t second_ms_ = -1;
-    int64_t second_boot_ms_ = -1;   /* CLOCK_BOOTTIME at second_ms_; -1: none */
+    int64_t sleep_ms_ = -1;   /* CLOCK_BOOTTIME minus the loop clock */
+    void check_sleep(int64_t now_ms);
     WriteStats written_;   /* every target's, at the last sample */
     /* Every layer's writes since the start, gone layers' included, as
      * counters.txt beside status.txt has them; counters_written_: whether

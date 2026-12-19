@@ -228,6 +228,23 @@ refuses that shader, the map is drawn with the plain palette.
 A palette map sent smaller than it is shown can ask to be enlarged smoothly
 (`upscale`, optional, off unless asked) instead of by the nearest pixel. If
 the cluster refuses that shader, the map is enlarged by the nearest pixel.
+
+## 0.10.0
+
+An app that hosts the map can name the map layout it wants there, and the map's
+producer is told which one.
+
+## 0.9.14
+
+If the cluster stops responding while the map is moving, later drives use
+a lower upload limit even when the map was only on the HUD or had just
+stopped updating.
+
+## 0.9.13
+
+On iDrive 8, a widget that opts in is shown again after a wake, a layout
+change or a cluster warning, until the driver picks another one.
+
 ## 0.9.12
 
 `/run/cluster-render/stages.txt`, collected with the saved logs, shows in

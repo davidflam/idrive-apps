@@ -17,7 +17,7 @@
 #include <time.h>
 
 #define EXPORT __attribute__((visibility("default")))
-#define SOURCES 16
+#define SOURCES 32
 
 struct source { int fd; void *chan; int (*io)(void *, int, void *); int (*timer)(void *); void *data; long every, due; };
 static struct source sources[SOURCES];
@@ -62,7 +62,11 @@ EXPORT void test_loop_run(long ms) {
             if (sources[i].timer && sources[i].due - t < wait) wait = sources[i].due - t;
         }
         if (poll(p, (nfds_t)n, (int)(wait > 0 ? wait : 0)) < 0) continue;
-        for (int k = 0; k < n; k++) {
+        /* WOC_TEST_LOOP_LAST_FIRST: the sources ready at once run last
+         * registered first (glib promises no order among them) */
+        int back = getenv("WOC_TEST_LOOP_LAST_FIRST") != NULL;
+        for (int j = 0; j < n; j++) {
+            int k = back ? n - 1 - j : j;
             struct source *s = &sources[at[k]];
             if ((p[k].revents & POLLIN) && s->io && !s->io(s->chan, 1, s->data)) s->io = NULL;
         }

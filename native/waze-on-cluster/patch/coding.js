@@ -50,7 +50,7 @@ function readCoding(dir) {
  * or none. high_4_1 and an unreadable folder are taken as read; any other
  * reading is read again SETTLE_MS later until two reads in a row agree,
  * at most SETTLE_TRIES times, and a folder still changing then is
- * unreadable (planned as high_4_1 on trial; nothing is turned off).
+ * unreadable.
  * settled(dir, cb) waits with timers; readSettled(dir) blocks, for the
  * patchers. WOC_CODING_SETTLE_MS sets SETTLE_MS for tests. */
 var SETTLE_MS = Number(process.env.WOC_CODING_SETTLE_MS) || 1000;
@@ -98,7 +98,7 @@ function folderKey(dir) {
 /* Why the patch is not for a coding readCoding read ({kombi} or {err}), or
  * null. high_4_1 is the supported cluster; ic_box_high and ic_box_mid
  * stream the map natively; nicht_aktiv codes no cluster display; a coding
- * that cannot be read is planned as high_4_1 on trial. */
+ * that cannot be read is planned as high_4_1 on trial only on iDrive 7. */
 function codingRefusal(cd) {
     if (cd.err || cd.kombi === WANT) return null;
     return cd.kombi === NONE ? 'not supported on this car (kombi ' + NONE + ': no cluster display is coded)'

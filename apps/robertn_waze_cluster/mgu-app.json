@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "robertn_waze_cluster",
-  "version": "0.8.0",
+  "version": "0.10.1",
   "tree": "package",
   "modules": [
     "src/robertn_waze_cluster.js",
@@ -22,7 +22,8 @@
     "src/cluster_render_text.js",
     "src/dash_font_inter.js",
     "src/cover_art.js",
-    "src/jpeg_decoder.js"
+    "src/jpeg_decoder.js",
+    "src/previews.js"
   ],
   "onDemand": [
     "src/qrcodegen.js",

@@ -92,7 +92,10 @@
  *   (renderer_fresh_changed);
  * - the HUD's size changing in the hello (cluster-render's HUD found to be
  *   the F Series one): the layer made again inside the new size, and left
- *   as it is when a hello has the same size (renderer_hud_resized). */
+ *   as it is when a hello has the same size (renderer_hud_resized);
+ * - iDrive 8 (idrive8_hud): the HUD map alone, by default 85 % of the
+ *   353x203 HUD, the status native for the cluster with the HUD's part as
+ *   the HUD feed's, no layer on the cluster. */
 #include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
@@ -103,6 +106,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -118,6 +122,7 @@
 #include "../src/map_feed.h"
 #include "src/log.h"
 #include "../src/map_feeds.h"
+#include "../src/id8_hud.h"
 #include "../src/atlas_scale.h"
 
 using namespace woc;
@@ -737,6 +742,79 @@ static void layers_hosting()
        r.st().state == "showing" && r.st().target == "map" && !r.st().hosted && r.drawing("map", f, &with) && with);
 }
 
+/* A layout's frames (MapFeed::set_frame_size): a layer of their size,
+ * fitted in the map's own target; hosted, the whole picture in the host's
+ * rect, no part, no worker; the texture's size again: the map as before,
+ * the host's part of it. */
+static const crs::VideoParams *map_video(Rig &r);
+
+static void layout_frames()
+{
+    const std::vector<uint8_t> f = atlas(8);
+    std::vector<uint8_t> panel((size_t)1920 * 1080);
+    for (size_t i = 0; i < panel.size(); i++)
+        panel[i] = (uint8_t)(i < (size_t)1920 * 720 ? (i / 7) & 0xff : 128);
+    Rig r;
+    r.pump(2000, &f);
+    ok("layout: the map shown on its own target", r.st().state == "showing" && r.st().target == "map");
+    r.feed->set_frame_size(1920, 720);
+    r.pump(2000, &panel);
+    bool with = false;
+    const crs::VideoParams *v = map_video(r);
+    const crs::Layer *l = r.map_layer();
+    ok("layout: its frames in a layer of their size, fitted in the map's target, drawn",
+       r.st().state == "showing" && v && v->w == 1920 && v->h == 720 && l && l->params.rect.w == 1088 &&
+           l->params.rect.h == 408 && r.drawing("map", panel, &with) && with);
+
+    std::unique_ptr<cr::Client> theme(new cr::Client("theme", r.path));
+    r.other = theme.get();
+    r.pump(100, &panel);
+    const cr::EffectOptions fx{"#version 100\nvoid main(){gl_FragColor=vec4(0.0);}", "", 0};
+    cr::LayerOptions bg;
+    bg.target = "panel";
+    theme->effect(bg, fx);
+    r.pump(1500, &panel);
+    cr::Host h;
+    h.into = "panel";
+    h.target = "map";
+    h.x = 0; h.y = 0; h.w = 1920; h.h = 720;
+    h.src_x = 264; h.src_y = 40; h.src_w = 560; h.src_h = 400;
+    h.layout = "theme/wide";
+    theme->host(h);
+    r.pump(2500, &panel);
+    ok("layout, hosted: the host's layout is the one wanted", r.feed->host_layout() == "theme/wide");
+    l = nullptr;
+    v = nullptr;
+    for (const crs::Layer *x : r.svc->compositor().layers())
+        if (std::string(x->kind()) == "video") {
+            l = x;
+            v = &static_cast<const crs::VideoLayer *>(x)->video();
+        }
+    ok("layout, hosted: the whole picture in the host's rect, no part, nothing scaled on the head unit",
+       r.st().hosted && r.st().target == "panel" && v && v->w == 1920 && v->h == 720 && l && l->params.rect.x == 0 &&
+           l->params.rect.w == 1920 && l->params.rect.h == 720 && r.drawing("panel", panel, &with) && with &&
+           !r.feed->part().set() && r.feed->scaled_frames() == 0);
+    r.feed->set_frame_size(1088, 480);
+    r.pump(2500, &f);
+    ok("the texture's size again, hosted: the host's part of the map",
+       r.st().hosted && r.drawing("panel", crop_of(f, 264, 40, 560, 400), &with) && with);
+    h.shown = false;
+    h.hide = true;
+    theme->host(h);
+    r.pump(1500, &f);
+    ok("layout, hosted and hidden: no layout wanted", r.feed->host_layout().empty());
+    h.shown = true;
+    h.hide = false;
+    theme->host(h);
+    r.pump(1500, &f);
+    r.other = nullptr;
+    theme.reset();
+    r.pump(2500, &f);
+    ok("the host gone: no layout wanted", r.feed->host_layout().empty());
+    ok("the texture's size again: the map on its own target as before",
+       r.st().state == "showing" && r.st().target == "map" && r.drawing("map", f, &with) && with);
+}
+
 /* The cluster's map hosted (MapFeeds, as the service runs it): its worker
  * scales the host's part, so the service's loop is woken (wake_in_ms) to
  * take the scaled frame and draws it without waiting for another frame. */
@@ -1192,6 +1270,7 @@ struct OldRenderer {
     std::vector<std::string> ops;
     bool packed = false, fresh = false;
     std::string targets = "map:1088x480,panel:1920x720";   /* its hello's */
+    std::string backend = "id7";
 
     OldRenderer()
     {
@@ -1235,7 +1314,7 @@ struct OldRenderer {
             cr::Json j;
             if (cr::parse_json(ops.back(), &j) && j["op"] == "hello") {
                 std::vector<std::pair<std::string, std::string>> kv = {
-                    {"ev", cr::json_quote("hello")}, {"proto", "1"}, {"backend", cr::json_quote("id7")},
+                    {"ev", cr::json_quote("hello")}, {"proto", "1"}, {"backend", cr::json_quote(backend)},
                     {"targets", cr::json_quote(targets)}, {"repeat", "1"}};
                 if (packed)
                     kv.push_back({"always_packed", "1"});
@@ -1449,14 +1528,142 @@ static void renderer_hud_resized()
        extent(r.layer_op(), &right, &bottom) && right == 352 && bottom == 179);
 }
 
-/* cluster_target = panel (full_panel): the map in the centred map area,
- * the gauges shown around it, until the app's readouts are live
- * (full_live); then the same layer moved to the whole panel, no new
- * texture; their heartbeat gone, back in the centre. A reconnect makes the
- * layer where it is now; MapFeeds keeps it for a feed made later; the HUD's
- * never fills anything. */
-/* tw x th: the map's texture, 1920x720, the 1536x576 patchd sets or 1280x480 (scaled
- * up by the cluster); the quads are the same. */
+/* iDrive 8 (the hello's backend id8): the HUD map alone, from the HUD's
+ * part of the cluster display (612x352); on the 353x203 HUD its default size
+ * is the widest, 85 % of the HUD's width, which the status says. The status
+ * as the app reads it there: the cluster's part the cluster's own map
+ * (native, the turn box not held), the HUD's part the HUD feed's, and no
+ * layer on the cluster. iDrive 7's status says no default size. */
+static void idrive8_hud()
+{
+    auto run = [](OldRenderer &r, const std::function<void(int64_t)> &poll) {
+        int64_t now = 100000;
+        for (int i = 0; i < 400; i++) {
+            now += 5;
+            r.poll();
+            poll(now);
+            r.poll();
+        }
+    };
+    auto field = [](const std::string &op, const char *k) {
+        cr::Json j;
+        return op.empty() || !cr::parse_json(op, &j) ? std::string() : j[k];
+    };
+    {
+        OldRenderer r;
+        r.backend = "id8";
+        r.targets = "map:874x749,hud:353x203,guide:702x213,widget:2240x896,popup:2240x896";
+        FeedConfig fc;
+        fc.socket = r.path;
+        fc.target = "hud";
+        fc.video.w = 612;
+        fc.video.h = 352;
+        fc.hud_round_corners = false;
+        MapFeed feed(fc);
+        feed.set_stream(true, false, Picture::Shown);
+        run(r, [&](int64_t now) { feed.poll(now); });
+        const std::string op = r.layer_op();
+        /* 85 % of 353: 300 wide, 172 high (the picture's shape, even), centred */
+        ok("iDrive 8's HUD: by default 85 % of its width, centred",
+           field(op, "target") == "hud" && field(op, "w") == "300" && field(op, "h") == "172" && field(op, "x") == "26" &&
+               field(op, "y") == "15");
+        ok("iDrive 8's HUD: the status says its default is 85 %", feed.status("d", "").hud_standard_pct == 85);
+    }
+    {
+        OldRenderer r;
+        r.backend = "id8";
+        r.targets = "map:874x749,hud:353x203,guide:702x213,widget:2240x896,popup:2240x896";
+        FeedConfig fc;
+        fc.socket = r.path;
+        fc.video.w = 612;
+        fc.video.h = 352;
+        MapFeeds feeds(fc, false, true, 10);
+        feeds.set_stream(true, false, Picture::Shown);
+        run(r, [&](int64_t now) { feeds.poll(now); });
+        FeedStatus st = feeds.status("decode", "");
+        const std::string hud_state = st.hud_state;
+        native_cluster(&st, true);
+        ok("iDrive 8, the HUD on: the HUD's part the HUD feed's", st.hud && hud_state != "off" && st.hud_state == hud_state);
+        const bool on_map = std::any_of(r.ops.begin(), r.ops.end(), [&](const std::string &o) {
+            return o.find("\"layer\"") != std::string::npos && field(o, "target") == "map";
+        });
+        ok("iDrive 8, the HUD on: no layer on the cluster", !on_map && field(r.layer_op(), "target") == "hud");
+        feeds.set_hud(false);
+        run(r, [&](int64_t now) { feeds.poll(now); });
+        st = feeds.status("decode", "");
+        native_cluster(&st, true);
+        ok("iDrive 8, the HUD off: the HUD's part off", !st.hud && st.hud_state == "off");
+    }
+    {
+        FeedConfig fc;
+        fc.socket = "/nonexistent/render.sock";
+        fc.target = "hud";
+        MapFeed feed(fc);
+        FeedStatus st = feed.status("d", "");
+        const unsigned away = st.hud_standard_pct;
+        native_cluster(&st, false);
+        ok("iDrive 8 without a stream: waiting", st.reason == "Waiting for the phone");
+        ok("iDrive 8, the renderer not connected: the HUD's default still its widest", away == 0 && st.hud_standard_pct == 85);
+    }
+    {
+        OldRenderer r;
+        r.targets = "map:1088x480,panel:1920x720,hud:800x480";
+        FeedConfig fc;
+        fc.socket = r.path;
+        fc.target = "hud";
+        fc.video.w = 1088;
+        fc.video.h = 480;
+        MapFeed feed(fc);
+        feed.set_stream(true, false, Picture::Shown);
+        run(r, [&](int64_t now) { feed.poll(now); });
+        ok("iDrive 7's HUD: the status says no default size", feed.status("d", "").hud_standard_pct == 0);
+    }
+}
+
+/* A layout's frames on the HUD (MapFeed::set_frame_size with its HudPart):
+ * the layer made exactly as for woc/map's 1088x480, the frames' part for the
+ * HUD scaled to it; without a part (woc/map) the op as before, byte for byte. */
+static void hud_layout_part()
+{
+    OldRenderer r;
+    r.targets = "map:1088x480,panel:1920x720,hud:800x480";
+    FeedConfig fc;
+    fc.socket = r.path;
+    fc.target = "hud";
+    MapFeed feed(fc);
+    feed.set_stream(true, false, Picture::Shown);
+    int64_t now = 100000;
+    auto run = [&] {
+        for (int i = 0; i < 400; i++) {
+            now += 5;
+            r.poll();
+            feed.poll(now);
+            r.poll();
+        }
+    };
+    /* the op without its ref, which each new layer has its own of */
+    auto op = [&r] {
+        std::string o = r.layer_op();
+        const size_t at = o.find("\"ref\":");
+        return at == std::string::npos ? o : o.substr(0, at) + o.substr(o.find(',', at) + 1);
+    };
+    run();
+    const std::string map_op = op();
+    feed.set_frame_size(1632, 720, HudPart{272, 120, 1088, 480});
+    run();
+    const std::string wide_op = op();
+    ok("HUD, a layout: the layer as woc/map's (452x200 at 173,140)", !map_op.empty() && wide_op == map_op);
+    feed.set_frame_size(1632, 720, HudPart{0, 0, 640, 282});
+    run();
+    cr::Json j;
+    ok("HUD, a layout's part smaller than the HUD's box: the box held to it",
+       cr::parse_json(r.layer_op(), &j) && std::strtoul(j["w"].c_str(), nullptr, 10) <= 640 &&
+           std::strtoul(j["h"].c_str(), nullptr, 10) <= 282);
+    feed.set_frame_size(1088, 480);
+    run();
+    ok("HUD, woc/map again: the layer op byte for byte as before", op() == map_op);
+}
+
 static void full_panel_live(unsigned tw, unsigned th)
 {
     std::printf("-- full panel, a %ux%u map\n", tw, th);
@@ -1565,7 +1772,6 @@ static void full_panel_live(unsigned tw, unsigned th)
     feeds.set_full_live(false);
     ok("MapFeeds: and back", !feeds.full_live());
 }
-
 /* An exclusive alert of another app over a target: every layer under it
  * suspended, still written by the renderer. */
 static uint32_t alert_over(cr::Client *c, const char *target)
@@ -2296,6 +2502,7 @@ static void perf_scale()
 
 int main()
 {
+    layout_frames();
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, nullptr, _IONBF, 0);
     visible_blocks();
@@ -2316,6 +2523,8 @@ int main()
     full_panel_live(1536, 576);
     full_panel_live(1280, 480);
     turn_card_full_panel();
+    idrive8_hud();
+    hud_layout_part();
     unseen_map();
     turn_card();
     Rig r;

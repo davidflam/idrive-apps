@@ -48,9 +48,9 @@
  * other targets at once, and the whole refill while the other targets'
  * budget sits full. The two together never hold more than one burst. The
  * other targets never get less than the rest, and with no such layer they
- * go exactly as they would without it. Evidence from such a target is
- * logged, never counted towards the cap, and its bytes are not the link's
- * load for the governor, so it never moves the cap.
+ * go exactly as they would without it. The HUD's writes and failures do
+ * not score congestion. Its video can establish recent drawing for the
+ * loss of the whole display link (governor.h).
  *
  * Videos: each video layer keeps buffers on the display (video_layer.h),
  * whose memory nobody has measured, so the display holds at most
@@ -234,6 +234,10 @@ struct Host {
      * from layers", hide). */
     bool hide = false;
     VideoEdge edge;
+    /* The hosting app's name for the picture it wants in the rect, carried
+     * to every client in the host event and never interpreted here
+     * (PROTOCOL.md "host", layout); empty: none. */
+    std::string layout;
 };
 
 class Compositor : public Scenes {
@@ -655,7 +659,7 @@ private:
             int z = 0;
             uint32_t others_fps = 0;
             bool visible = false, exclusive = false, prewarm = false, preload = false;
-            bool contend = false, guide_hold = true, yield = true;
+            bool contend = false, guide_hold = true, yield = true, remember = false;
             bool ready = false, shown = false, refused = false;
             bool have = true, clean = true, aref = false;
         } arr_snap;

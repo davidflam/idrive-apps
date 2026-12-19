@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* Whether the turn card (turn_card.h) is drawn over the cluster map and
- * where: "off", "bottom" (under the phone's own UI) or "top". The app's
- * choice, saved in the state file, which the app's setting writes
- * ({"cmd":"turn_card","mode":...} on the control socket), wherever the map
- * comes from. Without one, turn_card in the configuration over CarPlay's
- * map, and off over Android Auto's, which draws a turn card of its own.
+/* The overlay (turn_card.h) is shared by the two projections. With no
+ * choice saved it follows turn_card in the configuration over CarPlay's
+ * map, and is off over Android Auto's. The phone's own CarPlay card
+ * takes precedence where its layout is available, preserving that
+ * overlay choice (or the defaults) for Android Auto and other builds.
  * Another value in either, or a state file that does not read, counts as
  * off, with a warning. The state file is written whole and renamed into
  * place; one that cannot be written leaves the choice in effect until the
@@ -22,21 +21,21 @@ public:
 
     /* conf: turn_card's value; state_path: the app's choice. */
     TurnCardSetting(const std::string &conf, const std::string &state_path);
-    /* Where the card goes now. */
-    Mode mode() const { return saved_ ? saved_mode_ : android_auto_ ? Off : conf_mode_; }
+    Mode mode() const { return phone() ? Off : saved_ ? saved_mode_ : android_auto_ ? Off : conf_mode_; }
     const char *name() const;
-    /* The app's choice, "off", "bottom" or "top"; false for any other
-     * value, nothing changed. */
+    bool offers_phone() const { return !android_auto_ && phone_layout_; }
+    bool phone() const { return offers_phone() && phone_; }
+    /* The app's choice, "off", "bottom", "top" or, on CarPlay, "phone". */
     bool set(const std::string &value);
-    /* Whether the map is Android Auto's (not CarPlay's); true when that
-     * changes mode(). */
-    bool set_android_auto(bool aa);
+    /* True when a change of map or available layouts changes the overlay. */
+    bool set_projection(bool aa, bool phone_layout);
 
 private:
     std::string path_;
     Mode conf_mode_ = Off, saved_mode_ = Off;
-    bool saved_ = false;   /* the app's choice is saved */
+    bool saved_ = false;
     bool android_auto_ = false;
+    bool phone_layout_ = false, phone_ = false;
 };
 
 }  // namespace woc

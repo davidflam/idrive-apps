@@ -13,6 +13,12 @@ namespace woc {
 namespace {
 
 const char kKey[] = "turn_card";
+const char kPhone[] = "carplay_card = phone";
+
+const char *position(TurnCardSetting::Mode m)
+{
+    return m == TurnCardSetting::Bottom ? "bottom" : m == TurnCardSetting::Top ? "top" : "off";
+}
 
 bool known(const std::string &value, TurnCardSetting::Mode *out)
 {
@@ -44,49 +50,67 @@ TurnCardSetting::TurnCardSetting(const std::string &conf, const std::string &sta
     conf_mode_ = parse(conf, "settings");
     if (access(path_.c_str(), F_OK) != 0)
         return;
-    saved_ = true;
     std::ifstream f(path_);
     if (!f) {
         log_warn("%s: cannot read it: no turn card", path_.c_str());
-        saved_mode_ = Off;
+        saved_ = true;
         return;
     }
     std::string line, value = "(none)";
     const std::string prefix = std::string(kKey) + " = ";
-    while (std::getline(f, line))
-        if (line.compare(0, prefix.size(), prefix) == 0)
+    while (std::getline(f, line)) {
+        if (line == kPhone)
+            phone_ = true;
+        if (line.compare(0, prefix.size(), prefix) == 0) {
             value = line.substr(prefix.size());
-    saved_mode_ = parse(value, path_);
+            saved_ = true;
+        }
+    }
+    if (!phone_ || saved_) {
+        saved_ = true;
+        saved_mode_ = parse(value, path_);
+    }
 }
 
 const char *TurnCardSetting::name() const
 {
-    const Mode m = mode();
-    return m == Bottom ? "bottom" : m == Top ? "top" : "off";
+    return position(mode());
 }
 
-bool TurnCardSetting::set_android_auto(bool aa)
+bool TurnCardSetting::set_projection(bool aa, bool phone_layout)
 {
     const Mode was = mode();
     android_auto_ = aa;
+    phone_layout_ = phone_layout;
     return mode() != was;
 }
 
 bool TurnCardSetting::set(const std::string &value)
 {
-    Mode m;
-    if (!known(value, &m))
-        return false;
-    saved_ = true;
-    saved_mode_ = m;
-    const std::string text = std::string(kKey) + " = " + value + "\n", tmp = path_ + ".tmp";
+    if (value == "phone") {
+        if (!offers_phone())
+            return false;
+        phone_ = true;
+    } else {
+        if (!known(value, &saved_mode_))
+            return false;
+        saved_ = true;
+        if (!android_auto_)
+            phone_ = false;
+    }
+    std::string text;
+    if (saved_)
+        text = std::string(kKey) + " = " + position(saved_mode_) + "\n";
+    if (phone_)
+        text += std::string(kPhone) + "\n";
+    const std::string tmp = path_ + ".tmp";
     const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     const bool whole = fd >= 0 && write(fd, text.data(), text.size()) == (ssize_t)text.size() && fsync(fd) == 0;
     if (fd >= 0)
         close(fd);
     if (!whole || rename(tmp.c_str(), path_.c_str()) != 0) {
         unlink(tmp.c_str());
-        log_warn("turn card: cannot write %s; the choice (%s) lasts until the service stops", path_.c_str(), name());
+        log_warn("turn card: cannot write %s; the choice (%s) lasts until the service stops", path_.c_str(), value.c_str());
     }
     return true;
 }
