@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Rebuild the dense iDrive 7 square dictionary in raster order using
+two linear selector rows. Prefetch independent block lookups for sparse
+masks under contention. The field simulator now replays the 20 December
+drive and reports held-out error by scheduler pressure.
+
 Keep the native map original in a third shared slot during motion.
 Schedule scans and colour fits independently using measured join delays.
 Read the block ID and tag together and reuse consecutive equal square

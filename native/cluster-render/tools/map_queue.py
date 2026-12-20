@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 
 import map_cvvdp
 import map_lab as lab
+import map_trace
 
 PERIOD = 1e6 / 24
 FIELDS = ('plan', 'pack', 'index')
@@ -97,11 +98,31 @@ def validation(rows, byte_io=False):
         model = fit(rows[:a]+rows[b:], byte_io)
         for r in rows[a:b]:
             stage, fps = model.estimate(r)
-            predictions.append((r.work, stage/1000, 1000*r.frames/r.ms, fps))
-    return dict(windows=len(rows), stage_mae_ms=mean(abs(a-b) for a,b,_,_ in predictions),
+            predictions.append((r, stage/1000, 1000*r.frames/r.ms, fps))
+    result = metrics(predictions)
+    result['by_pressure'] = {}
+    for band in map_trace.PRESSURES:
+        group = [p for p in predictions if map_trace.pressure(p[0]) == band]
+        if group:
+            result['by_pressure'][band] = metrics(group)
+    return result
+
+
+def metrics(predictions):
+    rows = [p[0] for p in predictions]
+    return dict(windows=len(rows), stage_mae_ms=mean(abs(r.work-b) for r,b,_,_ in predictions),
                 fps_mae=mean(abs(a-b) for _,_,a,b in predictions),
                 observed_fps=1000*sum(r.frames for r in rows)/sum(r.ms for r in rows),
-                predicted_fps=mean(p[3] for p in predictions))
+                predicted_fps=weighted_fps((r, fps) for r, _, _, fps in predictions))
+
+
+def weighted_fps(pairs):
+    # Match the observed frames / elapsed time statistic, including partial windows.
+    frames, seconds = 0, 0.
+    for row, fps in pairs:
+        frames += row.frames
+        seconds += row.frames/fps
+    return frames/seconds
 
 
 def sequences(rows):
@@ -153,7 +174,7 @@ def read(path):
 REFERENCE = dict(plan=0.6510/1.1136, pack=0.6366/0.9541, index=1.7760/1.7623)
 
 
-def scales_for(folder, paired):
+def scales_for(folder, paired, baseline=REFERENCE, index_only=False):
     def timing(label):
         rows = []
         for i in range(1, 4):
@@ -166,10 +187,11 @@ def scales_for(folder, paired):
 
     candidate = timing('new')
     if not paired:
-        return dict(new=REFERENCE)
+        return dict(new=baseline)
     base = timing('reference')
-    return dict(reference=REFERENCE,
-                new={k: REFERENCE[k] * (candidate[k]/base[k]) for k in FIELDS})
+    stages = ('index',) if index_only else FIELDS
+    return dict(reference=baseline,
+                new={**baseline, **{k: baseline[k]*(candidate[k]/base[k]) for k in stages}})
 
 
 def burst_factors(rows, cpu, byte_io=False):
@@ -249,14 +271,15 @@ def verify_rgb(binary, clip, out):
             raise ValueError('RGB changed vs 0.9.3, rerun ColorVideoVDP')
 
 
-def evaluate(archive, out, clip, builds, field):
+def evaluate(archive, out, clip, builds, field, index_only=False):
     if lab.digest(clip) != lab.GOOGLE24:
         raise ValueError('wrong video')
     model, runs, info, rows = field
     info['paired'] = 'reference' in builds
-    scales = scales_for(out, info['paired'])
+    info['index_only'] = index_only
+    scales = scales_for(out, info['paired'], info.get('baseline', REFERENCE), index_only)
     info['scale'] = scales
-    info['field_fps'] = {k: mean(model.estimate(r, scale)[1] for r in rows)
+    info['field_fps'] = {k: weighted_fps((r, model.estimate(r, scale)[1]) for r in rows)
                          for k, scale in scales.items()}
     info['archive_sha256'] = lab.digest(archive)
     info['bins'] = {k: lab.digest(v) for k, v in builds.items()}
@@ -265,10 +288,10 @@ def evaluate(archive, out, clip, builds, field):
     for name, scale in scales.items():
         for label, schedule in [('nominal', nominal), ('peak', runs[-1])]:
             cases.append((name, label, scale, schedule))
-    # Sensitivity to a starved worker. Halve the gains in both shared
-    # stages relative to the recorded drive, leaving indexing alone.
+    # Halve only the projected index gain for an index-only experiment.
+    # Otherwise simulate a starved worker in both shared stages.
     partial = dict(scales['new'])
-    for key in ('plan', 'pack'):
+    for key in (('index',) if index_only else ('plan', 'pack')):
         partial[key] = (partial[key]+1)/2
     cases.append(('new', 'half', partial, nominal))
     # Stress the scheduling boundary with the 95th percentile of the

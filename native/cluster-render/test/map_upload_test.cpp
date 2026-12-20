@@ -776,6 +776,38 @@ static void test_parallel_dictionary_lookup()
        stats.probes == 6 && parallel.pixels(0) == serial.pixels(0) && parallel.indexed(0));
 }
 
+static void test_single_pass_dictionary_index()
+{
+    constexpr unsigned cols = 480, rows = 180, n = cols * rows;
+    const PixelRect all{0, 0, cols, rows};
+    MapUpload batched(1920, 720, false, true, true);
+    MapUpload reference(1920, 720, false, true, true);
+    MapUpload::Bytes raw(n * 8);
+    std::vector<uint8_t> mask(n);
+    auto put = [&](unsigned i, uint64_t value) { std::memcpy(raw.data() + 8*i, &value, 8); };
+    for (unsigned i = 0; i < n; ++i)
+        put(i, i % 128);
+    batched.patch(raw, {all}, 0, true, nullptr);
+    reference.patch(raw, {all}, 0, true, nullptr);
+
+    // Reorder a compact working set so adjacent entries differ. The
+    // contended path resolves it in one pass; the reference uses the old-ID
+    // prepass. Both must produce the exact same texture and upload plan.
+    for (unsigned i = 0; i < n; ++i) {
+        mask[i] = i % 3 != 0;
+        if (mask[i])
+            put(i, (i * 37) % 64);
+    }
+    const auto fast = batched.patch(raw, {all}, 0, true, mask.data(), true);
+    const auto exact = reference.patch(raw, {all}, 0, true, mask.data(), false);
+    bool same_rects = fast.rects.size() == exact.rects.size();
+    for (size_t i = 0; same_rects && i < fast.rects.size(); ++i)
+        same_rects = std::memcmp(&fast.rects[i], &exact.rects[i], sizeof(PixelRect)) == 0;
+    ok("contended dictionary: batched first-slot lookup matches the prepass byte for byte",
+       batched.indexed(0) && batched.layout(0) == reference.layout(0) &&
+       fast.bytes == exact.bytes && same_rects && batched.pixels(0) == reference.pixels(0));
+}
+
 static void test_paired_dictionary(bool rebuild)
 {
     constexpr unsigned cols = 480, rows = 180, n = cols*rows, stride = 8*cols;
@@ -1331,6 +1363,7 @@ int main()
     test_write_rects();
     test_incremental_dictionary();
     test_parallel_dictionary_lookup();
+    test_single_pass_dictionary_index();
     test_paired_dictionary(false);
     test_paired_dictionary(true);
     test_pacer();

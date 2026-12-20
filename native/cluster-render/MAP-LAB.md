@@ -120,7 +120,29 @@ MAP_REFERENCE=build/reference093 MAP_CANDIDATE=build/candidate/host/map_bench \
     MAP_OUT=build/field/paired bash tools/map_field_eval.sh
 ```
 
-The archive digest identifies the 0.9.2 drive used for calibration.
+For the 0.11.1 capture use the matching 0.10.153 renderer as the
+reference. Keep the same compiler flags for both binaries.
+
+```bash
+MAP_ARCHIVE="$LOGS/woc-logs-20261220T143255Z.tar.gz" \
+    MAP_REFERENCE=build/reference0111 MAP_CANDIDATE=build/candidate/host/map_bench \
+    MAP_INDEX_ONLY=1 MAP_OUT=build/field/dashboard bash tools/map_field_eval.sh
+```
+
+The 0.11.1 capture already contains the shared planner and packer. It starts
+with unit cost factors. With `MAP_INDEX_ONLY=1` only the paired index median
+changes the forecast, and the half-gain case halves that change. The renderer
+log supplies 325 windows, of which 308 cover continuous motion (34,957
+frames). Five contiguous holdouts yield 22.36 predicted vs 22.47 observed
+fps with 0.48 fps mean absolute error. Each rate divides total frames by
+total time. The 33 severe windows have 20.84 predicted vs 20.44 observed
+fps and 0.77 fps mean absolute error. Inspect `validation.by_pressure` in
+`calibration.json`. The scheduler bands use measured run-queue wait per
+second. They describe the held-out windows and do not influence the fit.
+The Google24 replay uses only pressure from the drive, so its delivery
+rate can differ from this field forecast.
+
+The original archive digest identifies the 0.9.2 drive used for calibration.
 The journal recovers 284 windows. Verify the 221 overlapping log windows
 before selecting the 228 with continuous motion. The data contains
 175 overlapping pressure traces of 487 ticks. Nominal and peak use the

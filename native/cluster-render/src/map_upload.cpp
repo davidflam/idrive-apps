@@ -421,7 +421,9 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
         const Span span = reuse && !mask ? dirty_[y] : Span{0, cols_};
         // Specialise the masked loop below for compact 8-byte blocks.
         // Keep the palette stride and four-row comparisons out of that loop.
-        auto encode_one = [&](uint32_t x, bool is_palette) __attribute__((always_inline)) -> bool {
+        auto encode_one = [&](uint32_t x, bool is_palette, bool prepared = false,
+                              uint64_t prepared_key = 0, uint32_t prepared_hash = 0)
+            __attribute__((always_inline)) -> bool {
             const size_t i = (size_t)y * cols_ + x;
             const uint8_t *src = blocks.data() + (is_palette ? y * row + 3 * x : i * 8);
             uint64_t key = 0;
@@ -430,9 +432,10 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
                     const uint8_t *p = src + k * stride_;
                     key = key * 16777619u ^ (p[0] | p[1] << 8 | p[2] << 16);
                 }
-            } else {
+            } else if (prepared)
+                key = prepared_key;
+            else
                 std::memcpy(&key, src, 8);
-            }
             unsigned id;
             const uint16_t old_id = probed ? old_ids_[i] : kMiss;
             if (old_id != kMiss) {
@@ -444,7 +447,7 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
                 std::swap(recent_key, previous_key);
                 std::swap(recent_id, previous_id);
             } else {
-                const uint32_t hash = block_hash(key);
+                const uint32_t hash = prepared ? prepared_hash : block_hash(key);
                 const uint16_t tag = uint16_t(hash);
                 uint16_t pos = uint16_t(hash >> 16);
                 for (unsigned probes = 0;; ++probes, pos += probes) {
@@ -513,6 +516,27 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
                             if (!encode_one(x + j, false))
                                 return 0;
                     }
+                } else if (single_pass) {
+                    // The one-pass policy is selected under CPU pressure,
+                    // where waiting on the random first hash slot dominates
+                    // arithmetic. Resolve this mask word in row order, but
+                    // issue all independent first-slot reads before using
+                    // any of them. No table state or selection order changes.
+                    uint32_t positions[16], hashes[16];
+                    uint64_t keys[16];
+                    unsigned count = 0;
+                    while (bits) {
+                        const uint32_t at = x + __builtin_ctz(bits);
+                        positions[count] = at;
+                        std::memcpy(&keys[count], blocks.data() + ((size_t)y * cols_ + at) * 8, 8);
+                        hashes[count] = block_hash(keys[count]);
+                        __builtin_prefetch(lookup_.data() + uint16_t(hashes[count] >> 16), 0, 1);
+                        ++count;
+                        bits &= bits - 1;
+                    }
+                    for (unsigned j = 0; j < count; ++j)
+                        if (!encode_one(positions[j], false, true, keys[j], hashes[j]))
+                            return 0;
                 } else {
                     while (bits) {
                         if (!encode_one(x + __builtin_ctz(bits), false))
@@ -776,81 +800,44 @@ bool MapUpload::encode_pairs(bool reuse, const uint8_t *mask, const Bank &dst, b
         // persistent reference-count graph one changed selector at a time.
         pair_lookup_.assign(kPairTable, 0);
         size_t total = 0;
-        uint64_t recent_words[2] = {};
-        unsigned recent_ids[2] = {};
-        unsigned recent_count = 0;
-        const uint8_t *square = selectors_.data();
-        constexpr size_t row_bytes = (1920 / 4) * sizeof(uint16_t);
-        unsigned square_column = 0;
-        const auto square_word = [&] {
-            uint64_t word = 0;
-            std::memcpy(&word, square, 4);
-            std::memcpy(reinterpret_cast<uint8_t *>(&word) + 4, square + row_bytes, 4);
-            return word;
-        };
-        const auto advance_square = [&] {
-            square += 4;
-            if (++square_column == row_bytes / 4) {
-                square_column = 0;
-                square += row_bytes;
-            }
-        };
-        const size_t groups = selectors_.size() / bytes;
-        for (size_t i = 0; i < groups; ++i) {
-            const uint64_t word = square_word();
-            advance_square();
-            const unsigned cached = recent_count && word == recent_words[0] ? 0 :
-                                    recent_count > 1 && word == recent_words[1] ? 1 : 2;
-            if (cached < recent_count) {
-                const unsigned id = recent_ids[cached];
+        // Two adjacent 16-bit selectors from each of two rows form a
+        // square. Keep both reads linear and independent of the preceding
+        // group. First occurrence still assigns the ID in raster order.
+        constexpr size_t columns = 1920 / 8;
+        constexpr size_t row_bytes = columns * 4;
+        for (size_t y = 0; y < 720 / 8; ++y) {
+            const auto *row = selectors_.data() + y * 2 * row_bytes;
+            for (size_t x = 0; x < columns; ++x) {
+                uint32_t top, bottom;
+                std::memcpy(&top, row + 4*x, 4);
+                std::memcpy(&bottom, row + row_bytes + 4*x, 4);
+                const uint64_t word = top | (uint64_t(bottom) << 32);
+                unsigned slot = pair_hash(word), id = 0;
+                bool resolved = false;
+                for (unsigned probe = 0; probe < kPairTable; ++probe) {
+                    const uint16_t entry = pair_lookup_[slot];
+                    if (!entry) {
+                        if (total == capacity)
+                            return false;
+                        id = unsigned(total++);
+                        std::memcpy(dictionary_.data() + start + bytes*id, &word, bytes);
+                        pair_lookup_[slot] = uint16_t(id + 1);
+                        resolved = true;
+                        break;
+                    }
+                    id = entry - 1;
+                    if (!std::memcmp(dictionary_.data() + start + bytes*id, &word, bytes)) {
+                        resolved = true;
+                        break;
+                    }
+                    slot = (slot + probe + 1) & (kPairTable - 1);
+                }
+                if (!resolved)
+                    return false;
+                const size_t i = y * columns + x;
                 dictionary_[2*i] = uint8_t(id);
                 dictionary_[2*i+1] = uint8_t(id >> 8);
-                // Long flat and road runs dominate the dense RD layout.
-                // Once the left square resolved to the current MRU ID,
-                // consume the identical run without repeating cache tests.
-                if (!cached) {
-                    while (i + 1 < groups && square_word() == word) {
-                        ++i;
-                        advance_square();
-                        dictionary_[2*i] = uint8_t(id);
-                        dictionary_[2*i+1] = uint8_t(id >> 8);
-                    }
-                }
-                if (cached) {
-                    std::swap(recent_words[0], recent_words[1]);
-                    std::swap(recent_ids[0], recent_ids[1]);
-                }
-                continue;
             }
-            unsigned slot = pair_hash(word), id = 0;
-            bool resolved = false;
-            for (unsigned probe = 0; probe < kPairTable; ++probe) {
-                const uint16_t entry = pair_lookup_[slot];
-                if (!entry) {
-                    if (total == capacity)
-                        return false;
-                    id = unsigned(total++);
-                    std::memcpy(dictionary_.data() + start + bytes*id, &word, bytes);
-                    pair_lookup_[slot] = uint16_t(id + 1);
-                    resolved = true;
-                    break;
-                }
-                id = entry - 1;
-                if (!std::memcmp(dictionary_.data() + start + bytes*id, &word, bytes)) {
-                    resolved = true;
-                    break;
-                }
-                slot = (slot + probe + 1) & (kPairTable - 1);
-            }
-            if (!resolved)
-                return false;
-            recent_words[1] = recent_words[0];
-            recent_ids[1] = recent_ids[0];
-            recent_words[0] = word;
-            recent_ids[0] = id;
-            recent_count = std::min(2u, recent_count + 1);
-            dictionary_[2*i] = uint8_t(id);
-            dictionary_[2*i+1] = uint8_t(id >> 8);
         }
         pair_count_ = total;
         pair_deleted_ = 0;

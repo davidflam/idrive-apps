@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Profile Google24 against the 0.9.2 drive with a shared-slot producer."""
+"""Profile Google24 against a pinned field drive with a shared-slot producer."""
 import argparse
 from datetime import datetime
 import json
@@ -17,11 +17,20 @@ import map_trace
 # The renderer ring lost the beginning of this drive. Recover that part
 # from the matching journal only, and check alignment against the ring.
 DRIVE = '4f790cf5aa02df1bb9e591b732a8152e8395552e0c6968c1dcf14203aae7e80e'
+DASHBOARD_DRIVE = '8669c38adc3f525ecd2a9cd19fc04f9608c37bc8f6efa2c84bb9b4e14c258d0d'
 
 
 def calibrate(path):
-    if lab.digest(path) != DRIVE:
-        raise ValueError('expected 0.9.2 field archive from 20261219T185118Z')
+    digest = lab.digest(path)
+    if digest == DASHBOARD_DRIVE:
+        version, cap, rows, _ = map_trace.read_archive(path, 24)
+        active = [r for r in rows if mq.active(r)]
+        if (version, cap, len(rows), len(active)) != ('0.10.153', 5500, 325, 308):
+            raise ValueError('inconsistent dashboard capture')
+        # This drive already includes the shared-slot planner and packer.
+        return profile(version, rows, active, baseline=dict.fromkeys(mq.FIELDS, 1.))
+    if digest != DRIVE:
+        raise ValueError('expected 20261219T185118Z or 20261220T143255Z field archive')
     version, cap, tail, _ = map_trace.read_archive(path, 24)
     with tarfile.open(path) as data:
         logs = {Path(m.name).name: m for m in data if m.isfile()}
@@ -54,17 +63,21 @@ def calibrate(path):
             shared += int(re.search(r'(\d+) parallel', plan)[1])
             packed += fit_rows//180
             helper_rows += helper
+    return profile(version, rows, active, dense_plans=plans, dense_shared=shared,
+                   dense_pack=packed, dense_helper_share=helper_rows/(180*plans))
+
+
+def profile(version, rows, active, **details):
     model, runs = mq.fit(active, byte_io=True), mq.sequences(active)
     info = dict(version=version, windows=len(rows), active=len(active), validation=mq.validation(active, byte_io=True),
                 tile_validation=mq.validation(active), max_payload=max(r.payload/r.writes for r in active),
                 writes=sum(r.writes for r in active), seconds=sum(r.ms for r in active)/1000,
                 model=vars(model), max_blocks=max(r.blocks/r.writes for r in active),
-                mean_queue=[mean(r) for r in runs], dense_plans=plans, dense_shared=shared,
-                dense_pack=packed, dense_helper_share=helper_rows/(180*plans))
+                mean_queue=[mean(r) for r in runs], **details)
     return model, runs, info, active
 
 
-def main(archive, out, clip, new, reference=None):
+def main(archive, out, clip, new, reference=None, index_only=False):
     if lab.digest(clip) != lab.GOOGLE24:
         raise ValueError('wrong clip')
     out.mkdir(parents=True, exist_ok=True)
@@ -74,7 +87,9 @@ def main(archive, out, clip, new, reference=None):
     builds = dict(new=new)
     if reference:
         builds = dict(reference=reference, new=new)
-    print('Paired with 0.9.3' if reference else 'Fixed 0.9.3 calibration', flush=True)
+    if index_only and not reference:
+        raise ValueError('index-only comparison requires a reference')
+    print('Paired' if reference else 'Fixed', 'calibration for', info['version'], flush=True)
     original = os.sched_getaffinity(0)
     if os.getenv('MAP_CPUS'):
         os.sched_setaffinity(0, {int(i) for i in os.environ['MAP_CPUS'].split(',')})
@@ -86,7 +101,7 @@ def main(archive, out, clip, new, reference=None):
                 print(key, i, *(r[k] for k in mq.FIELDS), r['plan_parallel'], flush=True)
     finally:
         os.sched_setaffinity(0, original)
-    mq.evaluate(archive, out, clip, builds, field=field)
+    mq.evaluate(archive, out, clip, builds, field=field, index_only=index_only)
     mq.bursts(archive, out, clip, builds)
 
 
@@ -94,5 +109,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ('archive', 'out', 'clip', 'new'):
         parser.add_argument(arg, type=Path)
-    parser.add_argument('--reference', type=Path, help='0.9.3 benchmark for paired timing')
+    parser.add_argument('--reference', type=Path, help='reference benchmark matching the chosen calibration')
+    parser.add_argument('--index-only', action='store_true', help='keep plan and pack costs fixed')
     main(**vars(parser.parse_args()))

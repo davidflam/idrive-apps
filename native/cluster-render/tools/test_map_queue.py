@@ -60,6 +60,32 @@ class QueueTest(unittest.TestCase):
             self.assertEqual(paired['reference'], fixed)
             self.assertEqual(paired['new'], dict(fixed, plan=fixed['plan']/2))
 
+            unity = dict.fromkeys(queue.FIELDS, 1.)
+            self.assertEqual(queue.scales_for(folder, False, unity), dict(new=unity))
+            self.assertEqual(queue.scales_for(folder, True, unity, index_only=True),
+                             dict(reference=unity, new=unity))
+            for i in (1, 2):
+                with (folder/f'new-{i}.csv').open('w') as out:
+                    writer = csv.DictWriter(out, fieldnames=row)
+                    writer.writeheader()
+                    writer.writerow(dict(row, plan=1, pack=2, index=.8))
+            paired = queue.scales_for(folder, True, unity, index_only=True)
+            self.assertEqual(paired['new'], dict(plan=1, pack=1, index=.8))
+
+    def test_fps_uses_elapsed_time_and_held_out_pressure_bands(self):
+        row = map_trace.Window(100, 4096, 0, 5000, 0, 1000, 1000, 0, 100, 25,
+                               cycle_fresh=100, cycle_cpu_us=500, cycle_queue_us=500,
+                               stage_cpu=(1000,)*6, sample_ms=1000)
+        self.assertAlmostEqual(queue.weighted_fps([(row, 20), (replace(row, frames=24), 24)]),
+                               124/6)
+        rows = [replace(row, payload=4096+i, blocks=1000+i, work=25+i,
+                        cycle_queue_us=500+i, queue_ms=100*(i%10)) for i in range(20)]
+        result = queue.validation(rows, byte_io=True)
+        bands = result['by_pressure']
+        self.assertEqual([bands[k]['windows'] for k in map_trace.PRESSURES], [8, 4, 8])
+        self.assertEqual(bands['severe']['observed_fps'], 20)
+        self.assertAlmostEqual(bands['severe']['predicted_fps'], 20)
+
     def test_io_uses_bytes_and_one_scheduler_stretch(self):
         model = queue.Model([(10, 1)]*6, (1, 1), (0, 1), byte_io=True)
         row = map_trace.Window(100, 4096, 0, 5100, 0, 1000, 1000, 0, 100, 25,
