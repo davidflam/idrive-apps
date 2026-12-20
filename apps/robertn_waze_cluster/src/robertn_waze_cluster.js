@@ -229,6 +229,7 @@ class WazeClusterApp extends OnlineApp {
          * page shown or not */
         this._dashboard = new Dashboard({ control: this._control, log: logger, language: i18n.language,
             vehicle: new VehicleData({ someip: someipBuilders, log: logger, note: (line) => this._control.sendNote(line),
+                sendAcc: (text) => this._control.sendAcc(text),
                 edrive: new EdriveShare({ log: logger }) }) });
         this._dashboardStarted = false;
         this._control.on('refused', () => this._profiles.load());

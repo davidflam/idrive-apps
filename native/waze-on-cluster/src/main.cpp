@@ -44,6 +44,7 @@
 #include <linux/memfd.h>
 
 #include "alt_screen.h"
+#include "acc_trace.h"
 #include "app_note.h"
 #include "card_choice.h"
 #include "config.h"
@@ -233,6 +234,7 @@ public:
     {
     }
     void set_control(Control *c) { control_ = c; }
+    void set_acc_trace_path(const std::string &path) { acc_trace_.set_path(path); }
     /* The layout a test asks for (the layout command; empty: none). */
     const std::string &test_layout() const { return test_layout_; }
 
@@ -310,6 +312,10 @@ public:
             feeds_->set_cover(cover);
             if (live)
                 feeds_->set_full_live(true);
+        } else if (cmd == "acc" && msg.count("text")) {
+            /* Dedicated bounded raw ACC trace, outside the general app-note
+             * quota. Invalid, multiline and oversized records are ignored. */
+            acc_trace_.append(msg.at("text"));
         } else if (cmd == "note" && msg.count("text")) {
             /* the app's line for this log (app_note.h) */
             if (notes_.take(now_ms())) {
@@ -500,6 +506,7 @@ private:
     int64_t dash_at_ = 0;   /* the app's last "dash" live 1 */
     DashStats dash_stats_;  /* receive intervals, diagnostic only */
     AppNotes notes_;        /* the app's notes, at most so many a minute */
+    AccTrace acc_trace_;    /* the app's raw ACC candidates, a two-file ring */
     std::string test_layout_;
     uint64_t log_seq_ = 0;
     std::string last_;
@@ -880,6 +887,8 @@ int serve(Config cfg)
         const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
         const std::string exe = n > 0 ? std::string(self, (size_t)n) : std::string();
         const std::string::size_type ex = exe.rfind('/'), fx = vc.fifo_path.rfind('/');
+        if (fx != std::string::npos)
+            server.set_acc_trace_path(vc.fifo_path.substr(0, fx) + "/acc.jsonl");
         if (ex != std::string::npos && fx != std::string::npos) {
             server.set_glprobe_paths(exe.substr(0, ex) + "/woc-glprobe", vc.fifo_path.substr(0, fx) + "/glprobe.txt");
             if (full_panel && cfg.num("gpu_probe")) {

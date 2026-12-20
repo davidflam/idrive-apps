@@ -14,6 +14,7 @@
     "src/qrcodegen.js",
     "src/profile_sync.js",
     "src/vehicle_data.js",
+    "src/acc_trace.js",
     "src/edrive_share.js",
     "src/dashboard_stats.js",
     "src/dashboard.js",

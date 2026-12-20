@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Record the raw ACC candidates in a dedicated bounded two-file trace, outside
+the general diagnostic-note quota, and include both files in Save logs.
+
 Position the compact turn card below the arrow on the full panel. Ask
 CarPlay to keep navigation above it while the card is visible.
 

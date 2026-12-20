@@ -598,6 +598,7 @@ test('VehicleData: readings from the car, none for no value; a missing service t
         [vd.FES]: { fields: { statusFESDisplay: {}, statusFESDriveDynamics: {}, statusFESDriveStrategy: {}, statusFESVehicleDynamicSwitchHMI: {} } },
         [vd.EFFICIENCY]: { fields: { statusDrivingBehavior: {}, statusECOState1: {} } },
         [vd.FASUS]: { fields: { displayDriverAssistenceSystemLongitudinalGuidance: {}, displayDrivingAssistentSystemsMode: {} } },
+        'de.bmw.dass.HMIControlAD': { fields: { desiredDisplayedVelocity: {} } },
         [vd.XAD_SPEED]: { fields: { statusDisplaySpeed: {} } },
         [vd.TRAFFIC_SIGNS]: { fields: { displayDriverAssistanceLongitudinal: {} } },
         [vd.MILEAGE_SUPREME]: { fields: { mileageSupreme: odo } },

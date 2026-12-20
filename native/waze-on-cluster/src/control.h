@@ -28,6 +28,8 @@
  *                  (turn_card.h's kinds; "exit": a roundabout's, in degrees); kind "none": nothing
  *                  {"cmd":"note","text":...}  a line for this tool's log, "app: <text>", which
  *                  Save logs collects (app_note.h: made safe, at most 30 a minute)
+ *                  {"cmd":"acc","text":"{...}"}  one compact raw ACC JSON object for the
+ *                  bounded acc.jsonl trace that Save logs collects
  *                  {"cmd":"glprobe"}  which shaders the unit's RAMSES accepts (glprobe_run.h): nothing
  *                  reaches the cluster; the answers come as glprobe events
  *   tool -> owner  {"ev":"status",...,"hide_bmw_guidance":0|1,"guide_disabled":0|1,

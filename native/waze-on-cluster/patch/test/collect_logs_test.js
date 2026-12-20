@@ -500,6 +500,10 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
     put('var/opt/waze-on-cluster/log/waze-on-cluster.log', '2026-11-14 21:04:59.900 W INCIDENT peer 4e:56:8d:d6:ba:f4 gone\n');
     put('run/waze-on-cluster/gpu-egl.txt', 'compute: verified 4096 blocks\n');
     put('run/waze-on-cluster/gpu-cl.txt', 'opencl: unavailable\n');
+    var acc = '{"v":1,"seq":18,"session":"1797704358123-887","t":1797704359123,"mono":1000,"source":"guidance","speed":30.2,"age":16,"raw":{"valueRequestSpeed":1538,"displayXCC":44},"hex":{"valueRequestSpeed":"0x602","displayXCC":"0x2c"}}\n';
+    var accOld = '{"v":1,"seq":17,"session":"1797704358123-887","t":1797704359100,"mono":977,"source":"desired","speed":30,"age":14,"raw":{"desiredDisplayedVelocity":60},"hex":{"desiredDisplayedVelocity":"0x3c"}}\n';
+    put('run/waze-on-cluster/acc.jsonl', acc);
+    put('run/waze-on-cluster/acc.jsonl.1', accOld);
     put('run/waze-on-cluster-journal/journal.log', '2026-11-14T20:59:12.500000Z waze-on-cluster-journal.service node[700]: journal-keep: boot 99ffee00, up 12 s\n' +
         '2026-11-14T21:00:00.000000Z kernel: connecting with4e:56:8d:d6:ba:f4 ssid "Alex Home WiFi", len (14)\n' +
         '2026-11-14T21:00:01.000000Z carplay.service carplay[812]: device name: Alex\'s iPhone\n');
@@ -553,6 +557,10 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
     var f = r.files;
     assert.strictEqual(f['run-waze-on-cluster-gpu-egl.txt'], 'compute: verified 4096 blocks\n');
     assert.strictEqual(f['run-waze-on-cluster-gpu-cl.txt'], 'opencl: unavailable\n');
+    assert.strictEqual(f['run-waze-on-cluster-acc.jsonl'], acc);
+    assert.strictEqual(f['run-waze-on-cluster-acc.jsonl.1'], accOld);
+    JSON.parse(f['run-waze-on-cluster-acc.jsonl']);
+    JSON.parse(f['run-waze-on-cluster-acc.jsonl.1']);
     ['cluster-render.log', 'waze-on-cluster.log', 'kept-journal.log', 'kept-journal.log.1', 'kept-journal-20261114T195000Z-shutdown.log',
         'samples.log', 'samples.log.1',
         'waze-on-cluster.local.conf', 'patchd-logs.json', 'incidents.txt', 'wifi.txt', 'time.txt'].forEach(function (n) {

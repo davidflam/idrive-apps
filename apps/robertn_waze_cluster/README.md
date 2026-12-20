@@ -205,8 +205,9 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   it regulates, grey on standby, nothing while it is off (from the driver
   assistance's longitudinal guidance, its state `displayRequestSpeed` as an
   iX3 sent it). Its set speed is not shown yet: `displayXCC` turned out not
-  to be it (40 while regulating at a set 30); the log's notes have the
-  candidates, each change, to find it. Then, under a faint
+  to be it (40 while regulating at a set 30). Save logs during the same
+  boot to collect the dedicated ACC trace, including both instances of
+  HMIControlAD's desiredDisplayedVelocity. Then, under a faint
   line, the song playing, as the
   head unit shows it whatever its source (CarPlay, the radio,
   Bluetooth...): the album's cover, a rounded square, then the artist,

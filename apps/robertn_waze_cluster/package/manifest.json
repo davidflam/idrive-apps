@@ -123,6 +123,15 @@
         "displayDrivingAssistentSystemsMode": "s"
       }
     },
+    "de.bmw.dass.HMIControlAD": {
+      "instances": [
+        "1",
+        "2"
+      ],
+      "attributes": {
+        "desiredDisplayedVelocity": "s"
+      }
+    },
     "de.bmw.dass.driverassistanceapplications.StatusDisplayXADAndSpeed": {
       "instances": [
         "1"

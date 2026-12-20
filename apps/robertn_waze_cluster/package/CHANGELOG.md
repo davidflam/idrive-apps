@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+On iDrive 7, Save logs includes a separate trace of the cruise control
+signals and the car's speed. The set speed stays hidden until verified.
+
 On the full-screen map, **Below the arrow** now places the compact turn
 card just above the trip data. **At the top** keeps its two-line card.
 

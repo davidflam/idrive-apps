@@ -896,6 +896,34 @@ The separate synthetic fallback retains its 50 ms cutoff.
 On a host with Mesa GLES 3.1, run `make test-gpu-rgb` to check the shader
 against the CPU on generated inputs, including a 1920x720 atlas.
 
+### ACC diagnostics on iDrive 7
+
+While the dashboard service runs, the app subscribes to longitudinal
+guidance and mode (FASuS), XAD speed, longitudinal traffic-sign display
+and both HMIControlAD instances of `desiredDisplayedVelocity`. These are
+read-only subscriptions. The ACC icon continues to use the existing
+state decoder. No candidate is shown as the set speed.
+
+Use **Save logs** before the next boot. The two rolling files in
+`/run/waze-on-cluster` hold up to 4 MiB each. The export includes
+`run-waze-on-cluster-acc.jsonl` and, after rotation, `.jsonl.1`.
+Each line has a session, sequence, wall and monotonic milliseconds, source,
+vehicle speed in km/h and sample age in milliseconds. Missing or stale
+speed is null. A speed reference is recorded about twice a second.
+Any change, including `valueRequestSpeed`, is captured independently of
+the general log quota. Repeated inputs differing only in counters are
+sampled at most once a second. Records over 1800 bytes lose the duplicate
+hex display first, then carry an oversize marker and the request value
+when available. A reconnect queue holds the latest 128 records.
+
+On a computer, run `python3 tools/acc_trace.py woc-logs-*.tar.gz --csv acc.csv`.
+It reports subscriptions, missing sequence numbers and decimal/hex values.
+Optionally add `--labels windows.csv` with columns `start_ms,end_ms,set_kmh`
+using Unix milliseconds and known set speeds. Use several different settings
+and repeat them. The tool tests bit fields, scales, offsets and time shifts
+against those windows. A close fit on the same windows is exploratory.
+Confirm it on a separate capture where the car's speed varies independently.
+
 ### Logs
 
 For a report, use the app's **Logs** page (Maps on cluster README, "Logs

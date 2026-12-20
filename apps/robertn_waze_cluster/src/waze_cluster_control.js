@@ -205,10 +205,11 @@ class LineSocket extends EventEmitter {
         return this.link === 'up';
     }
 
-    send(obj) {
-        if (this._socket && this.link === 'up') {
-            this._socket.write(JSON.stringify(obj) + '\n');
-        }
+    send(obj, maxPending) {
+        if (!this._socket || this.link !== 'up') return false;
+        if (maxPending !== undefined && this._socket.writableLength > maxPending) return false;
+        this._socket.write(JSON.stringify(obj) + '\n');
+        return true;
     }
 
     /* One request over this open connection: resolves to the first message
@@ -644,6 +645,11 @@ class WazeClusterControl extends EventEmitter {
      * render is not connected. */
     sendNote(text) {
         this.render.send({ cmd: 'note', text: String(text) });
+    }
+
+    // Leave space for live dashboard messages on a backed-up socket.
+    sendAcc(text) {
+        return this.render.send({ cmd: 'acc', text }, 8192);
     }
 
     connectedRender() {

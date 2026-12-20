@@ -639,6 +639,8 @@ async function main() {
         guide.press();
         await until('unticked by the render', () => render.hide === 0 && guide.selected === false);
         assert.deepStrictEqual(render.received, [{ cmd: 'guide', hide: 0 }], 'one guide command');
+        assert.ok(render.accRecords.some((r) => r.source === 'speed' && r.v === 1),
+            'the iDrive 7 dashboard streams ACC diagnostics independently of settings');
         await sleep(450);
         guide.press();
         await until('ticked again', () => render.hide === 1 && guide.selected === true);

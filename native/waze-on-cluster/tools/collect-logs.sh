@@ -104,7 +104,7 @@ copy "$ROOT/var/opt/waze-on-cluster/shutdown-aapd" boot-recovery-shutdown-aapd
 for f in /run/cluster-render/*; do
     copy "$f" "run-cluster-render-${f##*/}"
 done
-for f in status.json probe.txt gpu-egl.txt gpu-cl.txt; do
+for f in status.json probe.txt gpu-egl.txt gpu-cl.txt acc.jsonl acc.jsonl.1; do
     copy "$ROOT/run/waze-on-cluster/$f" "run-waze-on-cluster-$f"
 done
 # the map layouts: patchd's catalogue, and carplay's and aapd's sessions and last switches

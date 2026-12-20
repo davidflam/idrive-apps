@@ -81,6 +81,7 @@
 'use strict';
 
 const EventEmitter = require('events');
+const { AccTrace } = require('./acc_trace.js');
 
 const SPEED_READ_MS = 2000;
 const SPEED_FRESH_MS = 3000;
@@ -576,6 +577,7 @@ const MEDIA_PLAYER = 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer'
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const EFFICIENCY = 'de.bmw.infotainment.drivingexcitement.Efficiencytainment';
 const FASUS = 'de.bmw.infotainment.fasus.FASuS';
+const HMI_AD = 'de.bmw.dass.HMIControlAD';
 const XAD_SPEED = 'de.bmw.dass.driverassistanceapplications.StatusDisplayXADAndSpeed';
 const TRAFFIC_SIGNS = 'de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl';
 /* what the driver assistance sends: noted on each change, at most this often */
@@ -798,6 +800,9 @@ const SIGNALS = [
      * maybe): noted only, to find the cruise control's set speed */
     { iface: TRAFFIC_SIGNS, instance: '1', field: 'displayDriverAssistanceLongitudinal', reading: 'assistLongitudinal',
         decode: () => null, logFirst: true, noteMs: ACC_NOTE_MS, noteLen: 600, shape: shapeOf },
+    /* Separate subscriptions, as the MGU advertises both instances. */
+    { iface: HMI_AD, instance: '1', field: 'desiredDisplayedVelocity', reading: 'desired1', decode: () => null },
+    { iface: HMI_AD, instance: '2', field: 'desiredDisplayedVelocity', reading: 'desired2', decode: () => null },
     { iface: MILEAGE_SUPREME, instance: '1', field: 'mileageSupreme', reading: 'odoSupreme',
         decode: odometerSupremeOf, read: true, logFirst: true, noteMs: ODO_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: SECURE_MILEAGE, instance: '1', field: 'mileage', reading: 'odoSecure',
@@ -811,7 +816,7 @@ const SIGNALS = [
 class VehicleData extends EventEmitter {
     /* options: someip (oap-sdk's someipBuilders: buildTypedProxy), log
      * ({info, warn}), note ((line) => ..., the lines a signal with noteMs
-     * sends, to the render's log), now (() => ms), setTimeout/clearTimeout/setInterval/
+     * sends, to the render's log), sendAcc (a dedicated record accepted or queued), now (() => ms), setTimeout/clearTimeout/setInterval/
      * clearInterval (for the tests). Emits 'change' when a reading does. */
     constructor(options) {
         super();
@@ -827,6 +832,7 @@ class VehicleData extends EventEmitter {
          * reads must keep advancing across head-unit clock corrections. */
         this._elapsed = o.elapsed || o.now || (() => process.uptime() * 1000);
         this._speedAt = null;
+        this._accTrace = o.sendAcc ? new AccTrace(o.sendAcc, this._now, this._elapsed, SPEED_FRESH_MS) : null;
         this._timers = {
             setTimeout: o.setTimeout || setTimeout, clearTimeout: o.clearTimeout || clearTimeout,
             setInterval: o.setInterval || setInterval, clearInterval: o.clearInterval || clearInterval
@@ -870,6 +876,7 @@ class VehicleData extends EventEmitter {
         this._subs.forEach((sub) => this._unsubscribe(sub));
         this._subs = [];
         this._reading.clear();
+        if (this._accTrace) this._accTrace.flush();
     }
 
     /* Undoes a subscription where the SDK can (unsubscribe(id)); never throws. */
@@ -982,6 +989,10 @@ class VehicleData extends EventEmitter {
         this.pollPower(ask, live);
         const kw = this.reading('powerKw'), sp = this._readings.speed;
         const now = this._now();
+        if (this._accTrace && this._running) {
+            this._accTrace.flush();
+            this._accTrace.record('speed', null, sp, this._speedAt);
+        }
         this._trip.add(kw ? kw.value : null, this.fresh('speed', SPEED_FRESH_MS) ? sp.value : null, now);
     }
 
@@ -1000,7 +1011,14 @@ class VehicleData extends EventEmitter {
         return age >= 0 && age <= ms;
     }
 
+    _trace(s, raw, event) {
+        if (this._accTrace && s.reading !== 'speed') {
+            this._accTrace.record(s.reading, raw, this._readings.speed, this._speedAt, event);
+        }
+    }
+
     _put(s, raw) {
+        this._trace(s, raw);
         if (s.logFirst && !this._logged[s.reading]) {
             this._logged[s.reading] = true;
             let text;
@@ -1114,6 +1132,7 @@ class VehicleData extends EventEmitter {
                 if (!f || !live()) {
                     return;
                 }
+                this._trace(s, null, 'subscribed');
                 this._log.info(`vehicle: ${name} subscribed`);
                 if (s.read && typeof f.getValue === 'function') {
                     /* one read at a time (one that never answers is let go
@@ -1150,6 +1169,7 @@ class VehicleData extends EventEmitter {
                 if (!live()) {
                     return;
                 }
+                this._trace(s, null, err && err.permanent ? 'unavailable' : 'error');
                 if (err && err.permanent) {
                     this._log.warn(`vehicle: ${name} unavailable: ${err.message}`);
                     return;

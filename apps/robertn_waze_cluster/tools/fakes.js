@@ -45,7 +45,8 @@
  * FakeLogs speaks the logs socket: on connect its state; save -> saving,
  * then the new archive first in the list (or `failWith` as the error).
  *
- * Every command received is kept in `received`.
+ * Control commands are kept in `received`. The render's independent ACC
+ * telemetry goes to `accRecords` so it can be checked separately.
  */
 const EventEmitter = require('events');
 const fs = require('fs');
@@ -134,6 +135,7 @@ class LineServer extends EventEmitter {
 class FakeRender extends LineServer {
     constructor(path) {
         super(path);
+        this.accRecords = [];
         this.state = 'idle';
         this.target = null;
         this.page = null;
@@ -232,6 +234,10 @@ class FakeRender extends LineServer {
     }
 
     _onCommand(msg) {
+        if (msg.cmd === 'acc') {
+            this.accRecords.push(JSON.parse(msg.text));
+            return;
+        }
         this.received.push(msg);
         this.emit('command', msg);
         this.log(`control: ${JSON.stringify(msg)}`);
