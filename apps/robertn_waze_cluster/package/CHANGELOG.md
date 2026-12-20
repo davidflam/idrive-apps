@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+On the full-screen map, **Below the arrow** now places the compact turn
+card just above the trip data. **At the top** keeps its two-line card.
+
 The local turn card can show the cluster's current direction when
 CarPlay reports an active route without a usable next turn. The card
 returns to the phone's directions as soon as they arrive.

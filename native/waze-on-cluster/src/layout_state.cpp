@@ -32,6 +32,7 @@ const char *const kPhoneLayout = "woc/phone";
 const char *const kPanelLayout = "woc/panel";
 const char *const kDashLayout = "woc/dash";
 const char *const kDashCardLayout = "woc/dash-card";
+const char *const kDashBottomLayout = "woc/dash-bottom";
 
 namespace {
 
@@ -293,9 +294,11 @@ void LayoutState::set_desired(const std::string &id)
     update(-1);
 }
 
-std::string LayoutState::dashboard_layout(bool card) const
+std::string LayoutState::dashboard_layout(TurnCardSetting::Mode card) const
 {
-    if (card && has_layout(kDashCardLayout))
+    if (card == TurnCardSetting::Bottom && has_layout(kDashBottomLayout))
+        return kDashBottomLayout;
+    if (card == TurnCardSetting::Top && has_layout(kDashCardLayout))
         return kDashCardLayout;
     if (has_layout(kDashLayout))
         return kDashLayout;
@@ -303,7 +306,7 @@ std::string LayoutState::dashboard_layout(bool card) const
 }
 
 std::string LayoutState::carplay_layout(const std::string &wanted, bool phone, bool hosted, bool dashboard,
-                                        bool card) const
+                                        TurnCardSetting::Mode card) const
 {
     if (!wanted.empty() || hosted)
         return wanted;
@@ -441,7 +444,8 @@ void LayoutState::update(int64_t notice_ms)
         } else {
             s.id = a.ids[0];
         }
-        if (s.id == kMapLayout || s.id == kPhoneLayout || s.id == kDashLayout || s.id == kDashCardLayout) {
+        if (s.id == kMapLayout || s.id == kPhoneLayout || s.id == kDashLayout ||
+            s.id == kDashCardLayout || s.id == kDashBottomLayout) {
             s.crop.out_w = map_w_;
             s.crop.out_h = map_h_;
         } else if (from_panel) {

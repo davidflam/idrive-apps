@@ -252,7 +252,7 @@ public:
             feeds_->set_guide_hold(guide_->hide());
         } else if (cmd == "turn_card" && msg.count("mode") && card_->set(msg.at("mode"))) {
             log_info("turn card: %s", msg.at("mode").c_str());
-            feeds_->set_turn_card(card_->mode() != TurnCardSetting::Off, card_->mode() == TurnCardSetting::Top);
+            feeds_->set_turn_card(card_->mode());
         } else if (cmd == "perf") {
             /* the app's map performance techniques (perf_setting.h) */
             bool bad = false;
@@ -590,7 +590,7 @@ public:
 
     bool has_phone_layout() const { return p_[kCarPlay].state.has_phone_layout(); }
 
-    void tick(int64_t now, const std::string &wanted, bool phone, bool hosted, bool dashboard, bool dashboard_card,
+    void tick(int64_t now, const std::string &wanted, bool phone, bool hosted, bool dashboard, TurnCardSetting::Mode dashboard_card,
               VideoProducer *producer)
     {
         if (now - read_ms_ >= kReadMs) {
@@ -856,7 +856,7 @@ int serve(Config cfg)
     }
     MapFeeds feed(fc, !id8 && cfg.num("cluster") == 1, cfg.num("hud") == 1, (unsigned)cfg.num("hud_fps"));
     TurnCardSetting card(cfg.str("turn_card"), cfg.str("turn_card_state_file"));
-    if (!id8) feed.set_turn_card(card.mode() != TurnCardSetting::Off, card.mode() == TurnCardSetting::Top);
+    if (!id8) feed.set_turn_card(card.mode());
     PerfSetting perf(cfg.str("perf_state_file"));
     const std::string perf_path = cfg.str("perf_state_file");
     GpuTrial gpu_trial(perf_path.empty() ? std::string() : perf_path + ".gpu-trial");
@@ -992,7 +992,7 @@ int serve(Config cfg)
                            (!feed.full_panel_configured() || feed.whole_panel());
         const std::string wanted = server.test_layout().empty() ? feed.host_layout() : server.test_layout();
         if (!id8)
-            layouts.tick(now, wanted, phone, feed.hosted(), feed.whole_panel(), feed.card_visible(), &producer);
+            layouts.tick(now, wanted, phone, feed.hosted(), feed.whole_panel(), feed.visible_card(), &producer);
         uint64_t id = 0;
         bool same = false;
         OutputPart part;
@@ -1067,7 +1067,7 @@ int serve(Config cfg)
             map_aa = alt_state != AltScreen::Connected && ((seq_w == 1280 && seq_h == 720) || (seq_w == 1920 && seq_h == 1080));
         if (!id8 && card.set_projection(map_aa, layouts.has_phone_layout())) {
             log_info("turn card: %s on %s", card.phone() ? "phone" : card.name(), map_aa ? "Android Auto" : "CarPlay");
-            feed.set_turn_card(card.mode() != TurnCardSetting::Off, card.mode() == TurnCardSetting::Top);
+            feed.set_turn_card(card.mode());
         }
         /* Stream 15 is shared. Only mirror known CarPlay cluster pictures. */
         const bool live = id8 ? native.live(alt_state, producer.last_frame_ms(), now, vc.stall_ms) &&

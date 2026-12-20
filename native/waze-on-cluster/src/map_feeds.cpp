@@ -160,10 +160,9 @@ void MapFeeds::set_hud_keep_shown(bool keep)
         hud_->set_hud_keep_shown(keep);
 }
 
-void MapFeeds::set_turn_card(bool on, bool top)
+void MapFeeds::set_turn_card(TurnCardSetting::Mode mode)
 {
-    card_on_ = on;
-    card_top_ = top;
+    card_mode_ = mode;
     send_card();
 }
 
@@ -180,20 +179,20 @@ void MapFeeds::send_card()
     if (!cluster_)
         return;
     /* none to draw, or no map to draw it over: nothing rendered */
-    if (!card_on_ || maneuver_.kind == Maneuver::None || !card_has_map()) {
-        cluster_->set_card(nullptr, 0, 0, 0, 0);
+    if (card_mode_ == TurnCardSetting::Off || maneuver_.kind == Maneuver::None || !card_has_map()) {
+        cluster_->set_card(nullptr, 0, 0, TurnCardSetting::Off);
         return;
     }
     /* below the arrow the compact card, clear of the phone's street name
      * (turn_card.h) */
-    const bool compact = !card_top_;
+    const bool compact = card_mode_ == TurnCardSetting::Bottom;
     /* drawn large over the map on the whole panel (it is centred there,
      * MapFeed::sync_card) */
     const bool large = cluster_->whole_panel();
     unsigned w, h;
     turn_card_size(compact, large, &w, &h);
     render_turn_card(maneuver_, &card_, compact, large);
-    cluster_->set_card(&card_, w, h, kTurnCardX, card_top_ ? kTurnCardTopY : kTurnCardBottomY);
+    cluster_->set_card(&card_, w, h, card_mode_);
 }
 
 void MapFeeds::set_guide_hold(bool hold)

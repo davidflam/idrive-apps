@@ -169,12 +169,12 @@ the arrival time and the time left as an image layer over the cluster map
 (`src/turn_card.h`): at the top of the map, on two lines (the default);
 below the phone's position arrow and the street name it writes there,
 compact (all on one line); or none. It shows and hides with the map, on
-the map slot only (not while hosted, not on the HUD). Over the map on the
-panel (`cluster_target = panel`), scaled there, the card is drawn at its own
-size (while the map fills the whole panel, the large card: drawn 1.4 times
-as large, in fonts of that size, `turn_card.h`),
-centred over the map at y 176, below the cluster's hood and its turn signals at the top
-centre, whichever of the two is chosen. The app's **Turn
+the map slot only (not while hosted, not on the HUD). When the map fills
+the whole panel, the upper card occupies 504x78 pixels at (708,176).
+**Below the arrow** puts the compact 504x48 card at (708,560), above the
+trip data. Both use the large fonts in `turn_card.h`. When the gauges
+return around the scaled map, both cards go back under the hood at the top.
+The app's **Turn
 card** sets where, kept in `turn_card_state_file`. Where the carplay
 build allows it, CarPlay asks the phone for the map alone and centres its
 car arrow in a narrow safe area (PATCH.md, Edit 4 "Safe area" and Edit 6).
@@ -585,7 +585,7 @@ map (`src/layout_state.h`):
   notice's timing picks: the first IDR within three frame intervals of the
   notice, else the first frame arriving a frame interval after it. No
   decoder restart and no keyframe request.
-- `woc/map`, `woc/phone`, `woc/dash` and `woc/dash-card` keep the
+- `woc/map`, `woc/phone`, `woc/dash`, `woc/dash-card` and `woc/dash-bottom` keep the
   configured map texture size, layer and upload. Other layouts go out
   at their own size, in a layer of that
   size: in the rect of the app hosting the map, or fitted in the map slot.
@@ -729,17 +729,19 @@ the arrow and directions within the requested area.
 | --- | --- | --- | --- |
 | Startup or dashboard heartbeat lost | `woc/map` | 708, 153 | 504 × 456 |
 | Instruments visible | `woc/dash` | 552, 152 | 816 × 456 |
-| Local turn card visible, either size | `woc/dash-card` | 552, 272 | 816 × 336 |
+| At the top | `woc/dash-card` | 552, 272 | 816 × 336 |
+| Below the arrow | `woc/dash-bottom` | 552, 152 | 816 × 392 |
 | From map app selected and available | `woc/phone` | 560, 160 | 800 × 448 |
 
 The dashboard leaves 20 pixels on each side between the safe area and
-the instruments. Its bottom edge sits 16 pixels above the band. The
-local card ends at y 254. Changes take effect live. Hosts keep control
+the instruments. The upper card ends 18 pixels above its safe area.
+The compact card leaves 16 pixels on either side vertically, between
+the safe area and the bottom band. Changes take effect live. Hosts keep control
 of their layouts and a HUD alone keeps the map. Android Auto and iDrive 8
 keep their existing behavior.
 
 An unrecognized display keeps its original geometry. A permanent
-refusal of a dashboard switch withdraws both dashboard choices for that
+refusal of a dashboard switch withdraws all dashboard choices for that
 CarPlay process. Check `carplay.session` for available areas and
 `carplay.active` for the selection result. All dashboard areas share
 the same video rectangle, so a successful call cannot confirm where a

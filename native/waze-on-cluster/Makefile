@@ -195,7 +195,7 @@ $(BUILD)/host/video_producer_test: $(VP_SRC) $(wildcard src/*.h) test/fake_msdk.
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -I$(KIT) -I$(CR)/src -Iabi/include -o $@ $(VP_SRC) -lpthread
 
-$(BUILD)/host/layout_state_test: test/layout_state_test.cpp src/layout_state.cpp src/layout_state.h src/source_crop.h
+$(BUILD)/host/layout_state_test: test/layout_state_test.cpp src/layout_state.cpp src/layout_state.h src/source_crop.h src/turn_card_setting.h
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/layout_state_test.cpp src/layout_state.cpp
 

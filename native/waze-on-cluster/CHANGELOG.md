@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Position the compact turn card below the arrow on the full panel. Ask
+CarPlay to keep navigation above it while the card is visible.
+
 Prefer a usable CarPlay manoeuvre, then the current BMW route box when
 the phone has no instruction. Discard obsolete turns on route changes.
 Log changes in the selected source and why an instruction is missing.

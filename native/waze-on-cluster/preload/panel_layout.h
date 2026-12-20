@@ -17,6 +17,12 @@
 #define PANEL_CARD_W 816
 #define PANEL_CARD_H 336
 
+/* A compact local card sits at y 560..608. Keep the route above it. */
+#define PANEL_BOTTOM_X 552
+#define PANEL_BOTTOM_Y 152
+#define PANEL_BOTTOM_W 816
+#define PANEL_BOTTOM_H 392
+
 /* The phone draws the directions inside this area on its full page. */
 #define PANEL_PHONE_X 560
 #define PANEL_PHONE_Y 160

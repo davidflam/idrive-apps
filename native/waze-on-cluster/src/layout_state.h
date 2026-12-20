@@ -64,6 +64,7 @@
 #include <vector>
 
 #include "source_crop.h"
+#include "turn_card_setting.h"
 
 namespace woc {
 
@@ -88,6 +89,7 @@ extern const char *const kPhoneLayout;
 extern const char *const kPanelLayout;
 extern const char *const kDashLayout;
 extern const char *const kDashCardLayout;
+extern const char *const kDashBottomLayout;
 
 /* A safe area: where the phone keeps what matters of its map, in the
  * layout's own pixels. */
@@ -186,12 +188,12 @@ public:
     bool has_phone_layout() const { return phone_layout_; }
     bool has_layout(const std::string &id) const { return area_of(id) >= 0; }
     /* The best area the phone announced for a full-panel dashboard. The
-     * card layout keeps the route below the card. Older sessions fall back
+     * card layouts keep the route clear of the card. Older sessions fall back
      * through the dashboard area to the ordinary protected map. */
-    std::string dashboard_layout(bool card) const;
+    std::string dashboard_layout(TurnCardSetting::Mode card) const;
     /* CarPlay's automatic choice. An explicit host layout wins; a host
      * without one and a lost dashboard both leave the ordinary map alone. */
-    std::string carplay_layout(const std::string &wanted, bool phone, bool hosted, bool dashboard, bool card) const;
+    std::string carplay_layout(const std::string &wanted, bool phone, bool hosted, bool dashboard, TurnCardSetting::Mode card) const;
     void set_catalogue(const std::vector<CatalogueLayout> &c);
     void set_desired(const std::string &id);
     /* A view notice: null when taken, else why it is not. */

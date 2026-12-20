@@ -91,16 +91,17 @@ public:
     bool hosted() const { return cluster_ && cluster_->hosted_map(); }
     /* An actual manoeuvre card layer over the cluster map, as opposed to a
      * saved card setting without guidance or a live map. */
-    bool card_visible() const { return cluster_ && cluster_->card_drawn(); }
+    TurnCardSetting::Mode visible_card() const
+    {
+        return cluster_ && cluster_->card_drawn() ? card_mode_ : TurnCardSetting::Off;
+    }
     int hud_offset_x() const { return base_.hud_offset_x; }
     int hud_offset_y() const { return base_.hud_offset_y; }
     /* The cluster map layer's guide_hold. */
     void set_guide_hold(bool hold);
     /* The turn card over the cluster's map (turn_card.h): the manoeuvre it
-     * shows (kind None: none) and where (top: at the top of the map; else
-     * below the phone's position arrow), or no card at all while !on. Kept
-     * for a cluster feed made later. */
-    void set_turn_card(bool on, bool top);
+     * shows and the selected position, kept for a cluster feed made later. */
+    void set_turn_card(TurnCardSetting::Mode mode);
     void set_maneuver(const Maneuver &m);
     const Maneuver &maneuver() const { return maneuver_; }
 
@@ -173,7 +174,7 @@ private:
     HudPart hud_part_;             /* and the HUD's part of them */
     bool live_ = false, frozen_ = false;
     Picture picture_ = Picture::None;
-    bool card_on_ = false, card_top_ = false;
+    TurnCardSetting::Mode card_mode_ = TurnCardSetting::Off;
     Maneuver maneuver_;
     std::vector<uint8_t> card_;
 };

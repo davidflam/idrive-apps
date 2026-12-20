@@ -2132,9 +2132,9 @@ static int lay_mid(const uint32_t *g) {
            g[LG_SW] == 504 && g[LG_SH] == 456 && g[LG_SX] == 708 && g[LG_SY] == 153;
 }
 
-/* Keep the indices assigned by Cinemo when withdrawing these two built-ins. */
+/* Keep the indices assigned by Cinemo when withdrawing these built-ins. */
 static int lay_dash(unsigned index) {
-    return (index == 2 || index == 3) && lay_mid(lp.g);
+    return (index == 2 || index == 3 || index == 4) && lay_mid(lp.g);
 }
 
 static int lay_available(void) {
@@ -2311,7 +2311,7 @@ static struct lay_area *lay_build(int *n, int *kind, char *gen, size_t gcap) {
     else if (got == -1 && strncmp(why, "no catalogue", 12) != 0) snprintf(lay_fell, sizeof lay_fell, "%s", gen[0] ? gen : "-");
     if (got == -1) { static char said[160]; if (strcmp(said, why) != 0) { snprintf(said, sizeof said, "%s", why); lay_say("%s: the built-in layouts alone", why); } }
     const int mid = lay_mid(g);
-    struct lay_area *t = calloc((size_t)(*kind == 2 ? ne : 0) + (mid ? 5 : 3), sizeof *t);
+    struct lay_area *t = calloc((size_t)(*kind == 2 ? ne : 0) + (mid ? 6 : 3), sizeof *t);
     if (!t) { free(e); return NULL; }
     t[0] = (struct lay_area){ g[LG_W], g[LG_H], g[LG_SW], g[LG_SH], g[LG_SX], g[LG_SY], strdup("woc/map") };
     t[1] = (struct lay_area){ LAY_PANEL_W, LAY_PANEL_H, LAY_PANEL_W, LAY_PANEL_H, 0, 0, strdup("woc/panel") };
@@ -2319,7 +2319,8 @@ static struct lay_area *lay_build(int *n, int *kind, char *gen, size_t gcap) {
     if (mid) {
         t[k++] = (struct lay_area){ LAY_PANEL_W, LAY_PANEL_H, PANEL_DASH_W, PANEL_DASH_H, PANEL_DASH_X, PANEL_DASH_Y, strdup("woc/dash") };
         t[k++] = (struct lay_area){ LAY_PANEL_W, LAY_PANEL_H, PANEL_CARD_W, PANEL_CARD_H, PANEL_CARD_X, PANEL_CARD_Y, strdup("woc/dash-card") };
-        oom = oom || !t[2].ids || !t[3].ids;
+        t[k++] = (struct lay_area){ LAY_PANEL_W, LAY_PANEL_H, PANEL_BOTTOM_W, PANEL_BOTTOM_H, PANEL_BOTTOM_X, PANEL_BOTTOM_Y, strdup("woc/dash-bottom") };
+        oom = oom || !t[2].ids || !t[3].ids || !t[4].ids;
     }
     for (int i = 0; *kind == 2 && !oom && i < ne; i++) {
         int j = 0;
@@ -2751,7 +2752,7 @@ static void lay_select(unsigned long seq, unsigned index) {
     else if (r && lay_dash(index)) {
         lay_dash_refused = 1;
         lay_took_index = -1;
-        lay_say("dashboard selection refused, withdrawing both dashboard areas");
+        lay_say("dashboard selection refused, withdrawing all dashboard areas");
         lay_session_file("");
     } else if (r == 0) {
         lay_took_index = index;

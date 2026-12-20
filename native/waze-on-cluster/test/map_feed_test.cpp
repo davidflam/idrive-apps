@@ -2028,7 +2028,7 @@ static void turn_card()
     m.road = "Av. Brasil";
     std::vector<uint8_t> card;
     render_turn_card(m, &card);
-    r.feed->set_card(&card, kTurnCardW, kTurnCardH, kTurnCardX, kTurnCardBottomY);
+    r.feed->set_card(&card, kTurnCardW, kTurnCardH, TurnCardSetting::Bottom);
     r.pump(500, &f);
     const crs::Layer *c = card_layer(&r);
     ok("turn card: an image layer over the map, 360x56 where it was put, shown, the map still showing",
@@ -2046,25 +2046,25 @@ static void turn_card()
     m.distance = "150 m";
     std::vector<uint8_t> next;
     render_turn_card(m, &next);
-    r.feed->set_card(&next, kTurnCardW, kTurnCardH, kTurnCardX, kTurnCardBottomY);
+    r.feed->set_card(&next, kTurnCardW, kTurnCardH, TurnCardSetting::Bottom);
     r.pump(1000, &f);
     pixels = false;
     for (const auto &kv : g->shown.buffers)
         pixels = pixels || kv.second.px == next;
     ok("turn card: another distance replaces the pixels, the same layer", pixels && card_layer(&r) == c);
-    r.feed->set_card(&next, kTurnCardW, kTurnCardH, kTurnCardX, kTurnCardTopY);
+    r.feed->set_card(&next, kTurnCardW, kTurnCardH, TurnCardSetting::Top);
     r.pump(300, &f);
     c = card_layer(&r);
     ok("turn card: moved to the top", c && c->params.rect.y == kTurnCardTopY && c->params.visible);
     /* below the arrow the compact one: another shape, a new layer */
     std::vector<uint8_t> low;
     render_turn_card(m, &low, true);
-    r.feed->set_card(&low, kTurnCardW, kTurnCardCompactH, kTurnCardX, kTurnCardBottomY);
+    r.feed->set_card(&low, kTurnCardW, kTurnCardCompactH, TurnCardSetting::Bottom);
     r.pump(300, &f);
     c = card_layer(&r);
     ok("turn card: the compact one below the arrow, its own height, shown",
        c && c->params.rect.y == kTurnCardBottomY && c->params.rect.h == (int)kTurnCardCompactH && c->params.visible);
-    r.feed->set_card(&next, kTurnCardW, kTurnCardH, kTurnCardX, kTurnCardTopY);
+    r.feed->set_card(&next, kTurnCardW, kTurnCardH, TurnCardSetting::Top);
     r.pump(300, &f);
     c = card_layer(&r);
     ok("turn card: and back at the top, two lines again",
@@ -2087,15 +2087,15 @@ static void turn_card()
     r.pump(2500, &f);
     c = card_layer(&r);
     ok("turn card: frames again: the map and its card back", c && c->params.visible && r.st().state == "showing" && r.feed->card_drawn());
-    r.feed->set_card(nullptr, 0, 0, 0, 0);
+    r.feed->set_card(nullptr, 0, 0, TurnCardSetting::Off);
     r.pump(300, &f);
     ok("turn card: cleared, no layer, the map still showing",
        !card_layer(&r) && !r.feed->card_drawn() && r.st().state == "showing");
 }
 
 /* The turn card over the map on the panel (cluster_target = panel): its
- * own size, centred over the map, below the hood at the panel's top
- * centre; in the centre with the gauges and on the whole panel alike. */
+ * own size, centred over the map. The compact card moves below the
+ * arrow only when the full-panel instruments are live. */
 static void turn_card_full_panel()
 {
     const std::vector<uint8_t> f = atlas(21);
@@ -2115,7 +2115,7 @@ static void turn_card_full_panel()
     m.road = "Av. Paulista";
     std::vector<uint8_t> card;
     render_turn_card(m, &card);
-    r.feed->set_card(&card, kTurnCardW, kTurnCardH, kTurnCardX, kTurnCardTopY);
+    r.feed->set_card(&card, kTurnCardW, kTurnCardH, TurnCardSetting::Top);
     r.pump(500, &f);
     const crs::Layer *c = card_layer(&r);
     const int mid = (1920 - (int)kTurnCardW) / 2;
@@ -2128,7 +2128,7 @@ static void turn_card_full_panel()
     /* MapFeeds draws it large there (turn_card.h) */
     std::vector<uint8_t> large;
     render_turn_card(m, &large, false, true);
-    r.feed->set_card(&large, kTurnCardLargeW, kTurnCardLargeH, kTurnCardX, kTurnCardTopY);
+    r.feed->set_card(&large, kTurnCardLargeW, kTurnCardLargeH, TurnCardSetting::Top);
     r.pump(500, &f);
     c = card_layer(&r);
     const int bw = (int)kTurnCardLargeW;
@@ -2137,20 +2137,26 @@ static void turn_card_full_panel()
            c->params.rect.x == (1920 - bw) / 2 && c->params.rect.y == 176 && r.feed->card_drawn());
     std::vector<uint8_t> low;
     render_turn_card(m, &low, true, true);
-    r.feed->set_card(&low, kTurnCardLargeW, kTurnCardLargeCompactH, kTurnCardX, kTurnCardBottomY);
+    r.feed->set_card(&low, kTurnCardLargeW, kTurnCardLargeCompactH, TurnCardSetting::Bottom);
     r.pump(300, &f);
     c = card_layer(&r);
-    ok("turn card on the whole panel: the compact one at the top too, clear of the band",
-       c && c->params.visible && c->params.rect.y == 176 && c->params.rect.h == (int)kTurnCardLargeCompactH &&
-           c->params.rect.w == bw);
+    ok("turn card on the whole panel: compact below the arrow and above the band",
+       c && c->params.visible && c->params.rect.y == 560 && c->params.rect.h == (int)kTurnCardLargeCompactH &&
+           c->params.rect.y + c->params.rect.h == 608 && c->params.rect.x == 708 && c->params.rect.w == bw);
+    r.feed->set_card(&large, kTurnCardLargeW, kTurnCardLargeH, TurnCardSetting::Top);
+    r.pump(300, &f);
+    c = card_layer(&r);
+    ok("turn card on the whole panel: switching back restores the top", c && c->params.rect.y == 176);
+    r.feed->set_card(&low, kTurnCardLargeW, kTurnCardLargeCompactH, TurnCardSetting::Bottom);
+    r.pump(300, &f);
     r.feed->set_full_live(false);
     render_turn_card(m, &low, true);
-    r.feed->set_card(&low, kTurnCardW, kTurnCardCompactH, kTurnCardX, kTurnCardBottomY);
+    r.feed->set_card(&low, kTurnCardW, kTurnCardCompactH, TurnCardSetting::Bottom);
     r.pump(300, &f);
     c = card_layer(&r);
     ok("turn card: the map back in the centre, the card with it, at its size",
        c && c->params.visible && c->params.rect.x == mid && c->params.rect.w == (int)kTurnCardW &&
-           c->params.rect.h == (int)kTurnCardCompactH && !r.feed->whole_panel());
+           c->params.rect.h == (int)kTurnCardCompactH && c->params.rect.y == 176 && !r.feed->whole_panel());
 }
 
 /* The readouts' cover ("dash" cover): parsed strictly; while the map fills

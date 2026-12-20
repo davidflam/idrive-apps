@@ -10,6 +10,7 @@
 
 #include "log.h"
 #include "map_geometry.h"
+#include "turn_card.h"
 #include "yuv_atlas.h"
 
 namespace woc {
@@ -37,11 +38,13 @@ bool target_size(const std::string &targets, const std::string &name, uint32_t *
 const char *const kOddSize = "its size is not a multiple of 4";
 /* The turn card over a map scaled on the panel (cluster_target = panel, the
  * map in the centre or on the whole panel): its own size, centred over the
- * map, this far below the map's top and never above kPanelCardMinY. The
+ * map. The upper position is never above kPanelCardMinY. The
  * iDrive 7 cluster's hood covers the panel's top centre down to about y 130
  * (on a car's cluster, iX3, 2026-12-11), and its turn signals' arrows, just
  * beside the hood, down to about y 160 (2026-12-12). */
 const int kPanelCardTop = 16, kPanelCardMinY = 176;
+/* The compact card ends 16 px above the instrument band at y 624. */
+const int kPanelCardBottomY = 560;
 const char *const kNotTaken = "the cluster renderer does not take it";
 
 }  // namespace
@@ -369,12 +372,13 @@ void MapFeed::make_layer()
     sync_card();
 }
 
-void MapFeed::set_card(const std::vector<uint8_t> *rgba, unsigned w, unsigned h, int x, int y)
+void MapFeed::set_card(const std::vector<uint8_t> *rgba, unsigned w, unsigned h, TurnCardSetting::Mode position)
 {
     card_refused_ = false;
-    if (!rgba || !w || !h || rgba->size() != (size_t)w * h * 4) {
+    if (position == TurnCardSetting::Off || !rgba || !w || !h || rgba->size() != (size_t)w * h * 4) {
         card_px_.clear();
         card_w_ = card_h_ = 0;
+        card_position_ = TurnCardSetting::Off;
         sync_card();
         return;
     }
@@ -410,8 +414,7 @@ void MapFeed::set_card(const std::vector<uint8_t> *rgba, unsigned w, unsigned h,
     card_px_ = *rgba;
     card_w_ = w;
     card_h_ = h;
-    card_x_ = x;
-    card_y_ = y;
+    card_position_ = position;
     sync_card();
 }
 
@@ -419,7 +422,7 @@ void MapFeed::sync_card()
 {
     /* only over a map shown at its picture's size on a cluster target of
      * the feed's own (the card's place is in the picture's pixels) or
-     * scaled on the panel (at the top, kPanelCardMinY), and only while that
+     * scaled on the panel, and only while that
      * map is shown and its video live: not before its first frame, stalled
      * or refused. Otherwise no layer at all. */
     const bool live = lo_.visible && (outgoing_ || (layer_state_ != "stalled" && layer_state_ != "error" &&
@@ -448,12 +451,13 @@ void MapFeed::sync_card()
     lo.yield = true;
     lo.w = card_w_;
     lo.h = card_h_;
+    const bool bottom = card_position_ == TurnCardSetting::Bottom;
     if (on_panel) {
         lo.x = lo_.x + ((int)lo_.w - (int)lo.w) / 2;
-        lo.y = std::max(lo_.y + kPanelCardTop, kPanelCardMinY);
+        lo.y = bottom && whole_panel() ? kPanelCardBottomY : std::max(lo_.y + kPanelCardTop, kPanelCardMinY);
     } else {
-        lo.x = lo_.x + card_x_;
-        lo.y = lo_.y + card_y_;
+        lo.x = lo_.x + kTurnCardX;
+        lo.y = lo_.y + (bottom ? kTurnCardBottomY : kTurnCardTopY);
     }
     if (!card_layer_) {
         cr::ImageOptions io;

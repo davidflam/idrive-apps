@@ -1503,7 +1503,7 @@ afresh.
 
 The cluster map has several layouts: `woc/map`, the map this tool shows
 (Edit 4's 1088x480 or IC_MID's stock 1920x720 with its safe area),
-`woc/panel`, the whole 1920x720 cluster, `woc/dash` and `woc/dash-card`
+`woc/panel`, the whole 1920x720 cluster, `woc/dash`, `woc/dash-card` and `woc/dash-bottom`
 on the iDrive 7 full panel, `woc/phone` for the map app's own turn card where supported, and
 those apps and tools register (the catalogue below). CarPlay
 carries them as view areas of one 1920x720 cluster stream: the phone learns

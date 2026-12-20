@@ -368,7 +368,8 @@ out=$(vrun "$W/pv" auto+panels wait info)
 panel uid $MAIN 1920 720 290 109 properties [] streams 1 originXPixels 0 originYPixels 0 zIndex 0 uuid $MAIN
 panel uid $CL 1088 480 138 61 properties [Instrument Cluster] streams 1 originXPixels 0 originYPixels 0 zIndex 0 uuid $CL" ] \
     && grep -q '^panels-info 1$' "$W/view.state" && ok "view: Same map view: displayPanels, one panel a display, the cluster an Instrument Cluster" || bad "view panels: '$out' $(cat "$W/err" "$W/view.state")"
-out=$(vrun "$W/pv" auto+panels wait info info info info info info info)
+# Let the state writer finish before the short-lived mock exits.
+out=$(vrun "$W/pv" auto+panels wait info info info info info info info wait)
 [ "$(echo "$out" | grep -c '^panel uid')" -eq 10 ] && [ "$(echo "$out" | tail -1)" = "info cluster nightMode 1 keys 1" ] && grep -q '^panels-dropped 1$' "$W/view.state" \
     && ok "view: the phone asking /info again and again with no lasting session: panels left out after 5, the state says so" || bad "view drop: '$out' $(cat "$W/view.state")"
 out=$(vrun "$W/pv" auto+panels wait info info info info info info auto wait auto+panels wait info)
@@ -445,14 +446,16 @@ grep -q 'layouts: on: SetInitialInfoResponse slot 22, SetCallbacks slot 21, Upda
 # same-size switches and the two ways negotiation can fall back to it.
 GEOM="780 2d0 f4 5c 1f8 1c8 2c4 99" lplan "$W/mid"
 out=$(export WOC_TEST_MID=1; lrun "$W/mid" 1000 "50:ev=i" "100:ev=s" "150:map" \
-    "220:req=select 1 2" "380:req=select 2 3" "550:req=select 3 4" "710:req=select 4 0")
-case "$out" in *"areas 5 px 1920x720 mm 234x88 init 0 adj 4"*"uva 4 index 0 others 4"*) ;;
+    "220:req=select 1 2" "340:req=select 2 3" "460:req=select 3 4" "580:req=select 4 5" "710:req=select 5 0")
+case "$out" in *"areas 6 px 1920x720 mm 234x88 init 0 adj 5"*"uva 5 index 0 others 5"*) ;;
     *) bad "layouts: panel dimensions or transitions: $out $(cat "$W/err")";; esac
 grep -q '^area 0 1920 720 0 0 504 456 708 153 woc/map$' "$LW/run/carplay.session" &&
     grep -q '^area 2 1920 720 0 0 816 456 552 152 woc/dash$' "$LW/run/carplay.session" &&
     grep -q '^area 3 1920 720 0 0 816 336 552 272 woc/dash-card$' "$LW/run/carplay.session" &&
-    grep -q '^area 4 1920 720 0 0 800 448 560 160 woc/phone$' "$LW/run/carplay.session" &&
+    grep -q '^area 4 1920 720 0 0 816 392 552 152 woc/dash-bottom$' "$LW/run/carplay.session" &&
+    grep -q '^area 5 1920 720 0 0 800 448 560 160 woc/phone$' "$LW/run/carplay.session" &&
     grep -q 'panel select 2 woc/dash-card safe 816x336+552+272 result 0x0' "$W/err" &&
+    grep -q 'panel select 3 woc/dash-bottom safe 816x392+552+152 result 0x0' "$W/err" &&
     grep -q '^show cluster maps:/car/instrumentcluster?showETA=yes' "$W/err" &&
     ok "layouts: IC_MID preserves pitch and switches dashboard, local card, phone page and stock" ||
     bad "layouts: panel areas $(cat "$LW/run/carplay.session" "$W/err")"
@@ -466,9 +469,9 @@ case "$out" in *"areas 1 px 1920x720 mm 234x88"*"safe 504x456+708+153"*) ok "lay
 out=$(export WOC_TEST_MID=1 WOC_TEST_LAY=refuse-select; lrun "$W/mid" 750 "50:ev=i" "100:ev=s" "150:map" \
     "220:req=select 1 2" "370:req=select 2 3" "530:req=select 3 0")
 ! grep -q 'woc/dash' "$LW/run/carplay.session" &&
-    grep -q '^area 4 .* woc/phone$' "$LW/run/carplay.session" &&
+    grep -q '^area 5 .* woc/phone$' "$LW/run/carplay.session" &&
     grep -q 'panel select 3 woc/map safe 504x456+708+153 result 0x0' "$W/err" &&
-    echo "$out" | grep -q 'uva 2 index 0 others 4' &&
+    echo "$out" | grep -q 'uva 2 index 0 others 5' &&
     ok "layouts: refused dashboard withdrawn, stale request ignored and stock selectable" ||
     bad "layouts: panel select refusal: $out $(cat "$W/err")"
 
