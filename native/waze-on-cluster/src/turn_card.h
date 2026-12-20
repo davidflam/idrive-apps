@@ -83,6 +83,12 @@ struct Maneuver {
     bool operator!=(const Maneuver &o) const { return !(*this == o); }
 };
 
+enum class TurnCardTheme { Original, Classic, Premium, Minimal };
+
+/* A dashboard theme by the name sent with the dash command. Unknown names
+ * are refused, so callers can fall back to Original. */
+bool turn_card_theme(const std::string &name, TurnCardTheme *out);
+
 /* The kind by its name on the control socket ("straight", "slight_left",
  * "left", "sharp_left", "slight_right", "right", "sharp_right", "uturn",
  * "uturn_right", "keep_left", "keep_right", "exit_left", "exit_right",
@@ -96,7 +102,8 @@ void turn_card_size(bool compact, bool large, unsigned *w, unsigned *h);
 
 /* The card for m as w * h * 4 bytes of RGBA (turn_card_size); compact, all
  * on one line; large, drawn 1.4 times as large. */
-void render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compact = false, bool large = false);
+void render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compact = false, bool large = false,
+                      TurnCardTheme theme = TurnCardTheme::Original);
 
 }  // namespace woc
 

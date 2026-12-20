@@ -102,6 +102,7 @@ public:
     /* The turn card over the cluster's map (turn_card.h): the manoeuvre it
      * shows and the selected position, kept for a cluster feed made later. */
     void set_turn_card(TurnCardSetting::Mode mode);
+    void set_turn_card_theme(TurnCardTheme theme);
     void set_maneuver(const Maneuver &m);
     const Maneuver &maneuver() const { return maneuver_; }
 
@@ -175,6 +176,7 @@ private:
     bool live_ = false, frozen_ = false;
     Picture picture_ = Picture::None;
     TurnCardSetting::Mode card_mode_ = TurnCardSetting::Off;
+    TurnCardTheme card_theme_ = TurnCardTheme::Original;
     Maneuver maneuver_;
     std::vector<uint8_t> card_;
 };

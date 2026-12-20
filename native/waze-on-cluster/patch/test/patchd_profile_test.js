@@ -497,6 +497,36 @@ var A = 'a1b2c3d4-0000-4000-8000-000000000001', B = 'a1b2c3d4-0000-4000-8000-000
     r = await ask({ cmd: 'profile', id: A });
     ok('back to A: kept shown, changed', r.ok && r.own && r.changed && r.settings.hud_keep_shown === 1 &&
         await when(function () { return state().hud_keep_shown === 1; }), JSON.stringify(r));
+
+    /* The dashboard theme: part of the shared/own profile settings, but
+     * never written to map.state.conf (older renderers parse numeric map
+     * keys only). It survives patchd restarts and follows profile switches. */
+    await stop();
+    fs.unlinkSync(PROFILES);
+    fs.writeFileSync(STATE, 'cluster = 1\nhud = 0\nhud_width_pct = 0\nhud_offset_x = 0\nhud_offset_y = 0\nhud_keep_shown = 0\n');
+    await start();
+    await ask({ cmd: 'profile', id: B });
+    r = await ask({ cmd: 'theme', theme: 'premium', profile: B, own: 0 });
+    ok('a shared dashboard theme: saved with the profile settings, never in map.state.conf', r.ok && r.theme === 'premium' &&
+        await when(function () { return profiles().shared.theme === 'premium'; }) && !/theme/.test(fs.readFileSync(STATE, 'utf8')),
+        JSON.stringify(r));
+    await stop();
+    await start();
+    r = await ask({ cmd: 'profile', id: B });
+    ok('the shared dashboard theme survives a patchd restart', r.ok && !r.changed && r.settings.theme === 'premium', JSON.stringify(r));
+    await ask({ cmd: 'profile', id: A });
+    await ask({ cmd: 'profile-own', id: A, on: 1 });
+    r = await ask({ cmd: 'theme', theme: 'classic', profile: A, own: 1 });
+    ok('an own dashboard theme: saved only for that driver', r.ok && await when(function () {
+        var x = profiles(); return x.own[A].theme === 'classic' && x.shared.theme === 'premium';
+    }), JSON.stringify(profiles()));
+    r = await ask({ cmd: 'profile', id: B });
+    ok('switch to shared dashboard theme', r.ok && r.changed && r.settings.theme === 'premium', JSON.stringify(r));
+    r = await ask({ cmd: 'profile', id: A });
+    ok('switch back to own dashboard theme', r.ok && r.changed && r.settings.theme === 'classic' &&
+        !/theme/.test(fs.readFileSync(STATE, 'utf8')), JSON.stringify(r));
+    r = await ask({ cmd: 'theme', theme: 'unknown', profile: A, own: 1 });
+    ok('an unknown dashboard theme is refused', !r.ok && r.reason === 'unknown dashboard theme');
 })().catch(function (e) {
     ok('no error: ' + e.message, false);
 }).then(function () {

@@ -166,6 +166,14 @@ void MapFeeds::set_turn_card(TurnCardSetting::Mode mode)
     send_card();
 }
 
+void MapFeeds::set_turn_card_theme(TurnCardTheme theme)
+{
+    if (theme == card_theme_)
+        return;
+    card_theme_ = theme;
+    send_card();
+}
+
 void MapFeeds::set_maneuver(const Maneuver &m)
 {
     if (m == maneuver_)
@@ -191,7 +199,7 @@ void MapFeeds::send_card()
     const bool large = cluster_->whole_panel();
     unsigned w, h;
     turn_card_size(compact, large, &w, &h);
-    render_turn_card(maneuver_, &card_, compact, large);
+    render_turn_card(maneuver_, &card_, compact, large, card_theme_);
     cluster_->set_card(&card_, w, h, card_mode_);
 }
 

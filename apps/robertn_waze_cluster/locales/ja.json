@@ -199,6 +199,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Storeでメーターレンダラーを更新してください。メーターの地図は引き続き使えます。",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Android Autoで「パッチを適用」を選ぶと、ズームと案内カードを設定できます。",
     "These settings need a compatible Android Auto patch. Check the status above.": "この設定には対応するAndroid Autoパッチが必要です。上の状態を確認してください。",
-    "Shown by the cluster": "メーターパネルが表示"
+    "Shown by the cluster": "メーターパネルが表示",
+    "Panel theme": "メーターパネルのテーマ",
+    "Current": "現在",
+    "Classic": "クラシック",
+    "Premium": "プレミアム",
+    "Minimalist": "ミニマル",
+    "Choose how the instruments and cards look around the full-screen map.": "全画面地図の周囲に表示するメーターとカードの外観を選びます。",
+    "Keep the current instrument and card layout.": "現在のメーターとカードの配置を維持します。",
+    "Compact black cards around the map.": "地図の周囲にコンパクトな黒いカードを表示します。",
+    "Blue arcs show speed and power beside the map.": "地図の横に青い円弧で速度と出力を表示します。",
+    "Large speed and current gear over the map.": "地図上に速度と現在のギアを大きく表示します。"
   }
 }

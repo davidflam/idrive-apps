@@ -199,6 +199,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Zaktualizuj Renderer zestawu wskaźników w aplikacji Store. Mapa na zegarach jest nadal dostępna.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "W sekcji Android Auto wybierz Zastosuj poprawkę, aby ustawić powiększenie i kartę manewru.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Te ustawienia wymagają zgodnej poprawki Android Auto. Sprawdź stan powyżej.",
-    "Shown by the cluster": "Wyświetla zestaw wskaźników"
+    "Shown by the cluster": "Wyświetla zestaw wskaźników",
+    "Panel theme": "Motyw zestawu wskaźników",
+    "Current": "Bieżący",
+    "Classic": "Klasyczny",
+    "Premium": "Premium",
+    "Minimalist": "Minimalistyczny",
+    "Choose how the instruments and cards look around the full-screen map.": "Wybierz wygląd wskaźników i kart wokół mapy pełnoekranowej.",
+    "Keep the current instrument and card layout.": "Zachowuje bieżący układ wskaźników i kart.",
+    "Compact black cards around the map.": "Kompaktowe czarne karty wokół mapy.",
+    "Blue arcs show speed and power beside the map.": "Niebieskie łuki pokazują prędkość i moc obok mapy.",
+    "Large speed and current gear over the map.": "Duża prędkość i aktualny bieg nad mapą."
   }
 }

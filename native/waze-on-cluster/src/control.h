@@ -10,6 +10,8 @@
  *                  With live 1, "cover":"x,y,w,h;..." (at most 16, in the panel's pixels): what
  *                  the readouts hide whole; the map's frames go black there while it fills
  *                  the panel (map_feed.h parse_cover, FeedConfig::cover)
+ *                  Optional "theme" styles the full-panel compact turn card. Missing or
+ *                  unknown means original. Other values are classic, premium and minimal.
  *                  Optional "stats":"..." carries an app timing summary. At most once per 10 s,
  *                  the tool logs it safely with the largest receive interval since the previous
  *                  report. It is diagnostic and never changes the 1.5 s fail-safe.

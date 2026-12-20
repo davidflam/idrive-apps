@@ -199,6 +199,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Store’da Gösterge oluşturucu bileşenini güncelleyin. Gösterge haritası hâlâ kullanılabilir.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Yakınlaştırma ve dönüş kartını ayarlamak için önce Android Auto altında Yamala seçeneğini belirleyin.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Bu ayarlar uyumlu bir Android Auto yaması gerektirir. Yukarıdaki durumu kontrol edin.",
-    "Shown by the cluster": "Gösterge paneli gösteriyor"
+    "Shown by the cluster": "Gösterge paneli gösteriyor",
+    "Panel theme": "Gösterge teması",
+    "Current": "Geçerli",
+    "Classic": "Klasik",
+    "Premium": "Premium",
+    "Minimalist": "Minimalist",
+    "Choose how the instruments and cards look around the full-screen map.": "Tam ekran haritanın çevresindeki göstergelerin ve kartların görünümünü seçin.",
+    "Keep the current instrument and card layout.": "Geçerli gösterge ve kart düzenini korur.",
+    "Compact black cards around the map.": "Haritanın çevresinde kompakt siyah kartlar.",
+    "Blue arcs show speed and power beside the map.": "Mavi yaylar haritanın yanında hızı ve gücü gösterir.",
+    "Large speed and current gear over the map.": "Haritanın üzerinde büyük hız ve mevcut vites."
   }
 }

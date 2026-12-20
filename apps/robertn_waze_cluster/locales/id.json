@@ -199,6 +199,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Perbarui Perender panel instrumen di Store. Peta di panel instrumen tetap dapat digunakan.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Pilih Terapkan patch di bagian Android Auto untuk mengatur zoom dan kartu belokan.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Pengaturan ini memerlukan patch Android Auto yang sesuai. Periksa status di atas.",
-    "Shown by the cluster": "Ditampilkan oleh panel instrumen"
+    "Shown by the cluster": "Ditampilkan oleh panel instrumen",
+    "Panel theme": "Tema panel instrumen",
+    "Current": "Saat ini",
+    "Classic": "Klasik",
+    "Premium": "Premium",
+    "Minimalist": "Minimalis",
+    "Choose how the instruments and cards look around the full-screen map.": "Pilih tampilan instrumen dan kartu di sekitar peta layar penuh.",
+    "Keep the current instrument and card layout.": "Pertahankan tata letak instrumen dan kartu saat ini.",
+    "Compact black cards around the map.": "Kartu hitam ringkas di sekitar peta.",
+    "Blue arcs show speed and power beside the map.": "Busur biru menampilkan kecepatan dan daya di samping peta.",
+    "Large speed and current gear over the map.": "Kecepatan dan gigi saat ini berukuran besar di atas peta."
   }
 }

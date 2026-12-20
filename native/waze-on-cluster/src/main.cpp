@@ -285,6 +285,11 @@ public:
              * kDashLiveMs at least; otherwise back in the centre, the
              * gauges shown (tick). */
             const bool live = msg.at("live") == "1";
+            TurnCardTheme theme = TurnCardTheme::Original;
+            auto tv = msg.find("theme");
+            if (tv != msg.end() && !turn_card_theme(tv->second, &theme))
+                log_warn("dash: unknown theme %s; using original", tv->second.c_str());
+            feeds_->set_turn_card_theme(theme);
             if (live) {
                 const int64_t now = now_ms();
                 dash_stats_.live(now);

@@ -1149,6 +1149,92 @@ test('eDrive: ten live power checks per second, one request, slower reads off th
     assert.strictEqual(writes, 1);
 });
 
+test('dashboard: changing themes revokes the old cover and requires fresh speed and new layer reports', () => {
+    const vehicle = fakeVehicle(), timers = fakeTimers(), crs = [], messages = [];
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+        holdRender() {}, sendDash: WazeClusterControl.prototype.sendDash, render: { send(m) { messages.push(m); } } };
+    const d = new Dashboard({ control, vehicle, makeRender: () => {
+        const cr = new FakeCr();
+        crs.push(cr);
+        return cr;
+    }, makeFont: fakeFont, makeText: fakeText, cover: fakeCover(),
+        setInterval: timers.setInterval, clearInterval: timers.clearInterval });
+    vehicle.r.speed = { value: 120 };
+    vehicle.r.powerKw = { value: -25 };
+    vehicle.r.gear = { value: 'D' };
+    assert.strictEqual(d.theme(), 'original');
+    d.start();
+    crs[0].showAll();
+    d.tick();
+    const first = messages[0];
+    assert.strictEqual(first.live, '1');
+    assert(!('theme' in first));
+    const covers = new Set([first.cover]);
+    for (const theme of ['classic', 'premium', 'minimal', 'original']) {
+        const previous = crs[crs.length - 1];
+        d.setTheme(theme);
+        d.setTheme(theme);
+        const cr = crs[crs.length - 1];
+        assert(previous.closed && cr !== previous);
+        assert.deepStrictEqual(messages[messages.length - 1], { cmd: 'dash', live: '0' });
+        previous.showAll();
+        d.tick();
+        assert(!d.live);
+        cr.showAll();
+        vehicle.freshSpeed = false;
+        d.tick();
+        assert(!d.live);
+        vehicle.freshSpeed = true;
+        d.tick();
+        assert(d.live);
+        const current = messages[messages.length - 1];
+        assert.strictEqual(current.theme || 'original', theme);
+        if (theme === 'original') assert.strictEqual(current.cover, first.cover);
+        covers.add(current.cover);
+        assert.strictEqual(cr.layers[d._bars.power].uniforms.u_level[0], powerLevel(-25));
+        if (theme === 'premium') assert.deepStrictEqual(cr.layers[d._bars.speed].uniforms.u_level, [0.5]);
+        if (theme === 'minimal') assert.strictEqual(cr.layers[d._texts.stage.ref].text, 'D');
+    }
+    assert.strictEqual(covers.size, 4);
+    d.setTheme('unknown');
+    assert.strictEqual(d.theme(), 'original');
+    assert.strictEqual(crs.length, 5);
+    assert.strictEqual(vehicle.started, 1);
+    d.stop();
+});
+
+test('dashboard: theme typography fits extreme readings and keeps the fixed black area clear', () => {
+    const vehicle = fakeVehicle(), timers = fakeTimers();
+    const values = { speed: 200, powerKw: -134, gear: 'B', consumption: 99.9, range: 999,
+        temperature: -50, battery: 100, clock: 0, song: 'A very long title for the small panel\nA very long artist name',
+        progress: { pos: 127, total: 369 } };
+    Object.keys(values).forEach((k) => { vehicle.r[k] = { value: values[k] }; });
+    for (const theme of ['classic', 'premium', 'minimal']) {
+        const cr = new FakeCr();
+        cr.font = () => 1000;
+        const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+            holdRender() {}, sendDash() {} };
+        const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeText: fakeText, cover: fakeCover(),
+            setInterval: timers.setInterval, clearInterval: timers.clearInterval });
+        d.setTheme(theme);
+        d.start();
+        cr.showAll();
+        d.tick();
+        assert(d.live);
+        for (const it of d._layout.items) {
+            const r = it.rect, label = cr.layers[d._texts[it.key].ref].text;
+            assert(r.x + r.w <= 1400 || r.x >= 1615 || r.y + r.h <= 310 || r.y >= 450, theme + ' ' + it.key);
+            assert(d._fonts[it.font].measure(label, r.h, 0).width <= r.w, theme + ' ' + label);
+        }
+        for (const field of ['title', 'artist']) {
+            const l = cr.layers[d._song[field].ref];
+            assert(l.text.endsWith('\u2026') && d._layout.song.room >= songWidth(l.text) * l.h / 40, theme + ' ' + l.text);
+        }
+        assert(cr.layers[d._song.bar].visible);
+        d.stop();
+    }
+});
+
 test('dashboard: independent heartbeat requires a new refresh, all layers and fresh speed', () => {
     const timers = fakeTimers(), vehicle = fakeVehicle(), cr = new FakeCr(), live = [];
     let now = 0, full = 0;
@@ -2098,6 +2184,14 @@ async function withHostService(bin) {
         await until('power settles', () => d._lastPowerKw === 40 && !d._powerAnim);
         await sleep(100);
         assert.deepStrictEqual(errors, [], 'the service accepts animation, replacement and stop');
+        for (const theme of ['classic', 'premium', 'minimal', 'original']) {
+            d.setTheme(theme);
+            cr.on('refused', (op, ref, why) => errors.push([op, ref, why]));
+            await until('live with ' + theme, () => d.live, 8000);
+            vehicle.r.powerKw.value = -vehicle.r.powerKw.value;
+            await until('power settles with ' + theme, () => d._lastPowerKw === vehicle.r.powerKw.value && !d._powerAnim);
+            assert.deepStrictEqual(errors, [], 'the service accepts ' + theme);
+        }
         d.stop();
         console.log('ok   with host_service: the font and text layers drawn on the panel and shown, live 1 sent');
     } finally {

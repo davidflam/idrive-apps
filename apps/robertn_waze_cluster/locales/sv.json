@@ -199,6 +199,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Uppdatera Kombiinstrumentets renderare i Store. Kartan i kombiinstrumentet är kvar.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Välj först Patcha under Android Auto. Justera sedan zoom och svängkort.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Dessa inställningar kräver en kompatibel Android Auto-patch. Kontrollera statusen ovan.",
-    "Shown by the cluster": "Visas av instrumentpanelen"
+    "Shown by the cluster": "Visas av instrumentpanelen",
+    "Panel theme": "Instrumenttema",
+    "Current": "Nuvarande",
+    "Classic": "Klassiskt",
+    "Premium": "Premium",
+    "Minimalist": "Minimalistiskt",
+    "Choose how the instruments and cards look around the full-screen map.": "Välj utseendet på instrument och kort runt helskärmskartan.",
+    "Keep the current instrument and card layout.": "Behåller den nuvarande layouten för instrument och kort.",
+    "Compact black cards around the map.": "Kompakta svarta kort runt kartan.",
+    "Blue arcs show speed and power beside the map.": "Blå bågar visar hastighet och effekt bredvid kartan.",
+    "Large speed and current gear over the map.": "Stor hastighet och aktuell växel över kartan."
   }
 }

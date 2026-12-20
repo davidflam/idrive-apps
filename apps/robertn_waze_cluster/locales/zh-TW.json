@@ -201,6 +201,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "請在 Store 中更新「儀表板繪製器」。儀表板地圖仍可使用。",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "在 Android Auto 下選取「套用修補」，即可調整縮放和轉彎卡片。",
     "These settings need a compatible Android Auto patch. Check the status above.": "這些設定需要相容的 Android Auto 修補程式。請查看上方的狀態。",
-    "Shown by the cluster": "由儀表板顯示"
+    "Shown by the cluster": "由儀表板顯示",
+    "Panel theme": "儀表主題",
+    "Current": "目前",
+    "Classic": "經典",
+    "Premium": "進階",
+    "Minimalist": "極簡",
+    "Choose how the instruments and cards look around the full-screen map.": "選擇全螢幕地圖周圍儀表與卡片的外觀。",
+    "Keep the current instrument and card layout.": "保留目前的儀表與卡片配置。",
+    "Compact black cards around the map.": "在地圖周圍顯示精簡的黑色卡片。",
+    "Blue arcs show speed and power beside the map.": "藍色弧線在地圖旁顯示車速與功率。",
+    "Large speed and current gear over the map.": "在地圖上方以大字顯示車速與目前檔位。"
   }
 }

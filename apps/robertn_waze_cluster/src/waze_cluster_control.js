@@ -44,6 +44,7 @@
  *     app    -> daemon  {"cmd":"status"}
  *                       {"cmd":"apply","panel":"high","mode":"avb"}
  *                       {"cmd":"revert"}
+ *                       {"cmd":"theme","theme":"original"|"classic"|"premium"|"minimal"}
  *                       {"cmd":"aa-apply"} | {"cmd":"aa-revert"}
  *                       {"cmd":"aa-density","value":n} | {"cmd":"aa-card","value":"shown"|"hidden"}
  *                       {"cmd":"reboot"}  activate a deferred change, CarPlay's or
@@ -420,6 +421,7 @@ const FIXED_RATES = [20, 24, 25, 30];
 
 /* The cluster map's sizes patchd takes (clusterSize). */
 const CLUSTER_SIZES = ['center', 'full'];
+const { THEMES } = require('./theme_effects.js');
 
 function afterRestart(waits) {
     return waits ? ` ${t('(after restart)')}` : '';
@@ -450,6 +452,7 @@ class WazeClusterControl extends EventEmitter {
         this.renderStatus = null;   /* the render tool's last status while connected */
         this.glprobe = new GlProbe();   /* the Diagnostics page's shader test (glprobe.js) */
         this._turnCardAsked = null; /* the turn card a pick asked for, until the render's status has it */
+        this._theme = 'original';
         /* what a map setting written now is for ({profile, own}), null while
          * none may be written; {} names none (a page without driver profiles) */
         this._writeTarget = () => ({});
@@ -511,13 +514,14 @@ class WazeClusterControl extends EventEmitter {
             return;
         }
         this._writeChain = this._writeChain.then(() => this._confirmWrite(w)).then((ok) => {
-            if (!ok || !this.render.connected() || !this.connectedPatch()) {
+            const needsRender = pairs.some(([r]) => !!r);
+            if (!ok || (needsRender && !this.render.connected()) || !this.connectedPatch()) {
                 this._dropAsked();
                 this.emit('change');
                 return;
             }
             pairs.forEach(([r, msg]) => {
-                this.render.send(r);
+                if (r) this.render.send(r);
                 this.writes++;
                 this._inFlight++;
                 this.patch.send('profile' in w ? Object.assign({}, msg, { profile: w.profile, own: w.own }) : msg);
@@ -540,6 +544,7 @@ class WazeClusterControl extends EventEmitter {
      * them, a change asked meanwhile keeps it, the page closes, or STORED_MS
      * has passed. */
     showStored(settings, moved) {
+        this.noteProfileSettings(settings);
         this._stored = { settings, moved: !!moved || !!(this._stored && this._stored.moved) };
         const shown = new Promise((resolve) => {
             const w = { settings, resolve, timer: setTimeout(() => this._storedShown(w), STORED_MS) };
@@ -548,6 +553,34 @@ class WazeClusterControl extends EventEmitter {
         this._applyStored();
         this._storedShown();
         return shown;
+    }
+
+    /* The dashboard theme is kept beside the map settings for the driver
+     * profile, but dashboard.js applies it in this app (there is no render
+     * command for it). */
+    theme() {
+        return this._theme;
+    }
+
+    noteProfileSettings(settings) {
+        const theme = settings && THEMES.includes(settings.theme) ? settings.theme : 'original';
+        if (theme !== this._theme) {
+            this._theme = theme;
+            this.emit('theme', theme);
+            this.emit('change');
+        }
+    }
+
+    setTheme(theme) {
+        if (!THEMES.includes(theme) || theme === this._theme || !this.canSetTheme()) return;
+        this._theme = theme;
+        this.emit('theme', theme);
+        this.emit('change');
+        this._write([[null, { cmd: 'theme', theme }]]);
+    }
+
+    canSetTheme() {
+        return this.connectedPatch() && !!this._writeTarget();
     }
 
     /* The waits for stored settings the render shows now (w: that one, all: every one) end. */
@@ -631,12 +664,14 @@ class WazeClusterControl extends EventEmitter {
     /* The readouts over the map on screen or gone (the render's "dash"),
      * with what of the panel they hide whole ("x,y,w,h;...", dashboard.js
      * COVER) while on screen. */
-    sendDash(live, cover, stats) {
+    sendDash(live, cover, stats, theme) {
         const m = { cmd: 'dash', live: live ? '1' : '0' };
         if (live && cover)
             m.cover = cover;
         if (live && stats)
             m.stats = stats;
+        if (live && theme && theme !== 'original')
+            m.theme = theme;
         this.render.send(m);
     }
 
@@ -1829,7 +1864,7 @@ class WazeClusterControl extends EventEmitter {
             }
             this._wake();
             this.emit('change');
-        } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown)-reply$/.test(msg.ev)) {
+        } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown|theme)-reply$/.test(msg.ev)) {
             if (!msg.ok) {
                 this._log.info(`patchd did not save the setting: ${msg.reason || 'refused'}`);
             }

@@ -199,6 +199,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "V aplikaciji Store posodobite Izris na armaturi. Zemljevid na armaturi je še vedno na voljo.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "V razdelku Android Auto izberite Uveljavi popravek, da nastavite povečavo in kartico zavoja.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Te nastavitve zahtevajo združljiv popravek Android Auto. Zgoraj preverite stanje.",
-    "Shown by the cluster": "Prikazuje armaturna plošča"
+    "Shown by the cluster": "Prikazuje armaturna plošča",
+    "Panel theme": "Tema instrumentne plošče",
+    "Current": "Trenutna",
+    "Classic": "Klasična",
+    "Premium": "Premium",
+    "Minimalist": "Minimalistična",
+    "Choose how the instruments and cards look around the full-screen map.": "Izberite videz merilnikov in kartic okoli celozaslonskega zemljevida.",
+    "Keep the current instrument and card layout.": "Ohrani trenutno razporeditev merilnikov in kartic.",
+    "Compact black cards around the map.": "Kompaktne črne kartice okoli zemljevida.",
+    "Blue arcs show speed and power beside the map.": "Modri loki prikazujejo hitrost in moč ob zemljevidu.",
+    "Large speed and current gear over the map.": "Velika hitrost in trenutna prestava nad zemljevidom."
   }
 }

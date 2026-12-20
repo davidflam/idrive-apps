@@ -199,6 +199,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "حدّث «عارض لوحة العدادات» في تطبيق Store. تظل خريطة العدادات متاحة.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "اختر «تطبيق التصحيح» ضمن Android Auto لتتمكن من ضبط التكبير وبطاقة المنعطف.",
     "These settings need a compatible Android Auto patch. Check the status above.": "تحتاج هذه الإعدادات إلى تصحيح متوافق مع Android Auto. تحقّق من الحالة أعلاه.",
-    "Shown by the cluster": "يعرضها لوحة العدادات"
+    "Shown by the cluster": "يعرضها لوحة العدادات",
+    "Panel theme": "سمة لوحة العدادات",
+    "Current": "الحالي",
+    "Classic": "كلاسيكي",
+    "Premium": "متميز",
+    "Minimalist": "بسيط",
+    "Choose how the instruments and cards look around the full-screen map.": "اختر مظهر العدادات والبطاقات حول الخريطة بملء الشاشة.",
+    "Keep the current instrument and card layout.": "احتفظ بالتخطيط الحالي للعدادات والبطاقات.",
+    "Compact black cards around the map.": "بطاقات سوداء مدمجة حول الخريطة.",
+    "Blue arcs show speed and power beside the map.": "أقواس زرقاء تعرض السرعة والطاقة بجانب الخريطة.",
+    "Large speed and current gear over the map.": "سرعة كبيرة والترس الحالي فوق الخريطة."
   }
 }

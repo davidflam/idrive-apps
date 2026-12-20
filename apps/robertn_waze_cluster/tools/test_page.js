@@ -243,7 +243,7 @@ async function main() {
     const main = xmlIds('1').filter(([, type]) => type !== 'preview' && type !== 'separator').map(([id]) => [id, components[id].type, components[id].name, shipped(components[id])]);
     assert.deepStrictEqual(main.map(([id, type, name, text]) => (type === 'title' ? name : `${name} ${text}`)), [
         'wocTitle',
-        'wocHeadGeneral General', 'wocShowOn Show on: Cluster', 'wocProfile Own settings for this driver', 'wocProfileStatus ', 'wocMap Cluster map: Off', 'wocLayoutsPending ', 'wocPacked Smoother map (experimental)', "wocGuide Hide BMW's turn box", 'wocTurnCard Turn card: Off', 'wocTurnCardCp Turn card: Off', 'wocTurnCardShow Show an example', 'wocTurnCardHint ', 'wocLogs Logs', 'wocDiag Diagnostics', 'wocPerf Map performance ›',
+        'wocHeadGeneral General', 'wocShowOn Show on: Cluster', 'wocTheme Panel theme: Current', 'wocProfile Own settings for this driver', 'wocProfileStatus ', 'wocMap Cluster map: Off', 'wocLayoutsPending ', 'wocPacked Smoother map (experimental)', "wocGuide Hide BMW's turn box", 'wocTurnCard Turn card: Off', 'wocTurnCardCp Turn card: Off', 'wocTurnCardShow Show an example', 'wocTurnCardHint ', 'wocLogs Logs', 'wocDiag Diagnostics', 'wocPerf Map performance ›',
         'wocHeadHud Head-up display', 'wocHud HUD map: \u2014', "wocHudKeep Keep HUD map over BMW's pop-ups", 'wocHudSize Size: \u2014', 'wocHudPos Position: \u2014', 'wocHudLeft Move left',
         'wocHudRight Move right', 'wocHudUp Move up', 'wocHudDown Move down', 'wocHudCentre Centre',
         'wocHeadCarPlay CarPlay', 'wocStatus Status: Connecting…', 'wocEnable Patch', 'wocDisable Remove patch', 'wocClusterFull Map on the whole cluster (experimental)', 'wocCpColours Cluster map colours: Auto',
@@ -270,7 +270,7 @@ async function main() {
     assert.deepStrictEqual([widgets.wocAaCard, widgets.wocHudKeep, widgets.wocCpSameView], Array(3).fill('LT_CheckBox_3Row_1TextDyn'),
         'room for long translations and pending changes');
     // A native value list can hide the state's preview unless it names the pane itself.
-    for (const id of ['62', '40', '74', '95']) {
+    for (const id of ['62', '254', '40', '74', '95']) {
         const list = components[id];
         assert.strictEqual(widgets[list.name], 'LT_ValueList_Regular');
         assert.deepStrictEqual(list.properties.Preview, { value: 70, type: 'UInt' });
@@ -282,6 +282,8 @@ async function main() {
     assert.deepStrictEqual(components['74'].rows.map((r) => r.ItemText.value), ['Off', 'Below the arrow', 'At the top', 'From map app (CarPlay)']);
     assert(/<component id="74" type="valueList" widget="LT_ValueList_Regular">\s*<property id="2" value="0"\/>/.test(XML));
     assert.deepStrictEqual(components['62'].rows.map((r) => r.ItemText.value), ['Cluster', 'HUD (experimental)', 'Cluster and HUD (experimental)', 'Off']);
+    assert.deepStrictEqual([components['254'].name, components['254'].rows.map((r) => r.ItemText.value)],
+        ['wocTheme', ['Current', 'Classic', 'Premium', 'Minimalist']]);
     assert.deepStrictEqual([components['95'].name, components['95'].rows.map((r) => r.ItemText.value)], ['wocCpColours', ['Auto', 'Light', 'Dark']]);
     assert.deepStrictEqual(['MinValue', 'MaxValue', 'NumberOfSteps'].map((k) => components['52'].rows[0][k].value), [0, HUD_SIZE_STEPS, HUD_SIZE_STEPS],
         'the slider: one step for each 5 %');
@@ -677,6 +679,18 @@ async function main() {
         await until('reads with nothing to go by', () => sync.unreadable());
         assert(showOn.enabled === true && own.enabled === false && profileLine.visible === false,
             'no own settings: Show on acts without a driver profile, no line about it');
+        const theme = byName.wocTheme;
+        assert.strictEqual(theme.shown(), 'Panel theme: Current');
+        assert.strictEqual(theme.enabled, true);
+        theme.pick(2);
+        await until('Premium theme live and saved', () => OnlineApp.instance._dashboard.theme() === 'premium' &&
+            theme.shown() === 'Panel theme: Premium' && patch.map.theme === 'premium');
+        assert.deepStrictEqual(patch.received.filter((m) => m.cmd === 'theme').slice(-1), [{ cmd: 'theme', theme: 'premium' }]);
+        await sleep(450);
+        theme.pick(0);
+        await until('current theme restored', () => OnlineApp.instance._dashboard.theme() === 'original' &&
+            theme.shown() === 'Panel theme: Current' && patch.map.theme === 'original');
+        console.log('ok   Panel theme: four native choices, applied live and saved with the shared profile settings');
         await sleep(450);
         showOn.pick(3);
         await until('Off, saved without a profile', () => render.cluster === 0 && patch.map.cluster === 0 &&
@@ -845,16 +859,20 @@ async function main() {
             own.selected === true && own.enabled === true);
         await sleep(100);
         assert(own.ticks.every((v) => v === true), `ticked from the press on, never unticked meanwhile: ${JSON.stringify(own.ticks)}`);
+        theme.pick(3);
+        await until('A: own Minimalist theme', () => OnlineApp.instance._dashboard.theme() === 'minimal' &&
+            theme.shown() === 'Panel theme: Minimalist' && patch.map.theme === 'minimal');
         await sleep(450);
         showOn.pick(1);
         await until('A: the HUD alone, saved', () => render.hud === 1 && render.cluster === 0 && showOn.shown() === 'Show on: HUD (experimental)' &&
             patch.map.hud === 1 && patch.map.cluster === 0);
         sessionUser = 'a1b2c3d4-0000-4000-8000-000000000002';
         await until('B, without its own: the shared settings, the cluster', () => render.cluster === 1 && render.hud === 0 &&
-            showOn.shown() === 'Show on: Cluster' && own.selected === false && own.enabled === true);
+            showOn.shown() === 'Show on: Cluster' && own.selected === false && own.enabled === true &&
+            OnlineApp.instance._dashboard.theme() === 'original' && theme.shown() === 'Panel theme: Current');
         sessionUser = 'a1b2c3d4-0000-4000-8000-000000000001';
         await until('A again: its HUD, ticked', () => render.hud === 1 && render.cluster === 0 && showOn.shown() === 'Show on: HUD (experimental)' &&
-            own.selected === true);
+            own.selected === true && OnlineApp.instance._dashboard.theme() === 'minimal' && theme.shown() === 'Panel theme: Minimalist');
         /* patchd put B's settings in effect before A's page write reached it
          * (the profile sync racing the page): refused, nothing saved, the
          * render back to the stored settings, the profile told again */
@@ -1081,7 +1099,7 @@ async function main() {
             'wocTurnCard', 'wocTurnCardCp', 'wocTurnCardHint', 'wocTurnCardShow', 'wocWifi', 'wocWifiHint'], 'only the conditional rows are shown and hidden');
         Object.values(components).filter((d) => !/^(wocRestart|wocWifi|wocProfileStatus|wocTurnCard|wocCpSameViewOff|wocLayoutsPending)/.test(d.name) && d.type !== 'title' && d.type !== 'preview')
             .forEach((d) => assert.strictEqual(byName[d.name].visible, true, `${d.name} stays on the page`));
-        ['wocEnable', 'wocDisable', 'wocAaEnable', 'wocAaDisable', 'wocAaZoom', 'wocAaCard', 'wocGuide', 'wocTurnCard', 'wocShowOn', 'wocProfile', 'wocHudSize',
+        ['wocEnable', 'wocDisable', 'wocAaEnable', 'wocAaDisable', 'wocAaZoom', 'wocAaCard', 'wocGuide', 'wocTurnCard', 'wocShowOn', 'wocTheme', 'wocProfile', 'wocHudSize',
             'wocHudLeft', 'wocHudCentre', 'wocHudKeep', 'wocCpColours', 'wocCpSameView']
             .forEach((n) => assert.deepStrictEqual([...byName[n].enabledSeen].sort(), [false, true], `${n} greyed and enabled in place`));
         const valueRow = /^[A-Z][A-Za-z ]+: [A-Z0-9\u2014]/;

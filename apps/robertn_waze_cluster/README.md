@@ -148,7 +148,17 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   [above](#do-i-need-to-press-patch-or-remove-patch).
 - **Map on the whole cluster (experimental)** (CarPlay only): ticked, the
   map fills the whole instrument cluster, over the gauges, from the next
-  head-unit restart. The app then shows two black boxes as high: on the
+  head-unit restart. On iDrive 7, **Panel theme** changes the instruments
+  without restarting. **Current** keeps the existing layout and is the
+  default. **Classic** uses compact black cards. **Premium** adds arcs for
+  speed and power. **Minimalist** enlarges the speed and shows only the
+  selected gear. The three alternatives put the song title first, show a
+  progress bar without elapsed time, and show the clock without the date.
+  All keep the cluster's fixed black area clear. The theme also changes
+  the compact turn card below the arrow. It follows the shared or
+  individual map settings for the driver profile.
+
+  With **Current** the app shows two equally tall black boxes: on the
   left the speed, large, with km/h, and the song (below); on the right,
   built round the iX3 cluster's own black area there, P R N D B below
   that area (the selector's position lit in its colour: P red, R orange, N white, D green, B blue) and, above it, on an electric
@@ -476,6 +486,7 @@ Enter starts or stops a fake CarPlay stream.
 | `src/edrive_share.js` | the battery's charge and the range as the eDrive app shares them and the battery's power (`/tmp/mgu-edrive.json`, asked for in `/tmp/mgu-edrive-wanted.json`) |
 | `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption, and the song playing (HmiMediaState, and the phone's MediaPlayer for its title), over SOME/IP; the odometer; this drive's average consumption from eDrive's power |
 | `src/dashboard.js`, `src/dash_font.js`, `src/dash_font_inter.js` | the readouts over the map on the whole cluster, and their fonts: Inter Display (the song's Hebrew letters from Noto Sans Hebrew, written right to left), drawn ahead of time by `tools/make_dash_font.py` (OFL 1.1, `package/LICENSE-OFL-1.1.txt`) |
+| `src/theme_effects.js` | side panels and animated gauges for the Premium and Minimalist themes |
 | `src/dashboard_stats.js` | dashboard timer, heartbeat and instrument timing summaries |
 | `src/cluster_render_client.js`, `src/cluster_render_text.js` | copies of cluster-render's Node client (MPL-2.0) and text helper (`native/cluster-render/js/`) |
 | `src/cover_art.js`, `src/jpeg_decoder.js` | the album's cover beside the song: the head unit's JPEG for the phone's player, read and made a small rounded square; jpeg-js's decoder (BSD-3 and Apache-2.0, `LICENSE-jpeg-js.txt`) |

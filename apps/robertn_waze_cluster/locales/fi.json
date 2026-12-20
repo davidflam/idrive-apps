@@ -199,6 +199,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Päivitä Mittariston piirtäjä Store-sovelluksessa. Voit yhä käyttää mittariston karttaa.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Valitse ensin Android Auto -kohdasta Asenna korjaus. Säädä sitten zoomausta ja käännöskorttia.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Asetukset vaativat yhteensopivan Android Auto -korjauksen. Tarkista tila yllä.",
-    "Shown by the cluster": "Mittaristo näyttää"
+    "Shown by the cluster": "Mittaristo näyttää",
+    "Panel theme": "Mittariston teema",
+    "Current": "Nykyinen",
+    "Classic": "Klassinen",
+    "Premium": "Premium",
+    "Minimalist": "Minimalistinen",
+    "Choose how the instruments and cards look around the full-screen map.": "Valitse mittareiden ja korttien ulkoasu koko näytön kartan ympärillä.",
+    "Keep the current instrument and card layout.": "Säilyttää mittareiden ja korttien nykyisen asettelun.",
+    "Compact black cards around the map.": "Kompaktit mustat kortit kartan ympärillä.",
+    "Blue arcs show speed and power beside the map.": "Siniset kaaret näyttävät nopeuden ja tehon kartan vieressä.",
+    "Large speed and current gear over the map.": "Suuri nopeus ja nykyinen vaihde kartan päällä."
   }
 }

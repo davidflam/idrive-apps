@@ -199,6 +199,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Oppdater Instrumentpanel-renderer i Store. Kartet i instrumentpanelet er fortsatt tilgjengelig.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Velg først Bruk patch under Android Auto. Deretter kan du justere zoom og svingkort.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Disse innstillingene krever en kompatibel Android Auto-patch. Sjekk statusen ovenfor.",
-    "Shown by the cluster": "Vises av instrumentpanelet"
+    "Shown by the cluster": "Vises av instrumentpanelet",
+    "Panel theme": "Instrumenttema",
+    "Current": "Nåværende",
+    "Classic": "Klassisk",
+    "Premium": "Premium",
+    "Minimalist": "Minimalistisk",
+    "Choose how the instruments and cards look around the full-screen map.": "Velg utseendet på instrumenter og kort rundt kartet i fullskjerm.",
+    "Keep the current instrument and card layout.": "Beholder gjeldende oppsett for instrumenter og kort.",
+    "Compact black cards around the map.": "Kompakte svarte kort rundt kartet.",
+    "Blue arcs show speed and power beside the map.": "Blå buer viser hastighet og effekt ved siden av kartet.",
+    "Large speed and current gear over the map.": "Stor hastighet og gjeldende gir over kartet."
   }
 }

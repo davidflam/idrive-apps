@@ -199,6 +199,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Frissítse a Műszerfal-megjelenítőt a Store-ban. A térkép továbbra is elérhető a műszerfalon.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "A nagyítás és a kártya beállításához válassza az Android Auto alatt a Javítás alkalmazása lehetőséget.",
     "These settings need a compatible Android Auto patch. Check the status above.": "A beállításokhoz kompatibilis Android Auto-javítás kell. Ellenőrizze fent az állapotot.",
-    "Shown by the cluster": "A műszerfal jeleníti meg"
+    "Shown by the cluster": "A műszerfal jeleníti meg",
+    "Panel theme": "Műszerfal témája",
+    "Current": "Jelenlegi",
+    "Classic": "Klasszikus",
+    "Premium": "Prémium",
+    "Minimalist": "Minimalista",
+    "Choose how the instruments and cards look around the full-screen map.": "Válassza ki a műszerek és kártyák megjelenését a teljes képernyős térkép körül.",
+    "Keep the current instrument and card layout.": "Megtartja a műszerek és kártyák jelenlegi elrendezését.",
+    "Compact black cards around the map.": "Kompakt fekete kártyák a térkép körül.",
+    "Blue arcs show speed and power beside the map.": "Kék ívek mutatják a sebességet és a teljesítményt a térkép mellett.",
+    "Large speed and current gear over the map.": "Nagy sebességérték és aktuális fokozat a térkép felett."
   }
 }

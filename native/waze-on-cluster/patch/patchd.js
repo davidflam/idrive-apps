@@ -503,10 +503,18 @@ function saveMapSettings(sock, ev, settings, what) {
     var m = pendingSave();
     Object.keys(settings).forEach(function (k) { m.settings[k] = settings[k]; });
     m.asked.push({ sock: sock, ev: ev, keys: Object.keys(settings), what: what });
+    /* The first non-default shared theme needs a profile file even when no
+     * driver has selected Own settings. */
+    if (profiles && settings.theme && settings.theme !== 'original' && !profilesKept(profiles)) {
+        profiles.shared = mapSettingsNow();
+    }
     /* the set in effect, while PROFILES_FILE keeps it, keeps them */
     if (profiles && profilesKept(profiles) && Object.keys(settings).length) {
         var e = Object.assign({}, profileEntry(profiles) || mapSettingsNow());
-        Object.keys(settings).forEach(function (k) { e[k] = settings[k]; });
+        Object.keys(settings).forEach(function (k) {
+            if (k === 'theme' && settings[k] === 'original') delete e[k];
+            else e[k] = settings[k];
+        });
         if (profiles.active) profiles.own[profiles.active] = e; else profiles.shared = e;
         m.profiles = true;
     }
@@ -519,9 +527,14 @@ function flushMapSettings() {
     mapSave = null;
     clearTimeout(m.timer);
     var keys = Object.keys(m.settings);
+    var mapKeys = keys.filter(function (k) { return MAP_KEYS.indexOf(k) >= 0; });
     var whats = m.asked.map(function (a) { return a.what; }).filter(function (w, i, all) { return w && all.indexOf(w) === i; }).join(', ');
     if (m.profiles) try { saveFile(PROFILES_FILE, profilesText(profiles)); } catch (e) { err = e; log('saving the driver profiles failed: ' + e.message); }
-    if (!err && keys.length) try { rewriteConf(MAP_STATE, m.settings, []); } catch (e) { err = e; log('saving ' + (whats || 'the map settings') + ' failed: ' + e.message); }
+    if (!err && mapKeys.length) {
+        var mapValues = {};
+        mapKeys.forEach(function (k) { mapValues[k] = m.settings[k]; });
+        try { rewriteConf(MAP_STATE, mapValues, []); } catch (e) { err = e; log('saving ' + (whats || 'the map settings') + ' failed: ' + e.message); }
+    }
     if (!err && keys.length) log(whats + ': ' + keys.map(function (k) { return k + ' ' + m.settings[k]; }).join(', ') + ' (saved for the next start)');
     if (err) saveLater(m.settings, m.profiles);
     else {
@@ -568,6 +581,7 @@ var PROFILES_FILE = path.join(STATE_DIR, 'profiles.json');
 var PROFILE_ID = /^[A-Za-z0-9][A-Za-z0-9._:@+={}-]{0,127}$/;
 var MAX_OWN = 16;
 var MAP_DEFAULTS = { cluster: 1, hud: 0, hud_width_pct: 0, hud_offset_x: 0, hud_offset_y: 0, hud_keep_shown: 0 };
+var DASHBOARD_THEMES = ['original', 'classic', 'premium', 'minimal'];
 var profiles = null;          /* PROFILES_FILE as read at the start, and changed since */
 var currentProfile;           /* the profile the app last told (null: none; undefined: not told since the start) */
 var restored = false;         /* MAP_STATE written from PROFILES_FILE at the start, not yet told to the app */
@@ -576,6 +590,7 @@ function profileIdOk(id) { return typeof id === 'string' && PROFILE_ID.test(id);
 /* A profile as the log names it: a short hash, not the account reference. */
 function profileTag(id) { return id ? require('crypto').createHash('sha256').update(id).digest('hex').slice(0, 8) : 'none'; }
 function profilesInUse(p) { return Object.keys(p.own).length > 0; }
+function dashboardTheme(s) { return s && DASHBOARD_THEMES.indexOf(s.theme) >= 0 ? s.theme : 'original'; }
 /* PROFILES_FILE keeps the set in effect: a profile has its own settings, or
  * the shared ones wait to be in MAP_STATE. */
 function profilesKept(p) { return profilesInUse(p) || !!p.shared; }
@@ -592,6 +607,10 @@ function profileSettings(o) {
         if (v === null || !mapValueOk(k, v)) return null;
         s[k] = Number(v);
     }
+    if ('theme' in o) {
+        if (DASHBOARD_THEMES.indexOf(o.theme) < 0) return null;
+        if (o.theme !== 'original') s.theme = o.theme;
+    }
     return s;
 }
 /* The settings MAP_STATE holds and what waits to be written there, the
@@ -602,7 +621,15 @@ function mapSettingsNow() {
     if (mapSave) MAP_KEYS.forEach(function (k) { if (k in mapSave.settings) s[k] = mapSave.settings[k]; });
     return s;
 }
-function sameSettings(a, b) { return MAP_KEYS.every(function (k) { return a[k] === b[k]; }); }
+function sameSettings(a, b) {
+    return MAP_KEYS.every(function (k) { return a[k] === b[k]; }) && dashboardTheme(a) === dashboardTheme(b);
+}
+function sameMapSettings(a, b) { return MAP_KEYS.every(function (k) { return a[k] === b[k]; }); }
+function mapSettingsOnly(s) {
+    var out = {};
+    MAP_KEYS.forEach(function (k) { out[k] = s[k]; });
+    return out;
+}
 function readProfiles() {
     var p = { shared: null, own: Object.create(null), active: null }, j = null;
     try { j = JSON.parse(fs.readFileSync(PROFILES_FILE, 'utf8')); } catch (e) {
@@ -634,9 +661,9 @@ function profilesText(p) {
 function loadProfiles() {
     profiles = readProfiles();
     var want = profileEntry(profiles);
-    if (want && !sameSettings(want, mapSettingsNow())) {
+    if (want && !sameMapSettings(want, mapSettingsNow())) {
         try {
-            rewriteConf(MAP_STATE, want, []);
+            rewriteConf(MAP_STATE, mapSettingsOnly(want), []);
             restored = true;
             log('driver profiles: the map settings of ' + (profiles.active ? 'driver profile ' + profileTag(profiles.active) : 'the shared settings') +
                 ' written again from ' + PROFILES_FILE);
@@ -652,7 +679,7 @@ function loadProfiles() {
  * are MAP_STATE's alone from here on. Kept, and tried again, while
  * PROFILES_FILE cannot be written. */
 function dropShared() {
-    if (!profiles || profilesInUse(profiles) || !profiles.shared) return;
+    if (!profiles || profilesInUse(profiles) || !profiles.shared || dashboardTheme(profiles.shared) !== 'original') return;
     var shared = profiles.shared;
     profiles.shared = null;
     try { saveFile(PROFILES_FILE, profilesText(profiles)); } catch (e) {
@@ -722,7 +749,7 @@ function profileCmd(msg, sock) {
  * null. A write without "profile" (an app before it, or one while no
  * driver has own settings) is saved only while no driver has own settings:
  * the shared settings are then the only ones. */
-var MAP_CMDS = ['cluster', 'hud', 'hud-size', 'hud-pos', 'hud-keep-shown'];
+var MAP_CMDS = ['cluster', 'hud', 'hud-size', 'hud-pos', 'hud-keep-shown', 'theme'];
 function ownSettings() { return !!profiles && profilesInUse(profiles); }
 function mapWriteRefusal(msg) {
     if (!('profile' in msg)) return ownSettings() ? 'drivers have their own map settings: update Maps on cluster' : null;
@@ -3352,6 +3379,14 @@ function handle(line, sock) {
     if (msg.cmd === 'hud-keep-shown') {
         if (msg.on !== 0 && msg.on !== 1) { reply(sock, { ev: 'hud-keep-shown-reply', ok: false, reason: 'on must be 0 or 1' }); return; }
         saveMapSettings(sock, 'hud-keep-shown-reply', { hud_keep_shown: msg.on }, 'the HUD map over pop-ups');
+        return;
+    }
+    if (msg.cmd === 'theme') {
+        if (DASHBOARD_THEMES.indexOf(msg.theme) < 0) {
+            reply(sock, { ev: 'theme-reply', ok: false, reason: 'unknown dashboard theme' });
+            return;
+        }
+        saveMapSettings(sock, 'theme-reply', { theme: msg.theme }, 'the dashboard theme');
         return;
     }
     /* CarPlay's cluster map view: not an operation on carplay either. */

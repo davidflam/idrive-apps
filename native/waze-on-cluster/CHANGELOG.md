@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Remember the panel theme with the driver's map settings. Match the
+compact turn card below the arrow to the selected full-screen theme.
+
 Record the raw ACC candidates in a dedicated bounded two-file trace, outside
 the general diagnostic-note quota, and include both files in Save logs.
 

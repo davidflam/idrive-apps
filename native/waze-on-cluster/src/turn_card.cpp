@@ -274,7 +274,8 @@ float arc_in(float fx, float fy, const Icon::Arc &a)
 /* m's icon, drawn size x size pixels (48: the icon's own units) at ox, oy:
  * each pixel's centre taken back to the 48x48 drawing, and each edge's
  * distance to pixels again, so a smaller icon stays as smooth. */
-void draw_icon(Canvas *c, const Maneuver &m, int ox, int oy, int size)
+void draw_icon(Canvas *c, const Maneuver &m, int ox, int oy, int size, uint8_t wr = 255, uint8_t wg = 255,
+               uint8_t wb = 255, uint8_t gr = 118, uint8_t gg = 126, uint8_t gb = 140)
 {
     bool mirror = false;
     const Icon ic = icon_of(m, &mirror);
@@ -321,9 +322,9 @@ void draw_icon(Canvas *c, const Maneuver &m, int ox, int oy, int size)
             /* grey under white: a road not taken shows only where the way
              * to go does not */
             if (grey > 0)
-                c->blend(ox + x, oy + y, 118, 126, 140, grey);
+                c->blend(ox + x, oy + y, gr, gg, gb, grey);
             if (white > 0)
-                c->blend(ox + x, oy + y, 255, 255, 255, white);
+                c->blend(ox + x, oy + y, wr, wg, wb, white);
         }
     }
 }
@@ -404,13 +405,30 @@ bool maneuver_kind(const std::string &name, Maneuver::Kind *out)
     return false;
 }
 
+bool turn_card_theme(const std::string &name, TurnCardTheme *out)
+{
+    static const struct {
+        const char *name;
+        TurnCardTheme theme;
+    } themes[] = {{"original", TurnCardTheme::Original},
+                  {"classic", TurnCardTheme::Classic},
+                  {"premium", TurnCardTheme::Premium},
+                  {"minimal", TurnCardTheme::Minimal}};
+    for (const auto &t : themes)
+        if (name == t.name) {
+            *out = t.theme;
+            return true;
+        }
+    return false;
+}
+
 void turn_card_size(bool compact, bool large, unsigned *w, unsigned *h)
 {
     *w = large ? kTurnCardLargeW : kTurnCardW;
     *h = large ? (compact ? kTurnCardLargeCompactH : kTurnCardLargeH) : (compact ? kTurnCardCompactH : kTurnCardH);
 }
 
-void render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compact, bool large)
+void render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compact, bool large, TurnCardTheme theme)
 {
     unsigned cw, h;
     turn_card_size(compact, large, &cw, &h);
@@ -422,15 +440,32 @@ void render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compac
      * large one */
     const float scale = large ? (float)kTurnCardLargeW / kTurnCardW : 1.0f;
     auto S = [scale](int v) { return (int)std::lround(v * scale); };
+    /* Themes are deliberately limited to the compact card over the whole
+     * panel. Its 504x48 geometry remains unchanged, preserving the phone's
+     * negotiated safe area and the y=624 instrument band. */
+    const bool themed = compact && large && theme != TurnCardTheme::Original;
     /* the plate: dark, a little see-through, its corners rounded */
-    const float rad = S(compact ? 10 : 12);
+    const float rad = themed && theme == TurnCardTheme::Premium ? 13 : S(compact ? 10 : 12);
     for (int y = 0; y < (int)h; y++)
         for (int x = 0; x < (int)cw; x++) {
             const float fx = x + 0.5f, fy = y + 0.5f;
             const float cx = fx < rad ? rad : fx > cw - rad ? cw - rad : fx;
             const float cy = fy < rad ? rad : fy > h - rad ? h - rad : fy;
             const float d = std::sqrt((fx - cx) * (fx - cx) + (fy - cy) * (fy - cy));
-            c.blend(x, y, 16, 20, 28, edge(rad - d) * 0.88f);
+            const float inside = edge(rad - d);
+            if (!themed || theme == TurnCardTheme::Classic) {
+                c.blend(x, y, themed ? 5 : 16, themed ? 9 : 20, themed ? 14 : 28,
+                        inside * (themed ? 0.98f : 0.88f));
+            } else if (theme == TurnCardTheme::Premium) {
+                const float t = x / (float)(cw - 1);
+                c.blend(x, y, (uint8_t)(9 - 2 * t), (uint8_t)(48 - 26 * t), (uint8_t)(78 - 40 * t), inside * 0.97f);
+                if (inside > 0 && d > rad - 1.4f)
+                    c.blend(x, y, 91, 186, 224, inside * 0.45f);
+            } else {
+                const float nx = std::fabs((x + 0.5f) - cw / 2.0f) / (cw / 2.0f);
+                const float fade = nx < 0.45f ? 0.94f : nx >= 1 ? 0 : 0.94f * (1 - nx) / 0.55f;
+                c.blend(x, y, 3, 11, 23, fade);
+            }
         }
     const CardFont &df = large ? card_font_distance_large() : card_font_distance();
     const CardFont &rf = large ? card_font_road_large() : card_font_road();
@@ -449,7 +484,11 @@ void render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compac
     if (compact) {
         /* one line: the arrow smaller, then the distance in bold and the
          * road after it, on one baseline */
-        draw_icon(&c, m, S(6), S(3), S(28));
+        if (themed && theme != TurnCardTheme::Classic)
+            draw_icon(&c, m, S(6), S(3), S(28), theme == TurnCardTheme::Premium ? 185 : 76,
+                      theme == TurnCardTheme::Premium ? 244 : 213, 255, 72, 115, 136);
+        else
+            draw_icon(&c, m, S(6), S(3), S(28));
         const int tx = S(42), base = S(25);
         int dw = 0, rw = 0;
         card_line(df, m.distance, 999, &dw);

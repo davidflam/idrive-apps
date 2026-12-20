@@ -199,6 +199,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Ενημερώστε τη Μηχανή απόδοσης πίνακα οργάνων στο Store. Ο χάρτης οργάνων παραμένει διαθέσιμος.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Στο Android Auto επιλέξτε «Εφαρμογή διόρθωσης» για να ρυθμίσετε το ζουμ και την κάρτα στροφής.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Απαιτείται συμβατή διόρθωση Android Auto. Ελέγξτε την κατάσταση πιο πάνω.",
-    "Shown by the cluster": "Εμφανίζεται από τον πίνακα οργάνων"
+    "Shown by the cluster": "Εμφανίζεται από τον πίνακα οργάνων",
+    "Panel theme": "Θέμα πίνακα οργάνων",
+    "Current": "Τρέχον",
+    "Classic": "Κλασικό",
+    "Premium": "Premium",
+    "Minimalist": "Μινιμαλιστικό",
+    "Choose how the instruments and cards look around the full-screen map.": "Επιλέξτε την εμφάνιση των οργάνων και των καρτών γύρω από τον χάρτη πλήρους οθόνης.",
+    "Keep the current instrument and card layout.": "Διατηρεί την τρέχουσα διάταξη οργάνων και καρτών.",
+    "Compact black cards around the map.": "Μικρές μαύρες κάρτες γύρω από τον χάρτη.",
+    "Blue arcs show speed and power beside the map.": "Μπλε τόξα δείχνουν ταχύτητα και ισχύ δίπλα στον χάρτη.",
+    "Large speed and current gear over the map.": "Μεγάλη ταχύτητα και τρέχουσα σχέση πάνω στον χάρτη."
   }
 }

@@ -199,6 +199,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Aktualisieren Sie den Kombi-Renderer im Store. Die Karte im Kombi bleibt verfügbar.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Unter Android Auto zuerst „Patchen“ wählen. Dann lassen sich Zoom und Abbiegekarte einstellen.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Diese Einstellungen erfordern einen kompatiblen Android Auto-Patch. Den Status oben prüfen.",
-    "Shown by the cluster": "Vom Kombi angezeigt"
+    "Shown by the cluster": "Vom Kombi angezeigt",
+    "Panel theme": "Instrumentendesign",
+    "Current": "Aktuell",
+    "Classic": "Klassisch",
+    "Premium": "Premium",
+    "Minimalist": "Minimalistisch",
+    "Choose how the instruments and cards look around the full-screen map.": "Wählen Sie das Aussehen der Instrumente und Karten rund um die Vollbildkarte.",
+    "Keep the current instrument and card layout.": "Behält die aktuelle Anordnung von Instrumenten und Karten bei.",
+    "Compact black cards around the map.": "Kompakte schwarze Karten rund um die Karte.",
+    "Blue arcs show speed and power beside the map.": "Blaue Bögen zeigen Geschwindigkeit und Leistung neben der Karte.",
+    "Large speed and current gear over the map.": "Große Geschwindigkeit und aktueller Gang über der Karte."
   }
 }

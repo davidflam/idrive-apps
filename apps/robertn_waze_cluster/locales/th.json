@@ -199,6 +199,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "อัปเดตตัวเรนเดอร์หน้าปัดใน Store แผนที่หน้าปัดยังใช้ได้",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "เลือกใช้แพตช์ใน Android Auto เพื่อตั้งค่าซูมและการ์ดเลี้ยว",
     "These settings need a compatible Android Auto patch. Check the status above.": "ต้องใช้แพตช์ Android Auto ที่รองรับ ตรวจสอบสถานะด้านบน",
-    "Shown by the cluster": "แสดงโดยแผงหน้าปัด"
+    "Shown by the cluster": "แสดงโดยแผงหน้าปัด",
+    "Panel theme": "ธีมแผงหน้าปัด",
+    "Current": "ปัจจุบัน",
+    "Classic": "คลาสสิก",
+    "Premium": "พรีเมียม",
+    "Minimalist": "มินิมอล",
+    "Choose how the instruments and cards look around the full-screen map.": "เลือกรูปลักษณ์ของมาตรวัดและการ์ดรอบแผนที่แบบเต็มหน้าจอ",
+    "Keep the current instrument and card layout.": "คงรูปแบบมาตรวัดและการ์ดปัจจุบันไว้",
+    "Compact black cards around the map.": "การ์ดสีดำขนาดกะทัดรัดรอบแผนที่",
+    "Blue arcs show speed and power beside the map.": "ส่วนโค้งสีน้ำเงินแสดงความเร็วและกำลังข้างแผนที่",
+    "Large speed and current gear over the map.": "แสดงความเร็วและเกียร์ปัจจุบันขนาดใหญ่เหนือแผนที่"
   }
 }

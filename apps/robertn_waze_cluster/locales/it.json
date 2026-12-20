@@ -199,6 +199,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Aggiorna Renderer del quadro nello Store. La mappa nel quadro resta disponibile.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Seleziona Applica patch in Android Auto per regolare lo zoom e la scheda di svolta.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Queste impostazioni richiedono una patch Android Auto compatibile. Controlla lo stato sopra.",
-    "Shown by the cluster": "Mostrata dal quadro strumenti"
+    "Shown by the cluster": "Mostrata dal quadro strumenti",
+    "Panel theme": "Tema del quadro strumenti",
+    "Current": "Attuale",
+    "Classic": "Classico",
+    "Premium": "Premium",
+    "Minimalist": "Minimalista",
+    "Choose how the instruments and cards look around the full-screen map.": "Scegli l’aspetto di strumenti e schede intorno alla mappa a schermo intero.",
+    "Keep the current instrument and card layout.": "Mantiene la disposizione attuale di strumenti e schede.",
+    "Compact black cards around the map.": "Schede nere compatte intorno alla mappa.",
+    "Blue arcs show speed and power beside the map.": "Archi blu mostrano velocità e potenza accanto alla mappa.",
+    "Large speed and current gear over the map.": "Velocità e marcia attuale grandi sopra la mappa."
   }
 }

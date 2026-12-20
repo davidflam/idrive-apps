@@ -4,7 +4,8 @@
  * The readouts over the map when it fills the whole cluster ("Map on the
  * whole cluster", the render's cluster_target = panel), drawn through
  * cluster-render (cluster_render_client.js, text and effect layers) on the
- * 1920x720 panel:
+ * 1920x720 panel. The original layout is described here. The optional
+ * themes in panelLayout share its data, visibility checks and timing.
  *   - in a black rounded box on the left: the speed, large, km/h under
  *     it, and, under a faint line, the song playing, as the head unit
  *     shows it (HmiMediaState), with the phone's title (vehicle_data.js):
@@ -39,6 +40,7 @@
 'use strict';
 
 const { interGlyphs } = require('./dash_font.js');
+const { THEMES, sideEffect } = require('./theme_effects.js');
 const { DashboardStats } = require('./dashboard_stats.js');
 const i18n = require('./i18n.js');
 
@@ -329,7 +331,7 @@ function songFit(text, w) {
  * two names as they came), cover (its cover's file, or '') }, each line
  * cut with "..." to the room; a song of one line in bottom alone; null
  * with none. */
-function songLayout(r) {
+function songLayout(r, layout = ORIGINAL_SONG) {
     if (!r || typeof r.value !== 'string') {
         return null;
     }
@@ -343,9 +345,9 @@ function songLayout(r) {
     if (!bottom) {
         return null;
     }
-    const room = SONG_ROOM * SONG_TEXT_H_FONT / SONG_TEXT_H;
-    top = songVisual(songFit(top, room));
-    bottom = songVisual(songFit(bottom, room));
+    const room = layout.room * SONG_TEXT_H_FONT;
+    top = songVisual(songFit(top, room / layout.artistH));
+    bottom = songVisual(songFit(bottom, room / layout.h));
     return { top: top, bottom: bottom, song: parts[0] + '\n' + (parts[1] || ''), cover: parts[3] || '' };
 }
 
@@ -492,8 +494,8 @@ function powerTenths(r, kw) {
 function powerText(r, kw, mark) {
     return powerLabel(powerTenths(r, kw), mark);
 }
-function powerLabel(k, mark) {
-    return k === null ? ' ' : (k < 0 ? '-' : '') + Math.abs(k).toFixed(1).replace('.', mark === '.' ? '.' : ',') + ' kW';
+function powerLabel(k, mark, unit = true) {
+    return k === null ? ' ' : (k < 0 ? '-' : '') + Math.abs(k).toFixed(1).replace('.', mark === '.' ? '.' : ',') + (unit ? ' kW' : '');
 }
 function powerRegen(r, kw) {
     const k = powerTenths(r, kw);
@@ -599,6 +601,82 @@ const SPEED_ITEM = ITEMS.find((it) => it.key === 'speed');
 const POWER_ITEM = ITEMS.find((it) => it.key === 'power');
 const SLOW_ITEMS = ITEMS.filter((it) => it.key !== 'speed' && it.key !== 'power');
 
+/* A theme changes geometry, never the source or freshness of a reading.
+ * Keep the centre clear for the map and turn card. No text or moving
+ * detail in x 1400..1615, y 310..450, including the iX3 mask's margin. */
+const ORIGINAL_SONG = { x: SONG.x, y: SONG.y, titleX: SONG_TITLE_X, room: SONG_ROOM,
+    artist: SONG_TOP_Y, title: SONG_BOTTOM_Y, one: SONG_ONE_Y, h: SONG_TEXT_H, artistH: SONG_TEXT_H, bar: SONG_BAR };
+function compactSong(x, y, w) {
+    const gap = SONG_COVER + SONG_COVER_GAP;
+    return { x, y, titleX: x + gap, room: w - gap, artist: y + 34, title: y, one: y + 16, h: 32, artistH: 26,
+        bar: { x: x - 6, y: y + 70, w: w + 12, h: 14 } };
+}
+function boxLayer(b) {
+    return Object.assign({ fs: boxFs(b.w, b.h) }, b);
+}
+function rect(x, y, w, h) { return { x, y, w, h }; }
+
+const BATTERY_FS = 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
+    'void main(){vec2 p=v_uv*vec2(54.0,28.0);vec2 q=abs(p-vec2(24.0,14.0));' +
+    'float d=max(q.x-23.0,q.y-13.0);float outline=1.0-smoothstep(0.6,1.6,abs(d));' +
+    'float tip=step(49.0,p.x)*step(q.y,6.0);float fill=step(d,-3.0)*step(p.x,4.0+40.0*u_level);' +
+    'gl_FragColor=vec4(mix(vec3(0.78),vec3(0.3,0.78,1.0),fill),max(fill,max(tip,outline)));}';
+
+function panelLayout(theme) {
+    if (theme === 'original') {
+        return { theme, sides: BOXES.map(boxLayer), lines: [SONG_LINE], cover: COVER_TEXT,
+            items: ITEMS, slow: SLOW_ITEMS, power: POWER_ITEM, bar: POWER_BAR,
+            song: ORIGINAL_SONG, accX: LEFT.x + LEFT.w / 2, accY: ACC_Y };
+    }
+    const classic = theme === 'classic', premium = theme === 'premium';
+    const sides = classic ? [270, 1370].map((x) => boxLayer(rect(x, 132, 280, 389)))
+        : [sideEffect(theme, false), sideEffect(theme, true)];
+    // Skip map blocks only well inside opaque pixels. The minimal fades
+    // need the map behind them, except where the cluster itself is black.
+    const opaque = classic ? sides.map((b) => coverOf(b.x + 12, b.y + 12, b.x + b.w - 12, b.y + b.h - 12))
+        : premium ? sides.map((b) => coverOf(b.x + 60, b.y + 75, b.x + 317, b.y + 355))
+            : [coverOf(1410, 320, 1605, 440)];
+    const cover = opaque.concat(COVER.slice(BOXES.length)).map((r) => [r.x, r.y, r.w, r.h].join(',')).join(';');
+    const positions = {
+        speed: classic ? rect(276, 148, 268, 132) : premium ? rect(257, 195, 240, 119) : rect(102, 179, 356, 178),
+        speedUnit: classic ? rect(350, 277, 120, 36) : premium ? rect(317, 314, 120, 32) : rect(220, 353, 120, 38),
+        power: classic ? rect(1374, 174, 272, 53) : premium ? rect(1426, 206, 234, 68) : rect(1420, 189, 310, 80),
+        battery: rect(148, 663, 102, 36), range: rect(256, 663, 128, 36),
+        consumption: rect(382, 663, 76, 36), consumptionUnit: rect(466, 675, 118, 21),
+        clock: rect(1480, 661, 140, 40), temperature: rect(1696, 663, 124, 36)
+    };
+    if (classic || premium) {
+        positions.powerMin = classic ? rect(1392, 277, 60, 24) : rect(1422, 282, 55, 22);
+        positions.powerMax = classic ? rect(1568, 277, 60, 24) : rect(1609, 282, 55, 22);
+        if (classic) positions.powerZero = rect(1453, 277, 40, 24);
+        STAGES.forEach((st, i) => {
+            positions['stage' + st] = rect((classic ? 1510 : 1543) + (i - 2) * 48 - 24, classic ? 459 : 456, 48, 48);
+        });
+    }
+    const items = ITEMS.filter((it) => positions[it.key]).map((it) => Object.assign({}, it, { rect: positions[it.key] }));
+    const power = items.find((it) => it.key === 'power');
+    const clock = items.find((it) => it.key === 'clock');
+    clock.text = (v) => clockText(v.reading('clock'), v.now ? v.now() : Date.now()).slice(-5);
+    let unit;
+    if (!classic) {
+        power.text = (v, shown) => powerLabel(shown.kw, shown.decimal, false);
+        unit = { key: 'powerUnit', font: 'small', rect: rect(premium ? 1503 : 1535, 277, 80, 30),
+            text: (v, shown) => shown.kw === null ? ' ' : 'kW', color: () => LABEL };
+        items.push(unit);
+    }
+    if (theme === 'minimal') {
+        items.push({ key: 'stage', font: 'small', rect: rect(1643, 351, 96, 68),
+            text: (v) => stageOf(v.reading('gear')) || '-',
+            color: (v) => STAGE_COLORS[stageOf(v.reading('gear'))] || WHITE });
+    }
+    return { theme, sides, cover, items, power, unit,
+        slow: items.filter((it) => it.key !== 'speed' && it !== power && it !== unit),
+        lines: classic ? [rect(298, 393, 224, 2), rect(1398, 453, 224, 2)] : [],
+        bar: classic ? rect(1386, 238, 248, 40) : null,
+        song: classic ? compactSong(296, 417, 228) : premium ? compactSong(260, 426, 236) : compactSong(169, 516, 235),
+        accX: classic ? 410 : premium ? 377 : 284, accY: classic ? 331 : premium ? 362 : 406 };
+}
+
 class Dashboard {
     /* options: control (WazeClusterControl: renderStatus, holdRender,
      * sendDash), vehicle (VehicleData), makeRender (() => a
@@ -608,6 +686,7 @@ class Dashboard {
      * CoverArt, cover_art.js), log, now, setInterval, clearInterval. */
     constructor(options) {
         const o = options || {};
+        this._layout = panelLayout('original');
         this._control = o.control;
         this._vehicle = o.vehicle;
         this._log = o.log || { info() {}, warn() {} };
@@ -650,6 +729,20 @@ class Dashboard {
         this._shown = null;     /* the layers asked visible */
         this.live = false;      /* the last word to the render */
         this._why = '';
+    }
+
+    theme() { return this._layout.theme; }
+
+    setTheme(value) {
+        const theme = THEMES.includes(value) ? value : 'original';
+        if (theme === this.theme()) return;
+        const layout = panelLayout(theme);
+        // Revoke the old cover before disposing its layers. Only a fresh
+        // all-shown report on the new connection can restore full screen.
+        this._say(false, 'changing instrument theme');
+        this._undraw();
+        this._layout = layout;
+        if (this._timer) this.tick();
     }
 
     start() {
@@ -774,7 +867,8 @@ class Dashboard {
         else if (!this._stats) this._stats = new DashboardStats(this._now());
         if (live || this.live) {
             try {
-                this._control.sendDash(live, live ? COVER_TEXT : '', live ? this._stats.heartbeat(this._now()) : undefined);
+                this._control.sendDash(live, live ? this._layout.cover : '',
+                    live ? this._stats.heartbeat(this._now()) : undefined, this.theme());
                 if (live) this._heartbeatAt = this._now();
             } catch (e) {
                 /* the render's own timeout puts the gauges back */
@@ -800,7 +894,8 @@ class Dashboard {
             return;
         }
         try {
-            const l = songLayout(this._vehicle.reading('song'));
+            const m = this._layout.song;
+            const l = songLayout(this._vehicle.reading('song'), m);
             this._cover.want(l ? l.cover : null, l ? l.song : null);
             const art = l && s.cover ? this._cover.current() : null;
             if (art && art.version !== s.coverVersion && this._cr.pixels(s.cover, null, art.rgba)) {
@@ -814,18 +909,19 @@ class Dashboard {
                 if (l) {
                     s.artist.set(l.top);
                     s.title.set(l.bottom);
-                    this._cr.set(s.title.ref, { y: l.top ? SONG_BOTTOM_Y : SONG_ONE_Y });
+                    this._cr.set(s.title.ref, { y: l.top ? m.title : m.one });
                 }
             }
-            const g = s.bar && s.time ? songProgressLayout(l, l ? this._progress() : null) : null;
+            const g = s.bar ? songProgressLayout(l, l ? this._progress() : null) : null;
             if (g) {
+                if (!s.time) g.barLevel = 1;
                 const bar = Math.round(g.barLevel * 10000) / 10000 + ' ' + Math.round(g.pos * 1000) / 1000;
                 if (bar !== s.barKey) {
                     s.barKey = bar;
                     this._cr.uniform(s.bar, 'u_level', [g.barLevel]);
                     this._cr.uniform(s.bar, 'u_pos', [g.pos]);
                 }
-                if (g.text !== s.timeText) {
+                if (s.time && g.text !== s.timeText) {
                     s.timeText = g.text;
                     s.time.set(g.text);
                 }
@@ -962,13 +1058,13 @@ class Dashboard {
                     this._cr.uniform(a.icon, 'u_on', [s.on ? 1 : 0]);
                     if (s.speed === null) {
                         /* the icon alone, centred */
-                        this._cr.set(a.icon, { x: Math.round(LEFT.x + (LEFT.w - ACC_ICON_W) / 2) });
+                        this._cr.set(a.icon, { x: Math.round(this._layout.accX - ACC_ICON_W / 2) });
                     } else {
                         a.speed.set(s.speed);
                         a.speed.color(s.on ? ACC_ON : LABEL);
                         const sw = a.font.measure(s.speed, ACC_SPEED_H, 0).width;
                         const uw = a.font.measure('km/h', ACC_UNIT_H, 0).width;
-                        const x = Math.round(LEFT.x + (LEFT.w - (ACC_ICON_W + ACC_ICON_GAP + sw + ACC_UNIT_GAP + uw)) / 2);
+                        const x = Math.round(this._layout.accX - (ACC_ICON_W + ACC_ICON_GAP + sw + ACC_UNIT_GAP + uw) / 2);
                         this._cr.set(a.icon, { x: x });
                         this._cr.set(a.speed.ref, { x: x + ACC_ICON_W + ACC_ICON_GAP });
                         this._cr.set(a.unit.ref, { x: Math.round(x + ACC_ICON_W + ACC_ICON_GAP + sw + ACC_UNIT_GAP) });
@@ -1069,6 +1165,9 @@ class Dashboard {
         const wall = stats ? (v.now ? v.now() : Date.now()) : 0;
         const shown = { speed, previousSpeed: this._lastSpeed };
         const changed = this._writeItem(SPEED_ITEM, shown);
+        if (this._bars.speed) {
+            this._writeBar('speed', speed ? Math.min(1, Math.max(0, Number(this._labels.speed) / 240)) : -1);
+        }
         const visible = this._shown && this._cr.ready && this._cr.texts;
         this._lastSpeed = visible ? this._labels.speed : undefined;
         const powerStart = this._now();
@@ -1081,12 +1180,13 @@ class Dashboard {
         let written = false;
         if (!fastOnly || shown.kw !== this._lastPowerKw) {
             shown.decimal = decimalMark(this._language());
-            written = this._writeItem(POWER_ITEM, shown);
+            written = this._writeItem(this._layout.power, shown);
+            if (this._layout.unit) this._writeItem(this._layout.unit, shown);
         }
         this._lastPowerKw = shown.kw;
         if (stats) stats.power.record(power, wall + powerStart - start, this._now() - powerStart, written);
         if (!fastOnly) {
-            SLOW_ITEMS.forEach((it) => this._writeItem(it, shown));
+            this._layout.slow.forEach((it) => this._writeItem(it, shown));
             this._writeBar('range', rangeLevel(v.reading('battery')));
             this._writeMode();
             this._writeOdo();
@@ -1133,27 +1233,34 @@ class Dashboard {
         this._odo = null;
         this._nerd = null;
         this._acc = null;
-        const required = BOXES.map((b) => cr.effect({ target: 'panel', klass: 'overlay', x: b.x, y: b.y, w: b.w, h: b.h,
-            fs: boxFs(b.w, b.h), visible: false })).concat([cr.effect({ target: 'panel', klass: 'overlay', x: BAND.x, y: BAND.y,
-            w: BAND.w, h: BAND.h, fs: BAND_FS, visible: false }), cr.effect(Object.assign({ target: 'panel', klass: 'overlay', z: 1,
-            fs: LINE_FS, visible: false }, SONG_LINE))]);
-        const bar = (r, fs) => cr.effect(Object.assign({ target: 'panel', klass: 'overlay', z: 1, fs: fs(r.w, r.h), visible: false }, r));
-        this._bars = { range: bar(RANGE_BAR, rangeBarFs), power: bar(POWER_BAR, powerBarFs) };
+        const layout = this._layout;
+        const effect = (r, fs, z) => cr.effect(Object.assign({ target: 'panel', klass: 'overlay',
+            visible: false, fs, z }, r));
+        const required = layout.sides.map((b) => effect(b, b.fs, 0));
+        required.push(effect(BAND, BAND_FS, 0));
+        layout.lines.forEach((line) => required.push(effect(line, LINE_FS, 1)));
+        this._bars = {
+            range: layout.theme === 'original' ? effect(RANGE_BAR, rangeBarFs(RANGE_BAR.w, RANGE_BAR.h), 1)
+                : effect(rect(82, 667, 54, 28), BATTERY_FS, 1),
+            power: layout.bar ? effect(layout.bar, powerBarFs(layout.bar.w, layout.bar.h), 1) : required[1]
+        };
+        if (layout.theme === 'premium') this._bars.speed = required[0];
         this._levels = {};
         this._lastPowerKw = undefined;
         this._lastSpeed = undefined;
         this._powerHistory = null;
         this._powerAnim = 0;
         this._powerStatic = false;
-        required.push(this._bars.range, this._bars.power);
+        required.push(this._bars.range);
+        if (layout.bar) required.push(this._bars.power);
         this._texts = {};
-        ITEMS.forEach((it) => {
+        layout.items.forEach((it) => {
             const c = it.color ? it.color(this._vehicle) : WHITE;
             this._colors[it.key] = c;
             this._texts[it.key] = this._makeText(cr, this._fonts[it.font], refs[it.font], Object.assign({ target: 'panel',
                 klass: 'overlay', z: 1, align: it.align || 'center', maxGlyphs: it.maxGlyphs || 16, color: c, visible: false }, it.rect));
         });
-        this._required = required.concat(ITEMS.map((it) => this._texts[it.key] && this._texts[it.key].ref));
+        this._required = required.concat(layout.items.map((it) => this._texts[it.key] && this._texts[it.key].ref));
         this._drawSong(cr, refs.small);
         this._drawAcc(cr, refs.small);
         cr.connect();
@@ -1167,23 +1274,24 @@ class Dashboard {
         try {
             const font = this._makeFont('TEXT');
             const ref = font.asset(cr, 'panel');
-            const text = (y, color) => this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2,
-                align: 'left', maxGlyphs: 64, color: color, visible: false, x: SONG_TITLE_X, y: y, w: SONG_ROOM, h: SONG_TEXT_H });
+            const m = this._layout.song;
+            const text = (y, color, h) => this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2,
+                align: 'left', maxGlyphs: 64, color: color, visible: false, x: m.titleX, y: y, w: m.room, h: h });
             const note = this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2, align: 'center', maxGlyphs: 1,
-                color: SONG_DIM, visible: false, x: SONG.x, y: SONG.y + (SONG_COVER - SONG_NOTE_H) / 2, w: SONG_COVER, h: SONG_NOTE_H });
+                color: SONG_DIM, visible: false, x: m.x, y: m.y + (SONG_COVER - SONG_NOTE_H) / 2, w: SONG_COVER, h: SONG_NOTE_H });
             note.set(SONG_NOTE);
             let cover = null;
             try {
-                cover = cr.image({ target: 'panel', klass: 'overlay', z: 2, x: SONG.x, y: SONG.y,
+                cover = cr.image({ target: 'panel', klass: 'overlay', z: 2, x: m.x, y: m.y,
                     w: SONG_COVER, h: SONG_COVER, iw: SONG_COVER, ih: SONG_COVER, visible: false });
             } catch (e) {
                 this._log.warn(`readouts: no cover: ${e && e.message}`);
             }
-            this._song = { note: note, artist: text(SONG_TOP_Y, SONG_DIM), title: text(SONG_BOTTOM_Y, WHITE),
+            this._song = { note: note, artist: text(m.artist, SONG_DIM, m.artistH), title: text(m.title, WHITE, m.h),
                 cover: cover, coverVersion: 0,
-                bar: cr.effect(Object.assign({ target: 'panel', klass: 'overlay', z: 2, fs: songBarFs(SONG_BAR.w, SONG_BAR.h),
-                    visible: false }, SONG_BAR)),
-                time: this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2, align: 'right', maxGlyphs: 24,
+                bar: cr.effect(Object.assign({ target: 'panel', klass: 'overlay', z: 2, fs: songBarFs(m.bar.w, m.bar.h),
+                    visible: false }, m.bar)),
+                time: m !== ORIGINAL_SONG ? null : this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2, align: 'right', maxGlyphs: 24,
                     color: SONG_DIM, visible: false, x: SONG_RIGHT - SONG_TIME_W, y: SONG_TIME_Y, w: SONG_TIME_W, h: SONG_TIME_H }),
                 barKey: null, timeText: null, rowOn: false,
                 key: null, shown: false, pic: false, noteOn: false };
@@ -1216,12 +1324,12 @@ class Dashboard {
             const font = this._fonts.small;
             const text = (x, y, w, h, color) => this._makeText(cr, font, smallRef, { target: 'panel', klass: 'overlay', z: 2,
                 align: 'left', maxGlyphs: 4, color: color, visible: false, x: x, y: y, w: w, h: h });
-            const icon = cr.effect({ target: 'panel', klass: 'overlay', z: 2, x: LEFT.x, y: ACC_Y - 3, w: ACC_ICON_W, h: ACC_ICON_H,
+            const icon = cr.effect({ target: 'panel', klass: 'overlay', z: 2, x: LEFT.x, y: this._layout.accY - 3, w: ACC_ICON_W, h: ACC_ICON_H,
                 fs: ACC_ICON_FS, visible: false });
             cr.uniform(icon, 'u_on', [0]);
-            const unit = text(LEFT.x, ACC_Y + 16, ACC_UNIT_W, ACC_UNIT_H, LABEL);
+            const unit = text(LEFT.x, this._layout.accY + 16, ACC_UNIT_W, ACC_UNIT_H, LABEL);
             unit.set('km/h');
-            this._acc = { icon: icon, font: font, speed: text(LEFT.x, ACC_Y - 2, ACC_SPEED_W, ACC_SPEED_H, LABEL), unit: unit,
+            this._acc = { icon: icon, font: font, speed: text(LEFT.x, this._layout.accY - 2, ACC_SPEED_W, ACC_SPEED_H, LABEL), unit: unit,
                 key: null, shown: false, number: false };
         } catch (e) {
             this._acc = null;

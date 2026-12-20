@@ -422,6 +422,27 @@ static void large_test()
                                                      wl > ws * 13 / 10 && wl < ws * 3 / 2);
     ok("large: a Latin road in the large font, not scaled",
        card_line(card_font_road_large(), "Av. Paulista", 999, nullptr)[0].k == 1);
+
+    TurnCardTheme theme;
+    ok("themes: the four dash names",
+       turn_card_theme("original", &theme) && theme == TurnCardTheme::Original &&
+           turn_card_theme("classic", &theme) && theme == TurnCardTheme::Classic &&
+           turn_card_theme("premium", &theme) && theme == TurnCardTheme::Premium &&
+           turn_card_theme("minimal", &theme) && theme == TurnCardTheme::Minimal &&
+           !turn_card_theme("premium-bmw", &theme));
+    std::vector<uint8_t> original, explicit_original, classic, premium, minimal, centre;
+    render_turn_card(m, &original, true, true);
+    render_turn_card(m, &explicit_original, true, true, TurnCardTheme::Original);
+    render_turn_card(m, &classic, true, true, TurnCardTheme::Classic);
+    render_turn_card(m, &premium, true, true, TurnCardTheme::Premium);
+    render_turn_card(m, &minimal, true, true, TurnCardTheme::Minimal);
+    ok("themes: original remains byte-for-byte the default", original == explicit_original);
+    ok("themes: full-panel compact styles differ without changing geometry",
+       classic.size() == original.size() && premium.size() == original.size() && minimal.size() == original.size() &&
+           classic != original && premium != classic && minimal != premium);
+    render_turn_card(m, &centre, true, false, TurnCardTheme::Premium);
+    render_turn_card(m, &small, true, false, TurnCardTheme::Original);
+    ok("themes: centre compact card remains unchanged", centre == small);
     m.road = u8"한국로";
     std::vector<uint8_t> korean;
     render_turn_card(m, &korean, false, true);

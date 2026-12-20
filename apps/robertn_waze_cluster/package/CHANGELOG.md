@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+On iDrive 7, choose Classic, Premium or Minimalist under **Panel theme**
+for the full-screen map. **Current** keeps the existing layout and is
+selected by default.
+
 On iDrive 7, Save logs includes a separate trace of the cruise control
 signals and the car's speed. The set speed stays hidden until verified.
 

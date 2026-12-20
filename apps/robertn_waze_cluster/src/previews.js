@@ -25,6 +25,16 @@ const MAIN = {
         ]
     },
     wocProfile: { image: 'profile', text: 'Save the display choice and HUD map settings separately for this driver.' },
+    wocTheme: {
+        image: 'cluster',
+        text: 'Choose how the instruments and cards look around the full-screen map.',
+        choices: [
+            { label: 'Current', image: 'cluster', text: 'Keep the current instrument and card layout.' },
+            { label: 'Classic', image: 'cluster', text: 'Compact black cards around the map.' },
+            { label: 'Premium', image: 'cluster', text: 'Blue arcs show speed and power beside the map.' },
+            { label: 'Minimalist', image: 'cluster', text: 'Large speed and current gear over the map.' }
+        ]
+    },
     wocPacked: { image: 'cluster', text: 'Smoother map (experimental)' },
     wocGuide: { image: 'turn-box', text: "Hide BMW's turn box over the map. The app's turn card stays available." },
     wocTurnCard: TURN_CARD,

@@ -199,6 +199,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Обновите «Рендерер приборной панели» в Store. Карта на панели по-прежнему доступна.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Выберите «Применить патч» в разделе Android Auto, чтобы настроить масштаб и карточку манёвра.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Для этих настроек нужен совместимый патч Android Auto. Проверьте статус выше.",
-    "Shown by the cluster": "Показывает приборная панель"
+    "Shown by the cluster": "Показывает приборная панель",
+    "Panel theme": "Тема приборной панели",
+    "Current": "Текущая",
+    "Classic": "Классическая",
+    "Premium": "Премиум",
+    "Minimalist": "Минималистичная",
+    "Choose how the instruments and cards look around the full-screen map.": "Выберите вид приборов и карточек вокруг полноэкранной карты.",
+    "Keep the current instrument and card layout.": "Сохраняет текущее расположение приборов и карточек.",
+    "Compact black cards around the map.": "Компактные чёрные карточки вокруг карты.",
+    "Blue arcs show speed and power beside the map.": "Синие дуги показывают скорость и мощность рядом с картой.",
+    "Large speed and current gear over the map.": "Крупная скорость и текущая передача поверх карты."
   }
 }
