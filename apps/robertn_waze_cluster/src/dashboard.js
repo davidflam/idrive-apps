@@ -89,10 +89,12 @@ const BAND_IN = 72;
  * 2026-12-11, with the texts at y 668: the P's foot about 4 px higher than
  * the digits', its top about 8 px higher, the P about 32 px high). */
 const BAND_TEXT_H = 38, BAND_TEXT_Y = 664;
-/* the date and time ("31/12/26 23:59" at its widest) end this far left of
- * the temperature at its widest, and start clear of the cluster's P (about
- * x 1400-1425 on a photo of the car, 2026-12-11; 1445 at most) */
-const CLOCK_END = 1710, CLOCK_W = 252;
+/* The date column starts 13 px after the cluster's own gear. Keep
+ * the time on the same baseline as the temperature in every theme. */
+const WEEKDAY = { x: 1458, y: 652, w: 146, h: 29 };
+const DATE = { x: WEEKDAY.x, y: 682, w: WEEKDAY.w, h: 27 };
+const CLOCK = { x: 1612, y: BAND_TEXT_Y, w: 98, h: 37 };
+const TEMPERATURE = { x: 1920 - BAND_IN - 124, y: BAND_TEXT_Y, w: 124, h: BAND_TEXT_H };
 /* the left texts' places, to x 584: the range (to "999 km"), the
  * battery's charge ("100 %"), the consumption's number right-aligned
  * ("99,9", "-9,9") and its unit, smaller, on the digits' foot, as km/h
@@ -517,17 +519,28 @@ function decimalMark(lang) {
     return POINT_LANGS.indexOf(lang) >= 0 ? '.' : ',';
 }
 
-/* The date and time as the HMI's clock shows them, "dd/mm  hh:mm": now
- * (ms, UTC) moved by the clock reading's offset (minutes ahead of UTC,
- * vehicle_data.js clockOffsetOf); dashes while the car gives none. */
-function clockText(r, now) {
-    if (!r || typeof r.value !== 'number' || typeof now !== 'number' || !isFinite(now)) {
-        return '--/--/-- --:--';
-    }
-    const d = new Date(now + r.value * 60000);
+/* The panel font includes Latin-1. Use the full weekday in Portuguese
+ * and English without depending on ICU or the process time zone. */
+const WEEKDAYS = {
+    pt: ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'],
+    en: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+    de: ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'],
+    es: ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'],
+    fr: ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'],
+    it: ['Domenica', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato']
+};
+/* Take a single sample for all three labels, including at local midnight.
+ * clockOffsetOf supplies the HMI's current UTC offset in minutes. */
+function clockText(r, now, lang = 'en') {
+    const d = new Date(r && Number.isFinite(r.value) && Number.isFinite(now) ? now + r.value * 60000 : NaN);
+    if (!Number.isFinite(d.getTime())) return { weekday: '', date: '--/--/----', time: '--:--' };
+    const days = WEEKDAYS[String(lang).split('-')[0]] || WEEKDAYS.en;
     const two = (n) => String(n).padStart(2, '0');
-    return two(d.getUTCDate()) + '/' + two(d.getUTCMonth() + 1) + '/' + two(d.getUTCFullYear() % 100) + ' ' +
-        two(d.getUTCHours()) + ':' + two(d.getUTCMinutes());
+    return {
+        weekday: days[d.getUTCDay()],
+        date: two(d.getUTCDate()) + '/' + two(d.getUTCMonth() + 1) + '/' + d.getUTCFullYear(),
+        time: two(d.getUTCHours()) + ':' + two(d.getUTCMinutes())
+    };
 }
 
 /* The odometer (vehicle_data.js odometerOf), whole km with the thousands
@@ -592,9 +605,9 @@ const ITEMS = [
         text: (v, d) => consumptionText(v.reading('consumption'), d.decimal) },
     { key: 'consumptionUnit', font: 'small', align: 'left', rect: CONS_UNIT_RECT, text: () => CONS_UNIT },
     /* right of the cluster's own gear (P) at the bottom, about x 1360-1445 on the iX3, near the temperature */
-    { key: 'clock', font: 'small', align: 'right', rect: { x: CLOCK_END - CLOCK_W, y: BAND_TEXT_Y, w: CLOCK_W, h: BAND_TEXT_H },
-        text: (v) => clockText(v.reading('clock'), v.now ? v.now() : Date.now()) },
-    { key: 'temperature', font: 'small', align: 'right', rect: { x: 1920 - BAND_IN - 124, y: BAND_TEXT_Y, w: 124, h: BAND_TEXT_H }, text: (v) => temperatureText(v.reading('temperature')) }
+    { key: 'date', font: 'small', rect: DATE, text: (v, shown) => shown.clock.date },
+    { key: 'clock', font: 'small', align: 'right', rect: CLOCK, text: (v, shown) => shown.clock.time },
+    { key: 'temperature', font: 'small', align: 'right', rect: TEMPERATURE, text: (v) => temperatureText(v.reading('temperature')) }
 ]);
 
 const SPEED_ITEM = ITEMS.find((it) => it.key === 'speed');
@@ -643,7 +656,7 @@ function panelLayout(theme) {
         power: classic ? rect(1374, 174, 272, 53) : premium ? rect(1426, 206, 234, 68) : rect(1420, 189, 310, 80),
         battery: rect(148, 663, 102, 36), range: rect(256, 663, 128, 36),
         consumption: rect(382, 663, 76, 36), consumptionUnit: rect(466, 675, 118, 21),
-        clock: rect(1480, 661, 140, 40), temperature: rect(1696, 663, 124, 36)
+        date: DATE, clock: CLOCK, temperature: TEMPERATURE
     };
     if (classic || premium) {
         positions.powerMin = classic ? rect(1392, 277, 60, 24) : rect(1422, 282, 55, 22);
@@ -655,8 +668,6 @@ function panelLayout(theme) {
     }
     const items = ITEMS.filter((it) => positions[it.key]).map((it) => Object.assign({}, it, { rect: positions[it.key] }));
     const power = items.find((it) => it.key === 'power');
-    const clock = items.find((it) => it.key === 'clock');
-    clock.text = (v) => clockText(v.reading('clock'), v.now ? v.now() : Date.now()).slice(-5);
     let unit;
     if (!classic) {
         power.text = (v, shown) => powerLabel(shown.kw, shown.decimal, false);
@@ -719,6 +730,7 @@ class Dashboard {
         this._bars = {};        /* 'range' and 'power' -> their bar's layer */
         this._levels = {};      /* each bar's u_level as last set */
         this._texts = {};       /* item key -> its Text */
+        this._weekday = null;
         this._mode = null;      /* the driving mode's layer: { text, shown, value } */
         this._song = null;      /* the song's layers: { note, title, artist, cover, bar, time }, its layout as last set, shown */
         this._acc = null;       /* the cruise control's layers: { icon, speed, unit, key, shown } */
@@ -965,20 +977,17 @@ class Dashboard {
         }
     }
 
-    /* The driving mode in the band: its name and colour, shown while the
-     * readouts are and the car names one. Never throws. */
-    _writeMode() {
-        const m = this._mode;
+    /* Optional band labels use the same TEXT atlas as the song. */
+    _writeBandLabel(m, t, color) {
         if (!m) {
             return;
         }
         try {
-            const t = modeText(this._vehicle.reading('driveMode'));
             if (t !== m.value) {
                 m.value = t;
                 if (t) {
                     m.text.set(t);
-                    m.text.color(MODE_COLORS[t]);
+                    if (color) m.text.color(color);
                 }
             }
             const on = !!this._shown && !!t;
@@ -1179,16 +1188,20 @@ class Dashboard {
         shown.kw = this._displayPower(power, direct, powerStart);
         let written = false;
         if (!fastOnly || shown.kw !== this._lastPowerKw) {
-            shown.decimal = decimalMark(this._language());
+            shown.language = this._language();
+            shown.decimal = decimalMark(shown.language);
             written = this._writeItem(this._layout.power, shown);
             if (this._layout.unit) this._writeItem(this._layout.unit, shown);
         }
         this._lastPowerKw = shown.kw;
         if (stats) stats.power.record(power, wall + powerStart - start, this._now() - powerStart, written);
         if (!fastOnly) {
+            shown.clock = clockText(v.reading('clock'), v.now ? v.now() : Date.now(), shown.language);
             this._layout.slow.forEach((it) => this._writeItem(it, shown));
             this._writeBar('range', rangeLevel(v.reading('battery')));
-            this._writeMode();
+            const mode = modeText(v.reading('driveMode'));
+            this._writeBandLabel(this._mode, mode, MODE_COLORS[mode]);
+            this._writeBandLabel(this._weekday, shown.clock.weekday);
             this._writeOdo();
             this._writeAcc();
             this._writeSong();
@@ -1229,6 +1242,7 @@ class Dashboard {
         this._fonts = { big: this._makeFont('BIG'), small: this._makeFont('SMALL') };
         const refs = { big: this._fonts.big.asset(cr, 'panel'), small: this._fonts.small.asset(cr, 'panel') };
         this._song = null;
+        this._weekday = null;
         this._mode = null;
         this._odo = null;
         this._nerd = null;
@@ -1307,10 +1321,13 @@ class Dashboard {
             this._nerd = { text: this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: 'center',
                 maxGlyphs: 32, color: ODO_COLOR, visible: false, x: ODO_MID - NERD_W / 2, y: NERD_Y, w: NERD_W, h: NERD_H }),
                 value: null, shown: false };
+            this._weekday = { text: this._makeText(cr, font, ref, Object.assign({ target: 'panel', klass: 'overlay', z: 1,
+                align: 'center', maxGlyphs: 16, color: SONG_DIM, visible: false }, WEEKDAY)), value: null, shown: false };
             cr.uniform(this._song.bar, 'u_level', [0]);
             cr.uniform(this._song.bar, 'u_pos', [0]);
         } catch (e) {
             this._song = null;
+            this._weekday = null;
             this._mode = null;
             this._odo = null;
             this._nerd = null;
@@ -1353,6 +1370,7 @@ class Dashboard {
         this._levels = {};
         this._texts = {};
         this._song = null;
+        this._weekday = null;
         this._mode = null;
         this._odo = null;
         this._nerd = null;

@@ -152,8 +152,9 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   without restarting. **Current** keeps the existing layout and is the
   default. **Classic** uses compact black cards. **Premium** adds arcs for
   speed and power. **Minimalist** enlarges the speed and shows only the
-  selected gear. The three alternatives put the song title first, show a
-  progress bar without elapsed time, and show the clock without the date.
+  selected gear. The three alternatives put the song title first and show a
+  progress bar without elapsed time. All four themes put the weekday
+  above the full date, beside the time and the outside temperature.
   All keep the cluster's fixed black area clear. The theme also changes
   the compact turn card below the arrow. It follows the shared or
   individual map settings for the driver profile.
@@ -207,7 +208,7 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   computer's, which an iX3 sends as 0; with the display language's
   decimal mark; `--` from 100 or at -10 or less; the log's notes have what
   the car sends, to compare), and on the right, after the cluster's own
-  gear, the date and time (`11/12/26 14:41`: the car's clock, as the head unit shows it)
+  gear, the weekday, date and time (for example `Friday 11/12/2026 14:41`, using the head unit's clock)
   next to the outside temperature; in the band's middle, the odometer
   (`ODO 24.318 km`, from the car's MileageSupreme (in metres), else SecureMileage,
   when it gives a plausible number; the log's notes have what it sends).

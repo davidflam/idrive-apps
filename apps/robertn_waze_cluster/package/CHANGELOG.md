@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+All four full-screen themes show the weekday above the date with a
+four-digit year, beside the time and temperature.
+
 On iDrive 7, choose Classic, Premium or Minimalist under **Panel theme**
 for the full-screen map. **Current** keeps the existing layout and is
 selected by default.

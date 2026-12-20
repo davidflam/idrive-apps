@@ -227,11 +227,17 @@ test('clock: the minutes the HMI\'s clock is ahead of UTC, signed; the date and 
     assert.strictEqual(vd.clockOffsetOf(show(14, 32, 99), at), -180, 'a bad second taken as 0');
     assert.strictEqual(vd.clockOffsetOf({}, at), null);
     assert.strictEqual(vd.clockOffsetOf(null, at), null);
-    assert.strictEqual(clockText({ value: -180 }, at), '11/12/26 14:32');
-    assert.strictEqual(clockText({ value: -180 }, Date.UTC(2027, 0, 1, 2, 5)), '31/12/26 23:05', 'the day before, in the year before');
-    assert.strictEqual(clockText({ value: 330 }, Date.UTC(2026, 1, 28, 20, 0)), '01/03/26 01:30', 'the day after');
-    assert.strictEqual(clockText(null, at), '--/--/-- --:--');
-    assert.strictEqual(clockText({ value: -180 }, NaN), '--/--/-- --:--');
+    assert.deepStrictEqual(clockText({ value: -180 }, at, 'pt-BR'), { weekday: 'Sexta-feira', date: '11/12/2026', time: '14:32' });
+    assert.deepStrictEqual(clockText({ value: -180 }, Date.UTC(2027, 0, 1, 2, 5), 'pt-BR'),
+        { weekday: 'Quinta-feira', date: '31/12/2026', time: '23:05' });
+    assert.deepStrictEqual(clockText({ value: 330 }, Date.UTC(2026, 1, 28, 20, 0)),
+        { weekday: 'Sunday', date: '01/03/2026', time: '01:30' });
+    assert.deepStrictEqual(clockText({ value: 0 }, Date.UTC(2028, 1, 29), 'pt'),
+        { weekday: 'Terça-feira', date: '29/02/2028', time: '00:00' });
+    const missing = { weekday: '', date: '--/--/----', time: '--:--' };
+    assert.deepStrictEqual(clockText(null, at), missing);
+    assert.deepStrictEqual(clockText({ value: -180 }, NaN), missing);
+    assert.deepStrictEqual(clockText({ value: NaN }, at), missing);
 });
 
 test('power: the eDRIVE needle as one share, in kW as the iX3 gives at most, recuperation negative and green; nothing without it', () => {
@@ -455,7 +461,7 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     assert.ok(['speed', 'speedUnit'].every((k) => at(k).x + at(k).w <= kombi.x), 'the speed and km/h left of it');
     assert.ok(stages.every((k) => inkTop(k) >= kombi.y + kombi.h + 8), 'the stages below it');
     assert.ok(inkEnd('speed') <= inkTop('speedUnit'), 'km/h under the speed');
-    assert.ok(['temperature', 'range', 'battery', 'consumption', 'clock'].every((k) => within(at(k), BAND)), 'the rest in the band');
+    assert.ok(['temperature', 'range', 'battery', 'consumption', 'date', 'clock'].every((k) => within(at(k), BAND)), 'the rest in the band');
     /* on the left, left of the seat-belt light the iX3's cluster shows at
      * the bottom (from about x 590): the range, its bar, the charge, the
      * consumption; the date and time right of the cluster's own gear (P,
@@ -499,7 +505,7 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     };
     [['battery', batteryText({ value: 100 })], ['range', rangeText({ value: 999 })],
         ['temperature', temperatureText({ value: -40 })], ['power', powerText({ value: -254 })], ['power', powerText({ value: 254 })],
-        ['clock', clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59))], ['clock', clockText(null, 0)],
+        ['date', '31/12/2026'], ['date', '--/--/----'], ['clock', '23:59'], ['clock', '--:--'],
         ['consumption', consumptionText({ value: 99.9 }, ',')], ['consumption', consumptionText({ value: -9.9 }, ',')], ['consumption', consumptionText(null, '.')],
         ['consumptionUnit', CONS_UNIT],
         ['speed', speedText({ value: 250 })], ['speed', speedText(null)], ['speedUnit', 'km/h']].forEach(([k, t]) =>
@@ -512,12 +518,12 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     assert.ok(tempLeft - (at('clock').x + at('clock').w) >= 20, 'the date and time and the temperature apart');
     const glyphCount = (t) => Array.from(t).length;
     assert.ok(glyphCount(consumptionText({ value: -9.9 }, ',')) <= (item('consumption').maxGlyphs || 16), 'the consumption: its glyphs held');
-    ['battery', 'range', 'consumption', 'clock', 'temperature'].forEach((k) => assert.ok(at(k).h <= 40, `${k}: as small as the cluster's own texts`));
+    ['battery', 'range', 'consumption', 'date', 'clock', 'temperature'].forEach((k) => assert.ok(at(k).h <= 40, `${k}: as small as the cluster's own texts`));
 });
 
 test('the font has every character a readout can show', () => {
     const texts = [temperatureText({ value: -40 }), rangeText({ value: 4094 }), batteryText({ value: 100 }), batteryText(null),
-        clockText({ value: 0 }, Date.UTC(2026, 11, 31, 23, 59)), clockText(null, 0), '0123456789',
+        '31/12/2026 23:59', '--/--/---- --:--', '0123456789',
         powerText({ value: 254 }), powerText({ value: -254 }), powerText(null),
         consumptionText({ value: 17.8 }, ','), consumptionText({ value: 17.8 }, '.'), consumptionText(null, ','),
         'km/h', 'P', 'R', 'N', 'D'];
@@ -1200,6 +1206,48 @@ test('dashboard: changing themes revokes the old cover and requires fresh speed 
     assert.strictEqual(d.theme(), 'original');
     assert.strictEqual(crs.length, 5);
     assert.strictEqual(vehicle.started, 1);
+    d.stop();
+});
+
+test('dashboard: every theme shows the weekday, full date and time together across local midnight', () => {
+    const vehicle = fakeVehicle(), timers = fakeTimers();
+    let now = Date.UTC(2026, 11, 21, 2, 59, 59);
+    vehicle.now = () => now;
+    vehicle.r.speed = { value: 64 };
+    vehicle.r.clock = { value: -180 };
+    let cr;
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+        holdRender() {}, sendDash() {} };
+    const d = new Dashboard({ control, vehicle, makeRender: () => (cr = new FakeCr()), makeFont: fakeFont,
+        makeText: fakeText, language: () => 'pt-BR', setInterval: timers.setInterval, clearInterval: timers.clearInterval,
+        cover: fakeCover() });
+    const glyphs = interGlyphs('TEXT'), font = Font.fromGlyphs(glyphs.line, glyphs.glyphs);
+    d.start();
+    for (const theme of ['original', 'classic', 'premium', 'minimal']) {
+        d.setTheme(theme);
+        const layer = (k) => cr.layers[d._texts[k].ref];
+        const day = cr.layers[d._weekday.text.ref], date = layer('date'), time = layer('clock');
+        assert(day.x >= 1457 && day.x + day.w <= time.x && day.y + day.h <= date.y);
+        assert(date.y + date.h <= 720 && time.x + time.w < layer('temperature').x);
+        for (const lang of ['pt-BR', 'en', 'es-US', 'de', 'it', 'fr-CA']) {
+            for (let i = 0; i < 7; ++i) {
+                const name = clockText({ value: 0 }, now + i * 86400000, lang).weekday;
+                assert(font.measure(name, day.h, 0).width <= day.w, name);
+                assert(Array.from(name).every((c) => glyphs.glyphs.some((g) => g.char === c)), name);
+            }
+        }
+        assert(day.visible);
+        assert.deepStrictEqual([day.text, date.text, time.text], ['Domingo', '20/12/2026', '23:59']);
+        now += 1000;
+        d.tick();
+        assert.deepStrictEqual([day.text, date.text, time.text], ['Segunda-feira', '21/12/2026', '00:00']);
+        vehicle.r.clock = null;
+        d.tick();
+        assert(!day.visible);
+        assert.deepStrictEqual([date.text, time.text], ['--/--/----', '--:--']);
+        vehicle.r.clock = { value: -180 };
+        now -= 1000;
+    }
     d.stop();
 });
 
@@ -1970,8 +2018,8 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, BOXES.length + 4 + ITEMS.length + 10 + 3,
-            'the boxes, the band, the line, the two bars, every readout, the song\'s six, the mode, the odometer\'s two, the stats\' one and the cruise control\'s three');
+        assert.strictEqual(refs.length, BOXES.length + 4 + ITEMS.length + 11 + 3,
+            'the boxes, the band, the line, the two bars, every readout, the song\'s six, the mode, the odometer\'s two, the stats, the weekday and the cruise control\'s three');
         const songRefs = refs.slice(BOXES.length + 4 + ITEMS.length);
         const readoutRefs = refs.slice(0, BOXES.length + 4 + ITEMS.length);
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));
