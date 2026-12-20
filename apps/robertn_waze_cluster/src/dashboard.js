@@ -47,6 +47,7 @@ const i18n = require('./i18n.js');
 const TICK_MS = 500;
 const FAST_TICK_MS = 100;
 const HEARTBEAT_MS = 300;
+const THEME_HANDOFF_MS = 1000;
 const { SPEED_FRESH_MS } = require('./vehicle_data.js');
 const APP = 'robertn_waze_cluster';
 
@@ -724,6 +725,7 @@ class Dashboard {
         this._stats = null;
         this._refreshAt = null;
         this._heartbeatAt = null;
+        this._transition = null;
         this._cr = null;
         this._fonts = {};
         this._required = [];    /* all layers required for full-screen permission */
@@ -737,6 +739,7 @@ class Dashboard {
         this._odo = null;       /* the odometer's layers: { label, number, value, x, shown } */
         this._nerd = null;      /* stats for nerds in its place: { text, value, shown } */
         this._colors = {};      /* item key -> its colour as last set */
+        this._labels = {};
         this._states = {};      /* layer ref -> its state, as cluster-render says */
         this._shown = null;     /* the layers asked visible */
         this.live = false;      /* the last word to the render */
@@ -747,11 +750,31 @@ class Dashboard {
 
     setTheme(value) {
         const theme = THEMES.includes(value) ? value : 'original';
+        if (this._transition) {
+            if (theme === this.theme()) return;
+            const liveTheme = this._transition.old._layout.theme;
+            this._abortThemeChange();
+            if (theme === liveTheme) return;
+        }
         if (theme === this.theme()) return;
         const layout = panelLayout(theme);
-        // Revoke the old cover before disposing its layers. Only a fresh
-        // all-shown report on the new connection can restore full screen.
-        this._say(false, 'changing instrument theme');
+        const rs = this._control.connectedRender && this._control.connectedRender() && this._control.renderStatus;
+        if (this.live && this._cr && rs && rs.target === 'panel' && rs.state === 'showing') {
+            // Build the new theme on a second connection. The current
+            // instruments and their native lease stay intact until every
+            // candidate layer is confirmed and its cover has been sent.
+            const old = this._captureRender();
+            this._layout = layout;
+            this._transition = { old, started: this._now() };
+            try {
+                this._draw();
+            } catch (err) {
+                this._abortThemeChange(err && err.message || 'new renderer failed');
+                return;
+            }
+            if (this._timer) this.tick();
+            return;
+        }
         this._undraw();
         this._layout = layout;
         if (this._timer) this.tick();
@@ -810,14 +833,44 @@ class Dashboard {
     }
 
     _tickFast() {
-        if (!this._shown || !this._cr || !this._cr.ready || !this._cr.texts) {
+        const active = this._transition ? this._transition.old : null;
+        const shown = active ? active._shown : this._shown;
+        const cr = active ? active._cr : this._cr;
+        if (!shown || !cr || !cr.ready || !cr.texts) {
             return;
         }
         try {
             const rs = this._control.connectedRender() && this._control.renderStatus;
             if (rs && rs.target === 'panel' && rs.state === 'showing') {
+                // Speed is notification-backed and safety-relevant. Put it
+                // on screen before a possibly delayed synchronous power read.
+                const oldWrite = this._transition ? this._withOldRender(() => this._writeSpeed()) : null;
+                let write;
+                if (!oldWrite || (this._cr && this._cr.ready && this._cr.texts)) {
+                    try {
+                        write = oldWrite ? this._withoutStats(() => this._writeSpeed()) : this._writeSpeed();
+                    } catch (err) {
+                        if (!oldWrite) throw err;
+                        this._abortThemeChange(err && err.message || 'candidate update failed');
+                        return;
+                    }
+                }
                 this._poll(true);
-                this._write(true);
+                if (oldWrite) this._writeOldPower(oldWrite);
+                if (write) {
+                    write.powerStart = this._now();
+                    try {
+                        const finish = () => { this._writePower(write, true); this._finishWrite(write, !oldWrite); };
+                        if (oldWrite) this._withoutStats(finish); else finish();
+                    } catch (err) {
+                        if (!oldWrite) throw err;
+                        this._abortThemeChange(err && err.message || 'candidate update failed');
+                        return;
+                    }
+                }
+                if (oldWrite && this.live && this._refreshAt !== null &&
+                    (this._heartbeatAt === null || this._now() - this._heartbeatAt >= HEARTBEAT_MS)) this._heartbeat();
+                this._finishThemeChange(rs);
             }
         } catch (err) {
             this._say(false, 'fast update failed: ' + (err && err.message));
@@ -841,7 +894,18 @@ class Dashboard {
             } else {
                 const showing = rs.state === 'showing';
                 this._visible(showing);
-                this._write();
+                if (this._transition) {
+                    this._withOldRender(() => this._write(false));
+                    try {
+                        this._withoutStats(() => this._write(false));
+                    } catch (err) {
+                        this._abortThemeChange(err && err.message || 'candidate update failed');
+                    }
+                    if (this.live && this._refreshAt !== null &&
+                        (this._heartbeatAt === null || this._now() - this._heartbeatAt >= HEARTBEAT_MS)) this._heartbeat();
+                } else {
+                    this._write();
+                }
                 why = this._unavailable(rs);
             }
         } catch (err) {
@@ -851,10 +915,17 @@ class Dashboard {
     }
 
     _unavailable(rs) {
-        if (!rs || rs.target !== 'panel' || rs.state !== 'showing' || !this._shown) return 'the map is not shown';
-        if (!this._cr || !this._cr.ready) return 'cluster-render not connected';
-        if (!this._cr.texts) return 'cluster-render draws no text';
-        if (!this._allShown()) return 'the readouts are not on screen yet';
+        if (this._transition && this._finishThemeChange(rs)) return '';
+        return this._viewUnavailable(this._transition ? this._transition.old : this, rs);
+    }
+
+    _viewUnavailable(view, rs) {
+        if (!rs || rs.target !== 'panel' || rs.state !== 'showing') return 'the map is not shown';
+        const { _cr: cr, _shown: shown, _required: required, _states: states } = view;
+        if (!shown) return 'the map is not shown';
+        if (!cr || !cr.ready) return 'cluster-render not connected';
+        if (!cr.texts) return 'cluster-render draws no text';
+        if (!(required.length > 0 && required.every((r) => r && states[r] === 'shown'))) return 'the readouts are not on screen yet';
         if (!this._vehicle.fresh('speed', SPEED_FRESH_MS)) return 'no speed from the car';
         return '';
     }
@@ -872,17 +943,20 @@ class Dashboard {
         }
     }
 
-    _say(live, why) {
+    _say(live, why, layout = this._transition ? this._transition.old._layout : this._layout) {
         this._refreshAt = null;
         if (!live) this._heartbeatAt = null;
         if (!live) this._stats = null;
         else if (!this._stats) this._stats = new DashboardStats(this._now());
+        let sent = true;
         if (live || this.live) {
             try {
-                this._control.sendDash(live, live ? this._layout.cover : '',
-                    live ? this._stats.heartbeat(this._now()) : undefined, this.theme());
-                if (live) this._heartbeatAt = this._now();
+                const accepted = this._control.sendDash(live, live ? layout.cover : '',
+                    live ? this._stats.heartbeat(this._now()) : undefined, layout.theme);
+                if (accepted === false) sent = false;
+                else if (live) this._heartbeatAt = this._now();
             } catch (e) {
+                sent = false;
                 /* the render's own timeout puts the gauges back */
             }
         }
@@ -892,10 +966,53 @@ class Dashboard {
         }
         this.live = live;
         this._why = why;
+        return sent;
     }
 
-    _allShown() {
-        return this._required.length > 0 && this._required.every((r) => r && this._states[r] === 'shown');
+    _captureRender() {
+        const fields = ['_layout', '_cr', '_fonts', '_required', '_bars', '_levels', '_texts', '_weekday', '_mode', '_song',
+            '_acc', '_odo', '_nerd', '_colors', '_labels', '_states', '_shown', '_lastPowerKw', '_lastSpeed', '_powerHistory',
+            '_powerAnim', '_powerStatic'];
+        const view = {};
+        fields.forEach((key) => { view[key] = this[key]; });
+        return view;
+    }
+
+    _withoutStats(fn) {
+        const stats = this._stats;
+        this._stats = null;
+        try { return fn(); } finally { this._stats = stats; }
+    }
+
+    _restoreRender(view) {
+        Object.keys(view).forEach((key) => { this[key] = view[key]; });
+    }
+
+    _abortThemeChange(why) {
+        const transition = this._transition;
+        if (!transition) return;
+        const candidate = this._cr;
+        this._transition = null;
+        this._restoreRender(transition.old);
+        try { if (candidate && candidate !== transition.old._cr) candidate.close(); } catch (e) { /* its layers go with its connection */ }
+        if (why) this._log.warn(`readouts: theme change abandoned: ${why}`);
+    }
+
+    _finishThemeChange(rs) {
+        const transition = this._transition;
+        if (!transition) return false;
+        if (this._now() - transition.started > THEME_HANDOFF_MS) {
+            this._abortThemeChange('new layers were not confirmed');
+            return false;
+        }
+        if (this._viewUnavailable(this, rs)) return false;
+        // A successful socket write queues the new cover. A disconnected
+        // control socket must leave the current instruments in place.
+        if (!this._say(true, '', this._layout)) return false;
+        this._transition = null;
+        try { transition.old._cr.close(); } catch (e) { /* the candidate is already complete */ }
+        this._log.info(`readouts: instrument theme changed to ${this._layout.theme}`);
+        return true;
     }
 
     /* The song's pill: its text and width from the reading now, shown
@@ -1166,7 +1283,7 @@ class Dashboard {
         return changed;
     }
 
-    _write(fastOnly = false) {
+    _writeSpeed() {
         const v = this._vehicle, start = this._now();
         const speed = v.fresh('speed', SPEED_FRESH_MS) ? v.reading('speed') : null;
         if (!speed && this.live) this._say(false, 'no speed from the car');
@@ -1179,9 +1296,14 @@ class Dashboard {
         }
         const visible = this._shown && this._cr.ready && this._cr.texts;
         this._lastSpeed = visible ? this._labels.speed : undefined;
+        this._writeAcc();
         const powerStart = this._now();
         if (stats) stats.speed.record(speed, wall, powerStart - start, changed);
+        return { v, start, speed, stats, wall, shown, visible, powerStart };
+    }
 
+    _writePower(write, fastOnly) {
+        const { v, start, stats, wall, shown, powerStart } = write;
         const battery = v.reading('powerKw');
         const direct = !!battery && Number.isFinite(battery.value);
         const power = direct ? battery : v.reading('power');
@@ -1195,23 +1317,51 @@ class Dashboard {
         }
         this._lastPowerKw = shown.kw;
         if (stats) stats.power.record(power, wall + powerStart - start, this._now() - powerStart, written);
-        if (!fastOnly) {
-            shown.clock = clockText(v.reading('clock'), v.now ? v.now() : Date.now(), shown.language);
-            this._layout.slow.forEach((it) => this._writeItem(it, shown));
-            this._writeBar('range', rangeLevel(v.reading('battery')));
-            const mode = modeText(v.reading('driveMode'));
-            this._writeBandLabel(this._mode, mode, MODE_COLORS[mode]);
-            this._writeBandLabel(this._weekday, shown.clock.weekday);
-            this._writeOdo();
-            this._writeAcc();
-            this._writeSong();
-        }
+    }
+
+    _finishWrite(write, renew = true) {
+        const { visible, speed, start } = write;
         this._refreshAt = visible && speed ? start : null;
         // A completed instrument update is also a safe opportunity to renew
         // the native lease when CPU contention delays the pulse timer.
-        if (this.live && this._refreshAt !== null &&
+        if (renew && this.live && this._refreshAt !== null &&
             (this._heartbeatAt === null || this._now() - this._heartbeatAt >= HEARTBEAT_MS)) {
             this._heartbeat();
+        }
+    }
+
+    _write(renew = true) {
+        const write = this._writeSpeed();
+        this._writePower(write, false);
+        const { v, shown } = write;
+        shown.clock = clockText(v.reading('clock'), v.now ? v.now() : Date.now(), shown.language);
+        this._layout.slow.forEach((it) => this._writeItem(it, shown));
+        this._writeBar('range', rangeLevel(v.reading('battery')));
+        const mode = modeText(v.reading('driveMode'));
+        this._writeBandLabel(this._mode, mode, MODE_COLORS[mode]);
+        this._writeBandLabel(this._weekday, shown.clock.weekday);
+        this._writeOdo();
+        this._writeSong();
+        this._finishWrite(write, renew);
+    }
+
+    _writeOldPower(write) {
+        this._withOldRender(() => {
+            write.powerStart = this._now();
+            this._writePower(write, true);
+            this._finishWrite(write, false);
+        });
+    }
+
+    _withOldRender(fn) {
+        const transition = this._transition;
+        const candidate = this._captureRender();
+        this._restoreRender(transition.old);
+        try {
+            return fn();
+        } finally {
+            transition.old = this._captureRender();
+            this._restoreRender(candidate);
         }
     }
 
@@ -1222,9 +1372,20 @@ class Dashboard {
         this._shown = null;
         this._colors = {};
         this._labels = {};
-        cr.on('layer', (ref, state) => { if (this._cr === cr) this._states[ref] = state; });
+        cr.on('layer', (ref, state) => {
+            if (this._cr === cr) this._states[ref] = state;
+            else if (this._transition && this._transition.old._cr === cr) this._transition.old._states[ref] = state;
+        });
         cr.on('disconnected', () => {
+            if (this._transition && this._transition.old._cr === cr) {
+                this._transition.old._states = {};
+                return;
+            }
             if (this._cr !== cr) return;
+            if (this._transition) {
+                this._abortThemeChange('new renderer disconnected');
+                return;
+            }
             this._states = {};
             this._labels = {};
             this._lastSpeed = undefined;
@@ -1355,11 +1516,18 @@ class Dashboard {
     }
 
     _undraw() {
-        if (!this._cr) {
+        if (!this._cr && !this._transition) {
             return;
         }
+        const old = this._transition && this._transition.old._cr;
+        this._transition = null;
         try {
-            this._cr.close();
+            if (this._cr) this._cr.close();
+        } catch (e) {
+            /* its layers go with its connection */
+        }
+        try {
+            if (old && old !== this._cr) old.close();
         } catch (e) {
             /* its layers go with its connection */
         }
@@ -1376,6 +1544,7 @@ class Dashboard {
         this._nerd = null;
         this._acc = null;
         this._colors = {};
+        this._labels = {};
         this._states = {};
         this._shown = null;
     }
@@ -1386,6 +1555,11 @@ class Dashboard {
         }
         this._shown = on;
         this._required.forEach((r) => { if (r) this._cr.set(r, { visible: on }); });
+        if (this._transition) {
+            const old = this._transition.old;
+            old._shown = on;
+            old._required.forEach((r) => { if (r) old._cr.set(r, { visible: on }); });
+        }
     }
 }
 

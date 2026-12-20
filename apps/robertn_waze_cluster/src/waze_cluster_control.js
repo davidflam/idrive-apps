@@ -672,7 +672,7 @@ class WazeClusterControl extends EventEmitter {
             m.stats = stats;
         if (live && theme && theme !== 'original')
             m.theme = theme;
-        this.render.send(m);
+        return this.render.send(m);
     }
 
     /* A line for the render's own log, which Save logs collects ("note",

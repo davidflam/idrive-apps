@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Show the cruise control's requested speed in km/h when active or on
+standby on a compatible iDrive 7. Keep the icon alone for an invalid
+reading. Update the speed before polling power and keep the current
+instruments live while a replacement theme connects.
+
 All four full-screen themes show the weekday above the date with a
 four-digit year, beside the time and temperature.
 
@@ -10,7 +15,7 @@ for the full-screen map. **Current** keeps the existing layout and is
 selected by default.
 
 On iDrive 7, Save logs includes a separate trace of the cruise control
-signals and the car's speed. The set speed stays hidden until verified.
+signals and the car's speed.
 
 On the full-screen map, **Below the arrow** now places the compact turn
 card just above the trip data. **At the top** keeps its two-line card.

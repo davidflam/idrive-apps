@@ -1155,10 +1155,14 @@ test('eDrive: ten live power checks per second, one request, slower reads off th
     assert.strictEqual(writes, 1);
 });
 
-test('dashboard: changing themes revokes the old cover and requires fresh speed and new layer reports', () => {
+test('dashboard: changing themes keeps the old instruments until the new cover and layers are confirmed', () => {
     const vehicle = fakeVehicle(), timers = fakeTimers(), crs = [], messages = [];
+    let rejectNext = false;
     const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
-        holdRender() {}, sendDash: WazeClusterControl.prototype.sendDash, render: { send(m) { messages.push(m); } } };
+        holdRender() {}, sendDash: WazeClusterControl.prototype.sendDash, render: { send(m) {
+            messages.push(m);
+            if (rejectNext) { rejectNext = false; return false; }
+        } } };
     const d = new Dashboard({ control, vehicle, makeRender: () => {
         const cr = new FakeCr();
         crs.push(cr);
@@ -1181,18 +1185,22 @@ test('dashboard: changing themes revokes the old cover and requires fresh speed 
         d.setTheme(theme);
         d.setTheme(theme);
         const cr = crs[crs.length - 1];
-        assert(previous.closed && cr !== previous);
-        assert.deepStrictEqual(messages[messages.length - 1], { cmd: 'dash', live: '0' });
-        previous.showAll();
-        d.tick();
-        assert(!d.live);
-        cr.showAll();
+        assert(cr !== previous && !previous.closed, 'old layers remain while the candidate starts');
+        assert(d.live);
+        assert.strictEqual(messages[messages.length - 1].cover, [...covers][covers.size - 1], 'old cover remains active');
         vehicle.freshSpeed = false;
         d.tick();
         assert(!d.live);
         vehicle.freshSpeed = true;
+        cr.showAll();
+        if (theme === 'classic') rejectNext = true;
         d.tick();
+        if (theme === 'classic') {
+            assert(!previous.closed, 'failed cover send keeps the old connection');
+            d.tick();
+        }
         assert(d.live);
+        assert(previous.closed, 'old connection closes only after candidate confirmation');
         const current = messages[messages.length - 1];
         assert.strictEqual(current.theme || 'original', theme);
         if (theme === 'original') assert.strictEqual(current.cover, first.cover);
@@ -1206,6 +1214,61 @@ test('dashboard: changing themes revokes the old cover and requires fresh speed 
     assert.strictEqual(d.theme(), 'original');
     assert.strictEqual(crs.length, 5);
     assert.strictEqual(vehicle.started, 1);
+    d.stop();
+});
+
+test('dashboard: failed and superseded theme candidates never leave an empty panel', () => {
+    const vehicle = fakeVehicle(), timers = fakeTimers(), crs = [], messages = [];
+    let failDraw = false, now = 0;
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+        holdRender() {}, sendDash: WazeClusterControl.prototype.sendDash, render: { send(m) { messages.push(m); } } };
+    const d = new Dashboard({ control, vehicle, makeRender: () => {
+        if (failDraw) throw new Error('no renderer slot');
+        const cr = new FakeCr(); crs.push(cr); return cr;
+    },
+        makeFont: fakeFont, makeText: fakeText, cover: fakeCover(),
+        now: () => now, setInterval: timers.setInterval, clearInterval: timers.clearInterval });
+    vehicle.r.speed = { value: 70 };
+    d.start();
+    crs[0].showAll();
+    d.tick();
+    const original = crs[0], cover = messages[messages.length - 1].cover;
+    const oldSpeed = d._texts.speed.ref;
+    d.setTheme('classic');
+    const classic = crs[1];
+    classic.ready = false;
+    classic.texts = false;
+    vehicle.r.speed = { value: 71 };
+    timers.intervals.find((t) => t.ms === 100).fn();
+    assert.strictEqual(original.layers[oldSpeed].text, '71', 'live instruments update while the candidate is not ready');
+    d.setTheme('premium');
+    const premium = crs[2];
+    assert(classic.closed && !original.closed && d.live, 'rapid change drops only the unfinished candidate');
+    assert.strictEqual(messages[messages.length - 1].cover, cover);
+    premium.emit('disconnected');
+    assert(premium.closed && !original.closed && d.live, 'candidate failure restores the live instruments');
+    assert.strictEqual(d.theme(), 'original');
+    assert(!messages.some((m) => m.live === '0'), 'no revocation or empty-panel interval');
+    failDraw = true;
+    d.setTheme('minimal');
+    assert.strictEqual(d.theme(), 'original');
+    assert(!original.closed && d.live, 'candidate construction failure leaves the live connection intact');
+    failDraw = false;
+    d.setTheme('classic');
+    const timedOut = crs[crs.length - 1];
+    now = 1001;
+    d.tick();
+    assert(timedOut.closed && !original.closed && d.live, 'an unconfirmed candidate times out back to the live theme');
+    d.setTheme('premium');
+    const pending = crs[crs.length - 1];
+    control.renderStatus = null;
+    d.tick();
+    assert(original.closed && pending.closed && !d.live, 'loss of panel releases both connections');
+    control.renderStatus = { target: 'panel', state: 'showing' };
+    d.tick();
+    crs[crs.length - 1].showAll();
+    d.tick();
+    assert.strictEqual(messages[messages.length - 1].theme, 'premium', 'reconnect sends the selected cover');
     d.stop();
 });
 
@@ -1364,7 +1427,7 @@ test('dashboard: bounded timing summary on live messages and no repeated text me
     assert.strictEqual(reports.length, 1);
     assert.ok(reports[0].length <= 300);
     assert.ok(/ticks=150 lag_max=250 late50=1 tx_max=550 poll_max=3/.test(reports[0]), reports[0]);
-    assert.ok(/speed=150\/1\/13\/1000\/11 kw=150\/0\/33\/0\/0/.test(reports[0]), reports[0]);
+    assert.ok(/speed=150\/1\/10\/1000\/11 kw=150\/0\/33\/0\/0/.test(reports[0]), reports[0]);
     d.stop();
 });
 
@@ -1408,6 +1471,24 @@ test('dashboard: speed follows the latest reading every 100 ms even at constant 
     vehicle.r.speed = { value: 50.48 };
     d.tick();
     assert.strictEqual(cr.layers[speed.ref].text, '50', 'no remembered digit after hiding');
+    d.stop();
+});
+
+test('dashboard: a delayed power poll cannot hold back the newest speed', () => {
+    const timers = fakeTimers(), vehicle = fakeVehicle(), cr = new FakeCr();
+    vehicle.r = { speed: { value: 30 }, powerKw: { value: 10 } };
+    let speedAtPoll = null, d;
+    vehicle.pollPower = () => { speedAtPoll = cr.layers[d._texts.speed.ref].text; };
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+        holdRender() {}, sendDash() {} };
+    d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
+        setInterval: timers.setInterval, clearInterval: timers.clearInterval, cover: fakeCover() });
+    d.start();
+    cr.showAll();
+    d.tick();
+    vehicle.r.speed = { value: 87 };
+    timers.intervals.find((t) => t.ms === 100).fn();
+    assert.strictEqual(speedAtPoll, '87');
     d.stop();
 });
 
@@ -1801,7 +1882,7 @@ test('accShown: on or standby with a set speed of 5-250 km/h, or none known (the
 
 test('dashboard: the cruise control in the left box between km/h and the song, centred, green on, grey standby, none off', async (render) => {
     render._set('showing', 'panel', 'p', null);
-    const { control, vehicle, crs, d } = dashRig(render);
+    const { control, vehicle, crs, d, timers } = dashRig(render);
     vehicle.r.speed = { value: 50 };
     d.start();
     await until('status', () => control.renderStatus && control.renderStatus.state === 'showing');
@@ -1824,8 +1905,9 @@ test('dashboard: the cruise control in the left box between km/h and the song, c
     const left = icon.x - LEFT.x, right = LEFT.x + LEFT.w - (unit.x + 'km/h'.length * 26 * 0.55);
     assert.ok(Math.abs(left - right) <= 1, 'centred: ' + left + ' ' + right);
     vehicle.r.acc = { value: { state: 'standby', speed: 90 } };
-    d.tick();
-    assert.ok(speed.text === '90' && speed.color === LABEL && icon.uniforms.u_on[0] === 0 && icon.visible === true, 'grey standby');
+    timers.intervals.find((t) => t.ms === 100).fn();
+    assert.ok(speed.text === '90' && speed.color === LABEL && icon.uniforms.u_on[0] === 0 && icon.visible === true,
+        'grey standby on the fast notification path');
     vehicle.r.acc = { value: { state: 'on', speed: null } };
     d.tick();
     assert.ok(icon.visible === true && speed.visible === false && unit.visible === false && icon.uniforms.u_on[0] === 1,
@@ -1846,22 +1928,23 @@ test('VehicleData: the cruise control from the driver assistance, none until it 
     assert.strictEqual(v.reading('acc'), null);
 });
 
-test('accOf: the longitudinal guidance as an iX3 sent it (2026-12-12/13): its state, no set speed (displayXCC is not it), else nothing', () => {
-    const lg = (xcc, req, fn) => ({ cRCDisplayDriverAssistenceSystemLongitudinalGuidance: 246, displayXCC: xcc,
+test('accOf: the longitudinal guidance as an iX3 sent it (2026-12-20): state and nibble-packed set speed, else icon only', () => {
+    const lg = (xcc, req, fn, raw) => ({ cRCDisplayDriverAssistenceSystemLongitudinalGuidance: 246, displayXCC: xcc,
         activeFunctionDriverAssistenceSystemLDM: fn || 'XCC_AKTIV', displaySLD: 0, statusISA2: 'ISA_NICHT_AKTIV',
-        displayGapChoice: 6, displayRequestSpeed: req, valueRequestSpeed: 1538 });
-    assert.deepStrictEqual(vd.accOf(lg(40, 11)), { state: 'on', speed: null }, 'regulating (11)');
-    assert.deepStrictEqual(vd.accOf(lg(44, 10)), { state: 'on', speed: null }, 'regulating (10)');
-    assert.deepStrictEqual(vd.accOf(lg(32, 6)), { state: 'standby', speed: null }, 'standby (6)');
-    assert.strictEqual(vd.accOf(lg(32, 6)), vd.accOf(lg(32, 6)), 'the same object while nothing changed');
+        displayGapChoice: 6, displayRequestSpeed: req, valueRequestSpeed: raw === undefined ? 0x602 : raw });
+    assert.deepStrictEqual(vd.accOf(lg(40, 11, null, 0x604)), { state: 'on', speed: 70 }, 'regulating (11)');
+    assert.deepStrictEqual(vd.accOf(lg(44, 10, null, 0xc03)), { state: 'on', speed: 60 }, 'regulating (10)');
+    assert.deepStrictEqual(vd.accOf(lg(32, 6, null, 0x703)), { state: 'standby', speed: 55 }, 'standby (6)');
+    assert.strictEqual(vd.accOf(lg(32, 6, null, 0x703)), vd.accOf(lg(32, 6, null, 0x703)), 'the same object while nothing changed');
     assert.strictEqual(vd.accOf(lg(0, 2, 'KEINE_LAENGSDYNAMIKFUNKTION_AKTIV')), null, 'off');
     assert.strictEqual(vd.accOf(lg(4095, 15, 'SIGNAL_UNBEFUELLT')), null, 'no signal');
     assert.strictEqual(vd.accOf(null), null);
-    assert.deepStrictEqual(vd.accOf({ value: lg(50, 10) }), { state: 'on', speed: null }, 'wrapped one level');
+    assert.deepStrictEqual(vd.accOf({ value: lg(4095, 10, null, 0x203) }), { state: 'on', speed: 50 }, 'wrapped; displayXCC is not speed');
+    assert.deepStrictEqual(vd.accOf(lg(90, 10, null, 0x1f02)), { state: 'on', speed: null }, 'non-canonical byte: icon only');
     const s = vd.SIGNALS.find((x) => x.field === 'displayDriverAssistenceSystemLongitudinalGuidance');
     assert.strictEqual(s.decode, vd.accOf);
-    assert.deepStrictEqual(accShown({ value: vd.accOf(lg(44, 10)) }), { speed: null, on: true }, 'shown green, the icon alone');
-    assert.deepStrictEqual(accShown({ value: vd.accOf(lg(32, 6)) }), { speed: null, on: false }, 'shown grey, the icon alone');
+    assert.deepStrictEqual(accShown({ value: vd.accOf(lg(44, 10, null, 0xc03)) }), { speed: '60', on: true }, 'shown green with speed');
+    assert.deepStrictEqual(accShown({ value: vd.accOf(lg(32, 6, null, 0x703)) }), { speed: '55', on: false }, 'shown grey with speed');
     /* its note: one line, without the counters and valueRequestSpeed */
     const shown = s.shape(lg(40, 11));
     assert.ok(!('valueRequestSpeed' in shown) && !('cRCDisplayDriverAssistenceSystemLongitudinalGuidance' in shown) && shown.displayXCC === 40);

@@ -149,7 +149,8 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
 - **Map on the whole cluster (experimental)** (CarPlay only): ticked, the
   map fills the whole instrument cluster, over the gauges, from the next
   head-unit restart. On iDrive 7, **Panel theme** changes the instruments
-  without restarting. **Current** keeps the existing layout and is the
+  without restarting. The current instruments stay active until the new
+  layers are ready and the car is still reporting speed. **Current** keeps the existing layout and is the
   default. **Classic** uses compact black cards. **Premium** adds arcs for
   speed and power. **Minimalist** enlarges the speed and shows only the
   selected gear. The three alternatives put the song title first and show a
@@ -181,8 +182,9 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   A step in power normally takes about 300 ms to reach the bar's end
   position after the first sample. A missing reading clears the indicator
   immediately. The trip average uses the unfiltered readings.
-  The speed display also checks the latest vehicle reading every 100 ms,
-  without extra requests to the car. To avoid flicker, the display steps
+  The speed and cruise control displays check the latest notifications
+  every 100 ms without extra requests to the car. The fast ticks send
+  speed updates before polling power. To avoid flicker, the display steps
   up from 40 to 41 at 40.5 km/h and back down below 40.4 km/h. The same
   rule applies at other speeds except at zero, where normal rounding applies.
   Missing or stale speed clears the number and releases the full-screen map.
@@ -215,8 +217,10 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   In the left box, under the speed, the cruise control's icon, green while
   it regulates, grey on standby, nothing while it is off (from the driver
   assistance's longitudinal guidance, its state `displayRequestSpeed` as an
-  iX3 sent it). Its set speed is not shown yet: `displayXCC` turned out not
-  to be it (40 while regulating at a set 30). Save logs during the same
+  iX3 sent it). The number beside the icon is the requested speed in km/h
+  decoded from `valueRequestSpeed`. The low byte holds the high nibble
+  of the speed and the high byte holds the low nibble. Unknown or invalid values
+  leave the icon alone. The display only reads this signal. Save logs during the same
   boot to collect the dedicated ACC trace, including both instances of
   HMIControlAD's desiredDisplayedVelocity. Then, under a faint
   line, the song playing, as the

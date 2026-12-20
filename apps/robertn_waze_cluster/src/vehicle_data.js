@@ -646,21 +646,21 @@ function odometerSupremeOf(v) {
  * as names; null when none names one (a number: what it means not known
  * yet, the log's notes have it). */
 /* The cruise control from FASuS displayDriverAssistenceSystemLongitudinalGuidance,
- * as the car sends it (its notes, 2026-12-12 and 13): activeFunction...LDM
+ * as the car sends it (confirmed on an iX3, 2026-12-20): activeFunction...LDM
  * "XCC_AKTIV" while the cruise control is on; displayRequestSpeed 10 or 11
- * while it regulates, 6 on standby, 2 off. displayXCC is not the set speed:
- * an iX3 set to 30, then 40, 50 and more, sent 40 while regulating, 32 on
- * standby and once 44 (flags, it seems); the set speed is in another field,
- * not known yet (noted: accShape, TRAFFIC_SIGNS). { state: 'on' | 'standby',
- * speed: null } or null (off, or unknown); the same object again while
- * nothing changed. */
+ * while it regulates, 6 on standby, 2 off. valueRequestSpeed stores the high
+ * nibble of the speed in the low byte and the low nibble in the high byte:
+ * 0x604 -> 70, 0xc03 -> 60, 0x203 -> 50. Reject a word when either byte has
+ * other bits set or the decoded speed is implausible. displayXCC remains flags,
+ * never a speed. { state: 'on' | 'standby', speed: km/h or null } or null (off,
+ * or unknown); the same object again while nothing changed. */
 let lastAcc = null;
 function accOf(v) {
     const find = (x, depth) => {
         if (!x || typeof x !== 'object' || depth > 3) {
             return null;
         }
-        if ('displayXCC' in x) {
+        if ('displayRequestSpeed' in x && 'activeFunctionDriverAssistenceSystemLDM' in x) {
             return x;
         }
         for (const k of Object.keys(x)) {
@@ -682,15 +682,18 @@ function accOf(v) {
         lastAcc = null;
         return null;
     }
-    if (!lastAcc || lastAcc.state !== state) {
-        lastAcc = { state, speed: null };
+    const raw = g.valueRequestSpeed;
+    const canonical = typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 && raw <= 0x0f0f && (raw & 0xf0f0) === 0;
+    const decoded = canonical ? ((raw & 0xff) << 4) + (raw >> 8) : null;
+    const speed = decoded >= 5 && decoded <= 250 ? decoded : null;
+    if (!lastAcc || lastAcc.state !== state || lastAcc.speed !== speed) {
+        lastAcc = { state, speed };
     }
     return lastAcc;
 }
 
-/* The longitudinal guidance in short for its note, one line: its fields
- * but the counters and valueRequestSpeed (which changes all the time), so
- * a note goes when one of them changes, to find the set speed. */
+/* The longitudinal guidance in short for its note, one line: its fields but
+ * the counters and high-frequency valueRequestSpeed (decoded by accOf). */
 function accShape(v) {
     if (!v || typeof v !== 'object') {
         return shapeOf(v);
