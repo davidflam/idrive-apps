@@ -116,7 +116,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Βήμα 1: στην κεντρική μονάδα (χωρίς κίνδυνο, τίποτα δεν εμφανίζεται στον πίνακα οργάνων)",
     "Test what RAMSES accepts": "Έλεγχος του τι δέχεται το RAMSES",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "Βήμα 2: στον πίνακα οργάνων (σταθμευμένο όχημα· ο πίνακας μπορεί να τρεμοπαίξει)",
-    "Show the test grid on the cluster": "Εμφάνιση του πλέγματος ελέγχου στον πίνακα οργάνων",
     "Last result: {0}": "Τελευταίο αποτέλεσμα: {0}",
     "Testing…": "Έλεγχος…",
     "{0} of {1} accepted": "{0} από {1} αποδεκτά",
@@ -209,6 +208,16 @@
     "Keep the current instrument and card layout.": "Διατηρεί την τρέχουσα διάταξη οργάνων και καρτών.",
     "Compact black cards around the map.": "Μικρές μαύρες κάρτες γύρω από τον χάρτη.",
     "Blue arcs show speed and power beside the map.": "Μπλε τόξα δείχνουν ταχύτητα και ισχύ δίπλα στον χάρτη.",
-    "Large speed and current gear over the map.": "Μεγάλη ταχύτητα και τρέχουσα σχέση πάνω στον χάρτη."
+    "Large speed and current gear over the map.": "Μεγάλη ταχύτητα και τρέχουσα σχέση πάνω στον χάρτη.",
+    "Black-area test": "Black-area test",
+    "A · Current rendering": "A · Current rendering",
+    "B · Native gear window": "B · Native gear window",
+    "C · Entire bottom strip open": "C · Entire bottom strip open",
+    "D · Map in right rectangle": "D · Map in right rectangle",
+    "E · Right test pattern": "E · Right test pattern",
+    "F · Pattern + gear window": "F · Pattern + gear window",
+    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
+    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
   }
 }

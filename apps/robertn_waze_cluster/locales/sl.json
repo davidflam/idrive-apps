@@ -116,7 +116,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Korak 1: v glavni enoti (brez tveganja, na armaturni plošči se nič ne prikaže)",
     "Test what RAMSES accepts": "Preizkusi, kaj sprejme RAMSES",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "Korak 2: na armaturni plošči (vozilo parkirano; plošča lahko utripa)",
-    "Show the test grid on the cluster": "Prikaži preizkusno mrežo na armaturni plošči",
     "Last result: {0}": "Zadnji rezultat: {0}",
     "Testing…": "Preizkušanje…",
     "{0} of {1} accepted": "{0} od {1} sprejetih",
@@ -209,6 +208,16 @@
     "Keep the current instrument and card layout.": "Ohrani trenutno razporeditev merilnikov in kartic.",
     "Compact black cards around the map.": "Kompaktne črne kartice okoli zemljevida.",
     "Blue arcs show speed and power beside the map.": "Modri loki prikazujejo hitrost in moč ob zemljevidu.",
-    "Large speed and current gear over the map.": "Velika hitrost in trenutna prestava nad zemljevidom."
+    "Large speed and current gear over the map.": "Velika hitrost in trenutna prestava nad zemljevidom.",
+    "Black-area test": "Black-area test",
+    "A · Current rendering": "A · Current rendering",
+    "B · Native gear window": "B · Native gear window",
+    "C · Entire bottom strip open": "C · Entire bottom strip open",
+    "D · Map in right rectangle": "D · Map in right rectangle",
+    "E · Right test pattern": "E · Right test pattern",
+    "F · Pattern + gear window": "F · Pattern + gear window",
+    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
+    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
   }
 }

@@ -116,7 +116,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Шаг 1: в головном устройстве (без риска, на приборной панели ничего не появится)",
     "Test what RAMSES accepts": "Проверить, что принимает RAMSES",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "Шаг 2: на приборной панели (автомобиль стоит; панель может мигать)",
-    "Show the test grid on the cluster": "Показать тестовую сетку на приборной панели",
     "Last result: {0}": "Последний результат: {0}",
     "Testing…": "Проверка…",
     "{0} of {1} accepted": "Принято {0} из {1}",
@@ -209,6 +208,16 @@
     "Keep the current instrument and card layout.": "Сохраняет текущее расположение приборов и карточек.",
     "Compact black cards around the map.": "Компактные чёрные карточки вокруг карты.",
     "Blue arcs show speed and power beside the map.": "Синие дуги показывают скорость и мощность рядом с картой.",
-    "Large speed and current gear over the map.": "Крупная скорость и текущая передача поверх карты."
+    "Large speed and current gear over the map.": "Крупная скорость и текущая передача поверх карты.",
+    "Black-area test": "Black-area test",
+    "A · Current rendering": "A · Current rendering",
+    "B · Native gear window": "B · Native gear window",
+    "C · Entire bottom strip open": "C · Entire bottom strip open",
+    "D · Map in right rectangle": "D · Map in right rectangle",
+    "E · Right test pattern": "E · Right test pattern",
+    "F · Pattern + gear window": "F · Pattern + gear window",
+    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
+    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
   }
 }

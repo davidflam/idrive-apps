@@ -343,7 +343,27 @@ time and how many were accepted; pressing it opens the Result page, a row
 for each version and feature, accepted or refused. Each one's reason is in
 the logs (`glprobe: …`).
 
-**Show the test grid on the cluster** is not there yet: it stays greyed.
+On iDrive 7, **Black-area test** checks which parts of the right card
+the cluster can display. Park in P at 0 km/h with the full-screen map
+and instruments active. Keep Diagnostics open and choose one mode at
+a time. Each selection expires after 60 seconds. Leaving Diagnostics,
+losing fresh Park or zero speed, or losing the full-screen panel ends
+the test. The selection is never saved.
+
+| Mode | What to look for |
+| --- | --- |
+| A | Normal instruments, for comparison. |
+| B | A window onto the original gear area at (1380, 660), 80 × 60 pixels. |
+| C | The entire bottom strip from y = 624 opens onto the cluster. |
+| D | The map behind the right card, with the map feed's black cover removed there. |
+| E | A blue and violet checker at (1400, 310), 215 × 140 pixels. |
+| F | The same checker with the gear window from B. |
+
+Photograph the full cluster in E and F from the same position. A visible
+border with a black centre indicates that something covers the pattern
+after the app draws it. Compare the centre with the gear window closed
+and open. The exported logs record mode changes (`panel test:`), but
+only the photos show what the physical cluster has covered.
 
 ## Map performance
 

@@ -116,7 +116,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Bước 1: trên bộ điều khiển trung tâm (không rủi ro, không có gì hiện trên bảng đồng hồ)",
     "Test what RAMSES accepts": "Kiểm tra những gì RAMSES chấp nhận",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "Bước 2: trên bảng đồng hồ (xe đang đỗ; bảng đồng hồ có thể nhấp nháy)",
-    "Show the test grid on the cluster": "Hiện lưới kiểm tra trên bảng đồng hồ",
     "Last result: {0}": "Kết quả gần nhất: {0}",
     "Testing…": "Đang kiểm tra…",
     "{0} of {1} accepted": "Chấp nhận {0}/{1}",
@@ -209,6 +208,16 @@
     "Keep the current instrument and card layout.": "Giữ bố cục đồng hồ và thẻ hiện tại.",
     "Compact black cards around the map.": "Các thẻ màu đen nhỏ gọn quanh bản đồ.",
     "Blue arcs show speed and power beside the map.": "Các cung màu xanh hiển thị tốc độ và công suất bên cạnh bản đồ.",
-    "Large speed and current gear over the map.": "Tốc độ và số hiện tại cỡ lớn trên bản đồ."
+    "Large speed and current gear over the map.": "Tốc độ và số hiện tại cỡ lớn trên bản đồ.",
+    "Black-area test": "Black-area test",
+    "A · Current rendering": "A · Current rendering",
+    "B · Native gear window": "B · Native gear window",
+    "C · Entire bottom strip open": "C · Entire bottom strip open",
+    "D · Map in right rectangle": "D · Map in right rectangle",
+    "E · Right test pattern": "E · Right test pattern",
+    "F · Pattern + gear window": "F · Pattern + gear window",
+    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
+    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
   }
 }

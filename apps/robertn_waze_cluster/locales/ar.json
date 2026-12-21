@@ -116,7 +116,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "الخطوة 1: في الوحدة الرئيسية (بلا مخاطر، لا يظهر شيء على لوحة العدادات)",
     "Test what RAMSES accepts": "اختبار ما يقبله RAMSES",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "الخطوة 2: على لوحة العدادات (السيارة متوقفة؛ قد تومض اللوحة)",
-    "Show the test grid on the cluster": "عرض شبكة الاختبار على لوحة العدادات",
     "Last result: {0}": "آخر نتيجة: {0}",
     "Testing…": "جارٍ الاختبار…",
     "{0} of {1} accepted": "تم قبول {0} من {1}",
@@ -209,6 +208,16 @@
     "Keep the current instrument and card layout.": "احتفظ بالتخطيط الحالي للعدادات والبطاقات.",
     "Compact black cards around the map.": "بطاقات سوداء مدمجة حول الخريطة.",
     "Blue arcs show speed and power beside the map.": "أقواس زرقاء تعرض السرعة والطاقة بجانب الخريطة.",
-    "Large speed and current gear over the map.": "سرعة كبيرة والترس الحالي فوق الخريطة."
+    "Large speed and current gear over the map.": "سرعة كبيرة والترس الحالي فوق الخريطة.",
+    "Black-area test": "Black-area test",
+    "A · Current rendering": "A · Current rendering",
+    "B · Native gear window": "B · Native gear window",
+    "C · Entire bottom strip open": "C · Entire bottom strip open",
+    "D · Map in right rectangle": "D · Map in right rectangle",
+    "E · Right test pattern": "E · Right test pattern",
+    "F · Pattern + gear window": "F · Pattern + gear window",
+    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
+    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
   }
 }

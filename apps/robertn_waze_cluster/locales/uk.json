@@ -116,7 +116,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Крок 1: у головному пристрої (без ризику, на панелі приладів нічого не з’явиться)",
     "Test what RAMSES accepts": "Перевірити, що приймає RAMSES",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "Крок 2: на панелі приладів (автомобіль стоїть; панель може блимати)",
-    "Show the test grid on the cluster": "Показати тестову сітку на панелі приладів",
     "Last result: {0}": "Останній результат: {0}",
     "Testing…": "Перевірка…",
     "{0} of {1} accepted": "Прийнято {0} з {1}",
@@ -209,6 +208,16 @@
     "Keep the current instrument and card layout.": "Зберігає поточне розташування приладів і карток.",
     "Compact black cards around the map.": "Компактні чорні картки навколо мапи.",
     "Blue arcs show speed and power beside the map.": "Сині дуги показують швидкість і потужність поруч із мапою.",
-    "Large speed and current gear over the map.": "Велика швидкість і поточна передача поверх мапи."
+    "Large speed and current gear over the map.": "Велика швидкість і поточна передача поверх мапи.",
+    "Black-area test": "Black-area test",
+    "A · Current rendering": "A · Current rendering",
+    "B · Native gear window": "B · Native gear window",
+    "C · Entire bottom strip open": "C · Entire bottom strip open",
+    "D · Map in right rectangle": "D · Map in right rectangle",
+    "E · Right test pattern": "E · Right test pattern",
+    "F · Pattern + gear window": "F · Pattern + gear window",
+    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
+    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
   }
 }

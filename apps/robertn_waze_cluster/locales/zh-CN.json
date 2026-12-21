@@ -118,7 +118,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "第 1 步：在主机上（无风险，仪表盘上不显示任何内容）",
     "Test what RAMSES accepts": "测试 RAMSES 接受的内容",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "第 2 步：在仪表盘上（车辆停放；仪表盘可能闪烁）",
-    "Show the test grid on the cluster": "在仪表盘上显示测试网格",
     "Last result: {0}": "上次结果：{0}",
     "Testing…": "正在测试…",
     "{0} of {1} accepted": "已接受 {0}/{1}",
@@ -211,6 +210,16 @@
     "Keep the current instrument and card layout.": "保留当前的仪表和卡片布局。",
     "Compact black cards around the map.": "地图周围显示紧凑的黑色卡片。",
     "Blue arcs show speed and power beside the map.": "蓝色弧线在地图旁显示车速和功率。",
-    "Large speed and current gear over the map.": "在地图上方以大号显示车速和当前挡位。"
+    "Large speed and current gear over the map.": "在地图上方以大号显示车速和当前挡位。",
+    "Black-area test": "Black-area test",
+    "A · Current rendering": "A · Current rendering",
+    "B · Native gear window": "B · Native gear window",
+    "C · Entire bottom strip open": "C · Entire bottom strip open",
+    "D · Map in right rectangle": "D · Map in right rectangle",
+    "E · Right test pattern": "E · Right test pattern",
+    "F · Pattern + gear window": "F · Pattern + gear window",
+    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
+    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
   }
 }

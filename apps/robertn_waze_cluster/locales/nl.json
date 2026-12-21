@@ -118,7 +118,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Stap 1: op de head unit (zonder risico, niets verschijnt op het instrumentenpaneel)",
     "Test what RAMSES accepts": "Testen wat RAMSES accepteert",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "Stap 2: op het instrumentenpaneel (auto stilstaand; het paneel kan knipperen)",
-    "Show the test grid on the cluster": "Testraster op het instrumentenpaneel tonen",
     "Last result: {0}": "Laatste resultaat: {0}",
     "Testing…": "Bezig met testen…",
     "{0} of {1} accepted": "{0} van {1} geaccepteerd",
@@ -211,6 +210,16 @@
     "Keep the current instrument and card layout.": "Behoudt de huidige indeling van instrumenten en kaarten.",
     "Compact black cards around the map.": "Compacte zwarte kaarten rond de kaart.",
     "Blue arcs show speed and power beside the map.": "Blauwe bogen tonen snelheid en vermogen naast de kaart.",
-    "Large speed and current gear over the map.": "Grote snelheid en huidige versnelling boven de kaart."
+    "Large speed and current gear over the map.": "Grote snelheid en huidige versnelling boven de kaart.",
+    "Black-area test": "Black-area test",
+    "A · Current rendering": "A · Current rendering",
+    "B · Native gear window": "B · Native gear window",
+    "C · Entire bottom strip open": "C · Entire bottom strip open",
+    "D · Map in right rectangle": "D · Map in right rectangle",
+    "E · Right test pattern": "E · Right test pattern",
+    "F · Pattern + gear window": "F · Pattern + gear window",
+    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
+    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
   }
 }

@@ -116,7 +116,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Steg 1: i huvudenheten (ingen risk, inget visas i instrumentpanelen)",
     "Test what RAMSES accepts": "Testa vad RAMSES accepterar",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "Steg 2: i instrumentpanelen (bilen står still; panelen kan blinka)",
-    "Show the test grid on the cluster": "Visa testrutnätet i instrumentpanelen",
     "Last result: {0}": "Senaste resultat: {0}",
     "Testing…": "Testar…",
     "{0} of {1} accepted": "{0} av {1} accepterade",
@@ -209,6 +208,16 @@
     "Keep the current instrument and card layout.": "Behåller den nuvarande layouten för instrument och kort.",
     "Compact black cards around the map.": "Kompakta svarta kort runt kartan.",
     "Blue arcs show speed and power beside the map.": "Blå bågar visar hastighet och effekt bredvid kartan.",
-    "Large speed and current gear over the map.": "Stor hastighet och aktuell växel över kartan."
+    "Large speed and current gear over the map.": "Stor hastighet och aktuell växel över kartan.",
+    "Black-area test": "Black-area test",
+    "A · Current rendering": "A · Current rendering",
+    "B · Native gear window": "B · Native gear window",
+    "C · Entire bottom strip open": "C · Entire bottom strip open",
+    "D · Map in right rectangle": "D · Map in right rectangle",
+    "E · Right test pattern": "E · Right test pattern",
+    "F · Pattern + gear window": "F · Pattern + gear window",
+    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
+    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
   }
 }

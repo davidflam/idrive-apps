@@ -333,14 +333,18 @@ async function main() {
             Object.entries(page.components).map(([id, d]) => `${id} ${d.type}`).sort(), `application.xml and uiDescription agree on ${page.name}`);
     });
     const allIds = Object.values(UI.containers).flatMap((c) => Object.keys(c.components));
+    const named = (page, name) => Object.values(page.components).find((component) => component.name === name);
     assert.strictEqual(new Set(allIds).size, allIds.length, 'every component id once');
     assert.deepStrictEqual(xmlIds('3').map(([id, , w]) => `${diagPage.components[id].name} ${w || ''}`.trim()), ['wocDiagTitle',
-        'wocDiagHead1 LT_Label_Header_1Row', 'wocGlprobe LT_Button_1Row', 'wocDiagHead2 LT_Label_Header_1Row', 'wocGrid LT_Button_1Row',
+        'wocDiagHead1 LT_Label_Header_1Row', 'wocGlprobe LT_Button_1Row', 'wocDiagHead2 LT_Label_Header_1Row', 'wocPanelTest LT_ValueList_Regular',
+        'wocPanelTestStatus LT_Label_1Row',
         'wocGlprobeResult LT_Button_1Row']);
+    assert.deepStrictEqual(named(diagPage, 'wocPanelTest').rows.map((row) => row.ItemText.value), ['Off', 'A · Current rendering',
+        'B · Native gear window', 'C · Entire bottom strip open', 'D · Map in right rectangle', 'E · Right test pattern',
+        'F · Pattern + gear window'], 'the parked cluster test is an explicit, non-persistent native selection');
     const { VERSIONS, FEATURES } = require('../src/glprobe.js');
     assert.deepStrictEqual(xmlIds('4').map(([id]) => resultPage.components[id].name), ['wocResultTitle', 'wocResultHead', 'wocResultVersions']
         .concat(VERSIONS.map((_, i) => `wocResultV${i + 1}`), ['wocResultFeatures'], FEATURES.map((_, i) => `wocResultF${i + 1}`)));
-    const named = (page, name) => Object.values(page.components).find((component) => component.name === name);
     assert.deepStrictEqual([named(diagPage, 'wocDiagTitle').rows[0].Text, named(resultPage, 'wocResultTitle').rows[0].Text],
         [{ value: 'SID_WOC_DIAG', type: 'StringId' }, { value: 'SID_WOC_RESULT', type: 'StringId' }]);
     const perfPage = UI.containers['5'];
@@ -356,7 +360,7 @@ async function main() {
         'wocPerfHead2 LT_Label_Header_1Row', 'wocPerfStats LT_CheckBox_1Row', 'wocPerfStatsHint LT_Label_1Row']);
     assert.deepStrictEqual(named(perfPage, 'wocPerfTitle').rows[0].Text, { value: 'SID_WOC_PERF', type: 'StringId' });
     console.log('ok   the Map performance page: the adaptive resolution box, the profile and fixed resolution buttons, each with its hint line, under a header; the statistics box and its line under another; a child of the main page');
-    console.log('ok   the Diagnostics page (step 1\'s test, step 2\'s grid, the last result) and the Result page (versions, features), ' +
+    console.log('ok   the Diagnostics page (step 1\'s test, step 2\'s parked selector, the last result) and the Result page (versions, features), ' +
         'children of the main page and of Diagnostics');
 
     const render = new FakeRender(RSOCK);
@@ -372,6 +376,14 @@ async function main() {
     try {
         process.exit = (code) => { throw new Error(`process.exit(${code})`); };
         runSource();
+        const panelTest = { mode: 'off', available: false, calls: [] };
+        OnlineApp.instance._dashboard.panelTest = () => panelTest.mode;
+        OnlineApp.instance._dashboard.canPanelTest = () => panelTest.available;
+        OnlineApp.instance._dashboard.setPanelTest = (mode, reason) => {
+            panelTest.calls.push([mode, reason]);
+            panelTest.mode = mode === 'off' || panelTest.available ? mode : 'off';
+            return panelTest.mode;
+        };
         OnlineApp.instance._profiles._pollMs = 20;
         const status = byName.wocStatus;
         await until('page shows the map', () => byName.wocMap.text === `Cluster map: Showing ${RENDER_PAGE} — ${RENDER_FPS}` && status.text === 'Status: Patched');
@@ -1112,6 +1124,8 @@ async function main() {
         await lserver.listen();
         const main = byName.ST_OnlineApps_WazeCluster;
         const logsState = byName.ST_OnlineApps_WazeClusterLogs;
+        const diagState = byName.ST_OnlineApps_WazeClusterDiag;
+        const resultState = byName.ST_OnlineApps_WazeClusterResult;
         await until('the Logs button', () => byName.wocLogs.visible === true);
         byName.wocLogs.emit('action');
         await until('Logs opened', () => rhmi.opened.indexOf('ST_OnlineApps_WazeClusterLogs') >= 0);
@@ -1234,9 +1248,43 @@ async function main() {
         /* ---- the Diagnostics page: the shader test ---- */
         byName.wocDiag.emit('action');
         await until('Diagnostics opened', () => rhmi.opened.indexOf('ST_OnlineApps_WazeClusterDiag') >= 0);
-        await until('the test offered, the grid greyed, no result', () => byName.wocGlprobe.enabled === true &&
-            byName.wocGrid.enabled === false && byName.wocGlprobeResult.text === 'Last result: None' &&
+        main.emit('visible', { visible: false });
+        diagState.emit('visible', { visible: true });
+        await until('the shader test offered, the panel test unavailable, no result', () => byName.wocGlprobe.enabled === true &&
+            byName.wocPanelTest.enabled === false && byName.wocPanelTest.shown() === 'Black-area test: Off' &&
+            byName.wocPanelTestStatus.text === 'Available only with the full-screen map shown, car stopped in P' &&
+            byName.wocGlprobeResult.text === 'Last result: None' &&
             byName.wocGlprobeResult.enabled === false && byName.wocGlprobe.text === 'Test what RAMSES accepts');
+        byName.wocPanelTest.pick(6);
+        await until('an unavailable panel test is refused and visibly returns to Off', () => panelTest.mode === 'off' &&
+            byName.wocPanelTest.cells.SelectedItem === 0);
+        await sleep(450);
+        panelTest.available = true;
+        await until('the parked panel test becomes available', () => byName.wocPanelTest.enabled === true &&
+            byName.wocPanelTestStatus.text === 'Choose A–F; each test stops automatically after 60 seconds');
+        byName.wocPanelTest.pick(1);
+        await until('test A selected', () => panelTest.mode === 'A' && byName.wocPanelTest.cells.SelectedItem === 1 &&
+            byName.wocPanelTestStatus.text === 'Test A active; choose Off to stop');
+        panelTest.available = false;
+        OnlineApp.instance._renderDiag();
+        assert.strictEqual(byName.wocPanelTest.enabled, true, 'an active test remains enabled so Off can always stop it');
+        await sleep(450);
+        byName.wocPanelTest.pick(0);
+        await until('Off stops the test even when starting a test is unavailable', () => panelTest.mode === 'off' &&
+            byName.wocPanelTest.cells.SelectedItem === 0);
+        await sleep(450);
+        panelTest.available = true;
+        byName.wocPanelTest.pick(5);
+        await until('test E selected', () => panelTest.mode === 'E' && byName.wocPanelTest.cells.SelectedItem === 5);
+        panelTest.mode = 'off';
+        await until('automatic expiry is reflected by the open Diagnostics page', () => byName.wocPanelTest.cells.SelectedItem === 0 &&
+            byName.wocPanelTestStatus.text === 'Choose A–F; each test stops automatically after 60 seconds');
+        displayLanguage('PORTUGIESISCH__BR');
+        await until('the panel test follows Brazilian Portuguese', () => byName.wocPanelTest.shown() === 'Teste da área preta: Desativado' &&
+            byName.wocPanelTest.cells['6:ItemText'] === 'F · Padrão + janela da marcha' &&
+            byName.wocPanelTestStatus.text === 'Escolha A–F; cada teste para automaticamente após 60 segundos');
+        displayLanguage('ENGLISCH__US');
+        await until('the panel test returns to English', () => byName.wocPanelTest.shown() === 'Black-area test: Off');
         render.glprobeFail = 'exit 3';
         byName.wocGlprobe.emit('action');
         await until('failed', () => byName.wocGlprobeResult.text === 'Last result: Failed, exit 3' && byName.wocGlprobe.enabled === true);
@@ -1249,10 +1297,17 @@ async function main() {
         assert.deepStrictEqual([byName.wocResultHead.text, byName.wocResultV1.text, byName.wocResultV3.text, byName.wocResultF1.text,
             byName.wocResultF23.text], ['RAMSES 19.0.14 · 23 of 27 accepted', 'OpenGL ES 2.0 · GLSL 1.00: accepted',
             'OpenGL ES 3.1 · GLSL 3.10 es: refused', 'highp float (GLSL 1.00): accepted', 'bitCount, findMSB (GLSL 3.10): refused']);
+        byName.wocPanelTest.pick(6);
+        await until('test F selected before leaving Diagnostics', () => panelTest.mode === 'F');
         byName.wocGlprobeResult.emit('action');
         await until('Result opened', () => rhmi.opened.indexOf('ST_OnlineApps_WazeClusterResult') >= 0);
+        diagState.emit('visible', { visible: false });
+        resultState.emit('visible', { visible: true });
+        await until('leaving Diagnostics stops the panel test', () => panelTest.mode === 'off');
         render.glprobeHold = true;
         await sleep(450);
+        byName.wocPanelTest.pick(6);
+        assert.strictEqual(panelTest.mode, 'off', 'late actions cannot reactivate a test off the Diagnostics page');
         byName.wocGlprobe.emit('action');
         await until('testing: the button greyed', () => byName.wocGlprobeResult.text === 'Last result: Testing…' && byName.wocGlprobe.enabled === false);
         await sleep(450);
@@ -1261,7 +1316,7 @@ async function main() {
         assert.strictEqual(render.received.filter((m) => m.cmd === 'glprobe').length, 3, 'no second test while one runs');
         render.glprobeHold = false;
         console.log('ok   Diagnostics: the test runs on a press, its result counted and shown, row by row, on the Result page; ' +
-            'a failure with its reason; greyed while running; the grid greyed');
+            'a failure with its reason; panel tests A–F are parked-only, expire visibly and stop on page exit');
 
         /* ---- the Map performance page ---- */
         assert.strictEqual(byName.wocPerfStats.enabled, false, 'greyed while the render says nothing of them');
@@ -1381,6 +1436,12 @@ async function main() {
         expectPreview(MAIN.wocShowOn.choices[1]);
         de.words = deWords;
         console.log('ok   a display language change writes every row again in its words, English for a word it lacks');
+        panelTest.available = true;
+        panelTest.mode = 'F';
+        process.exit = () => {};
+        await OnlineApp.instance._handleShutdown('test');
+        assert.strictEqual(panelTest.mode, 'off', 'stopping the app stops an active panel test');
+        console.log('ok   stopping the app stops an active panel test');
         await lserver.close();
     } finally {
         await render.close();

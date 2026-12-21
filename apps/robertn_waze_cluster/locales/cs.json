@@ -116,7 +116,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Krok 1: v hlavní jednotce (bez rizika, na přístrojovém panelu se nic nezobrazí)",
     "Test what RAMSES accepts": "Otestovat, co RAMSES přijímá",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "Krok 2: na přístrojovém panelu (vůz stojí; panel může blikat)",
-    "Show the test grid on the cluster": "Zobrazit testovací mřížku na přístrojovém panelu",
     "Last result: {0}": "Poslední výsledek: {0}",
     "Testing…": "Testuje se…",
     "{0} of {1} accepted": "{0} z {1} přijato",
@@ -209,6 +208,16 @@
     "Keep the current instrument and card layout.": "Zachová aktuální rozložení přístrojů a karet.",
     "Compact black cards around the map.": "Kompaktní černé karty kolem mapy.",
     "Blue arcs show speed and power beside the map.": "Modré oblouky zobrazují rychlost a výkon vedle mapy.",
-    "Large speed and current gear over the map.": "Velká rychlost a aktuální převodový stupeň nad mapou."
+    "Large speed and current gear over the map.": "Velká rychlost a aktuální převodový stupeň nad mapou.",
+    "Black-area test": "Black-area test",
+    "A · Current rendering": "A · Current rendering",
+    "B · Native gear window": "B · Native gear window",
+    "C · Entire bottom strip open": "C · Entire bottom strip open",
+    "D · Map in right rectangle": "D · Map in right rectangle",
+    "E · Right test pattern": "E · Right test pattern",
+    "F · Pattern + gear window": "F · Pattern + gear window",
+    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
+    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
   }
 }

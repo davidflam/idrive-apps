@@ -116,7 +116,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Pasul 1: pe unitatea principală (fără risc, nimic nu apare pe bord)",
     "Test what RAMSES accepts": "Testează ce acceptă RAMSES",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "Pasul 2: pe bord (mașina parcată; bordul poate pâlpâi)",
-    "Show the test grid on the cluster": "Afișează grila de test pe bord",
     "Last result: {0}": "Ultimul rezultat: {0}",
     "Testing…": "Se testează…",
     "{0} of {1} accepted": "{0} din {1} acceptate",
@@ -209,6 +208,16 @@
     "Keep the current instrument and card layout.": "Păstrează dispunerea actuală a instrumentelor și cardurilor.",
     "Compact black cards around the map.": "Carduri negre compacte în jurul hărții.",
     "Blue arcs show speed and power beside the map.": "Arcurile albastre arată viteza și puterea lângă hartă.",
-    "Large speed and current gear over the map.": "Viteză mare și treapta curentă peste hartă."
+    "Large speed and current gear over the map.": "Viteză mare și treapta curentă peste hartă.",
+    "Black-area test": "Black-area test",
+    "A · Current rendering": "A · Current rendering",
+    "B · Native gear window": "B · Native gear window",
+    "C · Entire bottom strip open": "C · Entire bottom strip open",
+    "D · Map in right rectangle": "D · Map in right rectangle",
+    "E · Right test pattern": "E · Right test pattern",
+    "F · Pattern + gear window": "F · Pattern + gear window",
+    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
+    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
   }
 }

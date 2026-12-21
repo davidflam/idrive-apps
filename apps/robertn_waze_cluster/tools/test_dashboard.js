@@ -1129,6 +1129,105 @@ function dashRig(render) {
     return { control, vehicle, crs, d, dash, timers: t, cover };
 }
 
+function panelTestRig(theme) {
+    const vehicle = fakeVehicle(), timers = fakeTimers(), cr = new FakeCr(), messages = [], notes = [];
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+        holdRender() {}, sendNote(line) { notes.push(line); }, sendDash(live, cover) { messages.push({ live, cover }); } };
+    const r = { vehicle, cr, control, messages, notes, now: 0, parked: true };
+    vehicle.r.speed = { value: 0 };
+    vehicle.parkedForPanelTest = () => r.parked;
+    cr.cuts = true;
+    cr.cutout = (target, area, id) => {
+        assert.strictEqual(target, 'panel');
+        assert.strictEqual(id, 113);
+        r.cut = area;
+    };
+    const d = r.d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
+        cover: fakeCover(), now: () => r.now, setInterval: timers.setInterval, clearInterval: timers.clearInterval });
+    d.setTheme(theme);
+    d.start();
+    assert.strictEqual(d.setPanelTest('F'), 'off', 'requires a confirmed live panel');
+    cr.showAll();
+    d.tick();
+    r.side = cr.layers[d._required[1]];
+    r.probe = () => (r.side.uniforms && r.side.uniforms.u_panelProbe || [0])[0];
+    r.cover = () => {
+        r.now += 350;
+        d._tickFast();
+        return messages[messages.length - 1].cover;
+    };
+    return r;
+}
+
+test('panel diagnostics: A-F isolate map cover, right shader and bottom windows on every theme', () => {
+    for (const theme of ['original', 'classic', 'premium', 'minimal']) {
+        const r = panelTestRig(theme), d = r.d;
+        assert.strictEqual(d.panelTest(), 'off');
+        assert.ok(r.side.fs.includes('uniform float u_panelProbe'));
+        assert.ok(!r.cr.layers[d._required[0]].fs.includes('u_panelProbe'));
+        const normal = r.cover();
+        const hits = (s) => s.split(';').some((a) => {
+            const [x, y, w, h] = a.split(',').map(Number);
+            return x <= 1510 && x + w > 1510 && y <= 380 && y + h > 380;
+        });
+        assert.ok(hits(normal));
+        const gear = { x: 1380, y: 660, w: 80, h: 60 };
+        for (const mode of ['A', 'B', 'C', 'D', 'E', 'F', 'D', 'A', 'F', 'off']) {
+            assert.strictEqual(d.setPanelTest(mode), mode);
+            assert.deepStrictEqual(r.cut || null, mode === 'C' ? BAND : mode === 'B' || mode === 'F' ? gear : null);
+            assert.strictEqual(r.probe(), mode === 'D' ? 1 : ['E', 'F'].includes(mode) ? 2 : 0);
+            const cover = r.cover();
+            if (mode !== 'D') assert.strictEqual(cover, normal);
+            else {
+                assert.ok(!hits(cover));
+                assert.strictEqual(cover.split(';').length, normal.split(';').length - 1);
+            }
+        }
+        assert(r.notes.some((s) => s.includes('panel test: E -> F')));
+        assert(r.messages.every((m) => m.live), 'no unnecessary panel release');
+        d.stop();
+    }
+});
+
+test('panel diagnostics: every exit clears both controls, including cached state before reconnect', () => {
+    for (const reason of ['time', 'park', 'stale', 'lost', 'disconnect', 'target', 'quarantine', 'unsupported',
+        'refused', 'unknown', 'stop', 'theme']) {
+        const r = panelTestRig('premium'), d = r.d;
+        assert.strictEqual(d.setPanelTest('F'), 'F');
+        if (reason === 'time') r.now = 60000;
+        if (reason === 'park') r.parked = false;
+        if (reason === 'stale') r.vehicle.freshSpeed = false;
+        if (reason === 'lost') r.control.connectedRender = () => false;
+        if (reason === 'disconnect') { r.cr.ready = false; r.cr.emit('disconnected'); }
+        if (reason === 'target') r.control.renderStatus.state = 'hidden';
+        if (reason === 'quarantine') r.cr.quarantine = 'error';
+        if (reason === 'unsupported') r.cr.cuts = false;
+        if (reason === 'refused') r.cr.emit('refused', 'cutout', 0);
+        if (reason === 'unknown') d.setPanelTest('bad');
+        if (reason === 'stop') d.stop();
+        if (reason === 'theme') d.setTheme('classic');
+        d._tickFast();
+        assert.strictEqual(d.panelTest(), 'off', reason);
+        assert.strictEqual(r.cut, null, reason);
+        assert.strictEqual(r.probe(), 0, reason);
+        if (!['time', 'refused', 'unknown'].includes(reason)) assert.strictEqual(d.setPanelTest('F'), 'off', reason);
+        d.stop();
+    }
+    const failed = panelTestRig('classic');
+    failed.d.setPanelTest('F');
+    failed.control.sendDash = () => false;
+    failed.cover();
+    assert.strictEqual(failed.d.panelTest(), 'off');
+    assert.strictEqual(failed.cut, null);
+    assert.strictEqual(failed.probe(), 0);
+    failed.d.stop();
+    const r = panelTestRig('minimal');
+    r.d.setPanelTest('D');
+    r.parked = false;
+    assert.ok(r.cover().includes('1412,320,192,120'), 'restore the normal cover on leaving Park');
+    r.d.stop();
+});
+
 test('eDrive: ten live power checks per second, one request, slower reads off the panel', () => {
     const { EdriveShare } = require('../src/edrive_share.js');
     let now = 10000, reads = 0, writes = 0;
@@ -2322,6 +2421,17 @@ async function withHostService(bin) {
             vehicle.r.powerKw.value = -vehicle.r.powerKw.value;
             await until('power settles with ' + theme, () => d._lastPowerKw === vehicle.r.powerKw.value && !d._powerAnim);
             assert.deepStrictEqual(errors, [], 'the service accepts ' + theme);
+        }
+        vehicle.r.speed = { value: 0 };
+        vehicle.r.gear = { value: 'P' };
+        vehicle.parkedForPanelTest = () => true;
+        await until('parked panel ready', () => d.canPanelTest(), 3000);
+        for (const mode of ['A', 'B', 'C', 'D', 'E', 'F', 'off']) {
+            assert.strictEqual(d.setPanelTest(mode), mode);
+            await sleep(70);
+            assert.strictEqual(d.panelTest(), mode);
+            assert.strictEqual(cr.cutouts.size, ['B', 'C', 'F'].includes(mode) ? 1 : 0);
+            assert.deepStrictEqual(errors, [], 'real service accepts panel test ' + mode);
         }
         d.stop();
         console.log('ok   with host_service: the font and text layers drawn on the panel and shown, live 1 sent');

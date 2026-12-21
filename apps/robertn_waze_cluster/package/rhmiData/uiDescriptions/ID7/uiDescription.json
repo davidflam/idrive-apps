@@ -1683,8 +1683,8 @@
           ]
         },
         "208": {
-          "type": "button",
-          "name": "wocGrid",
+          "type": "valueList",
+          "name": "wocPanelTest",
           "properties": {
             "Visible": {
               "value": 1,
@@ -1695,10 +1695,84 @@
               "type": "UInt"
             }
           },
+          "cells": {
+            "HeaderText": {
+              "value": "Black-area test",
+              "type": "Text"
+            },
+            "SelectedItem": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
           "rows": [
             {
-              "Text": {
-                "value": "Show the test grid on the cluster",
+              "ItemText": {
+                "value": "Off",
+                "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "Off",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "A · Current rendering",
+                "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "A · Current rendering",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "B · Native gear window",
+                "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "B · Native gear window",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "C · Entire bottom strip open",
+                "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "C · Entire bottom strip open",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "D · Map in right rectangle",
+                "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "D · Map in right rectangle",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "E · Right test pattern",
+                "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "E · Right test pattern",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "F · Pattern + gear window",
+                "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "F · Pattern + gear window",
                 "type": "Text"
               }
             }
@@ -1721,6 +1795,28 @@
             {
               "Text": {
                 "value": "Last result: None",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "255": {
+          "type": "label",
+          "name": "wocPanelTestStatus",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Available only with the full-screen map shown, car stopped in P",
                 "type": "Text"
               }
             }

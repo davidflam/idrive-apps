@@ -116,7 +116,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "ขั้นที่ 1: บนเครื่องเสียงหลัก (ไม่มีความเสี่ยง ไม่มีสิ่งใดแสดงบนหน้าปัด)",
     "Test what RAMSES accepts": "ทดสอบสิ่งที่ RAMSES ยอมรับ",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "ขั้นที่ 2: บนหน้าปัด (จอดรถ หน้าปัดอาจกะพริบ)",
-    "Show the test grid on the cluster": "แสดงตารางทดสอบบนหน้าปัด",
     "Last result: {0}": "ผลล่าสุด: {0}",
     "Testing…": "กำลังทดสอบ…",
     "{0} of {1} accepted": "ยอมรับ {0} จาก {1}",
@@ -209,6 +208,16 @@
     "Keep the current instrument and card layout.": "คงรูปแบบมาตรวัดและการ์ดปัจจุบันไว้",
     "Compact black cards around the map.": "การ์ดสีดำขนาดกะทัดรัดรอบแผนที่",
     "Blue arcs show speed and power beside the map.": "ส่วนโค้งสีน้ำเงินแสดงความเร็วและกำลังข้างแผนที่",
-    "Large speed and current gear over the map.": "แสดงความเร็วและเกียร์ปัจจุบันขนาดใหญ่เหนือแผนที่"
+    "Large speed and current gear over the map.": "แสดงความเร็วและเกียร์ปัจจุบันขนาดใหญ่เหนือแผนที่",
+    "Black-area test": "Black-area test",
+    "A · Current rendering": "A · Current rendering",
+    "B · Native gear window": "B · Native gear window",
+    "C · Entire bottom strip open": "C · Entire bottom strip open",
+    "D · Map in right rectangle": "D · Map in right rectangle",
+    "E · Right test pattern": "E · Right test pattern",
+    "F · Pattern + gear window": "F · Pattern + gear window",
+    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
+    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
   }
 }

@@ -116,7 +116,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "שלב 1: ביחידה הראשית (ללא סיכון, שום דבר לא מופיע בלוח המחוונים)",
     "Test what RAMSES accepts": "בדיקת מה ש-RAMSES מקבל",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "שלב 2: בלוח המחוונים (הרכב חונה; הלוח עשוי להבהב)",
-    "Show the test grid on the cluster": "הצגת רשת הבדיקה בלוח המחוונים",
     "Last result: {0}": "תוצאה אחרונה: {0}",
     "Testing…": "בודק…",
     "{0} of {1} accepted": "{0} מתוך {1} התקבלו",
@@ -209,6 +208,16 @@
     "Keep the current instrument and card layout.": "שומר על הפריסה הנוכחית של המחוונים והכרטיסים.",
     "Compact black cards around the map.": "כרטיסים שחורים קומפקטיים סביב המפה.",
     "Blue arcs show speed and power beside the map.": "קשתות כחולות מציגות מהירות והספק לצד המפה.",
-    "Large speed and current gear over the map.": "מהירות והילוך נוכחי בגדול מעל המפה."
+    "Large speed and current gear over the map.": "מהירות והילוך נוכחי בגדול מעל המפה.",
+    "Black-area test": "Black-area test",
+    "A · Current rendering": "A · Current rendering",
+    "B · Native gear window": "B · Native gear window",
+    "C · Entire bottom strip open": "C · Entire bottom strip open",
+    "D · Map in right rectangle": "D · Map in right rectangle",
+    "E · Right test pattern": "E · Right test pattern",
+    "F · Pattern + gear window": "F · Pattern + gear window",
+    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
+    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
   }
 }

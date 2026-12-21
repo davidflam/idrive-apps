@@ -85,6 +85,9 @@ const { AccTrace } = require('./acc_trace.js');
 
 const SPEED_READ_MS = 2000;
 const SPEED_FRESH_MS = 3000;
+/* Keep a bounded confirmation even on notification-only models. Refresh
+ * the primary signal with speed where the car exposes getValue. */
+const PANEL_PARK_FRESH_MS = 30000;
 /* a read not answered in this long no longer holds the next back */
 const READ_STALE_MS = 10000;
 /* A signal with noteMs: what the car sent goes to note() (the render's log,
@@ -169,6 +172,24 @@ function gearboxText(v) {
         return null;
     }
     return gearText(stageOf(v.statusActualStageDrive), gearOf(v.statusActualGearDrive));
+}
+
+/* Only the primary gearbox signal may authorize a parked-only cluster test.
+ * DataPowerTrain2 can say NP and the display program can say B, neither is
+ * sufficient. Both actual fields must independently describe Park. */
+function gearboxPark(v) {
+    if (!v || typeof v !== 'object') {
+        return null;
+    }
+    const stage = stageOf(v.statusActualStageDrive);
+    const gear = gearOf(v.statusActualGearDrive);
+    const target = stageOf(v.statusTargetStageDrive);
+    const qualifier = v.qualifierStatusActualStageDrive;
+    if (stage === null || gear === null || target === null ||
+            qualifier !== 1) {
+        return null;
+    }
+    return stage === 'P' && gear === 0 && target === 'P';
 }
 
 /* DataPowerTrain2.statusGearSelectionDrive: N 1, R 2, P 3, N or P 4, the
@@ -739,7 +760,7 @@ const SIGNALS = [
     { iface: 'de.bmw.infotainment.vehicle.Vehicle2', instance: '1', field: 'statusCarSpeed2', reading: 'speed',
         decode: speedOf, read: true, pollMs: SPEED_READ_MS },
     { iface: 'de.bmw.infrastructure.VehicleInformation', instance: '1', field: 'statusGearboxDrive', reading: 'gear',
-        decode: gearboxText, noteMs: NOTE_MS, noteLen: 600 },
+        decode: gearboxText, read: true, pollMs: SPEED_READ_MS, noteMs: NOTE_MS, noteLen: 600 },
     { iface: 'de.bmw.infrastructure.VehicleInformation', instance: '1', field: 'DataPowerTrain2', reading: 'gear2',
         decode: selectionText, logFirst: true, noteMs: NOTE_MS, noteLen: 1000, shape: shapeOf },
     /* B: statusGearboxDrive says D for it; the cluster's gear display
@@ -835,6 +856,8 @@ class VehicleData extends EventEmitter {
          * reads must keep advancing across head-unit clock corrections. */
         this._elapsed = o.elapsed || o.now || (() => process.uptime() * 1000);
         this._speedAt = null;
+        this._panelPark = null;
+        this._panelParkAt = null;
         this._accTrace = o.sendAcc ? new AccTrace(o.sendAcc, this._now, this._elapsed, SPEED_FRESH_MS) : null;
         this._timers = {
             setTimeout: o.setTimeout || setTimeout, clearTimeout: o.clearTimeout || clearTimeout,
@@ -866,12 +889,19 @@ class VehicleData extends EventEmitter {
         }
         this._running = true;
         this._gen++;
+        /* A value from an earlier service generation cannot authorize a
+         * diagnostic test after this start. */
+        this._speedAt = null;
+        this._panelPark = null;
+        this._panelParkAt = null;
         SIGNALS.forEach((s) => this._watch(s, this._gen));
     }
 
     stop() {
         this._running = false;
         this._gen++;
+        this._panelPark = null;
+        this._panelParkAt = null;
         this._pollers.forEach((t) => this._timers.clearInterval(t));
         this._retries.forEach((t) => this._timers.clearTimeout(t));
         this._pollers = [];
@@ -1004,6 +1034,18 @@ class VehicleData extends EventEmitter {
         return this._now();
     }
 
+    /* True only while this generation has a recent direct P confirmation
+     * and the car's separately polled speed is freshly exactly zero. */
+    parkedForPanelTest() {
+        if (!this._running || this._panelPark !== true || this._panelParkAt === null ||
+                !this.fresh('speed', SPEED_FRESH_MS)) {
+            return false;
+        }
+        const age = this._elapsed() - this._panelParkAt;
+        const speed = this._readings.speed;
+        return age >= 0 && age <= PANEL_PARK_FRESH_MS && !!speed && speed.value === 0;
+    }
+
     /* The speed came within ms. */
     fresh(name, ms) {
         const r = this.reading(name);
@@ -1040,6 +1082,10 @@ class VehicleData extends EventEmitter {
             value = s.decode(raw, this._now());
         } catch (e) {
             value = null;
+        }
+        if (s.field === 'statusGearboxDrive') {
+            this._panelPark = gearboxPark(raw);
+            this._panelParkAt = this._panelPark === null ? null : this._elapsed();
         }
         if (value === undefined) {
             return;     /* nothing new: the reading stays */
@@ -1151,7 +1197,8 @@ class VehicleData extends EventEmitter {
                         Promise.resolve()
                             .then(() => f.getValue())
                             .then((v) => {
-                                const expired = s.reading === 'speed' && this._elapsed() - went > SPEED_FRESH_MS;
+                                const expired = (s.reading === 'speed' || s.reading === 'gear') &&
+                                    this._elapsed() - went > SPEED_FRESH_MS;
                                 if (live() && !expired && this._reading.get(s) === went && (this._sent.get(s) || 0) === sent) {
                                     this._sent.set(s, sent + 1);
                                     this._put(s, v);
@@ -1190,7 +1237,7 @@ class VehicleData extends EventEmitter {
 }
 
 module.exports = {
-    VehicleData, SIGNALS, SPEED_READ_MS, SPEED_FRESH_MS, READ_STALE_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
+    VehicleData, SIGNALS, SPEED_READ_MS, SPEED_FRESH_MS, PANEL_PARK_FRESH_MS, READ_STALE_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
     driveModeOf, accOf, odometerOf, odometerSupremeOf, MILEAGE_SUPREME, SECURE_MILEAGE, FES, EFFICIENCY, FASUS, XAD_SPEED, TRAFFIC_SIGNS, accShape, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
-    speedOf, gearOf, stageOf, gearText, gearboxText, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
+    speedOf, gearOf, stageOf, gearText, gearboxText, gearboxPark, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
 };

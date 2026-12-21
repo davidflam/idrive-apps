@@ -40,7 +40,7 @@
 'use strict';
 
 const { interGlyphs } = require('./dash_font.js');
-const { THEMES, sideEffect } = require('./theme_effects.js');
+const { THEMES, sideEffect, sideMain } = require('./theme_effects.js');
 const { DashboardStats } = require('./dashboard_stats.js');
 const i18n = require('./i18n.js');
 
@@ -48,6 +48,9 @@ const TICK_MS = 500;
 const FAST_TICK_MS = 100;
 const HEARTBEAT_MS = 300;
 const THEME_HANDOFF_MS = 1000;
+const PANEL_TEST_MS = 60000;
+const TEST_CUT = 113;
+const GEAR_WINDOW = rect(1380, 660, 80, 60);
 const { SPEED_FRESH_MS } = require('./vehicle_data.js');
 const APP = 'robertn_waze_cluster';
 
@@ -204,8 +207,9 @@ const REGEN = [0.42, 0.9, 0.58, 1];
 
 /* A box of w x h: rounded, black as the cluster's own areas (above), a
  * faint light edge. */
-const boxFs = (w, h) => 'precision mediump float;varying vec2 v_uv;' +
-    `void main(){vec2 s=vec2(${w}.0,${h}.0);float r=${BOX_R}.0;vec2 p=v_uv*s;` +
+const boxFs = ({ x, y, w, h }) => 'precision mediump float;varying vec2 v_uv;' +
+    sideMain(x > 960, x, y, w, h) +
+    `vec2 s=vec2(${w}.0,${h}.0);float r=${BOX_R}.0;vec2 p=v_uv*s;` +
     'vec2 q=abs(p-s*0.5)-(s*0.5-vec2(r));float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;' +
     'float inside=clamp(0.5-d,0.0,1.0);float edge=clamp(1.0-abs(d+1.5)/1.5,0.0,1.0);' +
     'gl_FragColor=vec4(vec3(edge),inside+edge*0.25);}';
@@ -440,7 +444,11 @@ const BEZEL = [
 ];
 const COVER = BOXES.map((b) => coverOf(b.x + COVER_IN, b.y + COVER_IN, b.x + b.w - COVER_IN, b.y + b.h - COVER_IN))
     .concat([coverOf(BAND.x, BAND.y + BAND.h * (1 - 0.15) / 2.6 + 4, BAND.x + BAND.w, BAND.y + BAND.h)], BEZEL);
-const COVER_TEXT = COVER.map((r) => [r.x, r.y, r.w, r.h].join(',')).join(';');
+const coverText = (areas) => areas.map((r) => [r.x, r.y, r.w, r.h].join(',')).join(';');
+const COVER_TEXT = coverText(COVER);
+// Keep the left card, band and bezel optimizations in D. Removing the
+// right background alone would still leave black pixels in the map feed.
+const withoutRight = (sides) => coverText(sides.filter((r) => r.x < 960).concat(COVER.slice(BOXES.length)));
 
 /* What each readout shows. */
 function speedText(r, previous) {
@@ -626,7 +634,7 @@ function compactSong(x, y, w) {
         bar: { x: x - 6, y: y + 70, w: w + 12, h: 14 } };
 }
 function boxLayer(b) {
-    return Object.assign({ fs: boxFs(b.w, b.h) }, b);
+    return Object.assign({ fs: boxFs(b) }, b);
 }
 function rect(x, y, w, h) { return { x, y, w, h }; }
 
@@ -638,7 +646,7 @@ const BATTERY_FS = 'precision mediump float;varying vec2 v_uv;uniform float u_le
 
 function panelLayout(theme) {
     if (theme === 'original') {
-        return { theme, sides: BOXES.map(boxLayer), lines: [SONG_LINE], cover: COVER_TEXT,
+        return { theme, sides: BOXES.map(boxLayer), lines: [SONG_LINE], cover: COVER_TEXT, probeCover: withoutRight(COVER.slice(0, BOXES.length)),
             items: ITEMS, slow: SLOW_ITEMS, power: POWER_ITEM, bar: POWER_BAR,
             song: ORIGINAL_SONG, accX: LEFT.x + LEFT.w / 2, accY: ACC_Y };
     }
@@ -650,7 +658,7 @@ function panelLayout(theme) {
     const opaque = classic ? sides.map((b) => coverOf(b.x + 12, b.y + 12, b.x + b.w - 12, b.y + b.h - 12))
         : premium ? sides.map((b) => coverOf(b.x + 60, b.y + 75, b.x + 317, b.y + 355))
             : [coverOf(1410, 320, 1605, 440)];
-    const cover = opaque.concat(COVER.slice(BOXES.length)).map((r) => [r.x, r.y, r.w, r.h].join(',')).join(';');
+    const cover = coverText(opaque.concat(COVER.slice(BOXES.length)));
     const positions = {
         speed: classic ? rect(276, 148, 268, 132) : premium ? rect(257, 195, 240, 119) : rect(102, 179, 356, 178),
         speedUnit: classic ? rect(350, 277, 120, 36) : premium ? rect(317, 314, 120, 32) : rect(220, 353, 120, 38),
@@ -681,7 +689,7 @@ function panelLayout(theme) {
             text: (v) => stageOf(v.reading('gear')) || '-',
             color: (v) => STAGE_COLORS[stageOf(v.reading('gear'))] || WHITE });
     }
-    return { theme, sides, cover, items, power, unit,
+    return { theme, sides, cover, probeCover: withoutRight(opaque), items, power, unit,
         slow: items.filter((it) => it.key !== 'speed' && it !== power && it !== unit),
         lines: classic ? [rect(298, 393, 224, 2), rect(1398, 453, 224, 2)] : [],
         bar: classic ? rect(1386, 238, 248, 40) : null,
@@ -699,6 +707,8 @@ class Dashboard {
     constructor(options) {
         const o = options || {};
         this._layout = panelLayout('original');
+        this._test = 'off';
+        this._testUntil = 0;
         this._control = o.control;
         this._vehicle = o.vehicle;
         this._log = o.log || { info() {}, warn() {} };
@@ -748,6 +758,50 @@ class Dashboard {
 
     theme() { return this._layout.theme; }
 
+    panelTest() { return this._test; }
+
+    canPanelTest() {
+        const cr = this._cr;
+        return !!(this.live && !this._transition && cr && cr.cuts && !cr.quarantine &&
+            this._control.connectedRender() && !this._viewUnavailable(this, this._control.renderStatus) &&
+            this._vehicle.parkedForPanelTest && this._vehicle.parkedForPanelTest());
+    }
+
+    // A single, temporary cut-out belongs to this connection. The client
+    // caches both cut-outs and uniforms for replay even when disconnected,
+    // so clear both on every exit, including a lost renderer.
+    setPanelTest(mode, reason) {
+        if (!['A', 'B', 'C', 'D', 'E', 'F'].includes(mode) || !this.canPanelTest()) mode = 'off';
+        if (mode === this._test) return mode;
+        const old = this._test;
+        this._test = mode;
+        this._testUntil = mode === 'off' ? 0 : this._now() + PANEL_TEST_MS;
+        const windowFor = (m) => m === 'C' ? BAND : (m === 'B' || m === 'F' ? GEAR_WINDOW : null);
+        const probeFor = (m) => m === 'D' ? 1 : (m === 'E' || m === 'F' ? 2 : 0);
+        const cr = this._cr;
+        try {
+            if (cr && windowFor(old) !== windowFor(mode)) cr.cutout('panel', windowFor(mode), TEST_CUT);
+            if (cr && probeFor(old) !== probeFor(mode)) cr.uniform(this._required[1], 'u_panelProbe', [probeFor(mode)]);
+        } catch (err) {
+            // A partial write cannot be trusted. Closing the connection
+            // also removes its cut-outs and discards cached test uniforms.
+            this._test = 'off';
+            this._undraw();
+            this._say(false, 'panel test renderer failed');
+            return 'off';
+        }
+        const note = `panel test: ${old} -> ${mode} theme=${this.theme()} ${reason || 'selection'}`;
+        this._log.info(note);
+        this._sayNote(note);
+        return mode;
+    }
+
+    _checkPanelTest() {
+        if (this._test === 'off') return;
+        if (this._now() >= this._testUntil) this.setPanelTest('off', 'timeout');
+        else if (!this.canPanelTest()) this.setPanelTest('off', 'park or panel unavailable');
+    }
+
     setTheme(value) {
         const theme = THEMES.includes(value) ? value : 'original';
         if (this._transition) {
@@ -757,6 +811,7 @@ class Dashboard {
             if (theme === liveTheme) return;
         }
         if (theme === this.theme()) return;
+        this.setPanelTest('off', 'theme change');
         const layout = panelLayout(theme);
         const rs = this._control.connectedRender && this._control.connectedRender() && this._control.renderStatus;
         if (this.live && this._cr && rs && rs.target === 'panel' && rs.state === 'showing') {
@@ -833,6 +888,7 @@ class Dashboard {
     }
 
     _tickFast() {
+        this._checkPanelTest();
         const active = this._transition ? this._transition.old : null;
         const shown = active ? active._shown : this._shown;
         const cr = active ? active._cr : this._cr;
@@ -879,6 +935,7 @@ class Dashboard {
 
     /* The full tick owns entry into full-screen mode. Any tick may revoke it. */
     tick() {
+        this._checkPanelTest();
         let why = '';
         try {
             const rs = this._control.connectedRender() ? this._control.renderStatus : null;
@@ -934,6 +991,7 @@ class Dashboard {
     // after another successful instrument update, never from a cached live bit.
     _heartbeat() {
         if (!this.live) return;
+        this._checkPanelTest();
         try {
             const why = this._unavailable(this._control.connectedRender() && this._control.renderStatus);
             if (why) return this._say(false, why);
@@ -945,13 +1003,15 @@ class Dashboard {
 
     _say(live, why, layout = this._transition ? this._transition.old._layout : this._layout) {
         this._refreshAt = null;
+        if (!live) this.setPanelTest('off', 'dashboard released');
         if (!live) this._heartbeatAt = null;
         if (!live) this._stats = null;
         else if (!this._stats) this._stats = new DashboardStats(this._now());
         let sent = true;
         if (live || this.live) {
             try {
-                const accepted = this._control.sendDash(live, live ? layout.cover : '',
+                const cover = this._test === 'D' ? layout.probeCover : layout.cover;
+                const accepted = this._control.sendDash(live, live ? cover : '',
                     live ? this._stats.heartbeat(this._now()) : undefined, layout.theme);
                 if (accepted === false) sent = false;
                 else if (live) this._heartbeatAt = this._now();
@@ -960,6 +1020,7 @@ class Dashboard {
                 /* the render's own timeout puts the gauges back */
             }
         }
+        if (!sent) this.setPanelTest('off', 'heartbeat failed');
         if (live !== this.live || why !== this._why) {
             this._log.info(live ? 'readouts: on screen; the map may fill the cluster'
                 : `readouts: the map stays in the centre (${why})`);
@@ -1382,6 +1443,7 @@ class Dashboard {
                 return;
             }
             if (this._cr !== cr) return;
+            this.setPanelTest('off', 'renderer disconnected');
             if (this._transition) {
                 this._abortThemeChange('new renderer disconnected');
                 return;
@@ -1395,6 +1457,9 @@ class Dashboard {
             if (this._powerAnim) this._holdPowerBar(this._levels.power);
         });
         cr.on('refused', (op, ref) => {
+            if (this._cr === cr && (op === 'cutout' || (op === 'uniform' && ref === this._required[1]))) {
+                this.setPanelTest('off', 'renderer refused ' + op);
+            }
             if (this._cr === cr && op === 'animate' && ref === this._bars.power) {
                 this._powerStatic = true;
                 this._holdPowerBar(this._levels.power);
@@ -1516,6 +1581,7 @@ class Dashboard {
     }
 
     _undraw() {
+        this.setPanelTest('off', 'layers removed');
         if (!this._cr && !this._transition) {
             return;
         }

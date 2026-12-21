@@ -116,7 +116,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "1단계: 헤드 유닛에서 (위험 없음, 계기판에 아무것도 표시되지 않음)",
     "Test what RAMSES accepts": "RAMSES가 허용하는 항목 테스트",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "2단계: 계기판에서 (주차 상태; 계기판이 깜박일 수 있음)",
-    "Show the test grid on the cluster": "계기판에 테스트 격자 표시",
     "Last result: {0}": "최근 결과: {0}",
     "Testing…": "테스트 중…",
     "{0} of {1} accepted": "{1}개 중 {0}개 허용",
@@ -209,6 +208,16 @@
     "Keep the current instrument and card layout.": "현재 계기와 카드 배치를 유지합니다.",
     "Compact black cards around the map.": "지도 주변에 작은 검은색 카드를 표시합니다.",
     "Blue arcs show speed and power beside the map.": "지도 옆의 파란색 호로 속도와 출력을 표시합니다.",
-    "Large speed and current gear over the map.": "지도 위에 속도와 현재 기어를 크게 표시합니다."
+    "Large speed and current gear over the map.": "지도 위에 속도와 현재 기어를 크게 표시합니다.",
+    "Black-area test": "Black-area test",
+    "A · Current rendering": "A · Current rendering",
+    "B · Native gear window": "B · Native gear window",
+    "C · Entire bottom strip open": "C · Entire bottom strip open",
+    "D · Map in right rectangle": "D · Map in right rectangle",
+    "E · Right test pattern": "E · Right test pattern",
+    "F · Pattern + gear window": "F · Pattern + gear window",
+    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
+    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
   }
 }

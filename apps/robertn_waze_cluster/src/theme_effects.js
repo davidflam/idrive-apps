@@ -12,7 +12,27 @@ const PREMIUM_Y = 104;
 const PREMIUM_W = 377;
 const PREMIUM_H = 422;
 
-function premiumFs(right) {
+// Only the right background participates. D exposes the live map. E and
+// F paint the same stationary checker, with a 10 px witness border beyond
+// the suspected 195 x 120 KOMBI mask. Keep the speed and warnings clear.
+function sideMain(right, x, y, w, h) {
+    if (!right) return 'void main(){';
+    return `uniform float u_panelProbe;
+void main(){
+ if(u_panelProbe>0.5){
+  vec2 at=v_uv*vec2(${w}.0,${h}.0)-vec2(${1400-x}.0,${310-y}.0);
+  if(at.x>=0.0&&at.x<215.0&&at.y>=0.0&&at.y<140.0){
+   if(u_panelProbe<1.5){gl_FragColor=vec4(0.0);return;}
+   vec2 edgeDist=min(at,vec2(215.0,140.0)-at);
+   float check=mod(floor(at.x/20.0)+floor(at.y/20.0),2.0);
+   vec3 tile=mix(vec3(0.02,0.67,0.88),vec3(0.36,0.15,0.65),check);
+   gl_FragColor=vec4(min(edgeDist.x,edgeDist.y)<3.0?vec3(1.0):tile,1.0);
+   return;
+  }
+ }`;
+}
+
+function premiumFs(right, x) {
     const mirror = right ? `${PREMIUM_W}.0-p.x` : 'p.x';
     const centre = right ? 'vec2(173.0,193.0)' : 'vec2(204.0,193.0)';
     const fill = right
@@ -30,7 +50,7 @@ function premiumFs(right) {
 varying vec2 v_uv;
 uniform float u_level;
 #define PI 3.14159265
-void main(){
+${sideMain(right, x, PREMIUM_Y, PREMIUM_W, PREMIUM_H)}
  vec2 p=v_uv*vec2(${PREMIUM_W}.0,${PREMIUM_H}.0);vec2 q=vec2(${mirror},p.y);
  float d=q.x;d=min(d,${PREMIUM_W}.0-q.x);d=min(d,q.y);
  d=min(d,q.y+0.733*q.x-104.0);d=min(d,q.y+1.10*(${PREMIUM_W}.0-q.x)-108.0);
@@ -55,7 +75,7 @@ void main(){
 }`;
 }
 
-function minimalFs(right) {
+function minimalFs(right, x) {
     const edge = right ? 'p.x' : '550.0-p.x';
     const power = right ? `
  vec2 g=p-vec2(170.0,351.0);float r=length(g);float a=atan(g.y,g.x);
@@ -75,7 +95,7 @@ function minimalFs(right) {
 
     return `precision mediump float;
 varying vec2 v_uv;${uniform}
-void main(){
+${sideMain(right, x, 0, 550, 660)}
  vec2 p=v_uv*vec2(550.0,660.0);float e=${edge};
  float alpha=0.92*smoothstep(0.0,235.0,e)+0.08*smoothstep(235.0,550.0,e);
  vec3 rgb=mix(vec3(0.008,0.032,0.065),vec3(0.0),smoothstep(110.0,520.0,p.y));
@@ -90,25 +110,26 @@ void main(){
  */
 function sideEffect(theme, right) {
     right = !!right;
+    const x = right ? 1370 : (theme === 'premium' ? 173 : 0);
     if (theme === 'premium') {
         return {
-            x: right ? 1370 : 173,
+            x,
             y: PREMIUM_Y,
             w: PREMIUM_W,
             h: PREMIUM_H,
-            fs: premiumFs(right)
+            fs: premiumFs(right, x)
         };
     }
     if (theme === 'minimal') {
         return {
-            x: right ? 1370 : 0,
+            x,
             y: 0,
             w: 550,
             h: 660,
-            fs: minimalFs(right)
+            fs: minimalFs(right, x)
         };
     }
     return null;
 }
 
-module.exports = { THEMES, sideEffect };
+module.exports = { THEMES, sideEffect, sideMain };

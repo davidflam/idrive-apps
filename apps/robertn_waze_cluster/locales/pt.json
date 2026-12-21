@@ -116,7 +116,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Passo 1: na unidade principal (sem risco, nada aparece no painel)",
     "Test what RAMSES accepts": "Testar o que o RAMSES aceita",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "Passo 2: no painel (carro parado; o painel pode piscar)",
-    "Show the test grid on the cluster": "Mostrar a grelha de teste no painel",
     "Last result: {0}": "Último resultado: {0}",
     "Testing…": "A testar…",
     "{0} of {1} accepted": "{0} de {1} aceites",
@@ -209,6 +208,16 @@
     "Keep the current instrument and card layout.": "Mantém a disposição atual dos instrumentos e cartões.",
     "Compact black cards around the map.": "Cartões pretos compactos em redor do mapa.",
     "Blue arcs show speed and power beside the map.": "Arcos azuis mostram a velocidade e a potência ao lado do mapa.",
-    "Large speed and current gear over the map.": "Velocidade e mudança atual em tamanho grande sobre o mapa."
+    "Large speed and current gear over the map.": "Velocidade e mudança atual em tamanho grande sobre o mapa.",
+    "Black-area test": "Black-area test",
+    "A · Current rendering": "A · Current rendering",
+    "B · Native gear window": "B · Native gear window",
+    "C · Entire bottom strip open": "C · Entire bottom strip open",
+    "D · Map in right rectangle": "D · Map in right rectangle",
+    "E · Right test pattern": "E · Right test pattern",
+    "F · Pattern + gear window": "F · Pattern + gear window",
+    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
+    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
   }
 }

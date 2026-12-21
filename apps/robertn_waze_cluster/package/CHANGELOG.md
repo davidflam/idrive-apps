@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+On iDrive 7, use **Black-area test** in **Diagnostics** while parked
+with the full-screen map active. Compare the right card with the map,
+a test pattern and windows onto the original cluster. Each selection
+lasts up to one minute and is never saved.
+
 Show the cruise control's requested speed in km/h when active or on
 standby on a compatible iDrive 7. Keep the icon alone for an invalid
 reading. Update the speed before polling power and keep the current

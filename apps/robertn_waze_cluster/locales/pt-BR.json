@@ -126,7 +126,6 @@
     "Step 1: on the head unit (no risk, nothing shows on the cluster)": "Etapa 1: na central (sem risco, nada aparece no painel)",
     "Test what RAMSES accepts": "Testar o que o RAMSES aceita",
     "Step 2: on the cluster (car parked; the cluster may flicker)": "Etapa 2: no painel (carro parado; o painel pode piscar)",
-    "Show the test grid on the cluster": "Mostrar a grade de teste no painel",
     "Last result: {0}": "Último resultado: {0}",
     "Testing…": "Testando…",
     "{0} of {1} accepted": "{0} de {1} aceitos",
@@ -209,6 +208,16 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Atualize o Renderizador do painel na Store. O mapa do painel continua disponível.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Em Android Auto, escolha Aplicar patch para ajustar o zoom e o card de manobra.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Esses ajustes exigem um patch compatível do Android Auto. Confira o status acima.",
-    "Shown by the cluster": "Exibido pelo painel de instrumentos"
+    "Shown by the cluster": "Exibido pelo painel de instrumentos",
+    "Black-area test": "Teste da área preta",
+    "A · Current rendering": "A · Renderização atual",
+    "B · Native gear window": "B · Janela da marcha original",
+    "C · Entire bottom strip open": "C · Faixa inferior inteira aberta",
+    "D · Map in right rectangle": "D · Mapa no retângulo direito",
+    "E · Right test pattern": "E · Padrão de teste à direita",
+    "F · Pattern + gear window": "F · Padrão + janela da marcha",
+    "Test {0} active; choose Off to stop": "Teste {0} ativo; escolha Desativado para parar",
+    "Choose A–F; each test stops automatically after 60 seconds": "Escolha A–F; cada teste para automaticamente após 60 segundos",
+    "Available only with the full-screen map shown, car stopped in P": "Disponível apenas com o mapa em tela cheia, carro parado em P"
   }
 }
