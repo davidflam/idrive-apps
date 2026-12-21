@@ -1426,13 +1426,25 @@ test('stepped panel: first heartbeat, card readings, native openings and continu
         assert.strictEqual(last().panel_probe, undefined);
         assert.strictEqual(last().theme || 'original', theme);
         const cover = last().cover.split(';').map((v) => v.split(',').map(Number));
-        assert.ok(cover.length > 8 && cover.every(([, y, , h]) => y + h <= 646));
+        assert.ok(cover.every(([, y, , h]) => y + h <= 646));
+        if (theme === 'minimal') {
+            assert.strictEqual(cover.length, 8, 'only the bezel can skip map blocks behind the fades');
+            assert.ok(cover.every(([, y, , h]) => y + h <= 132));
+            assert.ok(d._layout.sides.every((side) => side.h === 646 && !side.fs.includes('vec2 core')));
+        } else assert.ok(cover.length > 8);
         assert.strictEqual(d.setPanelTest('E'), 'off');
         assert.ok(d.canSceneTest('O'));
         assert.ok(!d._mode && d._odo && d._weekday);
         assert.strictEqual(first.layers[d._texts.range.ref].text, '147 km');
         assert.strictEqual(first.layers[d._texts.battery.ref].text, '42 %');
-        assert.strictEqual(first.layers[d._bars.range].y, 419);
+        assert.ok(!Object.keys(d._texts).some((key) => key.startsWith('stage')), 'only native gear');
+        const [power, range, battery] = ['power', 'range', 'battery'].map((key) => first.layers[d._texts[key].ref]);
+        const bar = first.layers[d._bars.range];
+        assert.ok(power.h > range.h && range.h > battery.h);
+        assert.ok(power.y + power.h < range.y && range.y + range.h < battery.y && battery.y + battery.h < bar.y);
+        assert.ok([power, range, battery, bar].every((r) => r.x >= 1370 && r.y + r.h <= 646 &&
+            r.x + r.w / 2 === bar.x + bar.w / 2), 'centre the readings on the charge bar');
+        assert.deepStrictEqual(bar.uniforms.u_level, [0.42]);
         assert.ok(first.layers[d._texts.consumption.ref].visible);
         for (const layer of Object.values(first.layers).filter((l) => l.y + l.h > 662)) {
             assert.ok(layer.x + layer.w <= 1196 || layer.x >= 1460, 'leave native mode and gear clear');
@@ -1453,6 +1465,8 @@ test('stepped panel: first heartbeat, card readings, native openings and continu
         assert.ok(first.closed && d.live && d._mode);
         assert.ok(!('panel_layout' in last()) && !last().panel_probe);
         assert.ok(renders[1].layers[d._texts.range.ref].y > 646);
+        assert.ok(d._texts.stage || d._texts.stageP);
+        if (theme === 'minimal') assert.ok(last().cover.includes('1424,324,180,112'));
         layout = 'stepped';
         delete rs.panel_layout;
         d.tick();
@@ -1465,6 +1479,58 @@ test('stepped panel: first heartbeat, card readings, native openings and continu
         vehicle.freshSpeed = false;
         d.tick();
         assert.deepStrictEqual(last(), { cmd: 'dash', live: '0' });
+        d.stop();
+    }
+});
+
+test('stepped instruments: parked L restores the reference scene and exits to the saved layout', () => {
+    const r = sceneRig('minimal');
+    r.control.panelLayout = () => 'stepped';
+    r.rs.panel_layout = 'stepped';
+    r.step(15);
+    assert.ok(r.d.live && r.d._layout.stepped);
+    r.show('L');
+    assert.ok(r.d._texts.stage && !r.d._layout.stepped);
+    assert.strictEqual(r.cr.layers[r.d._bars.range].y, 419);
+    r.d.setPanelTest('off');
+    r.rs.panel_probe = 'off';
+    r.step(15);
+    assert.ok(r.d.live && r.d._layout.stepped && !r.d._texts.stage);
+    r.d.stop();
+});
+
+test('stepped instruments: readings fit, music has room and missing charge never appears as zero', () => {
+    for (const theme of ['original', 'classic', 'premium', 'minimal']) {
+        const vehicle = fakeVehicle(), cr = new FakeCr(), timers = fakeTimers();
+        cr.font = () => 1000;
+        const values = { speed: 200, powerKw: -134, gear: 'B', range: 999, battery: 100,
+            song: 'Forever Young\nImagine Dragons', progress: { pos: 83, total: 298 } };
+        for (const key of Object.keys(values)) vehicle.r[key] = { value: values[key] };
+        const control = { connectedRender: () => true, panelLayout: () => 'stepped',
+            renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' }, holdRender() {}, sendDash() {} };
+        const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeText: fakeText, cover: fakeCover(),
+            setInterval: timers.setInterval, clearInterval: timers.clearInterval });
+        d.setTheme(theme);
+        d.start();
+        cr.showAll();
+        d.tick();
+        assert.ok(d.live && d._layout.stepped);
+        for (const key of ['speed', 'power', 'battery', 'range']) {
+            const l = cr.layers[d._texts[key].ref];
+            assert.ok(d._fonts[key === 'speed' ? 'big' : 'small'].measure(l.text, l.h, 0).width <= l.w, theme + ' ' + l.text);
+        }
+        assert.strictEqual(cr.layers[d._song.title.ref].text, 'Forever Young');
+        assert.strictEqual(cr.layers[d._song.artist.ref].text, 'Imagine Dragons');
+        assert.ok(cr.layers[d._song.bar].visible && d._layout.song.bar.x + d._layout.song.bar.w <= 550);
+        if (theme === 'minimal') assert.ok(d._layout.song.room >= 280);
+        vehicle.r.battery.value = 0;
+        d.tick();
+        assert.strictEqual(cr.layers[d._texts.battery.ref].text, '0 %');
+        assert.deepStrictEqual(cr.layers[d._bars.range].uniforms.u_level, [0]);
+        delete vehicle.r.battery;
+        d.tick();
+        assert.strictEqual(cr.layers[d._texts.battery.ref].text, '-- %');
+        assert.deepStrictEqual(cr.layers[d._bars.range].uniforms.u_level, [-1]);
         d.stop();
     }
 });

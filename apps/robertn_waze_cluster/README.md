@@ -154,10 +154,10 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   map fills the whole instrument cluster, over the gauges, from the next
   head-unit restart. On iDrive 7, **Panel theme** changes the instruments
   without restarting. The current instruments stay active until the new
-  layers are ready and the car is still reporting speed. **Current** keeps the existing layout and is the
-  default. **Classic** uses compact black cards. **Premium** adds arcs for
-  speed and power. **Minimalist** enlarges the speed and shows only the
-  selected gear. The three alternatives put the song title first and show a
+  layers are ready and the car is still reporting speed. **Current** is
+  the default. **Classic** uses compact black cards. **Premium** adds arcs
+  for speed and power. **Minimalist** enlarges the speed and fades the map
+  at the sides. The three alternatives put the song title first and show a
   progress bar without elapsed time. All four themes put the weekday
   above the full date, beside the time and the outside temperature.
   The theme also changes
@@ -169,17 +169,21 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   It places the map at 1920 × 646, shows range, charge and a charge bar
   inside the right instrument and leaves the gear, driving mode and
   seat-belt light to the cluster. The trip average stays on the left.
+  Power appears above the estimated range, with the charge percentage
+  and bar beneath. In **Minimalist**, the map continues through both
+  fades and the song has 280 pixels for each line of text. **Classic**
+  and **Premium** also give the song more room.
   There is no diagnostic pause. If a vehicle covers the readings in the
   right instrument, choose **Continuous (previous)** for a 1920 × 720
   map with the battery readings in the bottom band. Older services use
   this layout automatically. The choice follows the driver's map profile.
 
   With **Current** the app shows two equally tall black boxes: on the
-  left the speed, large, with km/h, and the song (below); on the right,
-  built round the iX3 cluster's own black area there, P R N D B below
-  that area (the selector's position lit in its colour: P red, R orange, N white, D green, B blue) and, above it, on an electric
-  car or a plug-in hybrid, the
-  electric power in kW: the battery's own as the eDrive app shares it, once
+  left the speed, large, with km/h, and the song below. With the continuous
+  band, the right box shows P R N D B below the iX3's black area, with the
+  selected gear lit in its colour (P red, R orange, N white, D green, B blue).
+  With either band, on an electric car or a plug-in hybrid, the top of
+  the right box shows electric power in kW: the battery's own as the eDrive app shares it, once
   eDrive was opened, else estimated from the cluster's eDRIVE needle
   (a share of the most) and the iX3's (G08) most: 210 kW driving, 134 kW
   recuperating (as spec databases give it, not measured): `84,0 kW`

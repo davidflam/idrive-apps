@@ -36,7 +36,7 @@ void main(){
  }`;
 }
 
-function premiumFs(right, x) {
+function premiumFs(right, x, stepped) {
     const mirror = right ? `${PREMIUM_W}.0-p.x` : 'p.x';
     const centre = right ? 'vec2(173.0,193.0)' : 'vec2(204.0,193.0)';
     const fill = right
@@ -44,7 +44,7 @@ function premiumFs(right, x) {
  float fill=ring*valid*step(lo,t)*step(t,hi);vec3 gauge=mix(vec3(0.08,0.52,0.98),vec3(0.29,0.72,0.57),step(level,zero));`
         : `float fill=ring*valid*(1.0-smoothstep(level-0.010,level+0.010,t));
  vec3 gauge=mix(vec3(0.04,0.43,0.96),vec3(0.48,0.88,1.0),t);`;
-    const blackCore = right
+    const blackCore = right && !stepped
         ? `vec2 delta=p-vec2(${PATCH.x-x}.0,${PATCH.y-PREMIUM_Y}.0);
  vec2 core=max(max(-delta,delta-vec2(${PATCH.w}.0,${PATCH.h}.0)),0.0);
  float shade=1.0-smoothstep(0.0,68.0,length(core));rgb=mix(rgb,vec3(0.0),shade);body=max(body,shade);`
@@ -79,7 +79,12 @@ ${sideMain(right, x, PREMIUM_Y, PREMIUM_W, PREMIUM_H)}
 }`;
 }
 
-function minimalFs(right, x, height) {
+function minimalFs(right, x, height, stepped) {
+    // Keep the map visible even at the outer edge. The faster first ramp
+    // supports the song and the slower ramp continues behind the gauges.
+    const fade = stepped
+        ? '0.72*smoothstep(0.0,160.0,e)+0.22*smoothstep(0.0,550.0,e)'
+        : '0.92*smoothstep(0.0,235.0,e)+0.08*smoothstep(235.0,550.0,e)';
     const edge = right ? 'p.x' : '550.0-p.x';
     const power = right ? `
  vec2 g=p-vec2(170.0,351.0);float r=length(g);float a=atan(g.y,g.x);
@@ -91,7 +96,7 @@ function minimalFs(right, x, height) {
  float mark=ring*valid*(1.0-smoothstep(0.005,0.018,abs(t-level)));rgb=mix(rgb,vec3(0.91,0.99,1.0),mark);`
         : '';
     const uniform = right ? 'uniform float u_level;' : '';
-    const blackCore = right
+    const blackCore = right && !stepped
         ? `vec2 core=(p-vec2(${(IX3_MASK.x+IX3_MASK.w/2-x).toFixed(1)},${(IX3_MASK.y+IX3_MASK.h/2).toFixed(1)}))*vec2(1.0,1.5);
  float shade=(1.0-smoothstep(176.0,344.0,length(core)))*smoothstep(0.0,29.0,e);
  rgb=mix(rgb,vec3(0.0),shade);alpha=max(alpha,shade);`
@@ -101,7 +106,7 @@ function minimalFs(right, x, height) {
 varying vec2 v_uv;${uniform}
 ${sideMain(right, x, 0, 550, height)}
  vec2 p=v_uv*vec2(550.0,${height}.0);float e=${edge};
- float alpha=0.92*smoothstep(0.0,235.0,e)+0.08*smoothstep(235.0,550.0,e);
+ float alpha=${fade};
  vec3 rgb=mix(vec3(0.008,0.032,0.065),vec3(0.0),smoothstep(110.0,520.0,p.y));
  rgb+=vec3(0.015,0.055,0.105)*(1.0-smoothstep(0.0,330.0,e));${power}
  ${blackCore}gl_FragColor=vec4(rgb,alpha);
@@ -112,7 +117,7 @@ ${sideMain(right, x, 0, 550, height)}
  * Returns the single overlay descriptor for one side of a theme.
  * Premium uses u_level on both sides.  Minimal uses it only on the right.
  */
-function sideEffect(theme, right, height = 660) {
+function sideEffect(theme, right, height = 660, stepped = false) {
     right = !!right;
     const x = right ? 1370 : (theme === 'premium' ? 173 : 0);
     if (theme === 'premium') {
@@ -121,7 +126,7 @@ function sideEffect(theme, right, height = 660) {
             y: PREMIUM_Y,
             w: PREMIUM_W,
             h: PREMIUM_H,
-            fs: premiumFs(right, x)
+            fs: premiumFs(right, x, stepped)
         };
     }
     if (theme === 'minimal') {
@@ -130,7 +135,7 @@ function sideEffect(theme, right, height = 660) {
             y: 0,
             w: 550,
             h: height,
-            fs: minimalFs(right, x, height)
+            fs: minimalFs(right, x, height, stepped)
         };
     }
     return null;

@@ -640,8 +640,7 @@ const ITEMS = [
 ]);
 
 const SPEED_ITEM = ITEMS.find((it) => it.key === 'speed');
-const POWER_ITEM = ITEMS.find((it) => it.key === 'power');
-const SLOW_ITEMS = ITEMS.filter((it) => it.key !== 'speed' && it.key !== 'power');
+const CHARGE_COLOR = [0.76, 0.88, 1, 1];
 
 /* A theme changes geometry, never the source or freshness of a reading.
  * Keep the centre clear for the map and turn card. Only the stepped
@@ -664,22 +663,79 @@ const BATTERY_FS = 'precision mediump float;varying vec2 v_uv;uniform float u_le
     'float tip=step(49.0,p.x)*step(q.y,6.0);float fill=step(d,-3.0)*step(p.x,4.0+40.0*u_level);' +
     'gl_FragColor=vec4(mix(vec3(0.78),vec3(0.3,0.78,1.0),fill),max(fill,max(tip,outline)));}';
 
+// Segmented mode leaves the selector to the cluster. Use the freed
+// space for range and charge, aligned to the gauge in each theme.
 function panelLayout(theme, stepped = false) {
+    const layout = instrumentLayout(theme, stepped);
+    if (stepped) arrangeSegmented(layout);
+    layout.power = layout.items.find((it) => it.key === 'power');
+    layout.unit = layout.items.find((it) => it.key === 'powerUnit');
+    layout.slow = layout.items.filter((it) => it.key !== 'speed' && it !== layout.power && it !== layout.unit);
+    return layout;
+}
+
+function arrangeSegmented(layout) {
+    const theme = layout.theme;
+    const positions = {};
+    if (theme === 'original') {
+        positions.power = rect(1396, 148, 326, 64);
+        positions.range = rect(1410, 329, 298, 54);
+        positions.battery = rect(1410, 396, 298, 38);
+        layout.lines.push(rect(1412, 305, 294, 2));
+        layout.chargeBar = rect(1416, 457, 286, 10);
+    } else if (theme === 'classic') {
+        positions.speed = rect(256, 148, 268, 132);
+        positions.speedUnit = rect(330, 277, 120, 36);
+        layout.accX = 390;
+        layout.song = compactSong(248, 415, 284);
+        layout.lines = [rect(248, 393, 284, 2), rect(1388, 319, 284, 2)];
+        positions.power = rect(1380, 166, 300, 60);
+        layout.bar = rect(1380, 238, 300, 40);
+        positions.powerZero = rect(1464, 277, 40, 24);
+        positions.powerMax = rect(1608, 277, 60, 24);
+        positions.range = rect(1392, 341, 276, 48);
+        positions.battery = rect(1392, 399, 276, 36);
+        layout.chargeBar = rect(1392, 463, 276, 8);
+    } else if (theme === 'premium') {
+        layout.song = compactSong(240, 420, 260);
+        positions.power = rect(1426, 205, 234, 70);
+        positions.range = rect(1413, 343, 260, 52);
+        positions.battery = rect(1413, 402, 260, 36);
+        layout.chargeBar = rect(1433, 464, 220, 9);
+    } else {
+        layout.song = compactSong(94, 502, 356);
+        positions.power = rect(1475, 188, 290, 82);
+        positions.powerUnit = rect(1580, 272, 80, 32);
+        positions.range = rect(1490, 346, 260, 56);
+        positions.battery = rect(1490, 413, 260, 40);
+        layout.chargeBar = rect(1510, 476, 220, 8);
+    }
+    layout.items = layout.items.filter((it) => !it.key.startsWith('stage')).map((it) => {
+        if (!positions[it.key]) return it;
+        const item = Object.assign({}, it, { rect: positions[it.key] });
+        if (it.key === 'range' || it.key === 'battery') item.align = 'center';
+        if (it.key === 'battery') item.color = () => CHARGE_COLOR;
+        return item;
+    });
+}
+
+function instrumentLayout(theme, stepped) {
     if (theme === 'original') {
         return { theme, stepped, sides: BOXES.map(boxLayer), lines: [SONG_LINE],
             cover: stepped ? coverText(COVER.slice(0, BOXES.length).concat(BEZEL)) : COVER_TEXT,
             probeCover: withoutRight(COVER.slice(0, BOXES.length)),
-            items: ITEMS, slow: SLOW_ITEMS, power: POWER_ITEM, bar: POWER_BAR,
+            items: ITEMS, bar: POWER_BAR,
             song: ORIGINAL_SONG, accX: LEFT.x + LEFT.w / 2, accY: ACC_Y };
     }
     const classic = theme === 'classic', premium = theme === 'premium';
-    const sides = classic ? [270, 1370].map((x) => boxLayer(rect(x, 132, 280, 389)))
-        : [sideEffect(theme, false), sideEffect(theme, true)];
+    const width = stepped ? 320 : 280;
+    const sides = classic ? [550 - width, 1370].map((x) => boxLayer(rect(x, 132, width, 389)))
+        : [false, true].map((right) => sideEffect(theme, right, stepped ? 646 : 660, stepped));
     // Skip map blocks only well inside opaque pixels. The minimal fades
     // need the map behind them, except where the cluster itself is black.
     const opaque = classic ? sides.map((b) => coverOf(b.x + 12, b.y + 12, b.x + b.w - 12, b.y + b.h - 12))
         : premium ? sides.map((b) => coverOf(b.x + 60, b.y + 75, b.x + 317, b.y + 355))
-            : [coverOf(IX3_MASK.x, IX3_MASK.y, IX3_MASK.x + IX3_MASK.w, IX3_MASK.y + IX3_MASK.h)];
+            : stepped ? [] : [coverOf(IX3_MASK.x, IX3_MASK.y, IX3_MASK.x + IX3_MASK.w, IX3_MASK.y + IX3_MASK.h)];
     const cover = coverText(opaque.concat(stepped ? BEZEL : COVER.slice(BOXES.length)));
     const positions = {
         speed: classic ? rect(276, 148, 268, 132) : premium ? rect(257, 195, 240, 119) : rect(102, 179, 356, 178),
@@ -698,11 +754,10 @@ function panelLayout(theme, stepped = false) {
         });
     }
     const items = ITEMS.filter((it) => positions[it.key]).map((it) => Object.assign({}, it, { rect: positions[it.key] }));
-    const power = items.find((it) => it.key === 'power');
-    let unit;
     if (!classic) {
+        const power = items.find((it) => it.key === 'power');
         power.text = (v, shown) => powerLabel(shown.kw, shown.decimal, false);
-        unit = { key: 'powerUnit', font: 'small', rect: rect(premium ? 1503 : 1535, 277, 80, 30),
+        const unit = { key: 'powerUnit', font: 'small', rect: rect(premium ? 1503 : 1535, 277, 80, 30),
             text: (v, shown) => shown.kw === null ? ' ' : 'kW', color: () => LABEL };
         items.push(unit);
     }
@@ -711,8 +766,7 @@ function panelLayout(theme, stepped = false) {
             text: (v) => stageOf(v.reading('gear')) || '-',
             color: (v) => STAGE_COLORS[stageOf(v.reading('gear'))] || WHITE });
     }
-    return { theme, stepped, sides, cover, probeCover: withoutRight(opaque), items, power, unit,
-        slow: items.filter((it) => it.key !== 'speed' && it !== power && it !== unit),
+    return { theme, stepped, sides, cover, probeCover: withoutRight(opaque), items,
         lines: classic ? [rect(298, 393, 224, 2), rect(1398, 453, 224, 2)] : [],
         bar: classic ? rect(1386, 238, 248, 40) : null,
         song: classic ? compactSong(296, 417, 228) : premium ? compactSong(260, 426, 236) : compactSong(169, 516, 235),
@@ -821,6 +875,8 @@ class Dashboard {
         this._stats = null;
         this._heartbeatAt = this._refreshAt = null;
         this._dropLayers();
+        // G–P use the same reference geometry regardless of the saved band.
+        if (this._layout.stepped) this._layout = panelLayout(this.theme());
         this._sayNote(`panel test: ${old} -> ${mode} theme=${this.theme()} prepare`);
         this._sceneTick(false);
         return this._test;
@@ -1635,13 +1691,13 @@ class Dashboard {
             visible: false, fs, z }, r));
         const mode = this._test;
         const stepped = !this._sceneTest && layout.stepped;
-        const card = stepped || mode === 'L';
+        const chargeBar = stepped ? layout.chargeBar : mode === 'L' ? CARD_BAR : null;
         const fullBand = (!this._sceneTest && !stepped) || mode === 'P';
         const centre = fullBand || stepped || mode === 'O';
         const right = centre || mode === 'N';
         const left = right || mode === 'M';
         const limit = mode === 'I' ? 624 : 646;
-        const sides = !fullBand && layout.theme === 'minimal'
+        const sides = !stepped && !fullBand && layout.theme === 'minimal'
             ? [sideEffect('minimal', false, limit), sideEffect('minimal', true, limit)] : layout.sides;
         const required = sides.map((b) => effect(b, b.fs, 0));
         if (this._sceneTest && mode !== 'L') cr.uniform(required[1], 'u_panelProbe', [2]);
@@ -1656,7 +1712,7 @@ class Dashboard {
         }
         layout.lines.forEach((line) => required.push(effect(line, LINE_FS, 1)));
         let range = null;
-        if (card) range = effect(CARD_BAR, rangeBarFs(CARD_BAR.w, CARD_BAR.h), 1);
+        if (chargeBar) range = effect(chargeBar, rangeBarFs(chargeBar.w, chargeBar.h), 1);
         else if (left) range = layout.theme === 'original' ? effect(RANGE_BAR, rangeBarFs(RANGE_BAR.w, RANGE_BAR.h), 1)
             : effect(rect(82, 667, 54, 28), BATTERY_FS, 1);
         this._bars = {
@@ -1678,7 +1734,7 @@ class Dashboard {
             (mode === 'L' && (it.key === 'range' || it.key === 'battery')));
         items.forEach((it) => {
             let bounds = it.rect, align = it.align || 'center';
-            if (card && (it.key === 'range' || it.key === 'battery')) {
+            if (mode === 'L' && (it.key === 'range' || it.key === 'battery')) {
                 bounds = it.key === 'range' ? CARD_RANGE : CARD_CHARGE;
                 align = 'center';
             }
@@ -1720,7 +1776,7 @@ class Dashboard {
             } catch (e) {
                 this._log.warn(`readouts: no cover: ${e && e.message}`);
             }
-            this._song = { note: note, artist: text(m.artist, SONG_DIM, m.artistH), title: text(m.title, WHITE, m.h),
+            this._song = { note: note, artist: text(m.artist, stepped ? [1, 1, 1, 0.8] : SONG_DIM, m.artistH), title: text(m.title, WHITE, m.h),
                 cover: cover, coverVersion: 0,
                 bar: cr.effect(Object.assign({ target: 'panel', klass: 'overlay', z: 2, fs: songBarFs(m.bar.w, m.bar.h),
                     visible: false }, m.bar)),

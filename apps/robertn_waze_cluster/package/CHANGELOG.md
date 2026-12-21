@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+On iDrive 7 with the **Segmented** band, all four themes leave the gear
+to the cluster and show power, range and charge in order of size.
+**Minimalist** keeps the map visible through matching fades on both
+sides. Song titles and artists have more room in **Minimalist**,
+**Classic** and **Premium**.
+
 On iDrive 7, choose **Bottom band** beside **Panel theme**. The new
 **Segmented** layout shows range and battery charge in the right card
 and leaves room for the cluster's gear, driving mode and belt warning.
