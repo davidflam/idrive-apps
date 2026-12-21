@@ -45,7 +45,6 @@
  *     app    -> daemon  {"cmd":"status"}
  *                       {"cmd":"apply","panel":"high","mode":"avb"}
  *                       {"cmd":"revert"}
- *                       {"cmd":"theme","theme":"original"|"classic"|"premium"|"minimal"}
  *                       {"cmd":"panel-layout","panel_layout":"stepped"|"full"}
  *                       {"cmd":"aa-apply"} | {"cmd":"aa-revert"}
  *                       {"cmd":"aa-density","value":n} | {"cmd":"aa-card","value":"shown"|"hidden"}
@@ -424,7 +423,6 @@ const FIXED_RATES = [20, 24, 25, 30];
 
 /* The cluster map's sizes patchd takes (clusterSize). */
 const CLUSTER_SIZES = ['center', 'full'];
-const { THEMES } = require('./theme_effects.js');
 
 function afterRestart(waits) {
     return waits ? ` ${t('(after restart)')}` : '';
@@ -456,7 +454,6 @@ class WazeClusterControl extends EventEmitter {
         this.glprobe = new GlProbe();   /* the Diagnostics page's shader test (glprobe.js) */
         this._turnCardAsked = null; /* the position asked for, until the render confirms it */
         this._turnCardSizeAsked = null; /* the size asked for, until the render confirms it */
-        this._theme = 'original';
         this._panelLayout = 'stepped';
         /* what a map setting written now is for ({profile, own}), null while
          * none may be written; {} names none (a page without driver profiles) */
@@ -561,42 +558,17 @@ class WazeClusterControl extends EventEmitter {
         return shown;
     }
 
-    /* The dashboard theme is kept beside the map settings for the driver
-     * profile, but dashboard.js applies it in this app (there is no render
-     * command for it). */
-    theme() {
-        return this._theme;
-    }
-
     panelLayout() {
         return this.renderStatus && this.renderStatus.panel_layout ? this._panelLayout : 'full';
     }
 
     noteProfileSettings(settings) {
-        const theme = settings && THEMES.includes(settings.theme) ? settings.theme : 'original';
         const panelLayout = settings && ['stepped', 'full'].includes(settings.panel_layout) ? settings.panel_layout : 'stepped';
-        if (theme !== this._theme) {
-            this._theme = theme;
-            this.emit('theme', theme);
-            this.emit('change');
-        }
         if (panelLayout !== this._panelLayout) {
             this._panelLayout = panelLayout;
             this.emit('panelLayout', panelLayout);
             this.emit('change');
         }
-    }
-
-    setTheme(theme) {
-        if (!THEMES.includes(theme) || theme === this._theme || !this.canSetTheme()) return;
-        this._theme = theme;
-        this.emit('theme', theme);
-        this.emit('change');
-        this._write([[null, { cmd: 'theme', theme }]]);
-    }
-
-    canSetTheme() {
-        return this.connectedPatch() && !!this._writeTarget();
     }
 
     setPanelLayout(panelLayout) {

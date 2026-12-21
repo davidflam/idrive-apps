@@ -9,7 +9,8 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { BOXES, BAND, COVER } = require('../src/dashboard.js');
+const { SIDE_W, BAND, COVER } = require('../src/dashboard.js');
+const { sideEffect } = require('../src/theme_effects.js');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
 const WOC = path.join(ROOT, 'native', 'waze-on-cluster');
@@ -54,15 +55,26 @@ test('each CarPlay safe area stays inside the 1920x720 panel', () => {
     for (const area of areas) assert(contains(PANEL, area), JSON.stringify(area));
 });
 
-test('dashboard safe areas stay clear of the left and right instrument boxes', () => {
+test('dashboard safe areas stay between the two Minimalist fades', () => {
+    const fades = [{ x: 0, y: 0, w: SIDE_W, h: 646 }, { x: PANEL.w - SIDE_W, y: 0, w: SIDE_W, h: 646 }];
     for (const area of areas)
-        for (const box of BOXES) assert(!overlaps(area, box), `${JSON.stringify(area)} overlaps ${JSON.stringify(box)}`);
+        for (const fade of fades) assert(!overlaps(area, fade), `${JSON.stringify(area)} overlaps ${JSON.stringify(fade)}`);
 });
 
-test('dashboard safe corridor keeps measured margins from both instrument boxes', () => {
-    assert.strictEqual(DASH.x - right(BOXES[0]), 20, 'left margin');
-    assert.strictEqual(BOXES[1].x - right(DASH), 20, 'right margin');
-    assert.strictEqual(DASH.y - BOXES[0].y, 28, 'top inset');
+test('dashboard safe corridor keeps two pixels from both Minimalist fades', () => {
+    assert.strictEqual(DASH.x - SIDE_W, 2, 'left margin');
+    assert.strictEqual(PANEL.w - SIDE_W - right(DASH), 2, 'right margin');
+});
+
+test('Minimalist contrast stays mirrored at the panel edges and out of the navigation corridor', () => {
+    const left = sideEffect(false, 646, true);
+    const rightFade = sideEffect(true, 646, true);
+    assert.deepStrictEqual([left.x, left.w, rightFade.x, rightFade.w], [0, SIDE_W, PANEL.w - SIDE_W, SIDE_W]);
+    assert.strictEqual(left.x + left.w, PANEL.w - rightFade.x, 'equal mirrored widths');
+    for (const fade of [left, rightFade]) {
+        assert.match(fade.fs, /float support=smoothstep\(275\.0,350\.0,p\.y\)/);
+        assert.match(fade.fs, /float weight=smoothstep\(0\.0,110\.0,e\)/);
+    }
 });
 
 test('dashboard safe areas end above the bottom information band', () => {
@@ -71,7 +83,7 @@ test('dashboard safe areas end above the bottom information band', () => {
 });
 
 test('dashboard safe areas stay below and between the bezel and camera masks', () => {
-    const bezel = COVER.slice(BOXES.length + 1);
+    const bezel = COVER.filter((mask) => mask.y + mask.h <= 132);
     assert(bezel.length > 0, 'dashboard exports its measured bezel masks');
     for (const area of areas)
         for (const mask of bezel) assert(!overlaps(area, mask), `${JSON.stringify(area)} overlaps ${JSON.stringify(mask)}`);

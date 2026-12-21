@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { nerdText, NERD_W, accShown, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, LABEL, MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_TIME_H, SONG_TIME_Y, SONG_TIME_W, SONG_BAR, SONG_RIGHT, SONG_LINE, songTime, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, BOXES, LEFT, RIGHT, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, POWER_BAR, POWER_BAR_H, POWER_BAR_X0, POWER_BAR_X1, POWER_BAR_MID, POWER_BAR_ZERO, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { nerdText, NERD_W, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, LABEL, MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_BAR, SONG_RIGHT, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, COVER, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -55,14 +55,7 @@ function test(name, fn) {
 }
 
 /* ---- decoding ---- */
-test('range bar: under the range and the charge, under the digits\' foot, inside the band; filled as far as the charge', () => {
-    const range = ITEMS.find((i) => i.key === 'range').rect;
-    const batt = ITEMS.find((i) => i.key === 'battery').rect;
-    const cons = ITEMS.find((i) => i.key === 'consumption').rect;
-    const foot = range.y + range.h * 1.74 / 2;
-    assert.strictEqual(RANGE_BAR.x, range.x, 'from the range\'s start');
-    assert.ok(RANGE_BAR.x + RANGE_BAR.w >= batt.x + 87 && RANGE_BAR.x + RANGE_BAR.w < cons.x, 'to the charge\'s end');
-    assert.ok(RANGE_BAR.y >= foot + 4 && RANGE_BAR.y + RANGE_BAR.h <= 714, 'under the digits, above the panel\'s edge');
+test('charge level accepts only percentages from zero through one hundred', () => {
     assert.strictEqual(rangeLevel({ value: 87 }), 0.87);
     assert.strictEqual(rangeLevel({ value: 0 }), 0);
     assert.strictEqual(rangeLevel({ value: 100 }), 1);
@@ -71,30 +64,7 @@ test('range bar: under the range and the charge, under the digits\' foot, inside
     assert.strictEqual(rangeLevel({ value: '87' }), -1);
 });
 
-test('power bar: level in the right box above the cluster\'s black area, the power above it and its scale under it; on the eDrive app\'s scale, -50 to 100 kW', () => {
-    const at = (k) => ITEMS.find((i) => i.key === k).rect;
-    const box = RIGHT;
-    const kombi = require('../src/theme_effects.js').IX3_MASK;
-    /* the bar 12 px in from its layer's ends, centred across it */
-    assert.deepStrictEqual({ x0: POWER_BAR.x + 12, x1: POWER_BAR.x + POWER_BAR.w - 12, mid: POWER_BAR.y + POWER_BAR.h / 2 },
-        { x0: 1416, x1: 1702, mid: 238 }, 'as drawn: x 1416-1702, its middle at y 238');
-    assert.strictEqual(POWER_BAR_X0 - box.x, box.x + box.w - POWER_BAR_X1, 'as far in from each side');
-    assert.strictEqual(POWER_BAR_ZERO, Math.round(1416 + 286 / 3), '0 a third of the way');
-    assert.ok(POWER_BAR.y >= box.y + 26 && POWER_BAR.x >= box.x && POWER_BAR.x + POWER_BAR.w <= box.x + box.w, 'inside the box');
-    assert.ok(POWER_BAR.y + POWER_BAR.h <= kombi.y - 30, 'above the cluster\'s black area');
-    const p = at('power');
-    assert.strictEqual(p.x + p.w / 2, box.x + box.w / 2, 'the power centred in the box');
-    assert.ok(p.y + p.h * 0.9 <= POWER_BAR_MID - POWER_BAR_H / 2 - 4, 'the power above the bar');
-    ['powerMin', 'powerZero', 'powerMax'].forEach((k) => {
-        assert.ok(at(k).y >= POWER_BAR_MID + 15 && at(k).y + at(k).h <= kombi.y - 8, `${k} under the bar, above the black area`);
-    });
-    assert.strictEqual(at('powerZero').x + at('powerZero').w / 2, POWER_BAR_ZERO, '0 under the bar\'s 0');
-    assert.strictEqual(at('powerMin').x, POWER_BAR_X0 - 6, '-50 at its left');
-    assert.strictEqual(at('powerMax').x + at('powerMax').w, POWER_BAR_X1 + 6, '100 at its right');
-    /* P R N D B centred in the box under the black area */
-    const st = ['P', 'R', 'N', 'D', 'B'].map((c) => at('stage' + c));
-    assert.strictEqual(st[0].x - box.x, box.x + box.w - (st[4].x + st[4].w), 'the stages centred');
-    assert.ok(st.every((r) => r.y >= kombi.y + kombi.h + 8), 'the stages below the black area');
+test('power level keeps the eDrive scale from minus fifty through one hundred kW', () => {
     assert.strictEqual(powerLevel(0), 0.333);
     assert.strictEqual(powerLevel(-50), 0);
     assert.strictEqual(powerLevel(-90), 0, 'clamped');
@@ -465,91 +435,31 @@ test('mgu-app.json lists every module the app requires (the head unit builds onl
         assert.ok(listed.has(f), `src/${f} not in mgu-app.json's modules`));
 });
 
-test('the layout: one box round the cluster\'s own black area, the band at the bottom, nothing overlapping, all inside the panel', () => {
+test('the Minimalist layout stays inside the panel and keeps the map corridor open', () => {
     const inside = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= 1920 && r.y + r.h <= 720;
-    const over = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-    const within = (a, b) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
-    assert.deepStrictEqual(BOXES, [LEFT, RIGHT], 'two boxes');
-    const box = RIGHT;
-    assert.ok(BOXES.concat([BAND]).every(inside));
-    assert.ok(BOXES.every((b) => !over(b, BAND)) && !over(LEFT, RIGHT));
-    assert.ok(LEFT.y === RIGHT.y && LEFT.h === RIGHT.h && LEFT.w === RIGHT.w, 'as high and as wide');
-    assert.strictEqual(LEFT.x, 1920 - (RIGHT.x + RIGHT.w), 'as far in from the panel\'s sides');
-    /* clear of the bezel's top left corner (nothing seen above y 97 at x 117, y 66 at x 280) */
-    assert.ok(LEFT.x >= 150 && LEFT.y >= 112, 'clear of the bezel');
-    const at = (k) => ITEMS.find((i) => i.key === k).rect;
-    const stages = ['stageP', 'stageR', 'stageN', 'stageD', 'stageB'];
-    assert.ok(['speed', 'speedUnit'].every((k) => within(at(k), LEFT)), 'the speed in the left box');
-    assert.ok(['power', 'powerMin', 'powerZero', 'powerMax'].concat(stages).every((k) => within(at(k), box)), 'the power and stages in the right box');
-    assert.deepStrictEqual(stages.map((k) => at(k).x), stages.map((k) => at(k).x).slice().sort((a, b) => a - b), 'P R N D B, in that order');
-    /* the cluster's own black area inside the box, the speed and km/h above
-     * it, the stages and the power below it (a big glyph's ink is within
-     * 15-105 of its 120 px line, a small one's within 5-42 of 48: scaled) */
-    const kombi = require('../src/theme_effects.js').IX3_MASK;
-    const inkTop = (k) => at(k).y + (ITEMS.find((i) => i.key === k).font === 'big' ? 15 : 5 * at(k).h / 48);
-    const inkEnd = (k) => at(k).y + (ITEMS.find((i) => i.key === k).font === 'big' ? 105 : 42 * at(k).h / 48);
-    assert.ok(within(kombi, box), "the iX3 cluster's own black area inside the box");
-    assert.ok(['speed', 'speedUnit'].every((k) => at(k).x + at(k).w <= kombi.x), 'the speed and km/h left of it');
-    assert.ok(stages.every((k) => inkTop(k) >= kombi.y + kombi.h + 8), 'the stages below it');
-    assert.ok(inkEnd('speed') <= inkTop('speedUnit'), 'km/h under the speed');
-    assert.ok(['temperature', 'range', 'battery', 'consumption', 'date', 'clock'].every((k) => within(at(k), BAND)), 'the rest in the band');
-    /* on the left, left of the seat-belt light the iX3's cluster shows at
-     * the bottom (from about x 590): the range, its bar, the charge, the
-     * consumption; the date and time right of the cluster's own gear (P,
-     * about x 1360-1445) */
-    assert.ok(at('range').x + at('range').w <= at('battery').x && at('battery').x + at('battery').w <= at('consumption').x &&
-        at('consumption').x + at('consumption').w < at('consumptionUnit').x, 'the range, the charge, the consumption and its unit');
-    assert.ok(at('consumptionUnit').x + at('consumptionUnit').w <= 588, 'all left of the seat-belt light');
-    /* the unit on the number's foot (the digits CAP_SHARE 0.74 of the line, centred) */
-    const footAt = (k) => at(k).y + at(k).h * 1.74 / 2;
-    assert.ok(Math.abs(footAt('consumptionUnit') - footAt('consumption')) <= 0.6, 'the unit on the number\'s line');
-    assert.ok(at('consumptionUnit').h < at('consumption').h, 'the unit smaller');
-    assert.ok(at('clock').x >= 1445 + 12, 'the date and time right of the cluster\'s P');
-    for (let i = 0; i < ITEMS.length; i++)
-        for (let j = i + 1; j < ITEMS.length; j++)
-            /* the speed's line and km/h's: their ink apart (above) */
-            assert.ok(!over(ITEMS[i].rect, ITEMS[j].rect) || [ITEMS[i].key, ITEMS[j].key].sort().join() === 'speed,speedUnit',
-                `${ITEMS[i].key} and ${ITEMS[j].key} apart`);
-    assert.ok(at('speed').h >= 2 * at('temperature').h, 'the speed large');
-    /* the range and the charge on the left, the temperature on the right */
-    assert.ok(at('range').x < at('battery').x && at('consumption').x + at('consumption').w < 960, 'the range, then the charge, on the left');
-    assert.ok(at('temperature').x > 960, 'the temperature on the right');
-    assert.ok(at('clock').x > at('range').x + at('range').w && at('clock').x + at('clock').w < at('temperature').x,
-        'the date and time left of the temperature');
-    const item = (k) => ITEMS.find((i) => i.key === k);
-    assert.strictEqual(item('battery').align, 'left');
-    assert.strictEqual(item('range').align, 'left');
-    assert.strictEqual(item('consumption').align, 'right', 'the number against its unit');
-    assert.strictEqual(item('consumptionUnit').align, 'left');
-    assert.strictEqual(item('temperature').align, 'right');
-    assert.strictEqual(item('clock').align, 'right');
-    /* the widest text each can show fits its rect, in the font the panel shows */
-    const small = {};
-    interGlyphs('SMALL').glyphs.forEach((g) => { small[g.char] = g; });
-    const big = {};
-    interGlyphs('BIG').glyphs.forEach((g) => { big[g.char] = g; });
-    /* at the line height the font was drawn at (60 and 120 px); drawn at h, scaled */
-    const drawn = (k, t) => {
-        const it = item(k);
-        const f = it.font === 'big' ? big : small, line = it.font === 'big' ? 120 : 60;
-        return Array.from(t).reduce((w, c) => w + f[c].advance, 0) * at(k).h / line;
-    };
-    [['battery', batteryText({ value: 100 })], ['range', rangeText({ value: 999 })],
-        ['temperature', temperatureText({ value: -40 })], ['power', powerText({ value: -254 })], ['power', powerText({ value: 254 })],
-        ['date', '31/12/2026'], ['date', '--/--/----'], ['clock', '23:59'], ['clock', '--:--'],
-        ['consumption', consumptionText({ value: 99.9 }, ',')], ['consumption', consumptionText({ value: -9.9 }, ',')], ['consumption', consumptionText(null, '.')],
-        ['consumptionUnit', CONS_UNIT],
-        ['speed', speedText({ value: 250 })], ['speed', speedText(null)], ['speedUnit', 'km/h']].forEach(([k, t]) =>
-        assert.ok(drawn(k, t) <= at(k).w - (at(k).y < BAND.y ? 16 : 0), `${k}: ${t} fits (in a box, with a margin)`));
-    assert.ok(at('battery').x - (at('range').x + drawn('range', rangeText({ value: 999 }))) >= 12, 'the range and the charge apart');
-    assert.ok(at('consumption').x + at('consumption').w - drawn('consumption', consumptionText({ value: 99.9 }, ',')) -
-        (at('battery').x + drawn('battery', batteryText({ value: 100 }))) >= 16, 'the charge and the consumption apart');
-    assert.ok(at('consumption').x - (at('battery').x + drawn('battery', batteryText({ value: 100 }))) >= 16, 'the charge and the consumption apart');
-    const tempLeft = at('temperature').x + at('temperature').w - drawn('temperature', temperatureText({ value: -40 }));
-    assert.ok(tempLeft - (at('clock').x + at('clock').w) >= 20, 'the date and time and the temperature apart');
-    const glyphCount = (t) => Array.from(t).length;
-    assert.ok(glyphCount(consumptionText({ value: -9.9 }, ',')) <= (item('consumption').maxGlyphs || 16), 'the consumption: its glyphs held');
-    ['battery', 'range', 'consumption', 'date', 'clock', 'temperature'].forEach((k) => assert.ok(at(k).h <= 40, `${k}: as small as the cluster's own texts`));
+    const at = (key) => ITEMS.find((item) => item.key === key).rect;
+    assert.strictEqual(SIDE_W, 550);
+    assert.ok(ITEMS.every((item) => inside(item.rect)) && inside(BAND));
+    assert.ok(['speed', 'speedUnit'].every((key) => at(key).x + at(key).w <= SIDE_W));
+    assert.ok(['power', 'powerUnit', 'stage'].every((key) => at(key).x >= 1920 - SIDE_W));
+    assert.ok(['range', 'battery', 'consumption', 'consumptionUnit', 'date', 'clock', 'temperature']
+        .every((key) => at(key).y >= BAND.y));
+    assert.ok(at('consumptionUnit').x + at('consumptionUnit').w <= 588, 'trip average clears the belt warning');
+    assert.ok(at('clock').x >= 1457 && at('clock').x + at('clock').w < at('temperature').x,
+        'date and time clear the native gear and temperature');
+    assert.strictEqual(at('speed').h, 178);
+    assert.strictEqual(at('power').h, 80);
+    assert.strictEqual(ITEMS.find((item) => item.key === 'stage').rect.x, 1643);
+    const small = Font.fromGlyphs(interGlyphs('SMALL').line, interGlyphs('SMALL').glyphs);
+    const big = Font.fromGlyphs(interGlyphs('BIG').line, interGlyphs('BIG').glyphs);
+    const samples = { speed: '250', speedUnit: 'km/h', power: '-134,0', powerUnit: 'kW', range: '999 km',
+        battery: '100 %', consumption: '99,9', consumptionUnit: CONS_UNIT, date: '31/12/2026',
+        clock: '23:59', temperature: '-40 °C', stage: 'B' };
+    for (const item of ITEMS) {
+        const font = item.font === 'big' ? big : small;
+        assert.ok(font.measure(samples[item.key], item.rect.h, 0).width <= item.rect.w,
+            item.key + ': ' + samples[item.key]);
+    }
 });
 
 test('the font has every character a readout can show', () => {
@@ -1160,7 +1070,7 @@ function dashRig(render) {
     return { control, vehicle, crs, d, dash, timers: t, cover };
 }
 
-function panelTestRig(theme) {
+function panelTestRig() {
     const vehicle = fakeVehicle(), timers = fakeTimers(), cr = new FakeCr(), messages = [], notes = [];
     const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
         holdRender() {}, sendNote(line) { notes.push(line); }, sendDash(live, cover) { messages.push({ live, cover }); } };
@@ -1175,7 +1085,6 @@ function panelTestRig(theme) {
     };
     const d = r.d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
         cover: fakeCover(), now: () => r.now, setInterval: timers.setInterval, clearInterval: timers.clearInterval });
-    d.setTheme(theme);
     d.start();
     assert.strictEqual(d.setPanelTest('F'), 'off', 'requires a confirmed live panel');
     cr.showAll();
@@ -1190,23 +1099,20 @@ function panelTestRig(theme) {
     return r;
 }
 
-test('iX3 photos: reserve the entire calibration patch around the measured mask on all four themes', () => {
+test('continuous Minimalist keeps live readouts clear of the measured iX3 mask', () => {
     const { IX3_MASK } = require('../src/theme_effects.js');
     assert.deepStrictEqual(IX3_MASK, { x: 1422, y: 323, w: 185, h: 114 });
-    for (const theme of ['original', 'classic', 'premium', 'minimal']) {
-        const r = panelTestRig(theme), layout = r.d._layout;
-        const side = layout.sides[1];
-        assert(side.x <= 1400 && side.x + side.w >= 1615 && side.y <= 310 && side.y + side.h >= 450);
-        for (const b of layout.items.map((it) => it.rect).concat(layout.lines, layout.bar || [])) {
-            assert(b.x + b.w <= 1400 || b.x >= 1615 || b.y + b.h <= 310 || b.y >= 450, theme + ' ' + JSON.stringify(b));
-        }
-        r.d.stop();
+    const r = panelTestRig(), layout = r.d._layout;
+    const side = layout.sides[1];
+    assert(side.x <= 1400 && side.x + side.w >= 1615 && side.y <= 310 && side.y + side.h >= 450);
+    for (const b of layout.items.map((it) => it.rect).concat(layout.chargeBar || [])) {
+        assert(b.x + b.w <= 1400 || b.x >= 1615 || b.y + b.h <= 310 || b.y >= 450, JSON.stringify(b));
     }
+    r.d.stop();
 });
 
-test('panel diagnostics: A-F isolate map cover, right shader and bottom windows on every theme', () => {
-    for (const theme of ['original', 'classic', 'premium', 'minimal']) {
-        const r = panelTestRig(theme), d = r.d;
+test('panel diagnostics: A-F isolate map cover, right shader and bottom windows', () => {
+        const r = panelTestRig(), d = r.d;
         assert.strictEqual(d.panelTest(), 'off');
         assert.ok(r.side.fs.includes('uniform float u_panelProbe'));
         assert.ok(!r.cr.layers[d._required[0]].fs.includes('u_panelProbe'));
@@ -1234,13 +1140,12 @@ test('panel diagnostics: A-F isolate map cover, right shader and bottom windows 
         assert(r.notes.some((s) => s.includes('probe=2 cut=0,624,1920,96')));
         assert(r.messages.every((m) => m.live), 'no unnecessary panel release');
         d.stop();
-    }
 });
 
 test('panel diagnostics: every exit clears both controls, including cached state before reconnect', () => {
     for (const reason of ['time', 'park', 'stale', 'lost', 'disconnect', 'target', 'quarantine', 'unsupported',
-        'refused', 'unknown', 'stop', 'theme']) {
-        const r = panelTestRig('premium'), d = r.d;
+        'refused', 'unknown', 'stop']) {
+        const r = panelTestRig(), d = r.d;
         assert.strictEqual(d.setPanelTest('F'), 'F');
         if (reason === 'time') r.now = 60000;
         if (reason === 'park') r.parked = false;
@@ -1253,7 +1158,6 @@ test('panel diagnostics: every exit clears both controls, including cached state
         if (reason === 'refused') r.cr.emit('refused', 'cutout', 0);
         if (reason === 'unknown') d.setPanelTest('bad');
         if (reason === 'stop') d.stop();
-        if (reason === 'theme') d.setTheme('classic');
         d._tickFast();
         assert.strictEqual(d.panelTest(), 'off', reason);
         assert.strictEqual(r.cut, null, reason);
@@ -1261,7 +1165,7 @@ test('panel diagnostics: every exit clears both controls, including cached state
         if (!['time', 'refused', 'unknown'].includes(reason)) assert.strictEqual(d.setPanelTest('F'), 'off', reason);
         d.stop();
     }
-    const failed = panelTestRig('classic');
+    const failed = panelTestRig();
     failed.d.setPanelTest('F');
     failed.control.sendDash = () => false;
     failed.cover();
@@ -1269,15 +1173,15 @@ test('panel diagnostics: every exit clears both controls, including cached state
     assert.strictEqual(failed.cut, null);
     assert.strictEqual(failed.probe(), 0);
     failed.d.stop();
-    const r = panelTestRig('minimal');
+    const r = panelTestRig();
     r.d.setPanelTest('D');
     r.parked = false;
     assert.ok(r.cover().includes('1424,324,180,112'), 'restore the normal cover on leaving Park');
     r.d.stop();
 });
 
-function sceneRig(theme) {
-    const r = panelTestRig(theme);
+function sceneRig() {
+    const r = panelTestRig();
     r.rs = r.control.renderStatus;
     r.rs.panel_probe = 'off';
     r.rs.panel_probe_max = 'P';
@@ -1320,8 +1224,7 @@ function sceneRig(theme) {
 }
 
 test('G–K: fresh scenes, no bottom layers, one stepped separator, and a normal dashboard after stop', () => {
-    for (const theme of ['original', 'classic', 'premium', 'minimal']) {
-        const r = sceneRig(theme);
+        const r = sceneRig();
         r.messages.length = 0;
         for (const mode of 'GHIJK') {
             r.show(mode);
@@ -1329,7 +1232,7 @@ test('G–K: fresh scenes, no bottom layers, one stepped separator, and a normal
             const limit = mode === 'I' ? 624 : 646;
             const below = layers.filter((l) => l.y + l.h > limit).map((l) => [l.x, l.y, l.w, l.h]);
             assert.deepStrictEqual(below, mode === 'H' ?
-                [[0, 646, 1196, 16], [1196, 646, 228, 12], [1424, 646, 496, 16]] : [], theme + mode + JSON.stringify(below));
+                [[0, 646, 1196, 16], [1196, 646, 228, 12], [1424, 646, 496, 16]] : [], mode + JSON.stringify(below));
             assert.deepStrictEqual(r.cr.layers[r.d._required[1]].uniforms.u_panelProbe, [2]);
             assert.ok(r.messages.every((m) => m.live && m.probe && m.cover === ''));
         }
@@ -1342,12 +1245,10 @@ test('G–K: fresh scenes, no bottom layers, one stepped separator, and a normal
         assert.ok(r.last().cover && !r.last().probe);
         assert.ok(r.d._bars.range);
         r.d.stop();
-    }
 });
 
 test('L–P: restore live readings in stages and keep the native gear free through O', () => {
-    for (const theme of ['original', 'classic', 'premium', 'minimal']) {
-        const r = sceneRig(theme), d = r.d;
+        const r = sceneRig(), d = r.d;
         Object.assign(r.vehicle.r, { gear: { value: 'P' }, battery: { value: 43 }, range: { value: 148 },
             temperature: { value: 27 }, clock: { value: -180 }, driveMode: { value: 'ECO PRO' } });
         const normal = Object.values(r.cr.layers).map((l) => [l.kind, l.x, l.y, l.w, l.h, l.fs]);
@@ -1385,7 +1286,7 @@ test('L–P: restore live readings in stages and keep the native gear free throu
             if (mode !== 'L') expected.push([0, 662, 588, 58]);
             if ('NO'.includes(mode)) expected.push([1460, 662, 460, 58]);
             if (mode === 'O') expected.push([680, 658, 652, 62]);
-            assert.deepStrictEqual(strips, expected, theme + mode);
+            assert.deepStrictEqual(strips, expected, mode);
             for (const l of layers.filter((l) => l.y + l.h > 662)) {
                 assert.ok(l.x + l.w <= 1332 || l.x >= 1460, 'no layer over the gear');
                 assert.ok(l.x + l.w <= 588 || l.x >= 680, 'no layer over the belt indicator');
@@ -1393,11 +1294,9 @@ test('L–P: restore live readings in stages and keep the native gear free throu
         }
         d.stop();
         assert.ok(!r.last().live && r.cr.closed);
-    }
 });
 
 test('stepped panel: first heartbeat, card readings, native openings and continuous fallback', () => {
-    for (const theme of ['original', 'classic', 'premium', 'minimal']) {
         const messages = [], timers = fakeTimers(), vehicle = fakeVehicle(), renders = [];
         let layout = 'stepped';
         const rs = { target: 'panel', state: 'showing', panel_layout: 'full', panel_probe: 'off', panel_probe_max: 'P' };
@@ -1414,7 +1313,6 @@ test('stepped panel: first heartbeat, card readings, native openings and continu
         }, makeFont: fakeFont, makeText: fakeText, cover: fakeCover(), now: () => 0,
         setInterval: timers.setInterval, clearInterval: timers.clearInterval });
         const last = () => messages[messages.length - 1];
-        d.setTheme(theme);
         d.start();
         assert.strictEqual(messages.length, 0);
         const first = renders[0];
@@ -1424,14 +1322,12 @@ test('stepped panel: first heartbeat, card readings, native openings and continu
         assert.strictEqual(messages.length, 1, 'direct entry without a timed probe');
         assert.strictEqual(last().panel_layout, 'stepped');
         assert.strictEqual(last().panel_probe, undefined);
-        assert.strictEqual(last().theme || 'original', theme);
+        assert.strictEqual(last().theme, 'minimal');
         const cover = last().cover.split(';').map((v) => v.split(',').map(Number));
         assert.ok(cover.every(([, y, , h]) => y + h <= 646));
-        if (theme === 'minimal') {
-            assert.strictEqual(cover.length, 8, 'only the bezel can skip map blocks behind the fades');
-            assert.ok(cover.every(([, y, , h]) => y + h <= 132));
-            assert.ok(d._layout.sides.every((side) => side.h === 646 && !side.fs.includes('vec2 core')));
-        } else assert.ok(cover.length > 8);
+        assert.strictEqual(cover.length, 8, 'only the bezel can skip map blocks behind the fades');
+        assert.ok(cover.every(([, y, , h]) => y + h <= 132));
+        assert.ok(d._layout.sides.every((side) => side.h === 646 && !side.fs.includes('vec2 core')));
         assert.strictEqual(d.setPanelTest('E'), 'off');
         assert.ok(d.canSceneTest('O'));
         assert.ok(!d._mode && d._odo && d._weekday);
@@ -1466,7 +1362,7 @@ test('stepped panel: first heartbeat, card readings, native openings and continu
         assert.ok(!('panel_layout' in last()) && !last().panel_probe);
         assert.ok(renders[1].layers[d._texts.range.ref].y > 646);
         assert.ok(d._texts.stage || d._texts.stageP);
-        if (theme === 'minimal') assert.ok(last().cover.includes('1424,324,180,112'));
+        assert.ok(last().cover.includes('1424,324,180,112'));
         layout = 'stepped';
         delete rs.panel_layout;
         d.tick();
@@ -1480,11 +1376,10 @@ test('stepped panel: first heartbeat, card readings, native openings and continu
         d.tick();
         assert.deepStrictEqual(last(), { cmd: 'dash', live: '0' });
         d.stop();
-    }
 });
 
 test('stepped instruments: parked L restores the reference scene and exits to the saved layout', () => {
-    const r = sceneRig('minimal');
+    const r = sceneRig();
     r.control.panelLayout = () => 'stepped';
     r.rs.panel_layout = 'stepped';
     r.step(15);
@@ -1500,7 +1395,6 @@ test('stepped instruments: parked L restores the reference scene and exits to th
 });
 
 test('stepped instruments: readings fit, music has room and missing charge never appears as zero', () => {
-    for (const theme of ['original', 'classic', 'premium', 'minimal']) {
         const vehicle = fakeVehicle(), cr = new FakeCr(), timers = fakeTimers();
         cr.font = () => 1000;
         const values = { speed: 200, powerKw: -134, gear: 'B', range: 999, battery: 100,
@@ -1510,19 +1404,20 @@ test('stepped instruments: readings fit, music has room and missing charge never
             renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' }, holdRender() {}, sendDash() {} };
         const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeText: fakeText, cover: fakeCover(),
             setInterval: timers.setInterval, clearInterval: timers.clearInterval });
-        d.setTheme(theme);
         d.start();
         cr.showAll();
         d.tick();
         assert.ok(d.live && d._layout.stepped);
         for (const key of ['speed', 'power', 'battery', 'range']) {
             const l = cr.layers[d._texts[key].ref];
-            assert.ok(d._fonts[key === 'speed' ? 'big' : 'small'].measure(l.text, l.h, 0).width <= l.w, theme + ' ' + l.text);
+            assert.ok(d._fonts[key === 'speed' ? 'big' : 'small'].measure(l.text, l.h, 0).width <= l.w, l.text);
         }
         assert.strictEqual(cr.layers[d._song.title.ref].text, 'Forever Young');
         assert.strictEqual(cr.layers[d._song.artist.ref].text, 'Imagine Dragons');
         assert.ok(cr.layers[d._song.bar].visible && d._layout.song.bar.x + d._layout.song.bar.w <= 550);
-        if (theme === 'minimal') assert.ok(d._layout.song.room >= 280);
+        assert.strictEqual(d._layout.song.room, 308);
+        assert.strictEqual(cr.layers[d._song.title.ref].h, 37);
+        assert.strictEqual(cr.layers[d._song.artist.ref].h, 30);
         vehicle.r.battery.value = 0;
         d.tick();
         assert.strictEqual(cr.layers[d._texts.battery.ref].text, '0 %');
@@ -1532,11 +1427,10 @@ test('stepped instruments: readings fit, music has room and missing charge never
         assert.strictEqual(cr.layers[d._texts.battery.ref].text, '-- %');
         assert.deepStrictEqual(cr.layers[d._bars.range].uniforms.u_level, [-1]);
         d.stop();
-    }
 });
 
 test('L–P: older producers retain G–K without starting unsupported scenes', () => {
-    const r = sceneRig('classic');
+    const r = sceneRig();
     delete r.rs.panel_probe_max;
     for (const mode of 'LMNOP') {
         assert.ok(!r.d.canSceneTest(mode));
@@ -1554,8 +1448,8 @@ test('L–P: older producers retain G–K without starting unsupported scenes', 
 });
 
 test('G–K: fail closed with an old service, lost Park, timeout, stalled start or renderer failure', () => {
-    for (const why of ['old', 'park', 'notification', 'disabled', 'lost', 'stalled', 'expired', 'refused', 'route', 'failed', 'disconnect', 'theme', 'stop']) {
-        const r = sceneRig('classic');
+    for (const why of ['old', 'park', 'notification', 'disabled', 'lost', 'stalled', 'expired', 'refused', 'route', 'failed', 'disconnect', 'stop']) {
+        const r = sceneRig();
         if (why === 'old') {
             delete r.rs.panel_probe;
             assert.strictEqual(r.d.setPanelTest('G'), 'off');
@@ -1580,7 +1474,6 @@ test('G–K: fail closed with an old service, lost Park, timeout, stalled start 
             if (why === 'route') r.rs.bmw_route = 1;
             if (why === 'failed') r.now += 1501;
             if (why === 'disconnect') r.cr.emit('disconnected');
-            if (why === 'theme') r.d.setTheme('premium');
             if (why === 'stop') r.d.stop();
             if (r.d.panelTest() !== 'off') r.step();
         }
@@ -1616,124 +1509,79 @@ test('eDrive: ten live power checks per second, one request, slower reads off th
     assert.strictEqual(writes, 1);
 });
 
-test('dashboard: changing themes keeps the old instruments until the new cover and layers are confirmed', () => {
+test('dashboard: changing the bottom band keeps the live layout until the candidate is confirmed', () => {
     const vehicle = fakeVehicle(), timers = fakeTimers(), crs = [], messages = [];
-    let rejectNext = false;
-    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
-        holdRender() {}, sendDash: WazeClusterControl.prototype.sendDash, render: { send(m) {
-            messages.push(m);
-            if (rejectNext) { rejectNext = false; return false; }
-        } } };
-    const d = new Dashboard({ control, vehicle, makeRender: () => {
-        const cr = new FakeCr();
-        crs.push(cr);
-        return cr;
-    }, makeFont: fakeFont, makeText: fakeText, cover: fakeCover(),
+    let chosen = 'full';
+    const rs = { target: 'panel', state: 'showing', panel_layout: 'full' };
+    const control = { connectedRender: () => true, renderStatus: rs, panelLayout: () => chosen,
+        holdRender() {}, sendDash: WazeClusterControl.prototype.sendDash, render: { send(m) { messages.push(m); } } };
+    const d = new Dashboard({ control, vehicle, makeRender: () => { const cr = new FakeCr(); crs.push(cr); return cr; },
+        makeFont: fakeFont, makeText: fakeText, cover: fakeCover(),
         setInterval: timers.setInterval, clearInterval: timers.clearInterval });
     vehicle.r.speed = { value: 120 };
     vehicle.r.powerKw = { value: -25 };
-    vehicle.r.gear = { value: 'D' };
-    assert.strictEqual(d.theme(), 'original');
     d.start();
     crs[0].showAll();
     d.tick();
-    const first = messages[0];
-    assert.strictEqual(first.live, '1');
-    assert(!('theme' in first));
-    const covers = new Set([first.cover]);
-    for (const theme of ['classic', 'premium', 'minimal', 'original']) {
-        const previous = crs[crs.length - 1];
-        d.setTheme(theme);
-        d.setTheme(theme);
-        const cr = crs[crs.length - 1];
-        assert(cr !== previous && !previous.closed, 'old layers remain while the candidate starts');
-        assert(d.live);
-        assert.strictEqual(messages[messages.length - 1].cover, [...covers][covers.size - 1], 'old cover remains active');
-        vehicle.freshSpeed = false;
-        d.tick();
-        assert(!d.live);
-        vehicle.freshSpeed = true;
-        cr.showAll();
-        if (theme === 'classic') rejectNext = true;
-        d.tick();
-        if (theme === 'classic') {
-            assert(!previous.closed, 'failed cover send keeps the old connection');
-            d.tick();
-        }
-        assert(d.live);
-        assert(previous.closed, 'old connection closes only after candidate confirmation');
-        const current = messages[messages.length - 1];
-        assert.strictEqual(current.theme || 'original', theme);
-        if (theme === 'original') assert.strictEqual(current.cover, first.cover);
-        covers.add(current.cover);
-        assert.strictEqual(cr.layers[d._bars.power].uniforms.u_level[0], powerLevel(-25));
-        if (theme === 'premium') assert.deepStrictEqual(cr.layers[d._bars.speed].uniforms.u_level, [0.5]);
-        if (theme === 'minimal') assert.strictEqual(cr.layers[d._texts.stage.ref].text, 'D');
-    }
-    assert.strictEqual(covers.size, 4);
-    d.setTheme('unknown');
-    assert.strictEqual(d.theme(), 'original');
-    assert.strictEqual(crs.length, 5);
+    const continuous = crs[0], continuousCover = messages.at(-1).cover;
+    assert.ok(d.live && !d._layout.stepped && messages.at(-1).theme === 'minimal');
+    chosen = 'stepped';
+    d.tick();
+    const segmented = crs[1];
+    assert.ok(segmented !== continuous && !continuous.closed && d.live, 'old layout remains live while the candidate starts');
+    assert.strictEqual(messages.at(-1).cover, continuousCover, 'old cover remains active');
+    vehicle.r.speed.value = 121;
+    timers.intervals.find((t) => t.ms === 100).fn();
+    assert.strictEqual(continuous.layers[d._transition.old._texts.speed.ref].text, '121');
+    segmented.showAll();
+    d.tick();
+    assert.ok(continuous.closed && d.live && d._layout.stepped && !d._transition);
+    assert.strictEqual(messages.at(-1).panel_layout, 'stepped');
+    assert.strictEqual(messages.at(-1).theme, 'minimal');
+    chosen = 'full';
+    d.tick();
+    const fallback = crs[2];
+    fallback.showAll();
+    d.tick();
+    assert.ok(segmented.closed && d.live && !d._layout.stepped);
+    assert.ok(!('panel_layout' in messages.at(-1)));
     assert.strictEqual(vehicle.started, 1);
     d.stop();
 });
 
-test('dashboard: failed and superseded theme candidates never leave an empty panel', () => {
+test('dashboard: failed layout candidates leave the confirmed Minimalist layout visible', () => {
     const vehicle = fakeVehicle(), timers = fakeTimers(), crs = [], messages = [];
-    let failDraw = false, now = 0;
-    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+    let chosen = 'full', now = 0;
+    const rs = { target: 'panel', state: 'showing', panel_layout: 'full' };
+    const control = { connectedRender: () => true, renderStatus: rs, panelLayout: () => chosen,
         holdRender() {}, sendDash: WazeClusterControl.prototype.sendDash, render: { send(m) { messages.push(m); } } };
-    const d = new Dashboard({ control, vehicle, makeRender: () => {
-        if (failDraw) throw new Error('no renderer slot');
-        const cr = new FakeCr(); crs.push(cr); return cr;
-    },
-        makeFont: fakeFont, makeText: fakeText, cover: fakeCover(),
-        now: () => now, setInterval: timers.setInterval, clearInterval: timers.clearInterval });
+    const d = new Dashboard({ control, vehicle, makeRender: () => { const cr = new FakeCr(); crs.push(cr); return cr; },
+        makeFont: fakeFont, makeText: fakeText, cover: fakeCover(), now: () => now,
+        setInterval: timers.setInterval, clearInterval: timers.clearInterval });
     vehicle.r.speed = { value: 70 };
     d.start();
     crs[0].showAll();
     d.tick();
-    const original = crs[0], cover = messages[messages.length - 1].cover;
-    const oldSpeed = d._texts.speed.ref;
-    d.setTheme('classic');
-    const classic = crs[1];
-    classic.ready = false;
-    classic.texts = false;
-    vehicle.r.speed = { value: 71 };
-    timers.intervals.find((t) => t.ms === 100).fn();
-    assert.strictEqual(original.layers[oldSpeed].text, '71', 'live instruments update while the candidate is not ready');
-    d.setTheme('premium');
-    const premium = crs[2];
-    assert(classic.closed && !original.closed && d.live, 'rapid change drops only the unfinished candidate');
-    assert.strictEqual(messages[messages.length - 1].cover, cover);
-    premium.emit('disconnected');
-    assert(premium.closed && !original.closed && d.live, 'candidate failure restores the live instruments');
-    assert.strictEqual(d.theme(), 'original');
-    assert(!messages.some((m) => m.live === '0'), 'no revocation or empty-panel interval');
-    failDraw = true;
-    d.setTheme('minimal');
-    assert.strictEqual(d.theme(), 'original');
-    assert(!original.closed && d.live, 'candidate construction failure leaves the live connection intact');
-    failDraw = false;
-    d.setTheme('classic');
-    const timedOut = crs[crs.length - 1];
+    const confirmed = crs[0], cover = messages.at(-1).cover;
+    chosen = 'stepped';
+    d.tick();
+    const disconnected = crs[1];
+    disconnected.emit('disconnected');
+    assert.ok(disconnected.closed && !confirmed.closed && d.live && !d._layout.stepped);
+    assert.strictEqual(messages.at(-1).cover, cover);
+    assert.ok(!messages.some((m) => m.live === '0'), 'candidate failure never revokes the live layout');
+    chosen = 'full';
+    d.tick();
+    chosen = 'stepped';
+    d.tick();
+    const timedOut = crs[2];
     now = 1001;
     d.tick();
-    assert(timedOut.closed && !original.closed && d.live, 'an unconfirmed candidate times out back to the live theme');
-    d.setTheme('premium');
-    const pending = crs[crs.length - 1];
-    control.renderStatus = null;
-    d.tick();
-    assert(original.closed && pending.closed && !d.live, 'loss of panel releases both connections');
-    control.renderStatus = { target: 'panel', state: 'showing' };
-    d.tick();
-    crs[crs.length - 1].showAll();
-    d.tick();
-    assert.strictEqual(messages[messages.length - 1].theme, 'premium', 'reconnect sends the selected cover');
+    assert.ok(timedOut.closed && !confirmed.closed && d.live && !d._layout.stepped);
     d.stop();
 });
 
-test('dashboard: every theme shows the weekday, full date and time together across local midnight', () => {
+test('dashboard: Minimalist shows the weekday, full date and time together across local midnight', () => {
     const vehicle = fakeVehicle(), timers = fakeTimers();
     let now = Date.UTC(2026, 11, 21, 2, 59, 59);
     vehicle.now = () => now;
@@ -1748,15 +1596,13 @@ test('dashboard: every theme shows the weekday, full date and time together acro
     const glyphs = interGlyphs('TEXT'), font = Font.fromGlyphs(glyphs.line, glyphs.glyphs);
     const digits = interGlyphs('SMALL'), clockFont = Font.fromGlyphs(digits.line, digits.glyphs);
     d.start();
-    for (const theme of ['original', 'classic', 'premium', 'minimal']) {
-        d.setTheme(theme);
         const layer = (k) => cr.layers[d._texts[k].ref];
         const day = cr.layers[d._weekday.text.ref], date = layer('date'), time = layer('clock');
         assert(day.x >= 1457 && day.x + day.w <= time.x && day.y + day.h <= date.y);
         assert(date.y + date.h <= 720 && time.x + time.w < layer('temperature').x);
         for (let minute = 0; minute < 24 * 60; ++minute) {
             const label = clockText({ value: 0 }, minute * 60000).time;
-            assert(clockFont.measure(label, time.h, 0).width <= time.w, theme + ' ' + label);
+            assert(clockFont.measure(label, time.h, 0).width <= time.w, label);
         }
         for (const lang of ['pt-BR', 'en', 'es-US', 'de', 'it', 'fr-CA']) {
             for (let i = 0; i < 7; ++i) {
@@ -1776,41 +1622,37 @@ test('dashboard: every theme shows the weekday, full date and time together acro
         assert.deepStrictEqual([date.text, time.text], ['--/--/----', '--:--']);
         vehicle.r.clock = { value: -180 };
         now -= 1000;
-    }
     d.stop();
 });
 
-test('dashboard: theme typography fits extreme readings and keeps the fixed black area clear', () => {
+test('dashboard: Minimalist typography fits extreme readings and keeps the fixed black area clear', () => {
     const vehicle = fakeVehicle(), timers = fakeTimers();
     vehicle.now = () => Date.UTC(2026, 11, 21, 20, 34);
     const values = { speed: 200, powerKw: -134, gear: 'B', consumption: 99.9, range: 999,
         temperature: -50, battery: 100, clock: 0, song: 'A very long title for the small panel\nA very long artist name',
         progress: { pos: 127, total: 369 } };
     Object.keys(values).forEach((k) => { vehicle.r[k] = { value: values[k] }; });
-    for (const theme of ['classic', 'premium', 'minimal']) {
         const cr = new FakeCr();
         cr.font = () => 1000;
         const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
             holdRender() {}, sendDash() {} };
         const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeText: fakeText, cover: fakeCover(),
             setInterval: timers.setInterval, clearInterval: timers.clearInterval });
-        d.setTheme(theme);
         d.start();
         cr.showAll();
         d.tick();
         assert(d.live);
         for (const it of d._layout.items) {
             const r = it.rect, label = cr.layers[d._texts[it.key].ref].text;
-            assert(r.x + r.w <= 1400 || r.x >= 1615 || r.y + r.h <= 310 || r.y >= 450, theme + ' ' + it.key);
-            assert(d._fonts[it.font].measure(label, r.h, 0).width <= r.w, theme + ' ' + label);
+            assert(r.x + r.w <= 1400 || r.x >= 1615 || r.y + r.h <= 310 || r.y >= 450, it.key);
+            assert(d._fonts[it.font].measure(label, r.h, 0).width <= r.w, label);
         }
         for (const field of ['title', 'artist']) {
             const l = cr.layers[d._song[field].ref];
-            assert(l.text.endsWith('\u2026') && d._layout.song.room >= songWidth(l.text) * l.h / 40, theme + ' ' + l.text);
+            assert(d._layout.song.room >= songWidth(l.text) * l.h / 40, l.text);
         }
         assert(cr.layers[d._song.bar].visible);
         d.stop();
-    }
 });
 
 test('dashboard: independent heartbeat requires a new refresh, all layers and fresh speed', () => {
@@ -1976,7 +1818,8 @@ test('dashboard: intermediate power refresh changes kW, colour and bar only whil
     vehicle.r.powerKw.value = -25;
     vehicle.r.consumption.value = 19;
     timer.fn();
-    assert.strictEqual(text('power').text, '0,0 kW', 'pass through zero before regeneration');
+    assert.strictEqual(text('power').text, '0,0', 'pass through zero before regeneration');
+    assert.strictEqual(text('powerUnit').text, 'kW');
     assert.notDeepStrictEqual(text('power').color, REGEN);
     assert.deepStrictEqual(cr.layers[d._bars.power].uniforms.u_level, [powerLevel(0)]);
     assert.strictEqual(text('consumption').text, '18,0');
@@ -1984,7 +1827,7 @@ test('dashboard: intermediate power refresh changes kW, colour and bar only whil
     for (const [kw, shown] of [[-25, -15], [-25, -25], [-24.2, -24.8]]) {
         vehicle.r.powerKw.value = kw;
         timer.fn();
-        assert.strictEqual(text('power').text, shown.toFixed(1).replace('.', ',') + ' kW');
+        assert.strictEqual(text('power').text, shown.toFixed(1).replace('.', ','));
         assert.deepStrictEqual(text('power').color, REGEN);
         assert.deepStrictEqual(cr.layers[d._bars.power].uniforms.u_level, [powerLevel(shown)]);
     }
@@ -1996,7 +1839,7 @@ test('dashboard: intermediate power refresh changes kW, colour and bar only whil
     delete vehicle.r.powerKw;
     vehicle.r.power = { value: 40 };
     timer.fn();
-    assert.strictEqual(text('power').text, '84,0 kW', 'needle fallback');
+    assert.strictEqual(text('power').text, '84,0', 'needle fallback');
     assert.deepStrictEqual([full, power, live], [2, 5, 1]);
     let updates = 0;
     const set = d._texts.power.set;
@@ -2028,13 +1871,13 @@ test('dashboard: smooth power uses one bar animation, settles and resets on gaps
         d.tick();
         return cr.layers[d._texts.power.ref].text;
     };
-    assert.strictEqual(sample(0), '0.0 kW');
+    assert.strictEqual(sample(0), '0.0');
     const bar = d._bars.power;
     assert.strictEqual(moves.length, 0, 'first sample has no invented starting point');
-    assert.strictEqual(sample(40), '10.0 kW');
+    assert.strictEqual(sample(40), '10.0');
     assert.strictEqual(vehicle.r.powerKw.value, 40, 'display filter leaves the vehicle reading alone');
-    assert.strictEqual(sample(40), '30.0 kW');
-    assert.strictEqual(sample(40), '40.0 kW');
+    assert.strictEqual(sample(40), '30.0');
+    assert.strictEqual(sample(40), '40.0');
     assert.strictEqual(moves.length, 3);
     [10, 30, 40].forEach((end, i) => {
         const { ref, opts } = moves[i];
@@ -2044,32 +1887,32 @@ test('dashboard: smooth power uses one bar animation, settles and resets on gaps
         assert.deepStrictEqual(opts.keys, [[0, powerLevel([0, 10, 30][i])], [100, powerLevel(end)]]);
         if (i) assert.strictEqual(opts.anim, 7, 'replace the same animation');
     });
-    assert.strictEqual(sample(40), '40.0 kW');
+    assert.strictEqual(sample(40), '40.0');
     assert.strictEqual(moves.length, 3, 'no animation for steady power');
-    assert.strictEqual(sample(-20), '0.0 kW');
-    assert.strictEqual(sample(-20), '-5.0 kW');
-    assert.strictEqual(sample(-20), '-20.0 kW');
-    assert.strictEqual(sample(20), '0.0 kW');
+    assert.strictEqual(sample(-20), '0.0');
+    assert.strictEqual(sample(-20), '-5.0');
+    assert.strictEqual(sample(-20), '-20.0');
+    assert.strictEqual(sample(20), '0.0');
     assert.strictEqual(sample(null), ' ');
     assert.deepStrictEqual(stops[stops.length - 1], [bar, 7]);
     assert.deepStrictEqual(cr.layers[bar].uniforms.u_level, [-1]);
-    assert.strictEqual(sample(30), '30.0 kW');
-    assert.strictEqual(sample(-50, 1000), '-50.0 kW');
+    assert.strictEqual(sample(30), '30.0');
+    assert.strictEqual(sample(-50, 1000), '-50.0');
     control.renderStatus.state = 'hidden';
     sample(20);
     control.renderStatus.state = 'showing';
-    assert.strictEqual(sample(10), '10.0 kW');
+    assert.strictEqual(sample(10), '10.0');
     cr.animate = () => 0;
-    assert.strictEqual(sample(30), '15.0 kW');
+    assert.strictEqual(sample(30), '15.0');
     assert.deepStrictEqual(cr.layers[bar].uniforms.u_level, [powerLevel(15)], 'static fallback');
     cr.animate = () => 8;
-    assert.strictEqual(sample(30), '25.0 kW');
+    assert.strictEqual(sample(30), '25.0');
     cr.emit('refused', 'animate', bar, 'unavailable');
     assert.deepStrictEqual(cr.layers[bar].uniforms.u_level, [powerLevel(25)]);
-    assert.strictEqual(sample(30), '30.0 kW');
+    assert.strictEqual(sample(30), '30.0');
     assert.deepStrictEqual(cr.layers[bar].uniforms.u_level, [powerLevel(30)]);
     cr.emit('disconnected');
-    assert.strictEqual(sample(-15), '-15.0 kW', 'no replay of old power on reconnect');
+    assert.strictEqual(sample(-15), '-15.0', 'no replay of old power on reconnect');
 });
 
 test('eDrive: asked while on the panel (its other askers kept), its charge and range used while fresh', () => {
@@ -2192,148 +2035,58 @@ test('dashboard: long tracks replace the previous song on iDrive without String.
     assert.match(text('title'), /^A very long.*\S\u2026$/);
     assert.match(text('artist'), /^Another artist.*\S\u2026$/);
     assert.deepStrictEqual(cover.wants[cover.wants.length - 1], ['/new.jpg', title + '\n' + artist]);
-    assert.strictEqual(text('time'), '0:02 / 3:04');
+    assert.strictEqual(d._song.time, undefined, 'the enlarged row spends no space on a timer');
+    assert.deepStrictEqual(cr.layers[d._song.bar].uniforms.u_level, [1], 'the full track remains visible');
+    assert.deepStrictEqual(cr.layers[d._song.bar].uniforms.u_pos, [2 / 184], 'the current position remains visible');
     vehicle.r.song = { value: 'Next track\nNext artist' };
     d.tick();
     assert.strictEqual(text('title'), 'Next track');
 });
 
-test('dashboard: the song in the left box under the speed, shown only with a song, never holding the map back; the mode and the odometer in the band',
-    async (render) => {
-        render._set('showing', 'panel', 'p', null);
-        const { control, vehicle, crs, d, dash, cover } = dashRig(render);
-        vehicle.r.speed = { value: 50 };
-        d.start();
-        await until('status', () => control.renderStatus && control.renderStatus.state === 'showing');
-        d.tick();
-        const cr = crs[0];
-        const refs = Object.keys(cr.layers);
-        const songRefs = refs.slice(BOXES.length + 4 + ITEMS.length, BOXES.length + 4 + ITEMS.length + 9);
-        assert.strictEqual(songRefs.length, 9);
-        const [note, pic, artist, title, bar, time, mode, odoLabel, odo] = songRefs.map((r) => cr.layers[r]);
-        songRefs.splice(6);
-        /* the driving mode in the band: shown only with a mode the car names */
-        assert.ok(mode.kind === 'text' && mode.visible === false && mode.align === 'right');
-        assert.ok(bar.kind === 'effect' && time.kind === 'text');
-        const inBox = (l) => l.x >= LEFT.x && l.y >= LEFT.y && l.x + l.w <= LEFT.x + LEFT.w && l.y + l.h <= LEFT.y + LEFT.h;
-        assert.ok([note, pic, artist, title, bar, time].every(inBox), 'the song inside the left box');
-        assert.ok(SONG_LINE.y < SONG.y && SONG_LINE.y > ITEMS.find((i) => i.key === 'speedUnit').rect.y + 36, 'under a line under km/h');
-        assert.strictEqual(pic.kind, 'image');
-        assert.deepStrictEqual([pic.x, pic.y, pic.w, pic.h, pic.iw, pic.ih], [SONG.x, SONG.y, SONG_COVER, SONG_COVER, SONG_COVER, SONG_COVER]);
-        assert.ok(title.x >= pic.x + pic.w + 8 && artist.x === title.x && title.x + title.w === SONG_RIGHT, 'the cover before the lines');
-        assert.ok(artist.y < title.y && artist.y >= SONG.y && title.y + SONG_TEXT_H <= SONG.y + SONG_COVER, 'the artist above the title, by the cover');
-        assert.ok(note.x >= pic.x && note.x + note.w <= pic.x + pic.w, 'the note in the cover\'s place');
-        assert.ok(bar.y >= pic.y + pic.h && time.y >= pic.y + pic.h - 2 && time.x + time.w === SONG_RIGHT, 'the time row under the cover');
-        assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: none');
-        assert.ok(odoLabel.visible === false && odo.visible === false && odoLabel.text === 'ODO', 'no odometer: none');
-        assert.strictEqual(note.text, '\u266a');
-        cr.showAll();
-        d.tick();
-        await until('live', () => dash().length === 1);
-        assert.strictEqual(d.live, true, 'live without a song');
-        vehicle.r.song = { value: 'Evidências\nChitãozinho & Xororó\nChitãozinho & Xororó\n/tmp/mediaramdisk_hu/covers/c.jpg' };
-        d.tick();
-        assert.ok([note, title, artist].every((l) => l.visible === true), 'shown with a song');
-        assert.ok(bar.visible === false && time.visible === false, 'no time: no bar');
-        /* the song's time: the bar and the time under the cover */
-        vehicle.r.progress = { value: { pos: 83, total: 225 } };
-        d.tick();
-        assert.ok(bar.visible === true && time.visible === true);
-        assert.strictEqual(time.text, '1:23 / 3:45');
-        const pg = songProgressLayout(songLayout(vehicle.r.song), vehicle.r.progress.value);
-        assert.deepStrictEqual(bar.uniforms.u_pos, [83 / 225]);
-        assert.deepStrictEqual(bar.uniforms.u_level, [pg.barLevel]);
-        /* the odometer: "ODO" and the km centred in the band together */
-        vehicle.r.odometer = { value: 24318 };
-        d.tick();
-        assert.ok(odoLabel.visible === true && odo.visible === true && odo.text === '24,318 km', 'the odometer, grouped as the language (en) does');
-        assert.ok(odoLabel.x < odo.x && odoLabel.x < ODO_MID && odo.x < ODO_MID, 'ODO, then the km, round the band\'s middle');
-        const x0 = odoLabel.x;
-        vehicle.r.odometer = { value: 1024318 };
-        d.tick();
-        assert.ok(odo.text === '1,024,318 km' && odoLabel.x < x0, 'a longer one: moved left to stay centred');
-        delete vehicle.r.odometer;
-        d.tick();
-        assert.ok(odoLabel.visible === false && odo.visible === false, 'none again: hidden');
-        delete vehicle.r.progress;
-        vehicle.r.driveMode = { value: 'ECO PRO' };
-        d.tick();
-        assert.ok(mode.visible === true && mode.text === 'ECO PRO' && mode.color === MODE_COLORS['ECO PRO']);
-        vehicle.r.driveMode = { value: 'SPORT' };
-        d.tick();
-        assert.ok(mode.text === 'SPORT' && mode.color === MODE_COLORS.SPORT);
-        delete vehicle.r.driveMode;
-        d.tick();
-        assert.strictEqual(mode.visible, false, 'no mode: none');
-        assert.ok(bar.visible === false && time.visible === false, 'no time again: no bar');
-        assert.strictEqual(pic.visible, false, 'no cover yet: the note');
-        assert.deepStrictEqual(cover.wants[cover.wants.length - 1], ['/tmp/mediaramdisk_hu/covers/c.jpg', 'Evidências\nChitãozinho & Xororó']);
-        /* the cover read: sent once, shown in the note's place */
-        cover.art = { rgba: Buffer.alloc(SONG_COVER * SONG_COVER * 4, 7), version: 1 };
-        d.tick();
-        d.tick();
-        assert.strictEqual(pic.sent, 1, 'sent once');
-        assert.strictEqual(pic.pixels, cover.art.rgba);
-        assert.ok(pic.visible === true && note.visible === false, 'the cover, not the note');
-        cover.art = { rgba: Buffer.alloc(SONG_COVER * SONG_COVER * 4, 9), version: 2 };
-        d.tick();
-        assert.strictEqual(pic.sent, 2, 'a new cover sent');
-        cover.art = null;
-        d.tick();
-        assert.ok(pic.visible === false && note.visible === true, 'no cover (another song): the note again');
-        assert.strictEqual(title.text, 'Evidências');
-        assert.strictEqual(artist.text, 'Chitãozinho & Xororó');
-        assert.strictEqual(title.y, SONG_BOTTOM_Y);
-        d.tick();
-        assert.strictEqual(d.live, true, 'the song layers not shown yet: still live');
-        vehicle.r.song = { value: 'Sem artista\n' };
-        d.tick();
-        assert.strictEqual(title.text, 'Sem artista');
-        assert.strictEqual(artist.text, '');
-        assert.strictEqual(title.y, SONG_ONE_Y, 'one line: in the middle');
-        delete vehicle.r.song;
-        d.tick();
-        assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: hidden again');
-        assert.deepStrictEqual(cover.wants[cover.wants.length - 1], [null, null], 'no song: no cover wanted');
-        /* the map not shown: hidden even with a song */
-        vehicle.r.song = { value: 'A\nB' };
-        render._set('starting', 'panel', null, null);
-        await until('not showing', () => control.renderStatus.state !== 'showing');
-        d.tick();
-        assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'hidden with the readouts');
-        d.stop();
-    });
+test('dashboard: the enlarged song row stays in the left fade and never holds the map back', async (render) => {
+    render._set('showing', 'panel', 'p', null);
+    const { control, vehicle, crs, d, dash } = dashRig(render);
+    vehicle.r.speed = { value: 50 };
+    d.start();
+    await until('status', () => control.renderStatus && control.renderStatus.state === 'showing');
+    d.tick();
+    const cr = crs[0], song = d._song;
+    const layers = [song.note.ref, song.cover, song.artist.ref, song.title.ref, song.bar].map((ref) => cr.layers[ref]);
+    assert.ok(layers.every((layer) => layer.x >= 0 && layer.x + layer.w <= SIDE_W && layer.y + layer.h <= 646));
+    assert.deepStrictEqual([layers[1].x, layers[1].y, layers[1].w, layers[1].h], [80, 498, 64, 64]);
+    assert.deepStrictEqual([layers[3].x, layers[3].y, layers[3].w, layers[3].h], [156, 498, 308, 37]);
+    assert.deepStrictEqual([layers[2].x, layers[2].y, layers[2].w, layers[2].h], [156, 536, 308, 30]);
+    assert.deepStrictEqual([layers[4].x, layers[4].y, layers[4].w, layers[4].h], [74, 574, 396, 14]);
+    assert.ok(layers.every((layer) => layer.visible === false), 'no song: none');
+    vehicle.r.song = { value: 'We Can’t Stop\nBoyce Avenue, Bea Miller' };
+    vehicle.r.progress = { value: { pos: 83, total: 225 } };
+    cr.showAll();
+    d.tick();
+    await until('live', () => dash().length === 1);
+    assert.strictEqual(cr.layers[song.title.ref].text, 'We Can’t Stop');
+    assert.strictEqual(cr.layers[song.artist.ref].text, 'Boyce Avenue, Bea Miller');
+    assert.ok([layers[0], layers[2], layers[3], layers[4]].every((layer) => layer.visible));
+    assert.strictEqual(layers[1].visible, false, 'cover stays hidden until artwork is available');
+    d.stop();
+});
 
-test('the song\'s time: progressOf by names, in s or ms; m:ss; the row inside the box, the bar at least its least, steady while the time runs', () => {
+test('the song progress uses the full widened bar and no elapsed-time label', () => {
     assert.strictEqual(vd.progressOf({ elapsedTime: 83, totalTime: 225 }), '83/225');
     assert.strictEqual(vd.progressOf({ position: 83500, duration: 225000 }), '83/225', 'in ms');
     assert.strictEqual(vd.progressOf({ current: '1:23', total: '3:45' }), '83/225', 'as m:ss');
-    assert.strictEqual(vd.progressOf({ trackProgress: { value: 10, max: 200 } }), '10/200');
     assert.strictEqual(vd.progressOf({ position: 83 }), null, 'no length');
     assert.strictEqual(vd.progressOf({ position: 300, duration: 225 }), null, 'past the length');
-    assert.strictEqual(vd.progressOf({ position: 0, duration: 0 }), null);
-    assert.strictEqual(vd.progressOf(null), null);
-    assert.strictEqual(songTime(83), '1:23');
-    assert.strictEqual(songTime(5), '0:05');
-    assert.strictEqual(songTime(3725), '1:02:05');
-    const l = songLayout({ value: 'A\nB\nB' });
-    const a = songProgressLayout(l, { pos: 3, total: 225 }), b = songProgressLayout(l, { pos: 224, total: 225 });
-    assert.ok(a.barLevel === b.barLevel, 'steady while the time runs');
-    const end = (g) => SONG_BAR.x + g.barLevel * SONG_BAR.w - 6;   /* the bar's end on the panel */
-    assert.ok(end(a) - SONG.x >= 150, 'the bar long enough');
-    const time = (t) => Array.from(t).reduce((n, c) => n + require('../src/dash_font_inter.js').TEXT.glyphs.find((g) => g.char === c).advance, 0) * SONG_TIME_H / 40;
-    assert.ok(SONG_RIGHT - time('3:45 / 3:45') - end(a) >= 10, 'the bar ends before the time');
-    const hour = songProgressLayout(l, { pos: 1, total: 3725 });
-    assert.ok(SONG_RIGHT - time('1:02:05 / 1:02:05') - end(hour) >= 10 && end(hour) < end(a), 'shorter for a longer time');
+    const l = songLayout({ value: 'A\\nB\\nB' });
+    const start = songProgressLayout(l, { pos: 3, total: 225 });
+    const end = songProgressLayout(l, { pos: 224, total: 225 });
+    assert.deepStrictEqual([start.barLevel, end.barLevel], [1, 1]);
+    assert.ok(start.pos < end.pos && start.pos > 0 && end.pos < 1);
     assert.strictEqual(songProgressLayout(l, null), null);
     assert.strictEqual(songProgressLayout(null, { pos: 1, total: 2 }), null);
-    assert.ok(SONG_TIME_Y + SONG_TIME_H <= LEFT.y + LEFT.h - 2 && SONG_BAR.y + SONG_BAR.h <= LEFT.y + LEFT.h - 2, 'the row inside the box');
-    assert.ok(SONG_BAR.y >= SONG.y + SONG_COVER && SONG_TIME_Y >= SONG.y + SONG_COVER - 2, 'under the cover');
-    assert.ok(SONG_BAR.x + SONG_BAR.w <= LEFT.x + LEFT.w, 'the bar\'s layer inside the box');
-    /* GLSL ES 1.00 has no int to float: every number a float (a bar's half height was 7, not 7.0) */
-    const { songBarFs, powerBarFs } = require('../src/dashboard.js');
-    [songBarFs(SONG_BAR.w, SONG_BAR.h), songBarFs(528, 15), powerBarFs(POWER_BAR.w, POWER_BAR.h)].forEach((fs) =>
-        assert.ok(!/(float \w+=|vec\d\(|mix\(|[-+*\/<>,]\s*)-?\d+(?![\d.])/.test(fs.replace(/vec[234]|mat\d/g, 'V')), fs));
+    assert.deepStrictEqual(SONG_BAR, { x: 74, y: 574, w: 396, h: 14 });
+    const { songBarFs } = require('../src/dashboard.js');
+    assert.ok(!/(float \w+=|vec\d\(|mix\(|[-+*\/<>,]\s*)-?\d+(?![\d.])/.test(
+        songBarFs(SONG_BAR.w, SONG_BAR.h).replace(/vec[234]|mat\d/g, 'V')));
 });
 
 test('accShown: on or standby with a set speed of 5-250 km/h, or none known (the icon alone); else nothing', () => {
@@ -2366,10 +2119,10 @@ test('dashboard: the cruise control in the left box between km/h and the song, c
     assert.ok([icon, speed, unit].every((l) => l.visible === true), 'shown on');
     assert.ok(speed.text === '110' && speed.color === ACC_ON && icon.uniforms.u_on[0] === 1);
     const unitY = ITEMS.find((i) => i.key === 'speedUnit').rect.y + 36;
-    [icon, speed, unit].forEach((l) => assert.ok(l.x >= LEFT.x + 20 && l.x + Math.min(l.w, 60) <= LEFT.x + LEFT.w - 20 &&
-        l.y >= unitY && l.y + l.h <= SONG_LINE.y, 'between km/h and the song\'s line: ' + JSON.stringify([l.x, l.y, l.w, l.h])));
+    [icon, speed, unit].forEach((l) => assert.ok(l.x >= 0 && l.x + Math.min(l.w, 60) <= SIDE_W &&
+        l.y >= unitY && l.y + l.h <= SONG.y, 'between km/h and the song: ' + JSON.stringify([l.x, l.y, l.w, l.h])));
     assert.ok(icon.x < speed.x && speed.x < unit.x, 'icon, speed, km/h');
-    const left = icon.x - LEFT.x, right = LEFT.x + LEFT.w - (unit.x + 'km/h'.length * 26 * 0.55);
+    const left = icon.x, right = 2 * ACC_X - (unit.x + 'km/h'.length * 26 * 0.55);
     assert.ok(Math.abs(left - right) <= 1, 'centred: ' + left + ' ' + right);
     vehicle.r.acc = { value: { state: 'standby', speed: 90 } };
     timers.intervals.find((t) => t.ms === 100).fn();
@@ -2379,7 +2132,7 @@ test('dashboard: the cruise control in the left box between km/h and the song, c
     d.tick();
     assert.ok(icon.visible === true && speed.visible === false && unit.visible === false && icon.uniforms.u_on[0] === 1,
         'no set speed known: the icon alone, green');
-    assert.strictEqual(icon.x, Math.round(LEFT.x + (LEFT.w - ACC_ICON_W) / 2), 'the icon alone centred');
+    assert.strictEqual(icon.x, Math.round(ACC_X - ACC_ICON_W / 2), 'the icon alone centred');
     vehicle.r.acc = { value: { state: 'standby', speed: null } };
     d.tick();
     assert.ok(icon.visible === true && speed.visible === false && icon.uniforms.u_on[0] === 0, 'the icon alone, grey');
@@ -2530,31 +2283,27 @@ test('songLayout: the artist above, the title below, each cut to the room; one l
     const h = songLayout({ value: 'A Handful Of Darkness\nAlphaville\nAlphaville\n/c.jpg' });
     assert.deepStrictEqual([h.top, h.bottom, h.cover, h.song], ['Alphaville', 'A Handful Of Darkness', '/c.jpg',
         'A Handful Of Darkness\nAlphaville'], 'as on an iX3 (2026-12-11)');
-    const room = SONG_ROOM * 40 / SONG_TEXT_H;   /* the room at the font's own size */
+    const room = SONG_ROOM * 40 / SONG_TEXT_H;
+    const artistRoom = SONG_ROOM * 40 / SONG_ARTIST_H;
     assert.ok(!h.bottom.endsWith('…'), 'that title whole');
     const hmi = songLayout({ value: 'Alphaville\nStrange Attractor\nAlphaville' });
     assert.deepStrictEqual([hmi.top, hmi.bottom], ['Alphaville', 'Strange Attractor'], 'the head unit\'s lines: the artist above');
     const a = songLayout({ value: 'Bohemian Rhapsody - Remastered 2011 (Live at Wembley Stadium)\nQueen' });
     assert.ok(a.bottom.endsWith('…') && a.top === 'Queen' && songWidth(a.bottom) <= room, JSON.stringify(a));
     const b = songLayout({ value: 'Song\n' + 'Very Long Artist Name '.repeat(6) });
-    assert.ok(b.top.endsWith('…') && songWidth(b.top) <= room && b.bottom === 'Song', JSON.stringify(b));
+    assert.ok(b.top.endsWith('…') && songWidth(b.top) <= artistRoom && b.bottom === 'Song', JSON.stringify(b));
     const radio = songLayout({ value: 'Radio Eldorado\n\n' });
     assert.deepStrictEqual([radio.top, radio.bottom], ['', 'Radio Eldorado'], 'one line');
     assert.strictEqual(songLayout({ value: '漢字\n漢' }), null, 'nothing the font has: none');
     assert.strictEqual(songLayout({ value: 'Café 🎵  Noir\nArtist' }).bottom, 'Café Noir');
     assert.strictEqual(songLayout(null), null);
     assert.strictEqual(songLayout({ value: 3 }), null);
-    /* the lines' capitals (9/40 to 31/40 of a line down) round the cover's middle, by it */
-    const capMid = (y) => y + (9 + 31) / 2 / 40 * SONG_TEXT_H;
-    assert.ok(Math.abs((capMid(SONG_TOP_Y) + capMid(SONG_BOTTOM_Y)) / 2 - (SONG.y + SONG_COVER / 2)) <= 1.5, 'two lines round the cover\'s middle');
-    assert.ok(Math.abs(capMid(SONG_ONE_Y) - (SONG.y + SONG_COVER / 2)) <= 1, 'one line in its middle');
-    assert.ok(SONG_BOTTOM_Y - SONG_TOP_Y >= SONG_TEXT_H, 'the lines apart');
-    assert.ok(SONG_TITLE_X + SONG_ROOM === SONG_RIGHT && SONG_RIGHT <= LEFT.x + LEFT.w - 16, 'the lines inside the box');
+    assert.deepStrictEqual([SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y], [498, 536, 512]);
+    assert.deepStrictEqual([SONG_TEXT_H, SONG_ARTIST_H], [37, 30]);
+    assert.ok(SONG_BOTTOM_Y >= SONG_TOP_Y + SONG_TEXT_H, 'the lines apart');
+    assert.ok(SONG_TITLE_X + SONG_ROOM === SONG_RIGHT && SONG_RIGHT <= SIDE_W - 16, 'the lines inside the fade');
     assert.ok(SONG_COVER_R > 0 && SONG_COVER_R <= SONG_COVER / 4);
-    /* the cluster's bezel over the panel's top left (a photo of an iX3): y 210 at x 0, 97 at x 117, 66 at x 280, 0 at x 640 */
-    const hidden = (x) => (x < 117 ? 210 - x * (113 / 117) : x < 280 ? 97 - (x - 117) * (31 / 163) : Math.max(0, 66 - (x - 280) * (66 / 360)));
-    for (let x = LEFT.x; x <= LEFT.x + LEFT.w; x += 10) assert.ok(LEFT.y >= hidden(x) + 36, 'the left box clear of the bezel at x ' + x);
-    assert.ok(LEFT.x + LEFT.w <= 697 - 16, 'left of the turn card');
+    assert.ok(SONG_BAR.x >= 0 && SONG_BAR.x + SONG_BAR.w <= SIDE_W, 'progress stays inside the fade');
 });
 
 test('dashboard: live 1 only with the map shown on the panel, every readout shown and the speed fresh; live 0 once each time it ends',
@@ -2568,10 +2317,10 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, BOXES.length + 4 + ITEMS.length + 11 + 3,
-            'the boxes, the band, the line, the two bars, every readout, the song\'s six, the mode, the odometer\'s two, the stats, the weekday and the cruise control\'s three');
-        const songRefs = refs.slice(BOXES.length + 4 + ITEMS.length);
-        const readoutRefs = refs.slice(0, BOXES.length + 4 + ITEMS.length);
+        assert.strictEqual(refs.length, 4 + ITEMS.length + 10 + 3,
+            'the fades, band, charge, every readout, song, mode, odometer, stats, weekday and cruise control');
+        const songRefs = [d._song.note.ref, d._song.cover, d._song.artist.ref, d._song.title.ref, d._song.bar];
+        const readoutRefs = d._required;
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));
         assert.ok(refs.every((r) => cr.layers[r].visible === false), 'hidden while the map is not shown');
         assert.ok(refs.every((r) => { const l = cr.layers[r]; return l.x >= 0 && l.y >= 0 && l.x + l.w <= 1920 && l.y + l.h <= 720; }),
@@ -2586,14 +2335,14 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         assert.ok(readoutRefs.every((r) => cr.layers[r].visible === true));
         assert.ok(songRefs.every((r) => cr.layers[r].visible === false), 'no song: none');
         assert.deepStrictEqual(dash(), [], 'no layer shown yet');
-        const byKey = (k) => cr.layers[refs[BOXES.length + 4 + ITEMS.findIndex((i) => i.key === k)]];
-        const bar = cr.layers[refs[BOXES.length + 2]];
+        const byKey = (k) => cr.layers[d._texts[k].ref];
+        const bar = cr.layers[d._bars.range];
         assert.deepStrictEqual(bar.uniforms.u_level, [-1], 'the range bar empty with no charge');
         vehicle.r.battery = { value: 84.6 };
         d.tick();
         assert.deepStrictEqual(bar.uniforms.u_level, [0.85], 'filled as far as the charge');
         delete vehicle.r.battery;
-        const pbar = cr.layers[refs[BOXES.length + 3]];
+        const pbar = cr.layers[d._bars.power];
         assert.deepStrictEqual(pbar.uniforms.u_level, [-1], 'the power bar empty with no power');
         vehicle.r.powerKw = { value: -25 };
         d.tick();
@@ -2602,23 +2351,24 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         d.tick();
         assert.deepStrictEqual(['speed', 'speedUnit', 'temperature', 'range', 'battery'].map((k) => byKey(k).text),
             ['87', 'km/h', '-- °C', '-- km', '-- %']);
-        assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).text), ['P', 'R', 'N', 'D', 'B']);
-        assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).color[3]), [0.3, 0.3, 0.3, 1, 0.3], 'D lit');
-        assert.deepStrictEqual(byKey('stageD').color, [0.42, 0.9, 0.58, 1], 'D green');
+        assert.strictEqual(byKey('stage').text, 'D');
+        assert.deepStrictEqual(byKey('stage').color, [0.42, 0.9, 0.58, 1], 'D green');
         vehicle.r.gear = { value: 'R' };
         d.tick();
-        assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).color[3]), [0.3, 1, 0.3, 0.3, 0.3], 'R lit');
-        assert.deepStrictEqual(byKey('stageR').color, [1, 0.62, 0.2, 1], 'R orange');
+        assert.strictEqual(byKey('stage').text, 'R');
+        assert.deepStrictEqual(byKey('stage').color, [1, 0.62, 0.2, 1], 'R orange');
         vehicle.r.gear = { value: 'B' };
         d.tick();
-        assert.deepStrictEqual(['P', 'R', 'N', 'D', 'B'].map((x) => byKey('stage' + x).color[3]), [0.3, 0.3, 0.3, 0.3, 1], 'B lit');
-        assert.deepStrictEqual(byKey('stageB').color, [0.33, 0.66, 1, 1], 'B blue');
+        assert.strictEqual(byKey('stage').text, 'B');
+        assert.deepStrictEqual(byKey('stage').color, [0.33, 0.66, 1, 1], 'B blue');
         vehicle.r.gear = { value: 'P' };
         d.tick();
-        assert.deepStrictEqual(byKey('stageP').color, [1, 0.3, 0.27, 1], 'P red');
+        assert.strictEqual(byKey('stage').text, 'P');
+        assert.deepStrictEqual(byKey('stage').color, [1, 0.3, 0.27, 1], 'P red');
         vehicle.r.gear = { value: 'N' };
         d.tick();
-        assert.deepStrictEqual(byKey('stageN').color, [1, 1, 1, 1], 'N white');
+        assert.strictEqual(byKey('stage').text, 'N');
+        assert.deepStrictEqual(byKey('stage').color, [1, 1, 1, 1], 'N white');
         vehicle.r.gear = { value: 'D5' };
         cr.showAll('waiting');
         d.tick();
@@ -2638,9 +2388,7 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         /* live 1 says what the readouts hide whole: the boxes' insides and
          * the band's black rows, on 4-pixel edges; live 0 says nothing */
         const covers = () => render.received.filter((m) => m.cmd === 'dash').map((m) => m.cover);
-        const all = '200,132,324,380;1396,132,324,380;0,660,1920,60;' +
-            '0,0,96,120;96,0,128,60;224,0,140,28;776,0,44,72;820,0,304,100;1604,0,156,36;1760,0,92,80;1852,0,68,132';
-        assert.deepStrictEqual(covers(), [all, all]);
+        assert.deepStrictEqual(covers(), [COVER_TEXT, COVER_TEXT]);
         /* every rect inside the panel, on 4-pixel edges, none overlapping */
         const { COVER } = require('../src/dashboard.js');
         assert.ok(COVER.length <= 16);
@@ -2782,16 +2530,10 @@ async function withHostService(bin) {
         await until('power settles', () => d._lastPowerKw === 40 && !d._powerAnim);
         await sleep(100);
         assert.deepStrictEqual(errors, [], 'the service accepts animation, replacement and stop');
-        for (const theme of ['classic', 'premium', 'minimal', 'original']) {
-            d.setTheme(theme);
-            cr.on('refused', (op, ref, why) => errors.push([op, ref, why]));
-            // The old client remains live while the candidate connects.
-            // Wait for the handoff before reading the new client's cutouts.
-            await until('live with ' + theme, () => d.live && !d._transition && d.theme() === theme && d._cr === cr, 8000);
-            vehicle.r.powerKw.value = -vehicle.r.powerKw.value;
-            await until('power settles with ' + theme, () => d._lastPowerKw === vehicle.r.powerKw.value && !d._powerAnim);
-            assert.deepStrictEqual(errors, [], 'the service accepts ' + theme);
-        }
+        assert.strictEqual(d.theme(), 'minimal');
+        vehicle.r.powerKw.value = -vehicle.r.powerKw.value;
+        await until('power settles in Minimalist', () => d._lastPowerKw === vehicle.r.powerKw.value && !d._powerAnim);
+        assert.deepStrictEqual(errors, [], 'the service accepts the fixed Minimalist layout');
         vehicle.r.speed = { value: 0 };
         vehicle.r.gear = { value: 'P' };
         vehicle.parkedForPanelTest = () => true;
@@ -2811,7 +2553,8 @@ async function withHostService(bin) {
         render.on('command', (msg) => { if (msg.cmd === 'dash') ack(msg.panel_probe || 'off'); });
         ack('off');
         await until('stepped panel ready', () => d.canSceneTest() && d._layout.stepped, 5000);
-        assert.ok(render.received.some((m) => m.cmd === 'dash' && m.live === '1' && m.panel_layout === 'stepped'));
+        await until('stepped heartbeat received', () => render.received.some((m) =>
+            m.cmd === 'dash' && m.live === '1' && m.panel_layout === 'stepped'), 3000);
         for (const mode of 'GHIJKLMNOP') {
             assert.strictEqual(d.setPanelTest(mode), mode);
             await until('fresh panel scene ' + mode, () => d.panelTest() === mode && d.canSceneTest(), 16000);

@@ -2,13 +2,12 @@
 
 ## Unreleased
 
-On iDrive 7 with the **Segmented** band, all four themes leave the gear
-to the cluster and show power, range and charge in order of size.
-**Minimalist** keeps the map visible through matching fades on both
-sides. Song titles and artists have more room in **Minimalist**,
-**Classic** and **Premium**.
+The full-screen iDrive 7 map now uses **Minimalist** for everyone.
+Song titles and artists are larger, with more contrast behind the
+estimated range. The top and bottom turn cards make more room for
+the street name. Existing driver profiles keep their bottom band.
 
-On iDrive 7, choose **Bottom band** beside **Panel theme**. The new
+On iDrive 7, choose **Bottom band** under **General**. The new
 **Segmented** layout shows range and battery charge in the right card
 and leaves room for the cluster's gear, driving mode and belt warning.
 Choose **Continuous (previous)** to restore the full-height map and
@@ -41,14 +40,10 @@ early. Each selection lasts up to one minute and is never saved.
 Show the cruise control's requested speed in km/h when active or on
 standby on a compatible iDrive 7. Keep the icon alone for an invalid
 reading. Update the speed before polling power and keep the current
-instruments live while a replacement theme connects.
+instruments live while switching layouts.
 
-All four full-screen themes show the weekday above the date with a
+The full-screen map shows the weekday above the date with a
 four-digit year, beside the time and temperature.
-
-On iDrive 7, choose Classic, Premium or Minimalist under **Panel theme**
-for the full-screen map. **Current** keeps the existing layout and is
-selected by default.
 
 On iDrive 7, Save logs includes a separate trace of the cruise control
 signals and the car's speed.

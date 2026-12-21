@@ -25,16 +25,6 @@ const MAIN = {
         ]
     },
     wocProfile: { image: 'profile', text: 'Save the display choice and HUD map settings separately for this driver.' },
-    wocTheme: {
-        image: 'cluster',
-        text: 'Choose how the instruments and cards look around the full-screen map.',
-        choices: [
-            { label: 'Current', image: 'cluster', text: 'Familiar cards for speed, power and music.' },
-            { label: 'Classic', image: 'cluster', text: 'Compact black cards around the map.' },
-            { label: 'Premium', image: 'cluster', text: 'Blue arcs show speed and power beside the map.' },
-            { label: 'Minimalist', image: 'cluster', text: 'Large speed, mirrored fades and a wider music line.' }
-        ]
-    },
     wocPanelLayout: {
         image: 'cluster',
         text: 'Keep the native gear and warning openings below the map.',

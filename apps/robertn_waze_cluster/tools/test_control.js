@@ -119,6 +119,12 @@ test('the segmented bottom band is capability-gated, saved, and only sent for no
     assert.strictEqual(c.canSetPanelLayout(), false);
     c.renderStatus = { panel_layout: 'stepped' };
     assert.strictEqual(c.panelLayout(), 'stepped');
+    c.noteProfileSettings({ theme: 'classic', panel_layout: 'full' });
+    assert.strictEqual(c.panelLayout(), 'full', 'old theme value ignored while the independent band is restored');
+    c.noteProfileSettings({ theme: 'premium', panel_layout: 'stepped' });
+    assert.strictEqual(c.panelLayout(), 'stepped');
+    assert.strictEqual(typeof c.theme, 'undefined');
+    assert.strictEqual(typeof c.setTheme, 'undefined');
     c.sendDash(true, '1,2,3,4', undefined, 'original', undefined, c.panelLayout());
     c.sendDash(true, '', undefined, 'original', 'O', c.panelLayout());
     c.sendDash(false, '', undefined, 'original', undefined, c.panelLayout());

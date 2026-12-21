@@ -126,10 +126,8 @@ const HEAD_HUD_NAME = 'wocHeadHud';
 const HUD_NAME = 'wocHud';
 const HUD_KEEP_NAME = 'wocHudKeep';
 const SHOW_ON_NAME = 'wocShowOn';
-const THEME_NAME = 'wocTheme';
 const PANEL_LAYOUT_NAME = 'wocPanelLayout';
 const PANEL_LAYOUTS = ['stepped', 'full'];
-const { THEMES } = require('./theme_effects.js');
 const PROFILE_NAME = 'wocProfile';
 const PROFILE_STATUS_NAME = 'wocProfileStatus';
 const HUD_SIZE_NAME = 'wocHudSize';
@@ -242,10 +240,6 @@ class WazeClusterApp extends OnlineApp {
             vehicle: new VehicleData({ someip: someipBuilders, log: logger, note: (line) => this._control.sendNote(line),
                 sendAcc: (text) => this._control.sendAcc(text),
                 edrive: new EdriveShare({ log: logger }) }) });
-        if (!this._id8()) {
-            this._dashboard.setTheme(this._control.theme());
-            this._control.on('theme', (theme) => this._dashboard.setTheme(theme));
-        }
         this._dashboardStarted = false;
         this._control.on('refused', () => this._profiles.load());
         this._control.patch.on('connect', () => this._profiles.load());
@@ -339,7 +333,7 @@ class WazeClusterApp extends OnlineApp {
             HEAD_GENERAL_NAME, HEAD_HUD_NAME, SHOW_ON_NAME, PROFILE_NAME, PROFILE_STATUS_NAME, HUD_NAME, HUD_KEEP_NAME, HUD_SIZE_NAME, HUD_POS_NAME]
             .concat(Object.values(HUD_MOVE_NAMES), [HUD_CENTRE_NAME, CAPTURE_NAME, CAPTURE_STATUS,
                 LOGS_NAME, LOGS_SAVE, LOGS_STATUS, LOGS_PREVIEW, LOGS_URL], LOGS_ROW_NAMES);
-        if (!this._id8()) names.push(PREVIEW_NAME, THEME_NAME, PANEL_LAYOUT_NAME, CP_TURN_CARD_NAME, CLUSTER_FULL_NAME, PACKED_NAME,
+        if (!this._id8()) names.push(PREVIEW_NAME, PANEL_LAYOUT_NAME, CP_TURN_CARD_NAME, CLUSTER_FULL_NAME, PACKED_NAME,
             TURN_CARD_SIZE_NAME,
             DIAG_NAME, DIAG_HEAD1, DIAG_HEAD2, GLPROBE_NAME, PANEL_TEST_STOP, PANEL_TEST_STATUS,
             ...PANEL_TEST_CHOICES.map(panelTestName), GLPROBE_RESULT,
@@ -398,12 +392,12 @@ class WazeClusterApp extends OnlineApp {
             this._render();
         });
         // The SDK selects the item before the control can accept or refuse it.
-        [[SHOW_ON_NAME, this._shownOnChoices(), (v) => this._control.showOn(v)], [THEME_NAME, THEMES, (v) => this._control.setTheme(v)],
+        [[SHOW_ON_NAME, this._shownOnChoices(), (v) => this._control.showOn(v)],
             [PANEL_LAYOUT_NAME, PANEL_LAYOUTS, (v) => this._control.setPanelLayout(v)],
             [TURN_CARD_NAME, TURN_CARD_MODES, (v) => this._control.setTurnCard(v)],
             [CP_TURN_CARD_NAME, TURN_CARD_MODES, (v) => this._control.setTurnCard(v)],
             [CP_COLOURS_NAME, MAP_COLOURS, (v) => this._control.setMapColours(v)]]
-            .filter(([name]) => (name !== CP_TURN_CARD_NAME && name !== THEME_NAME && name !== PANEL_LAYOUT_NAME) || !this._id8())
+            .filter(([name]) => (name !== CP_TURN_CARD_NAME && name !== PANEL_LAYOUT_NAME) || !this._id8())
             .forEach(([name, values, set]) => this._components[name].on('action', (ev) => this._press(name, () => {
                 delete this._written[`cell:${name}:SelectedItem`];
                 set(values[ev && ev.row]);
@@ -731,7 +725,6 @@ class WazeClusterApp extends OnlineApp {
     _selectedRow(name) {
         const c = this._control;
         if (name === SHOW_ON_NAME) return this._shownOnChoices().indexOf(c.shownOn());
-        if (name === THEME_NAME) return THEMES.indexOf(c.theme());
         if (name === PANEL_LAYOUT_NAME) return PANEL_LAYOUTS.indexOf(c.panelLayout());
         if (name === CP_COLOURS_NAME) return MAP_COLOURS.indexOf(c.mapColours());
         return TURN_CARD_MODES.indexOf(c.turnCard());
@@ -890,8 +883,6 @@ class WazeClusterApp extends OnlineApp {
         this._write(AA_CARD_NAME, c.cardText());
         this._setSelected(AA_CARD_NAME, c.cardHidden());
         if (!this._id8()) {
-            this._writeValueList(THEME_NAME, t('Panel theme'));
-            this._setEnabled(THEME_NAME, c.canSetTheme());
             this._writeValueList(PANEL_LAYOUT_NAME, t('Bottom band'));
             this._setEnabled(PANEL_LAYOUT_NAME, c.canSetPanelLayout());
             this._write(CLUSTER_FULL_NAME, c.clusterSizeText());

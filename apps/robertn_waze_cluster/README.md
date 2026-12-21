@@ -152,54 +152,38 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   [above](#do-i-need-to-press-patch-or-remove-patch).
 - **Map on the whole cluster (experimental)** (CarPlay only): ticked, the
   map fills the whole instrument cluster, over the gauges, from the next
-  head-unit restart. On iDrive 7, **Panel theme** changes the instruments
-  without restarting. The current instruments stay active until the new
-  layers are ready and the car is still reporting speed. **Current** is
-  the default. **Classic** uses compact black cards. **Premium** adds arcs
-  for speed and power. **Minimalist** enlarges the speed and fades the map
-  at the sides. The three alternatives put the song title first and show a
-  progress bar without elapsed time. All four themes put the weekday
-  above the full date, beside the time and the outside temperature.
-  The theme also changes
-  the compact turn card below the arrow. It follows the shared or
-  individual map settings for the driver profile.
+  head-unit restart. The iDrive 7 panel uses **Minimalist** for every
+  driver. It ignores older theme selections without changing the rest
+  of the profile. Both the upper turn card and the one below the arrow
+  use the same style. When the phone supplies only a street name, the
+  upper card centres it vertically beside the arrow.
 
-  On iDrive 7, **Bottom band** works independently of the theme.
+  **Bottom band** follows the driver's map profile. The instruments
+  stay active during a change until the replacement layers are ready
+  and the car is still reporting speed.
+
   **Segmented** is the default with a compatible full-panel map service.
-  It places the map at 1920 × 646, shows range, charge and a charge bar
-  inside the right instrument and leaves the gear, driving mode and
-  seat-belt light to the cluster. The trip average stays on the left.
-  Power appears above the estimated range, with the charge percentage
-  and bar beneath. In **Minimalist**, the map continues through both
-  fades and the song has 280 pixels for each line of text. **Classic**
-  and **Premium** also give the song more room.
-  There is no diagnostic pause. If a vehicle covers the readings in the
-  right instrument, choose **Continuous (previous)** for a 1920 × 720
-  map with the battery readings in the bottom band. Older services use
-  this layout automatically. The choice follows the driver's map profile.
+  It places the map at 1920 × 646 and leaves the gear, driving mode and
+  seat-belt light to the cluster. Power appears above the estimated
+  range, charge percentage and battery bar on the right. The trip
+  average stays on the left. The map remains visible through both
+  fades, with extra shading behind the range and music.
 
-  With **Current** the app shows two equally tall black boxes: on the
-  left the speed, large, with km/h, and the song below. With the continuous
-  band, the right box shows P R N D B below the iX3's black area, with the
-  selected gear lit in its colour (P red, R orange, N white, D green, B blue).
-  With either band, on an electric car or a plug-in hybrid, the top of
-  the right box shows electric power in kW: the battery's own as the eDrive app shares it, once
-  eDrive was opened, else estimated from the cluster's eDRIVE needle
-  (a share of the most) and the iX3's (G08) most: 210 kW driving, 134 kW
-  recuperating (as spec databases give it, not measured): `84,0 kW`
-  driving, `-40,2 kW` in green recuperating; nothing on a car without the
-  needle; on another car the kW are off by its own most against these),
-  over a rounded level bar as the eDrive app's "Live battery usage" (its
-  scale -50 to 100 kW, its ends and 0 under it, beyond held at the ends, a
-  white mark at 0; filled from 0 right to the power driving, blue, magenta
-  near 100 kW, or left to it recuperating, green, darker at 0 and brighter
-  at the power, with a glow). While visible, the app checks power every
-  100 ms. The number and bar use a weighted average of the last three
-  display samples (1:2:1). When power changes direction the display passes
-  through zero. The renderer slides the bar to each new level over 100 ms.
-  A step in power normally takes about 300 ms to reach the bar's end
-  position after the first sample. A missing reading clears the indicator
-  immediately. The trip average uses the unfiltered readings.
+  If the car covers the range and charge, choose **Continuous (previous)**
+  for a 1920 × 720 map with the battery readings in the bottom band.
+  Older services use this layout automatically. It shows the selected
+  gear beside the iX3's black area.
+
+  Power comes from eDrive when available. Otherwise the app estimates
+  it from the eDRIVE needle and the iX3's peak power (210 kW driving,
+  134 kW recuperating). The estimate may be off in other vehicles.
+  Negative values appear in green. The arc spans −50 to 100 kW, with
+  the indicator held at the nearer end outside that range. While visible,
+  the app checks power every 100 ms. The number and arc use a weighted
+  average of the last three display samples (1:2:1). When power changes
+  direction the display passes through zero. The renderer interpolates
+  the arc over 100 ms. A missing reading clears the indicator immediately.
+  The trip average uses the unfiltered readings.
   The speed and cruise control displays check the latest notifications
   every 100 ms without extra requests to the car. The fast ticks send
   speed updates before polling power. To avoid flicker, the display steps
@@ -211,28 +195,16 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   event loop confirms the dashboard only after a new successful update
   within the last 500 ms, with fresh speed and all required layers shown.
   If the app stalls, the service still restores the gauges after 1.5 s.
-  The continuous band shows the range, high-voltage battery charge and
-  average consumption to the left of the seat-belt light. The range and charge
-  appear above a bar and come from the
-  [eDrive](https://github.com/cauliflowermossgrape/idrive7-apps) app when it
-  is installed (its charge read from the battery's own unit, and its range,
-  learned from how the car is driven, while eDrive is open; otherwise the
-  car's own range, and `-- %` for the charge: where the car sends it itself
-  is not known yet, and the log's notes have what it sends where it may be),
-  the bar under them as the eDrive app's (filled as far as the
-  battery's charge, which is the range over eDrive's own estimate of a full
-  battery's, so its end follows that estimate, blue to magenta, grey after it; all grey with no
-  charge), then the trip's average
-  consumption, `17,8 kWh/100km`, the unit smaller (this drive's: the battery's power from eDrive
-  over the distance, net of recuperation; without eDrive the board
-  computer's, which an iX3 sends as 0; with the display language's
-  decimal mark; `--` from 100 or at -10 or less; the log's notes have what
-  the car sends, to compare), and on the right, after the cluster's own
-  gear, the weekday, date and time (for example `Friday 11/12/2026 14:41`, using the head unit's clock)
-  next to the outside temperature; in the band's middle, the odometer
-  (`ODO 24.318 km`, from the car's MileageSupreme (in metres), else SecureMileage,
-  when it gives a plausible number; the log's notes have what it sends).
-  In the left box, under the speed, the cruise control's icon, green while
+  The [eDrive](https://github.com/cauliflowermossgrape/idrive7-apps)
+  app supplies the high-voltage battery charge and estimated range.
+  Without that data the panel uses the car's range and displays `-- %`
+  for missing charge. A battery icon in the continuous band or a bar
+  in the segmented layout indicates the charge level. Average consumption
+  comes from eDrive or the trip computer. The centre shows the odometer
+  or performance statistics. The weekday, date, time and outside
+  temperature appear at the right.
+
+  Below the speed, the cruise control icon turns green while
   it regulates, grey on standby, nothing while it is off (from the driver
   assistance's longitudinal guidance, its state `displayRequestSpeed` as an
   iX3 sent it). The number beside the icon is the requested speed in km/h
@@ -240,22 +212,13 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   of the speed and the high byte holds the low nibble. Unknown or invalid values
   leave the icon alone. The display only reads this signal. Save logs during the same
   boot to collect the dedicated ACC trace, including both instances of
-  HMIControlAD's desiredDisplayedVelocity. Then, under a faint
-  line, the song playing, as the
-  head unit shows it whatever its source (CarPlay, the radio,
-  Bluetooth...): the album's cover, a rounded square, then the artist,
-  dimmer, above the title (the
-  title and the cover from the phone's player, CarPlay's or Android
-  Auto's, while it plays what the head unit shows or changed after it, the
-  cover the JPEG the head unit writes for it; else, and when the head
-  unit's changed and the phone's player did not follow, the head unit's two
-  lines, such as the artist and the album, and a note in the cover's
-  place), each line cut with `…` to fit; nothing with no song. With the
-  song's time (the head unit's, else the phone's player's), a row under
-  the cover as a video player's:
-  a bar and `1:23 / 3:45`. In the continuous band, left of the cluster's own gear,
-  the driving mode (`ECO PRO`, `SPORT`, `COMFORT`) when the driving experience
-  switch's position names one (the FES settings of each mode are only noted).
+  HMIControlAD's desiredDisplayedVelocity.
+
+  The song title appears above the artist in a 308 px column beside
+  the album cover or a music note. Long lines end in an ellipsis. The
+  progress bar appears when the head unit or phone reports a duration.
+  With the continuous band, the driving mode appears to the left of
+  the cluster's own gear indicator.
   The log's notes have what the car sends for the driving mode and for the
   driver assistance (ACC). The log's notes have what the head
   unit and the phone's player send for the song and each cover shown, with
@@ -554,7 +517,7 @@ Enter starts or stops a fake CarPlay stream.
 | `src/edrive_share.js` | the battery's charge and the range as the eDrive app shares them and the battery's power (`/tmp/mgu-edrive.json`, asked for in `/tmp/mgu-edrive-wanted.json`) |
 | `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption, and the song playing (HmiMediaState, and the phone's MediaPlayer for its title), over SOME/IP; the odometer; this drive's average consumption from eDrive's power |
 | `src/dashboard.js`, `src/dash_font.js`, `src/dash_font_inter.js` | the readouts over the map on the whole cluster, and their fonts: Inter Display (the song's Hebrew letters from Noto Sans Hebrew, written right to left), drawn ahead of time by `tools/make_dash_font.py` (OFL 1.1, `package/LICENSE-OFL-1.1.txt`) |
-| `src/theme_effects.js` | side panels and animated gauges for the Premium and Minimalist themes |
+| `src/theme_effects.js` | mirrored side fades, power arc and parked diagnostic pattern |
 | `src/dashboard_stats.js` | dashboard timer, heartbeat and instrument timing summaries |
 | `src/cluster_render_client.js`, `src/cluster_render_text.js` | copies of cluster-render's Node client (MPL-2.0) and text helper (`native/cluster-render/js/`) |
 | `src/cover_art.js`, `src/jpeg_decoder.js` | the album's cover beside the song: the head unit's JPEG for the phone's player, read and made a small rounded square; jpeg-js's decoder (BSD-3 and Apache-2.0, `LICENSE-jpeg-js.txt`) |

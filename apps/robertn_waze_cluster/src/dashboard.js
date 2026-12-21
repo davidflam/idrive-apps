@@ -1,29 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
 /**
- * The readouts over the map when it fills the whole cluster ("Map on the
- * whole cluster", the render's cluster_target = panel), drawn through
- * cluster-render (cluster_render_client.js, text and effect layers) on the
- * 1920x720 panel. The original layout is described here. The optional
- * themes in panelLayout share its data, visibility checks and timing.
- *   - in a black rounded box on the left: the speed, large, km/h under
- *     it, and, under a faint line, the song playing, as the head unit
- *     shows it (HmiMediaState), with the phone's title (vehicle_data.js):
- *     the album's cover (cover_art.js) or a note, then the artist, dimmer,
- *     above the title, each cut with "..." to fit, and the song's time
- *     under them (a bar as a video player's and "1:23 / 3:45"). It never
- *     holds the map back;
- *   - in a box as high on the right, round the cluster's own black area:
- *     the electric power in kW, estimated from the eDRIVE needle
- *     (recuperating negative, in green), on an electric car or hybrid,
- *     over a level bar as the eDrive app's (-50 to 100 kW), and P R N D B
- *     under the black area, the selector's position lit;
- *   - in a dark band at the bottom, on the left: the range and the
- *     battery's charge over a bar as the eDrive app's, this drive's average consumption
- *     (eDrive's power over the distance, else the board computer's, kWh
- *     per 100 km); in the middle, the odometer; left of the cluster's own
- *     gear, the driving mode; on the right, together: the date and time
- *     and the outside temperature.
+ * Minimalist instruments for the 1920x720 full-panel map. Speed, ACC
+ * and music sit on the left. Power, range and battery sit on the right.
+ * The segmented band leaves the gear and drive mode to the cluster.
+ * The continuous fallback moves battery and range to the band, clear
+ * of the iX3 mask. Parked probes use the same reference as that fallback.
  *
  * The map covers the gauges only while these readouts are on screen: the
  * render keeps it in the centre, the gauges around it, and fills the panel
@@ -40,14 +22,14 @@
 'use strict';
 
 const { interGlyphs } = require('./dash_font.js');
-const { THEMES, IX3_MASK, sideEffect, sideMain } = require('./theme_effects.js');
+const { SIDE_W, IX3_MASK, sideEffect } = require('./theme_effects.js');
 const { DashboardStats } = require('./dashboard_stats.js');
 const i18n = require('./i18n.js');
 
 const TICK_MS = 500;
 const FAST_TICK_MS = 100;
 const HEARTBEAT_MS = 300;
-const THEME_HANDOFF_MS = 1000;
+const LAYOUT_HANDOFF_MS = 1000;
 const PANEL_TEST_MS = 60000;
 // On the iX3 the native P moves back about 6 s after the map exits,
 // beyond the renderer's 3 s linger. Start after a confirmed quiet interval.
@@ -62,29 +44,7 @@ const GEAR_WINDOW = rect(1380, 660, 80, 60);
 const { SPEED_FRESH_MS } = require('./vehicle_data.js');
 const APP = 'robertn_waze_cluster';
 
-/* The two fonts, Inter Display: the speed's and the gear's, large, of the
- * characters they show; everything else's (dash_font.js). */
-const BIG = 120;
 const BIG_CHARS = '0123456789-PRNDMS ';
-const SMALL = 60;
-
-/* The boxes, the band and where each readout goes on the 1920x720 panel. */
-/* The iX3 covers IX3_MASK in Park. A brief gap during gear changes
- * was reported on the car, so keep a black backing even then. */
-/* Two boxes as high, from y 124 to 520: the right one round the cluster's
- * black area (x 1388-1730), the left one as far in from the panel's left
- * (x 190-532), clear of the bezel's top left corner (above y 97 at x 117,
- * y 66 at x 280, on a photo of the car, 2026-12-11). The left box: the
- * speed and km/h; under them the cruise control's set speed (ACC_Y),
- * then the song. The right box:
- * the power and its bar above the black area, the stages under it. */
-const BOX_R = 26;
-const LEFT = { x: 190, y: 124, w: 342, h: 396 };
-const RIGHT = { x: 1388, y: 124, w: 342, h: 396 };
-const BOXES = [LEFT, RIGHT];
-const SPEED_Y = 146, UNIT_Y = 262, STAGE_Y = 452;
-/* the faint line over the song */
-const SONG_LINE = { x: LEFT.x + 24, y: 400, w: LEFT.w - 48, h: 2 };
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
 const WIDE_GEAR_WINDOW = rect(1332, BAND.y, 128, BAND.h);
 const SEPARATOR = [rect(0, 646, 1196, 16), rect(1196, 646, 228, 12), rect(1424, 646, 496, 16)];
@@ -113,78 +73,38 @@ const BAND_IN = 72;
  * the digits', its top about 8 px higher, the P about 32 px high). */
 const BAND_TEXT_H = 38, BAND_TEXT_Y = 664;
 /* The date column starts 13 px after the cluster's own gear. Keep
- * the time on the same baseline as the temperature in every theme. */
+ * the time on the same baseline as the temperature with either band. */
 const WEEKDAY = { x: 1458, y: 652, w: 146, h: 29 };
 const DATE = { x: WEEKDAY.x, y: 682, w: WEEKDAY.w, h: 27 };
 /* 00:00 needs 102.37 px in Inter Small. Keep the right edge at 1710. */
 const CLOCK = { x: 1606, y: BAND_TEXT_Y, w: 104, h: 37 };
 const TEMPERATURE = { x: 1920 - BAND_IN - 124, y: BAND_TEXT_Y, w: 124, h: BAND_TEXT_H };
-/* the left texts' places, to x 584: the range (to "999 km"), the
- * battery's charge ("100 %"), the consumption's number right-aligned
- * ("99,9", "-9,9") and its unit, smaller, on the digits' foot, as km/h
- * under the speed */
-const BATT_X = 217, CONS_X = 341, CONS_W = 80;
-const CONS_UNIT = 'kWh/100km', CONS_UNIT_H = 28;
+const CONS_W = 80, CONS_UNIT = 'kWh/100km';
 /* the digits' foot: centred in the line, CAP_SHARE (0.74) of it high
  * (tools/make_dash_font.py) */
 const footOf = (y, h) => y + (h + 0.74 * h) / 2;
-const CONS_UNIT_RECT = { x: CONS_X + CONS_W + 5, y: Math.round(footOf(BAND_TEXT_Y, BAND_TEXT_H) - (CONS_UNIT_H + 0.74 * CONS_UNIT_H) / 2),
-    w: 156, h: CONS_UNIT_H };
-/* The range's bar, as the eDrive app's (its "Range" page, the range above
- * its bar): under the range and the battery's charge, from the range's
- * start to the charge's widest end, 6 px under the digits' foot; filled
- * as far as the charge, blue to magenta, grey after it, a white mark at
- * its end. */
-const RANGE_BAR = { x: BAND_IN, y: Math.round(footOf(BAND_TEXT_Y, BAND_TEXT_H)) + 6, w: BATT_X + 104 - BAND_IN, h: 7 };
-/* The power's bar, as the eDrive app's "Live battery usage" and on its
- * scale (-50 to 100 kW, beyond clamped), level in the right box, 28 px in
- * from its sides, under the power: a rounded bar 18 px high, its middle at
- * y 238, a white mark across it at 0 (a third of the way along); filled
- * from 0 right to the power driving (blue, magenta near 100 kW) or left to
- * it recuperating (green), darker at 0, brighter at the power, with a
- * glow; its track grey, faintly blue in its right part. The scale's ends
- * and 0 under it, small and dim. The power in kW above it, centred. */
 const POWER_BAR_MIN = -50, POWER_BAR_MAX = 100;
-const POWER_BAR_H = 18, POWER_BAR_X0 = RIGHT.x + 28, POWER_BAR_X1 = RIGHT.x + RIGHT.w - 28, POWER_BAR_MID = 238;
-const POWER_BAR_ZERO = Math.round(POWER_BAR_X0 + (POWER_BAR_X1 - POWER_BAR_X0) / 3);
-const POWER_TEXT = { x: RIGHT.x, y: 154, w: RIGHT.w, h: 52 };
-const POWER_SCALE_Y = 258, POWER_SCALE_H = 24;
-/* its layer 12 px longer each end (the glow), 20 px each side of its middle (the 0 mark) */
-const POWER_BAR = { x: POWER_BAR_X0 - 12, y: POWER_BAR_MID - 20, w: POWER_BAR_X1 - POWER_BAR_X0 + 24, h: 40 };
-/* The song in the left box, under its line: the album's cover (SONG_COVER
- * square, its corners rounded SONG_COVER_R; cover_art.js) or, with none,
- * the note in its place, 20 px in from the box's left; then two lines, the
- * artist above, dimmer, the title below, in the TEXT font (SONG_TEXT_H
- * high, its capitals from 9/40 to 31/40 of it down, make_dash_font.py), to
- * 20 px from the box's right; a song of one line (the radio's station) in
- * the cover's middle. */
-const SONG = { x: LEFT.x + 20, y: 414 };
-const SONG_COVER = 64, SONG_COVER_R = 10, SONG_COVER_GAP = 12, SONG_TEXT_H = 25;
+const SONG = { x: 80, y: 498 };
+const SONG_COVER = 64, SONG_COVER_R = 10, SONG_TEXT_H = 37, SONG_ARTIST_H = 30;
 const SONG_NOTE = '\u266a', SONG_NOTE_H = 40;
-const SONG_TOP_Y = SONG.y + 6, SONG_BOTTOM_Y = SONG.y + 31, SONG_ONE_Y = SONG.y + 19;
-const SONG_TITLE_X = SONG.x + SONG_COVER + SONG_COVER_GAP;
-const SONG_RIGHT = LEFT.x + LEFT.w - 20;
+const SONG_TOP_Y = SONG.y, SONG_BOTTOM_Y = SONG.y + 38, SONG_ONE_Y = SONG.y + 14;
+const SONG_TITLE_X = SONG.x + SONG_COVER + 12, SONG_RIGHT = 464;
 const SONG_ROOM = SONG_RIGHT - SONG_TITLE_X;
 const SONG_DIM = [1, 1, 1, 0.6];
-/* With the song's time: a row under the cover, a bar as a video player's
- * (played white, the rest dim, a dot where it is) from the cover's left,
- * then the time and the length ("1:23 / 3:45", the TEXT font at
- * SONG_TIME_H, dimmer) ending at the lines' right; the bar's layer 6 px
- * longer each end (its round ends, the dot). */
-const SONG_TIME_H = 22, SONG_TIME_Y = 483, SONG_TIME_W = 220;
-const SONG_BAR = { x: SONG.x - 6, y: 494 - 7, w: SONG_RIGHT - SONG.x + 12, h: 14 };
-const SONG_BAR_GAP = 12;
+const SONG_BAR = rect(SONG.x - 6, SONG.y + 76, SONG_RIGHT - SONG.x + 12, 14);
+const MUSIC = { x: SONG.x, y: SONG.y, titleX: SONG_TITLE_X, room: SONG_ROOM,
+    title: SONG_TOP_Y, artist: SONG_BOTTOM_Y, one: SONG_ONE_Y, h: SONG_TEXT_H, artistH: SONG_ARTIST_H, bar: SONG_BAR };
 /* The odometer in the band's middle: "ODO", small and dim, then the km
  * ("24.318 km"), the group centred on ODO_MID. */
 const ODO_MID = 960, ODO_GAP = 10, ODO_LABEL = 'ODO', ODO_LABEL_H = 26, ODO_LABEL_Y = 676, ODO_W = 240;
 const ODO_COLOR = [1, 1, 1, 0.85];
-/* The cruise control's set speed in the left box, between km/h and the
+/* The cruise control's set speed on the left, between km/h and the
  * song's line: its icon (a car under three lines, ACC_ICON_W x ACC_ICON_H),
  * then the speed ("110", ACC_SPEED_H) and km/h (ACC_UNIT_H, dim) on the
- * speed's foot, the group centred in the box; green while it regulates,
+ * speed's foot, the group centred under the speed; green while it regulates,
  * grey while it waits; nothing while it is off or what the car sends is
  * not known (vehicle_data.js reading('acc')). */
-const ACC_Y = 330, ACC_ICON_W = 60, ACC_ICON_H = 54, ACC_ICON_GAP = 14, ACC_UNIT_GAP = 8;
+const ACC_X = 284, ACC_Y = 406, ACC_ICON_W = 60, ACC_ICON_H = 54, ACC_ICON_GAP = 14, ACC_UNIT_GAP = 8;
 const ACC_SPEED_H = 46, ACC_UNIT_H = 26, ACC_SPEED_W = 120, ACC_UNIT_W = 90;
 const ACC_ON = [0.42, 0.9, 0.58, 1];
 /* the cruise control's icon, its colour u_on (1 green, 0 grey): three
@@ -216,25 +136,13 @@ function accShown(r) {
 
 /* B (the iX3's D with the most recuperation) after D, as on its selector */
 const STAGES = ['P', 'R', 'N', 'D', 'B'];
-const STAGE_W = 52;
-const WHITE = [1, 1, 1, 1], DIM = [1, 1, 1, 0.3];
+const WHITE = [1, 1, 1, 1];
 /* the stage in use lit in its colour: P red, R orange, D green, B blue; N white */
 const STAGE_COLORS = { P: [1, 0.3, 0.27, 1], R: [1, 0.62, 0.2, 1], D: [0.42, 0.9, 0.58, 1], B: [0.33, 0.66, 1, 1] };
 /* km/h, the power's scale, ODO */
 const LABEL = [1, 1, 1, 0.55];
 /* the power while it recuperates */
 const REGEN = [0.42, 0.9, 0.58, 1];
-
-/* A box of w x h: rounded, black as the cluster's own areas (above), a
- * faint light edge. */
-const boxFs = ({ x, y, w, h }) => 'precision mediump float;varying vec2 v_uv;' +
-    sideMain(x > 960, x, y, w, h) +
-    `vec2 s=vec2(${w}.0,${h}.0);float r=${BOX_R}.0;vec2 p=v_uv*s;` +
-    'vec2 q=abs(p-s*0.5)-(s*0.5-vec2(r));float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;' +
-    'float inside=clamp(0.5-d,0.0,1.0);float edge=clamp(1.0-abs(d+1.5)/1.5,0.0,1.0);' +
-    'gl_FragColor=vec4(vec3(edge),inside+edge*0.25);}';
-/* A faint line: white, 12 %. */
-const LINE_FS = 'precision mediump float;varying vec2 v_uv;void main(){gl_FragColor=vec4(1.0,1.0,1.0,0.12);}';
 
 /* The song's time bar: u_level (0-1) of the layer's width long from its
  * left, u_pos (0-1) of it played: a line 4 px thick with round ends, white
@@ -246,27 +154,9 @@ const songBarFs = (w, h) => 'precision mediump float;varying vec2 v_uv;uniform f
     'float d=length(p-vec2(clamp(p.x,a0,a1),cy))-2.0;float line=clamp(0.5-d,0.0,1.0)*(p.x<=hx?1.0:0.3);' +
     'float dot=clamp(0.5-(length(p-vec2(hx,cy))-5.0),0.0,1.0);gl_FragColor=vec4(1.0,1.0,1.0,max(line,dot));}';
 
-/* seconds as "m:ss", "h:mm:ss" from an hour */
-function songTime(sec) {
-    const t = Math.max(0, Math.floor(sec)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, ss = t % 60;
-    const two = (n) => (n < 10 ? '0' : '') + n;
-    return h ? h + ':' + two(m) + ':' + two(ss) : m + ':' + two(ss);
-}
-
-/* The song's time row for a song laid out (songLayout) and the song's
- * time ({ pos, total }, seconds): { text, barLevel (the bar's length over
- * its layer's), pos (0-1) }, or null with no time. The bar's room kept for
- * the longest time of the song, the text not moving it each second. */
 function songProgressLayout(l, p) {
-    if (!l || !p || !(p.total > 0)) {
-        return null;
-    }
-    const scale = SONG_TIME_H / SONG_TEXT_H_FONT;
-    const text = songTime(Math.min(p.pos, p.total)) + ' / ' + songTime(p.total);
-    const keep = Math.ceil(songWidth(songTime(p.total) + ' / ' + songTime(p.total)) * scale) + 2;
-    const end = SONG_RIGHT - keep - SONG_BAR_GAP;
-    return { text: text, barLevel: Math.round((end - SONG_BAR.x + 6) / SONG_BAR.w * 10000) / 10000,
-        pos: Math.min(1, Math.max(0, p.pos / p.total)) };
+    if (!l || !p || !(p.total > 0)) return null;
+    return { barLevel: 1, pos: Math.min(1, Math.max(0, p.pos / p.total)) };
 }
 
 /* The driving mode (vehicle_data.js driveModeOf) in the band, left of the
@@ -354,11 +244,11 @@ function songFit(text, w) {
 }
 /* The song reading ("first\nsecond\nartist\ncover": the title and the
  * artist, or the head unit's two lines, the artist's first) laid out in
- * the left box: { top (the artist, or ''), bottom (the title), song (its
+ * the music area: { top (the artist, or ''), bottom (the title), song (its
  * two names as they came), cover (its cover's file, or '') }, each line
  * cut with "..." to the room; a song of one line in bottom alone; null
  * with none. */
-function songLayout(r, layout = ORIGINAL_SONG) {
+function songLayout(r, layout = MUSIC) {
     if (!r || typeof r.value !== 'string') {
         return null;
     }
@@ -390,37 +280,7 @@ const stripTail = 'c=mix(c,vec4(1.0),mark);gl_FragColor=vec4(c.rgb,c.a*inside);}
 const rangeBarFs = (w, h) => stripHead(w, h) +
     'float filled=u_level<0.0?0.0:clamp(e-u+0.5,0.0,1.0);' +
     'c=mix(c,vec4(blue(clamp(u/max(e,1.0),0.0,1.0)),1.0),filled);' + stripTail;
-/* The power's bar in its layer (12 px in at each end, centred across): a
- * capsule; u from its left, 0 a third of the way along (-50 to 100),
- * u_level the power's place (0-1), none below 0. */
-const powerBarFs = (w, h) => 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
-    'vec3 blue(float t){return mix(mix(vec3(0.16,0.38,0.95),vec3(0.33,0.66,1.0),smoothstep(0.0,0.55,t)),vec3(0.86,0.33,0.94),smoothstep(0.7,1.0,t));}' +
-    /* the distance to a capsule along y = cy from x a to b (a < b), r high */
-    'float cap(vec2 p,float cy,float a,float b,float r){return length(vec2(p.x-clamp(p.x,a,b),p.y-cy))-r;}' +
-    `void main(){vec2 s=vec2(${w}.0,${h}.0);vec2 p=v_uv*s;float r=${(POWER_BAR_H / 2).toFixed(1)};float cy=s.y*0.5;` +
-    'float left=12.0,right=s.x-12.0;float L=right-left;float u=p.x-left;' +
-    'float d=cap(p,cy,left+r,right-r,r);float inside=clamp(0.5-d,0.0,1.0);' +
-    'float z=L/3.0;float e=clamp(u_level,0.0,1.0)*L;bool on=u_level>=0.0;' +
-    /* the track: grey, faintly blue in its right part */
-    'float hue=exp(-pow((u/L-0.62)/0.17,2.0));' +
-    'vec3 track=mix(vec3(0.19),vec3(0.16,0.19,0.33),hue);' +
-    /* the filled part, from 0 to the power: darker at 0, brighter at the power */
-    'float lo=min(z,e),hi=max(z,e);' +
-    'float filled=on?clamp(u-lo+0.5,0.0,1.0)*clamp(hi-u+0.5,0.0,1.0):0.0;' +
-    'float t=clamp(abs(u-z)/max(abs(e-z),1.0),0.0,1.0);' +
-    `vec3 fill=e<z?mix(vec3(0.08,0.21,0.14),vec3(0.33,0.88,0.50),t):blue(clamp((u-z)/(L-z),0.0,1.0))*(0.45+0.55*t);` +
-    'vec3 tip=e<z?vec3(' + REGEN.slice(0, 3).map((v) => v.toFixed(2)).join(',') + '):blue(clamp((e-z)/(L-z),0.0,1.0));' +
-    /* its glow round the filled part, outside the bar */
-    'float gd=cap(p,cy,left+lo,left+hi,r);' +
-    'float glow=on&&abs(e-z)>1.0?0.4*exp(-max(gd,0.0)/3.0)*(1.0-inside):0.0;' +
-    'vec4 c=vec4(tip,glow);' +
-    'c=mix(c,vec4(track,1.0),inside);c=mix(c,vec4(fill,1.0),filled*inside);' +
-    /* the white mark at 0, 3 px wide, 30 px high */
-    'float zero=clamp(2.0-abs(u-z),0.0,1.0)*clamp(15.5-abs(p.y-cy),0.0,1.0);' +
-    'c=mix(c,vec4(1.0),zero);gl_FragColor=c;}';
-
-/* Where the power's bar puts the power: 0-1 along it (0 kW a third of the
- * way), -1 with none. */
+// Power arc, with zero a third of the way along and -1 for missing data.
 function powerLevel(k) {
     if (typeof k !== 'number' || !isFinite(k)) {
         return -1;
@@ -441,14 +301,8 @@ function rangeLevel(r) {
 const BAND_FS = 'precision mediump float;varying vec2 v_uv;' +
     'void main(){gl_FragColor=vec4(0.0,0.0,0.0,clamp(0.15+2.6*v_uv.y,0.0,1.0));}';
 
-/* What of the panel the readouts hide whole while they show: the boxes'
- * insides clear of their round corners (BOX_R's arc is at most 8 px in
- * from a side at a 45 degree corner) and the band's rows from 4 px under
- * where its alpha (0.15 + 2.6 v) is 1, each edge in to a multiple of 4
- * (the map's blocks): at least 4 px of the readouts' black round each,
- * so the map's 4x4 blocks blending with their neighbours never show it. Sent with "dash" live 1, so waze-on-cluster sends the map
- * black and unchanging there, and nothing for it. */
-const COVER_IN = 8;
+// Skip only 4x4 blocks fully inside opaque areas. The segmented layout
+// needs the map under both fades, including the old iX3 mask.
 const in4 = (v) => Math.ceil(v / 4) * 4, out4 = (v) => Math.floor(v / 4) * 4;
 const coverOf = (x0, y0, x1, y1) => ({ x: in4(x0), y: in4(y0), w: out4(x1) - in4(x0), h: out4(y1) - in4(y0) });
 /* And what the iX3 cluster's bezel hides at the top: its two upper corners
@@ -462,13 +316,10 @@ const BEZEL = [
     { x: 776, y: 0, w: 44, h: 72 }, { x: 820, y: 0, w: 304, h: 100 },
     { x: 1604, y: 0, w: 156, h: 36 }, { x: 1760, y: 0, w: 92, h: 80 }, { x: 1852, y: 0, w: 68, h: 132 }
 ];
-const COVER = BOXES.map((b) => coverOf(b.x + COVER_IN, b.y + COVER_IN, b.x + b.w - COVER_IN, b.y + b.h - COVER_IN))
-    .concat([coverOf(BAND.x, BAND.y + BAND.h * (1 - 0.15) / 2.6 + 4, BAND.x + BAND.w, BAND.y + BAND.h)], BEZEL);
+const BAND_COVER = [coverOf(BAND.x, BAND.y + BAND.h * (1 - 0.15) / 2.6 + 4, BAND.x + BAND.w, BAND.y + BAND.h)].concat(BEZEL);
+const COVER = [coverOf(IX3_MASK.x, IX3_MASK.y, IX3_MASK.x + IX3_MASK.w, IX3_MASK.y + IX3_MASK.h)].concat(BAND_COVER);
 const coverText = (areas) => areas.map((r) => [r.x, r.y, r.w, r.h].join(',')).join(';');
 const COVER_TEXT = coverText(COVER);
-// Keep the left card, band and bezel optimizations in D. Removing the
-// right background alone would still leave black pixels in the map feed.
-const withoutRight = (sides) => coverText(sides.filter((r) => r.x < 960).concat(COVER.slice(BOXES.length)));
 
 /* What each readout shows. */
 function speedText(r, previous) {
@@ -603,174 +454,61 @@ function stageOf(r) {
     return STAGES.indexOf(c) >= 0 ? c : null;
 }
 
-/* Every text layer: its font, rect and alignment, and what it shows and in
- * what colour (each from the vehicle's readings). */
-function centred(box, y, h) {
-    return { x: box.x, y: y, w: box.w, h: h };
-}
-const ITEMS = [
-    { key: 'speed', font: 'big', rect: centred(LEFT, SPEED_Y, BIG),
-        text: (v, shown) => speedText(shown ? shown.speed : (v.fresh('speed', SPEED_FRESH_MS) ? v.reading('speed') : null),
-            shown && shown.previousSpeed) },
-    { key: 'speedUnit', font: 'small', rect: centred(LEFT, UNIT_Y, 36), text: () => 'km/h', color: () => LABEL },
-    { key: 'power', font: 'small', rect: POWER_TEXT, text: (v, shown) => powerLabel(shown.kw, shown.decimal),
-        color: (v, shown) => (shown ? shown.kw < 0 : powerRegen(v.reading('power'), v.reading('powerKw'))) ? REGEN : WHITE },
-    /* the power's scale under its bar: its ends and 0 */
-    { key: 'powerMin', font: 'small', align: 'left', rect: { x: POWER_BAR_X0 - 6, y: POWER_SCALE_Y, w: 60, h: POWER_SCALE_H },
-        text: () => String(POWER_BAR_MIN), color: () => LABEL },
-    { key: 'powerZero', font: 'small', rect: { x: POWER_BAR_ZERO - 20, y: POWER_SCALE_Y, w: 40, h: POWER_SCALE_H },
-        text: () => '0', color: () => LABEL },
-    { key: 'powerMax', font: 'small', align: 'right', rect: { x: POWER_BAR_X1 + 6 - 60, y: POWER_SCALE_Y, w: 60, h: POWER_SCALE_H },
-        text: () => String(POWER_BAR_MAX), color: () => LABEL }
-].concat(STAGES.map((st, i) => ({
-    key: 'stage' + st, font: 'small',
-    rect: { x: RIGHT.x + (RIGHT.w - STAGES.length * STAGE_W) / 2 + i * STAGE_W, y: STAGE_Y, w: STAGE_W, h: 48 },
-    text: () => st, color: (v) => (stageOf(v.reading('gear')) === st ? STAGE_COLORS[st] || WHITE : DIM)
-}))).concat([
-    { key: 'battery', font: 'small', align: 'left', rect: { x: BATT_X, y: BAND_TEXT_Y, w: 112, h: BAND_TEXT_H }, text: (v) => batteryText(v.reading('battery')) },
-    { key: 'range', font: 'small', align: 'left', rect: { x: BAND_IN, y: BAND_TEXT_Y, w: 140, h: BAND_TEXT_H }, text: (v) => rangeText(v.reading('range')) },
-    /* left of the seat-belt light the iX3's cluster shows at the bottom (from about x 590) */
-    { key: 'consumption', font: 'small', align: 'right', rect: { x: CONS_X, y: BAND_TEXT_Y, w: CONS_W, h: BAND_TEXT_H },
-        text: (v, d) => consumptionText(v.reading('consumption'), d.decimal) },
-    { key: 'consumptionUnit', font: 'small', align: 'left', rect: CONS_UNIT_RECT, text: () => CONS_UNIT },
-    /* right of the cluster's own gear (P) at the bottom, about x 1360-1445 on the iX3, near the temperature */
-    { key: 'date', font: 'small', rect: DATE, text: (v, shown) => shown.clock.date },
-    { key: 'clock', font: 'small', align: 'right', rect: CLOCK, text: (v, shown) => shown.clock.time },
-    { key: 'temperature', font: 'small', align: 'right', rect: TEMPERATURE, text: (v) => temperatureText(v.reading('temperature')) }
-]);
-
-const SPEED_ITEM = ITEMS.find((it) => it.key === 'speed');
-const CHARGE_COLOR = [0.76, 0.88, 1, 1];
-
-/* A theme changes geometry, never the source or freshness of a reading.
- * Keep the centre clear for the map and turn card. Only the stepped
- * layout and test L put live readings inside the iX3 mask. */
-const ORIGINAL_SONG = { x: SONG.x, y: SONG.y, titleX: SONG_TITLE_X, room: SONG_ROOM,
-    artist: SONG_TOP_Y, title: SONG_BOTTOM_Y, one: SONG_ONE_Y, h: SONG_TEXT_H, artistH: SONG_TEXT_H, bar: SONG_BAR };
-function compactSong(x, y, w) {
-    const gap = SONG_COVER + SONG_COVER_GAP;
-    return { x, y, titleX: x + gap, room: w - gap, artist: y + 34, title: y, one: y + 16, h: 32, artistH: 26,
-        bar: { x: x - 6, y: y + 70, w: w + 12, h: 14 } };
-}
-function boxLayer(b) {
-    return Object.assign({ fs: boxFs(b) }, b);
-}
 function rect(x, y, w, h) { return { x, y, w, h }; }
 
+const CHARGE_COLOR = [0.76, 0.88, 1, 1];
+const SPEED_ITEM = { key: 'speed', font: 'big', rect: rect(102, 179, 356, 178),
+    text: (v, shown) => speedText(shown ? shown.speed : (v.fresh('speed', SPEED_FRESH_MS) ? v.reading('speed') : null),
+        shown && shown.previousSpeed) };
+
+function instruments(stepped) {
+    const items = [
+        SPEED_ITEM,
+        { key: 'speedUnit', font: 'small', rect: rect(220, 353, 120, 38), text: () => 'km/h', color: () => LABEL },
+        { key: 'power', font: 'small', rect: stepped ? rect(1475, 188, 290, 82) : rect(1420, 189, 310, 80),
+            text: (v, shown) => powerLabel(shown.kw, shown.decimal, false),
+            color: (v, shown) => (shown ? shown.kw < 0 : powerRegen(v.reading('power'), v.reading('powerKw'))) ? REGEN : WHITE },
+        { key: 'powerUnit', font: 'small', rect: stepped ? rect(1580, 272, 80, 32) : rect(1535, 277, 80, 30),
+            text: (v, shown) => shown.kw === null ? ' ' : 'kW', color: () => LABEL },
+        { key: 'range', font: 'small', align: stepped ? 'center' : 'left',
+            rect: stepped ? rect(1490, 346, 260, 56) : rect(256, 663, 128, 36), text: (v) => rangeText(v.reading('range')) },
+        { key: 'battery', font: 'small', align: stepped ? 'center' : 'left',
+            rect: stepped ? rect(1490, 413, 260, 40) : rect(148, 663, 102, 36), text: (v) => batteryText(v.reading('battery')),
+            color: () => stepped ? CHARGE_COLOR : WHITE },
+        { key: 'consumption', font: 'small', align: 'right', rect: rect(stepped ? 192 : 382, 663, 76, 36),
+            text: (v, d) => consumptionText(v.reading('consumption'), d.decimal) },
+        { key: 'consumptionUnit', font: 'small', align: 'left', rect: rect(stepped ? 192 + CONS_W + 5 : 466, 675, 118, 21),
+            text: () => CONS_UNIT },
+        { key: 'date', font: 'small', rect: DATE, text: (v, shown) => shown.clock.date },
+        { key: 'clock', font: 'small', align: 'right', rect: CLOCK, text: (v, shown) => shown.clock.time },
+        { key: 'temperature', font: 'small', align: 'right', rect: TEMPERATURE, text: (v) => temperatureText(v.reading('temperature')) }
+    ];
+    if (!stepped) {
+        items.push({ key: 'stage', font: 'small', rect: rect(IX3_MASK.x + IX3_MASK.w + 36, IX3_MASK.y + (IX3_MASK.h - 68) / 2, 96, 68),
+            text: (v) => stageOf(v.reading('gear')) || '-',
+            color: (v) => STAGE_COLORS[stageOf(v.reading('gear'))] || WHITE });
+    }
+    return items;
+}
+
+const ITEMS = instruments(false);
 const BATTERY_FS = 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
     'void main(){vec2 p=v_uv*vec2(54.0,28.0);vec2 q=abs(p-vec2(24.0,14.0));' +
     'float d=max(q.x-23.0,q.y-13.0);float outline=1.0-smoothstep(0.6,1.6,abs(d));' +
     'float tip=step(49.0,p.x)*step(q.y,6.0);float fill=step(d,-3.0)*step(p.x,4.0+40.0*u_level);' +
     'gl_FragColor=vec4(mix(vec3(0.78),vec3(0.3,0.78,1.0),fill),max(fill,max(tip,outline)));}';
 
-// Segmented mode leaves the selector to the cluster. Use the freed
-// space for range and charge, aligned to the gauge in each theme.
-function panelLayout(theme, stepped = false) {
-    const layout = instrumentLayout(theme, stepped);
-    if (stepped) arrangeSegmented(layout);
-    layout.power = layout.items.find((it) => it.key === 'power');
-    layout.unit = layout.items.find((it) => it.key === 'powerUnit');
-    layout.slow = layout.items.filter((it) => it.key !== 'speed' && it !== layout.power && it !== layout.unit);
-    return layout;
-}
-
-function arrangeSegmented(layout) {
-    const theme = layout.theme;
-    const positions = {};
-    if (theme === 'original') {
-        positions.power = rect(1396, 148, 326, 64);
-        positions.range = rect(1410, 329, 298, 54);
-        positions.battery = rect(1410, 396, 298, 38);
-        layout.lines.push(rect(1412, 305, 294, 2));
-        layout.chargeBar = rect(1416, 457, 286, 10);
-    } else if (theme === 'classic') {
-        positions.speed = rect(256, 148, 268, 132);
-        positions.speedUnit = rect(330, 277, 120, 36);
-        layout.accX = 390;
-        layout.song = compactSong(248, 415, 284);
-        layout.lines = [rect(248, 393, 284, 2), rect(1388, 319, 284, 2)];
-        positions.power = rect(1380, 166, 300, 60);
-        layout.bar = rect(1380, 238, 300, 40);
-        positions.powerZero = rect(1464, 277, 40, 24);
-        positions.powerMax = rect(1608, 277, 60, 24);
-        positions.range = rect(1392, 341, 276, 48);
-        positions.battery = rect(1392, 399, 276, 36);
-        layout.chargeBar = rect(1392, 463, 276, 8);
-    } else if (theme === 'premium') {
-        layout.song = compactSong(240, 420, 260);
-        positions.power = rect(1426, 205, 234, 70);
-        positions.range = rect(1413, 343, 260, 52);
-        positions.battery = rect(1413, 402, 260, 36);
-        layout.chargeBar = rect(1433, 464, 220, 9);
-    } else {
-        layout.song = compactSong(94, 502, 356);
-        positions.power = rect(1475, 188, 290, 82);
-        positions.powerUnit = rect(1580, 272, 80, 32);
-        positions.range = rect(1490, 346, 260, 56);
-        positions.battery = rect(1490, 413, 260, 40);
-        layout.chargeBar = rect(1510, 476, 220, 8);
-    }
-    layout.items = layout.items.filter((it) => !it.key.startsWith('stage')).map((it) => {
-        if (!positions[it.key]) return it;
-        const item = Object.assign({}, it, { rect: positions[it.key] });
-        if (it.key === 'range' || it.key === 'battery') item.align = 'center';
-        if (it.key === 'battery') item.color = () => CHARGE_COLOR;
-        return item;
-    });
-}
-
-function instrumentLayout(theme, stepped) {
-    if (theme === 'original') {
-        return { theme, stepped, sides: BOXES.map(boxLayer), lines: [SONG_LINE],
-            cover: stepped ? coverText(COVER.slice(0, BOXES.length).concat(BEZEL)) : COVER_TEXT,
-            probeCover: withoutRight(COVER.slice(0, BOXES.length)),
-            items: ITEMS, bar: POWER_BAR,
-            song: ORIGINAL_SONG, accX: LEFT.x + LEFT.w / 2, accY: ACC_Y };
-    }
-    const classic = theme === 'classic', premium = theme === 'premium';
-    const width = stepped ? 320 : 280;
-    const sides = classic ? [550 - width, 1370].map((x) => boxLayer(rect(x, 132, width, 389)))
-        : [false, true].map((right) => sideEffect(theme, right, stepped ? 646 : 660, stepped));
-    // Skip map blocks only well inside opaque pixels. The minimal fades
-    // need the map behind them, except where the cluster itself is black.
-    const opaque = classic ? sides.map((b) => coverOf(b.x + 12, b.y + 12, b.x + b.w - 12, b.y + b.h - 12))
-        : premium ? sides.map((b) => coverOf(b.x + 60, b.y + 75, b.x + 317, b.y + 355))
-            : stepped ? [] : [coverOf(IX3_MASK.x, IX3_MASK.y, IX3_MASK.x + IX3_MASK.w, IX3_MASK.y + IX3_MASK.h)];
-    const cover = coverText(opaque.concat(stepped ? BEZEL : COVER.slice(BOXES.length)));
-    const positions = {
-        speed: classic ? rect(276, 148, 268, 132) : premium ? rect(257, 195, 240, 119) : rect(102, 179, 356, 178),
-        speedUnit: classic ? rect(350, 277, 120, 36) : premium ? rect(317, 314, 120, 32) : rect(220, 353, 120, 38),
-        power: classic ? rect(1374, 174, 272, 53) : premium ? rect(1426, 206, 234, 68) : rect(1420, 189, 310, 80),
-        battery: rect(148, 663, 102, 36), range: rect(256, 663, 128, 36),
-        consumption: rect(382, 663, 76, 36), consumptionUnit: rect(466, 675, 118, 21),
-        date: DATE, clock: CLOCK, temperature: TEMPERATURE
+function panelLayout(stepped = false) {
+    const items = stepped ? instruments(true) : ITEMS;
+    const power = items.find((it) => it.key === 'power');
+    const unit = items.find((it) => it.key === 'powerUnit');
+    return {
+        stepped, items, power, unit, song: MUSIC,
+        slow: items.filter((it) => it !== SPEED_ITEM && it !== power && it !== unit),
+        sides: [false, true].map((right) => sideEffect(right, stepped ? 646 : 660, stepped)),
+        cover: stepped ? coverText(BEZEL) : COVER_TEXT, probeCover: coverText(BAND_COVER),
+        chargeBar: stepped ? rect(1510, 476, 220, 8) : null
     };
-    if (classic || premium) {
-        positions.powerMin = classic ? rect(1392, 277, 60, 24) : rect(1422, 282, 55, 22);
-        positions.powerMax = classic ? rect(1568, 277, 60, 24) : rect(1609, 282, 55, 22);
-        if (classic) positions.powerZero = rect(1453, 277, 40, 24);
-        STAGES.forEach((st, i) => {
-            positions['stage' + st] = rect((classic ? 1510 : 1543) + (i - 2) * 48 - 24, classic ? 459 : 456, 48, 48);
-        });
-    }
-    const items = ITEMS.filter((it) => positions[it.key]).map((it) => Object.assign({}, it, { rect: positions[it.key] }));
-    if (!classic) {
-        const power = items.find((it) => it.key === 'power');
-        power.text = (v, shown) => powerLabel(shown.kw, shown.decimal, false);
-        const unit = { key: 'powerUnit', font: 'small', rect: rect(premium ? 1503 : 1535, 277, 80, 30),
-            text: (v, shown) => shown.kw === null ? ' ' : 'kW', color: () => LABEL };
-        items.push(unit);
-    }
-    if (theme === 'minimal') {
-        items.push({ key: 'stage', font: 'small', rect: rect(IX3_MASK.x + IX3_MASK.w + 36, IX3_MASK.y + (IX3_MASK.h - 68) / 2, 96, 68),
-            text: (v) => stageOf(v.reading('gear')) || '-',
-            color: (v) => STAGE_COLORS[stageOf(v.reading('gear'))] || WHITE });
-    }
-    return { theme, stepped, sides, cover, probeCover: withoutRight(opaque), items,
-        lines: classic ? [rect(298, 393, 224, 2), rect(1398, 453, 224, 2)] : [],
-        bar: classic ? rect(1386, 238, 248, 40) : null,
-        song: classic ? compactSong(296, 417, 228) : premium ? compactSong(260, 426, 236) : compactSong(169, 516, 235),
-        accX: classic ? 410 : premium ? 377 : 284, accY: classic ? 331 : premium ? 362 : 406 };
 }
 
 class Dashboard {
@@ -782,7 +520,7 @@ class Dashboard {
      * CoverArt, cover_art.js), log, now, setInterval, clearInterval. */
     constructor(options) {
         const o = options || {};
-        this._layout = panelLayout('original');
+        this._layout = panelLayout();
         this._requestedStepped = false;
         this._test = 'off';
         this._testUntil = 0;
@@ -825,7 +563,7 @@ class Dashboard {
         this._texts = {};       /* item key -> its Text */
         this._weekday = null;
         this._mode = null;      /* the driving mode's layer: { text, shown, value } */
-        this._song = null;      /* the song's layers: { note, title, artist, cover, bar, time }, its layout as last set, shown */
+        this._song = null;      /* the song's layers: { note, title, artist, cover, bar }, its layout as last set, shown */
         this._acc = null;       /* the cruise control's layers: { icon, speed, unit, key, shown } */
         this._odo = null;       /* the odometer's layers: { label, number, value, x, shown } */
         this._nerd = null;      /* stats for nerds in its place: { text, value, shown } */
@@ -837,7 +575,7 @@ class Dashboard {
         this._why = '';
     }
 
-    theme() { return this._layout.theme; }
+    theme() { return 'minimal'; }
 
     panelTest() { return this._test; }
 
@@ -876,7 +614,7 @@ class Dashboard {
         this._heartbeatAt = this._refreshAt = null;
         this._dropLayers();
         // G–P use the same reference geometry regardless of the saved band.
-        if (this._layout.stepped) this._layout = panelLayout(this.theme());
+        if (this._layout.stepped) this._layout = panelLayout();
         this._sayNote(`panel test: ${old} -> ${mode} theme=${this.theme()} prepare`);
         this._sceneTick(false);
         return this._test;
@@ -992,24 +730,18 @@ class Dashboard {
         else if (!this.canPanelTest()) this.setPanelTest('off', 'park or panel unavailable');
     }
 
-    setTheme(value) {
-        const theme = THEMES.includes(value) ? value : 'original';
-        this._changeLayout(theme, this._layout.stepped);
-        if (this._timer) this.tick();
-    }
-
-    _changeLayout(theme, stepped) {
-        const matches = (layout) => layout.theme === theme && layout.stepped === stepped;
+    _changeLayout(stepped) {
+        const matches = (layout) => layout.stepped === stepped;
         if (matches(this._layout)) return;
         if (this._transition) {
-            this._abortThemeChange();
+            this._abortLayoutChange();
             if (matches(this._layout)) return;
         }
         this.setPanelTest('off', 'layout change');
-        const layout = panelLayout(theme, stepped);
+        const layout = panelLayout(stepped);
         const rs = this._control.connectedRender && this._control.connectedRender() && this._control.renderStatus;
         if (this.live && this._cr && rs && rs.target === 'panel' && rs.state === 'showing') {
-            // Build the new theme on a second connection. The current
+            // Build the new layout on a second connection. The current
             // instruments and their native lease stay intact until every
             // candidate layer is confirmed and its cover has been sent.
             const old = this._captureRender();
@@ -1018,7 +750,7 @@ class Dashboard {
             try {
                 this._draw();
             } catch (err) {
-                this._abortThemeChange(err && err.message || 'new renderer failed');
+                this._abortLayoutChange(err && err.message || 'new renderer failed');
                 return;
             }
             return;
@@ -1102,7 +834,7 @@ class Dashboard {
                         write = oldWrite ? this._withoutStats(() => this._writeSpeed()) : this._writeSpeed();
                     } catch (err) {
                         if (!oldWrite) throw err;
-                        this._abortThemeChange(err && err.message || 'candidate update failed');
+                        this._abortLayoutChange(err && err.message || 'candidate update failed');
                         return;
                     }
                 }
@@ -1115,13 +847,13 @@ class Dashboard {
                         if (oldWrite) this._withoutStats(finish); else finish();
                     } catch (err) {
                         if (!oldWrite) throw err;
-                        this._abortThemeChange(err && err.message || 'candidate update failed');
+                        this._abortLayoutChange(err && err.message || 'candidate update failed');
                         return;
                     }
                 }
                 if (oldWrite && this.live && this._refreshAt !== null &&
                     (this._heartbeatAt === null || this._now() - this._heartbeatAt >= HEARTBEAT_MS)) this._heartbeat();
-                this._finishThemeChange(rs);
+                this._finishLayoutChange(rs);
             }
         } catch (err) {
             this._say(false, 'fast update failed: ' + (err && err.message));
@@ -1145,7 +877,7 @@ class Dashboard {
                     !!this._control.panelLayout && this._control.panelLayout() === 'stepped';
                 if (!this._cr || stepped !== this._requestedStepped) {
                     this._requestedStepped = stepped;
-                    this._changeLayout(this.theme(), stepped);
+                    this._changeLayout(stepped);
                 }
             }
             if (panel && !this._cr) {
@@ -1163,7 +895,7 @@ class Dashboard {
                     try {
                         this._withoutStats(() => this._write(false));
                     } catch (err) {
-                        this._abortThemeChange(err && err.message || 'candidate update failed');
+                        this._abortLayoutChange(err && err.message || 'candidate update failed');
                     }
                     if (this.live && this._refreshAt !== null &&
                         (this._heartbeatAt === null || this._now() - this._heartbeatAt >= HEARTBEAT_MS)) this._heartbeat();
@@ -1179,7 +911,7 @@ class Dashboard {
     }
 
     _unavailable(rs) {
-        if (this._transition && this._finishThemeChange(rs)) return '';
+        if (this._transition && this._finishLayoutChange(rs)) return '';
         return this._viewUnavailable(this._transition ? this._transition.old : this, rs);
     }
 
@@ -1219,7 +951,7 @@ class Dashboard {
             try {
                 const cover = this._test === 'D' ? layout.probeCover : layout.cover;
                 const accepted = this._control.sendDash(live, live ? cover : '',
-                    live ? this._stats.heartbeat(this._now()) : undefined, layout.theme, undefined,
+                    live ? this._stats.heartbeat(this._now()) : undefined, this.theme(), undefined,
                     layout.stepped ? 'stepped' : 'full');
                 if (accepted === false) sent = false;
                 else if (live) this._heartbeatAt = this._now();
@@ -1257,21 +989,21 @@ class Dashboard {
         Object.keys(view).forEach((key) => { this[key] = view[key]; });
     }
 
-    _abortThemeChange(why) {
+    _abortLayoutChange(why) {
         const transition = this._transition;
         if (!transition) return;
         const candidate = this._cr;
         this._transition = null;
         this._restoreRender(transition.old);
         try { if (candidate && candidate !== transition.old._cr) candidate.close(); } catch (e) { /* its layers go with its connection */ }
-        if (why) this._log.warn(`readouts: theme change abandoned: ${why}`);
+        if (why) this._log.warn(`readouts: layout change abandoned: ${why}`);
     }
 
-    _finishThemeChange(rs) {
+    _finishLayoutChange(rs) {
         const transition = this._transition;
         if (!transition) return false;
-        if (this._now() - transition.started > THEME_HANDOFF_MS) {
-            this._abortThemeChange('new layers were not confirmed');
+        if (this._now() - transition.started > LAYOUT_HANDOFF_MS) {
+            this._abortLayoutChange('new layers were not confirmed');
             return false;
         }
         if (this._viewUnavailable(this, rs)) return false;
@@ -1280,7 +1012,7 @@ class Dashboard {
         if (!this._say(true, '', this._layout)) return false;
         this._transition = null;
         try { transition.old._cr.close(); } catch (e) { /* the candidate is already complete */ }
-        this._log.info(`readouts: ${this._layout.theme} layout ${this._layout.stepped ? 'stepped' : 'full'}`);
+        this._log.info(`readouts: ${this.theme()} layout ${this._layout.stepped ? 'stepped' : 'full'}`);
         return true;
     }
 
@@ -1312,16 +1044,11 @@ class Dashboard {
             }
             const g = s.bar ? songProgressLayout(l, l ? this._progress() : null) : null;
             if (g) {
-                if (!s.time) g.barLevel = 1;
                 const bar = Math.round(g.barLevel * 10000) / 10000 + ' ' + Math.round(g.pos * 1000) / 1000;
                 if (bar !== s.barKey) {
                     s.barKey = bar;
                     this._cr.uniform(s.bar, 'u_level', [g.barLevel]);
                     this._cr.uniform(s.bar, 'u_pos', [g.pos]);
-                }
-                if (s.time && g.text !== s.timeText) {
-                    s.timeText = g.text;
-                    s.time.set(g.text);
                 }
             }
             const on = !!this._shown && !!l;
@@ -1332,7 +1059,7 @@ class Dashboard {
             const rowOn = on && !!g;
             if (rowOn !== s.rowOn) {
                 s.rowOn = rowOn;
-                [s.bar, s.time && s.time.ref].forEach((r) => { if (r) this._cr.set(r, { visible: rowOn }); });
+                this._cr.set(s.bar, { visible: rowOn });
             }
             const showPic = on && pic;
             if (showPic !== s.pic || on !== s.noteOn) {
@@ -1436,7 +1163,7 @@ class Dashboard {
         }
     }
 
-    /* The cruise control's set speed in the left box: its icon, the speed
+    /* The cruise control's set speed on the left: its icon, the speed
      * and km/h centred together, green or grey, shown while the readouts
      * are and the car gives it. Never throws. */
     _writeAcc() {
@@ -1453,13 +1180,13 @@ class Dashboard {
                     this._cr.uniform(a.icon, 'u_on', [s.on ? 1 : 0]);
                     if (s.speed === null) {
                         /* the icon alone, centred */
-                        this._cr.set(a.icon, { x: Math.round(this._layout.accX - ACC_ICON_W / 2) });
+                        this._cr.set(a.icon, { x: Math.round(ACC_X - ACC_ICON_W / 2) });
                     } else {
                         a.speed.set(s.speed);
                         a.speed.color(s.on ? ACC_ON : LABEL);
                         const sw = a.font.measure(s.speed, ACC_SPEED_H, 0).width;
                         const uw = a.font.measure('km/h', ACC_UNIT_H, 0).width;
-                        const x = Math.round(this._layout.accX - (ACC_ICON_W + ACC_ICON_GAP + sw + ACC_UNIT_GAP + uw) / 2);
+                        const x = Math.round(ACC_X - (ACC_ICON_W + ACC_ICON_GAP + sw + ACC_UNIT_GAP + uw) / 2);
                         this._cr.set(a.icon, { x: x });
                         this._cr.set(a.speed.ref, { x: x + ACC_ICON_W + ACC_ICON_GAP });
                         this._cr.set(a.unit.ref, { x: Math.round(x + ACC_ICON_W + ACC_ICON_GAP + sw + ACC_UNIT_GAP) });
@@ -1560,9 +1287,6 @@ class Dashboard {
         const wall = stats ? (v.now ? v.now() : Date.now()) : 0;
         const shown = { speed, previousSpeed: this._lastSpeed };
         const changed = this._writeItem(SPEED_ITEM, shown);
-        if (this._bars.speed) {
-            this._writeBar('speed', speed ? Math.min(1, Math.max(0, Number(this._labels.speed) / 240)) : -1);
-        }
         const visible = this._shown && this._cr.ready && this._cr.texts;
         this._lastSpeed = visible ? this._labels.speed : undefined;
         this._writeAcc();
@@ -1582,7 +1306,7 @@ class Dashboard {
             shown.language = this._language();
             shown.decimal = decimalMark(shown.language);
             written = this._writeItem(this._layout.power, shown);
-            if (this._layout.unit) this._writeItem(this._layout.unit, shown);
+            this._writeItem(this._layout.unit, shown);
         }
         this._lastPowerKw = shown.kw;
         if (stats) stats.power.record(power, wall + powerStart - start, this._now() - powerStart, written);
@@ -1654,7 +1378,7 @@ class Dashboard {
             this.setPanelTest('off', 'renderer disconnected');
             if (this._cr !== cr) return;
             if (this._transition) {
-                this._abortThemeChange('new renderer disconnected');
+                this._abortLayoutChange('new renderer disconnected');
                 return;
             }
             this._states = {};
@@ -1697,8 +1421,8 @@ class Dashboard {
         const right = centre || mode === 'N';
         const left = right || mode === 'M';
         const limit = mode === 'I' ? 624 : 646;
-        const sides = !stepped && !fullBand && layout.theme === 'minimal'
-            ? [sideEffect('minimal', false, limit), sideEffect('minimal', true, limit)] : layout.sides;
+        const sides = !stepped && !fullBand
+            ? [sideEffect(false, limit), sideEffect(true, limit)] : layout.sides;
         const required = sides.map((b) => effect(b, b.fs, 0));
         if (this._sceneTest && mode !== 'L') cr.uniform(required[1], 'u_panelProbe', [2]);
         if (fullBand) {
@@ -1710,16 +1434,10 @@ class Dashboard {
             if (right) black(RIGHT_STRIP);
             if (centre) black(stepped ? ODOMETER_STRIP : CENTRE_STRIP);
         }
-        layout.lines.forEach((line) => required.push(effect(line, LINE_FS, 1)));
         let range = null;
         if (chargeBar) range = effect(chargeBar, rangeBarFs(chargeBar.w, chargeBar.h), 1);
-        else if (left) range = layout.theme === 'original' ? effect(RANGE_BAR, rangeBarFs(RANGE_BAR.w, RANGE_BAR.h), 1)
-            : effect(rect(82, 667, 54, 28), BATTERY_FS, 1);
-        this._bars = {
-            range,
-            power: layout.bar ? effect(layout.bar, powerBarFs(layout.bar.w, layout.bar.h), 1) : required[1]
-        };
-        if (layout.theme === 'premium') this._bars.speed = required[0];
+        else if (left) range = effect(rect(82, 667, 54, 28), BATTERY_FS, 1);
+        this._bars = { range, power: required[1] };
         this._levels = {};
         this._lastPowerKw = undefined;
         this._lastSpeed = undefined;
@@ -1727,7 +1445,6 @@ class Dashboard {
         this._powerAnim = 0;
         this._powerStatic = false;
         if (range) required.push(range);
-        if (layout.bar) required.push(this._bars.power);
         this._texts = {};
         const items = layout.items.filter((it) => fullBand || it.rect.y + it.rect.h <= limit ||
             (left && it.rect.x + it.rect.w <= LEFT_STRIP.w) || (right && it.rect.x >= DATE.x) ||
@@ -1737,11 +1454,6 @@ class Dashboard {
             if (mode === 'L' && (it.key === 'range' || it.key === 'battery')) {
                 bounds = it.key === 'range' ? CARD_RANGE : CARD_CHARGE;
                 align = 'center';
-            }
-            if (stepped && (it.key === 'consumption' || it.key === 'consumptionUnit')) {
-                // Centre the trip average on the left now that the two
-                // battery readings have moved into the right card.
-                bounds = Object.assign({}, it.rect, { x: it.key === 'consumption' ? 192 : 192 + CONS_W + 5 });
             }
             if (!fullBand && it.key === 'date') bounds = Object.assign({}, DATE, { x: RIGHT_STRIP.x });
             const c = it.color ? it.color(this._vehicle) : WHITE;
@@ -1776,13 +1488,11 @@ class Dashboard {
             } catch (e) {
                 this._log.warn(`readouts: no cover: ${e && e.message}`);
             }
-            this._song = { note: note, artist: text(m.artist, stepped ? [1, 1, 1, 0.8] : SONG_DIM, m.artistH), title: text(m.title, WHITE, m.h),
+            this._song = { note: note, artist: text(m.artist, [1, 1, 1, 0.84], m.artistH), title: text(m.title, WHITE, m.h),
                 cover: cover, coverVersion: 0,
                 bar: cr.effect(Object.assign({ target: 'panel', klass: 'overlay', z: 2, fs: songBarFs(m.bar.w, m.bar.h),
                     visible: false }, m.bar)),
-                time: m !== ORIGINAL_SONG ? null : this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2, align: 'right', maxGlyphs: 24,
-                    color: SONG_DIM, visible: false, x: SONG_RIGHT - SONG_TIME_W, y: SONG_TIME_Y, w: SONG_TIME_W, h: SONG_TIME_H }),
-                barKey: null, timeText: null, rowOn: false,
+                barKey: null, rowOn: false,
                 key: null, shown: false, pic: false, noteOn: false };
             cr.uniform(this._song.bar, 'u_level', [0]);
             cr.uniform(this._song.bar, 'u_pos', [0]);
@@ -1822,12 +1532,12 @@ class Dashboard {
             const font = this._fonts.small;
             const text = (x, y, w, h, color) => this._makeText(cr, font, smallRef, { target: 'panel', klass: 'overlay', z: 2,
                 align: 'left', maxGlyphs: 4, color: color, visible: false, x: x, y: y, w: w, h: h });
-            const icon = cr.effect({ target: 'panel', klass: 'overlay', z: 2, x: LEFT.x, y: this._layout.accY - 3, w: ACC_ICON_W, h: ACC_ICON_H,
+            const icon = cr.effect({ target: 'panel', klass: 'overlay', z: 2, x: ACC_X, y: ACC_Y - 3, w: ACC_ICON_W, h: ACC_ICON_H,
                 fs: ACC_ICON_FS, visible: false });
             cr.uniform(icon, 'u_on', [0]);
-            const unit = text(LEFT.x, this._layout.accY + 16, ACC_UNIT_W, ACC_UNIT_H, LABEL);
+            const unit = text(ACC_X, ACC_Y + 16, ACC_UNIT_W, ACC_UNIT_H, LABEL);
             unit.set('km/h');
-            this._acc = { icon: icon, font: font, speed: text(LEFT.x, this._layout.accY - 2, ACC_SPEED_W, ACC_SPEED_H, LABEL), unit: unit,
+            this._acc = { icon: icon, font: font, speed: text(ACC_X, ACC_Y - 2, ACC_SPEED_W, ACC_SPEED_H, LABEL), unit: unit,
                 key: null, shown: false, number: false };
         } catch (e) {
             this._acc = null;
@@ -1888,10 +1598,10 @@ class Dashboard {
     }
 }
 
-module.exports = { nerdText, NERD_W, NERD_Y, NERD_H, songVisual, accShown, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, MODE, MODE_COLORS, modeText, odometerText, ODO_MID, ODO_GAP, ODO_LABEL, ODO_LABEL_H, ODO_LABEL_Y,
-    SONG_TIME_H, SONG_TIME_Y, SONG_TIME_W, SONG_BAR, SONG_RIGHT, songBarFs, songTime, songProgressLayout, SONG,
-    SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_TITLE_X, SONG_ROOM, SONG_LINE, songLayout, songWidth,
-    Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, COVER, COVER_TEXT, BOXES, LEFT, RIGHT, BAND, RANGE_BAR, CONS_UNIT, rangeLevel, rangeBarFs,
-    POWER_BAR, POWER_BAR_H, POWER_BAR_X0, POWER_BAR_X1, POWER_BAR_MID, POWER_BAR_ZERO, POWER_TEXT, powerLevel, powerBarFs, BIG_CHARS,
+module.exports = { nerdText, NERD_W, NERD_Y, NERD_H, songVisual, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, MODE, MODE_COLORS, modeText, odometerText, ODO_MID, ODO_GAP, ODO_LABEL, ODO_LABEL_H, ODO_LABEL_Y,
+    SONG_BAR, SONG_RIGHT, songBarFs, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R,
+    SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth,
+    Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, COVER, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, rangeBarFs,
+    powerLevel, BIG_CHARS,
     speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark,
-    POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN, LABEL, STAGE_W };
+    POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN, LABEL };
