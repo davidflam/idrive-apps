@@ -226,6 +226,11 @@
     "I · Keep strip from y = 624": "I · Keep strip from y = 624",
     "J · Centre map 1088 × 480": "J · Centre map 1088 × 480",
     "K · No map, strip at y = 646": "K · No map, strip at y = 646",
-    "Choose A–K; each test stops automatically after 60 seconds": "Choose A–K; each test stops automatically after 60 seconds"
+    "L · Battery and range in card": "L · Battery and range in card",
+    "M · H + left custom strip + pattern": "M · H + left custom strip + pattern",
+    "N · H + side strips/gear zone + pattern": "N · H + side strips/gear zone + pattern",
+    "O · H + full custom strip/gear window + pattern": "O · H + full custom strip/gear window + pattern",
+    "P · Reset 1920 × 720 + normal strip + pattern": "P · Reset 1920 × 720 + normal strip + pattern",
+    "Choose A–P; each test stops automatically after 60 seconds": "Choose A–P; each test stops automatically after 60 seconds"
   }
 }

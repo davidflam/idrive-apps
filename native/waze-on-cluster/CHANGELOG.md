@@ -2,11 +2,11 @@
 
 ## Unreleased
 
-Add a guarded ID7 panel-geometry probe for tests G-K. Release the cluster
-feed during preparation and test K, create G-J at their measured rect from
-the first layer, and fail back to the normal feed on stale control, route or
-stream loss. Keep the HUD independent and suppress hosted layouts and turn
-cards during the probe.
+Add a guarded ID7 panel-geometry probe for tests G-P, with its maximum mode
+advertised in status. Release the cluster feed during preparation and test K,
+create every video test at its measured rect from the first layer, and fail
+back to the normal feed on stale control, route or stream loss. Keep the HUD
+independent and suppress hosted layouts and turn cards during the probe.
 
 Remember the panel theme with the driver's map settings. Match the
 compact turn card below the arrow to the selected full-screen theme.

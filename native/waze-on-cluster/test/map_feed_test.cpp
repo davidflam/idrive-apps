@@ -1786,12 +1786,12 @@ static void full_panel_live(unsigned tw, unsigned th)
     ok("MapFeeds: and back", !feeds.full_live());
 }
 
-/* The guarded G-K panel probe releases the normal cluster connection before
+/* The guarded G-P panel probe releases the normal cluster connection before
  * every measured layer, keeps the HUD connection alone, and creates the
  * requested rect as the layer's initial geometry. */
 static void panel_probe()
 {
-    std::printf("-- panel probe G-K\n");
+    std::printf("-- panel probe G-P\n");
     OldRenderer r;
     FeedConfig fc;
     fc.socket = r.path;
@@ -1826,7 +1826,8 @@ static void panel_probe()
         const char *mode;
         unsigned x, y, w, h;
     } tests[] = {{"G", 0, 0, 1920, 646}, {"H", 0, 0, 1920, 646}, {"I", 0, 0, 1920, 624},
-                 {"J", 416, 120, 1088, 480}};
+                 {"J", 416, 120, 1088, 480}, {"L", 0, 0, 1920, 646}, {"M", 0, 0, 1920, 646},
+                 {"N", 0, 0, 1920, 646}, {"O", 0, 0, 1920, 646}, {"P", 0, 0, 1920, 720}};
     for (const auto &test : tests) {
         ok("panel probe: prepare releases the cluster feed", feeds.set_panel_probe("prepare") && !feeds.cluster() &&
                                                               !feeds.wants_frames());
@@ -1840,7 +1841,7 @@ static void panel_probe()
         ok(label, rect_is(test.x, test.y, test.w, test.h));
     }
 
-    ok("panel probe: K cannot replace a video mode directly", !feeds.set_panel_probe("K") && feeds.panel_probe() == "J");
+    ok("panel probe: K cannot replace a video mode directly", !feeds.set_panel_probe("K") && feeds.panel_probe() == "P");
     ok("panel probe K: prepare then K leaves no cluster feed and needs no frames",
        feeds.set_panel_probe("prepare") && feeds.set_panel_probe("K") && !feeds.cluster() && !feeds.wants_frames());
     feeds.set_stream(false, false, Picture::None);
@@ -1856,7 +1857,7 @@ static void panel_probe()
     ok("panel probe: prepare can start again after picture loss",
        feeds.set_panel_probe("prepare") && feeds.set_panel_probe("G"));
     feeds.set_stream(false, false, Picture::None);
-    ok("panel probe: stream loss in G-J fails closed to the normal feed",
+    ok("panel probe: stream loss in a video mode fails closed to the normal feed",
        feeds.panel_probe().empty() && feeds.cluster());
     feeds.set_stream(true, false, Picture::Shown);
     feeds.set_full_live(true);

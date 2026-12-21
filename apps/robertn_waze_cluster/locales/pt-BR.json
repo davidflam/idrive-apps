@@ -224,6 +224,11 @@
     "I · Keep strip from y = 624": "I · Preservar faixa desde y = 624",
     "J · Centre map 1088 × 480": "J · Mapa central 1088 × 480",
     "K · No map, strip at y = 646": "K · Sem mapa, faixa em y = 646",
-    "Choose A–K; each test stops automatically after 60 seconds": "Escolha A–K; cada teste para automaticamente após 60 segundos"
+    "L · Battery and range in card": "L · Bateria e autonomia no card",
+    "M · H + left custom strip + pattern": "M · Faixa esquerda + xadrez",
+    "N · H + side strips/gear zone + pattern": "N · Faixas laterais + xadrez",
+    "O · H + full custom strip/gear window + pattern": "O · Faixa com janela da marcha + xadrez",
+    "P · Reset 1920 × 720 + normal strip + pattern": "P · Tela cheia 1920 × 720 + xadrez",
+    "Choose A–P; each test stops automatically after 60 seconds": "Escolha A–P; cada teste para automaticamente após 60 segundos"
   }
 }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+On iDrive 7, use **Diagnostics** L to check battery charge and estimated
+range inside the right instrument. M–O bring back the bottom readouts
+in stages. P checks full-screen rendering after the same eight-second
+pause. These parked tests require the updated map service.
+
 On iDrive 7, compare five fresh dashboard layouts with **Diagnostics**
 buttons G–K while parked. Each waits eight seconds after the old map
 is released so the native gear display can settle. Stop the test as

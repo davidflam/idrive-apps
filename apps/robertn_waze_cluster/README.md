@@ -349,7 +349,7 @@ the logs (`glprobe: …`).
 
 On iDrive 7, **Step 2** checks which parts of the right card the cluster
 can display. Park in P at 0 km/h with the full-screen map and instruments
-active. Keep Diagnostics open and scroll to the individual A–K buttons.
+active. Keep Diagnostics open and scroll to the individual A–P buttons.
 Press an available letter or **Stop test** to restore the instruments.
 You can skip Step 1. Each selection expires after 60 seconds. Leaving Diagnostics,
 losing fresh Park or zero speed, or losing the full-screen panel ends
@@ -368,14 +368,21 @@ the test. The selection is never saved.
 | I | Create a 1920 × 624 map to leave the whole bottom 96 pixels to the car. |
 | J | Create a centred 1088 × 480 map at (416, 120). |
 | K | Keep the same test instruments as G with no map on the cluster. |
+| L | Use H with live range and battery charge inside the right instrument. |
+| M | Add the left strip to H for charge, range and trip consumption. |
+| N | Add the right strip to M for weekday, date, time and temperature. |
+| O | Add the centre to N for the driving mode and mileage or statistics. Leave the native gear and belt areas open. |
+| P | Recreate the full 1920 × 720 map and normal band with the checker after the same pause. |
 
-G–K require a matching map service. During **Starting…**, the custom
+G–P require a matching map service. The previous service supports G–K
+only. L shows the readings in place of the test pattern. M–P keep the
+checker visible for comparison. During **Starting…**, the custom
 instruments and map disappear. The app waits eight seconds after the
 service confirms release before creating the test layers. This time
 counts towards the 60 seconds. Stay in P and keep Diagnostics open.
-Check whether the large native P returned before the checker appeared.
+Check whether the large native P returned before the instruments appeared.
 Record any delay before the centre turns black or clears. Switch directly
-between G–K or use **Stop test** to return to A–F.
+between G–P or use **Stop test** to return to A–F.
 
 While parked, compare **E → F → B → C** from the same position. The
 checker stays fixed while the opening grows. Look for colour across the

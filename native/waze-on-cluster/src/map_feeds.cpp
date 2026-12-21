@@ -9,6 +9,39 @@
 
 namespace woc {
 
+namespace {
+
+/* One source of truth for every probe mode which creates cluster video.
+ * prepare and K deliberately have no geometry and therefore no feed. */
+bool panel_probe_rect(const std::string &mode, MapRect *rect)
+{
+    if (mode == "G" || mode == "H" || mode == "L" || mode == "M" || mode == "N" || mode == "O")
+        *rect = MapRect{0, 0, 1920, 646};
+    else if (mode == "I")
+        *rect = MapRect{0, 0, 1920, 624};
+    else if (mode == "J")
+        *rect = MapRect{416, 120, 1088, 480};
+    else if (mode == "P")
+        *rect = MapRect{0, 0, 1920, 720};
+    else
+        return false;
+    return true;
+}
+
+bool panel_probe_test(const std::string &mode)
+{
+    MapRect unused;
+    return mode == "K" || panel_probe_rect(mode, &unused);
+}
+
+bool panel_probe_video(const std::string &mode)
+{
+    MapRect unused;
+    return panel_probe_rect(mode, &unused);
+}
+
+}   // namespace
+
 MapFeeds::MapFeeds(const FeedConfig &base, bool cluster, bool hud, unsigned hud_fps)
     : base_(base), hud_fps_(hud_fps), cluster_on_(cluster), hud_on_(hud), frame_w_(base.video.w),
       frame_h_(base.video.h)
@@ -24,8 +57,8 @@ void MapFeeds::follow()
 {
     /* A feed made while the other is there starts from its newest picture:
      * the HUD's is made first, so it can still take the cluster's. */
-    const bool probe_video = panel_probe_ == "G" || panel_probe_ == "H" || panel_probe_ == "I" ||
-                             panel_probe_ == "J";
+    MapRect probe_rect;
+    const bool probe_video = panel_probe_rect(panel_probe_, &probe_rect);
     const bool cluster_on = cluster_on_ && !bmw_route_ && (panel_probe_.empty() || probe_video);
     const bool hud_on = hud_on_ && !bmw_route_;
     if (hud_on && !hud_) {
@@ -57,12 +90,7 @@ void MapFeeds::follow()
                 fc.cover.clear();
                 fc.full_live = true;
                 fc.accept_host = false;
-                if (panel_probe_ == "G" || panel_probe_ == "H")
-                    fc.rect = MapRect{0, 0, 1920, 646};
-                else if (panel_probe_ == "I")
-                    fc.rect = MapRect{0, 0, 1920, 624};
-                else
-                    fc.rect = MapRect{416, 120, 1088, 480};
+                fc.rect = probe_rect;
             }
             cluster_.reset(new MapFeed(fc));
             cluster_->set_frame_size(frame_w_, frame_h_);
@@ -124,7 +152,7 @@ bool MapFeeds::set_panel_probe(const std::string &mode)
     if (!mode.empty() && (!panel_probe_supported() || !cluster_on_ || bmw_route_))
         return false;
     const bool prepare = mode == "prepare";
-    const bool test = mode == "G" || mode == "H" || mode == "I" || mode == "J" || mode == "K";
+    const bool test = panel_probe_test(mode);
     if (!mode.empty() && !prepare && !test)
         return false;
     if (test && panel_probe_ != "prepare" && panel_probe_ != mode)
@@ -387,8 +415,7 @@ void MapFeeds::repeat(uint64_t id, int64_t now_ms)
 void MapFeeds::set_stream(bool live, bool frozen, Picture picture)
 {
     const bool was = live_ && !frozen_ && picture_ == Picture::Shown;
-    const bool probe_video = panel_probe_ == "G" || panel_probe_ == "H" || panel_probe_ == "I" ||
-                             panel_probe_ == "J";
+    const bool probe_video = panel_probe_video(panel_probe_);
     /* Starting after prepare may briefly have no decoded picture: pictures
      * were deliberately stopped while neither cluster nor HUD wanted them.
      * Accept that creation interval. Once the probe has seen a usable

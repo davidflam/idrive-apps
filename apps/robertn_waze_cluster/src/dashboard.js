@@ -52,7 +52,8 @@ const PANEL_TEST_MS = 60000;
 // On the iX3 the native P moves back about 6 s after the map exits,
 // beyond the renderer's 3 s linger. Start after a confirmed quiet interval.
 const PANEL_RELEASE_MS = 8000;
-const SCENE_TESTS = ['G', 'H', 'I', 'J', 'K'];
+const BAND_TESTS = ['L', 'M', 'N', 'O', 'P'];
+const SCENE_TESTS = ['G', 'H', 'I', 'J', 'K', ...BAND_TESTS];
 const SCENE_START_MS = PANEL_RELEASE_MS + 7000;
 const TEST_CUT = 113;
 // F reproduces M Track's default gear window. B extends it left to the
@@ -87,6 +88,15 @@ const SONG_LINE = { x: LEFT.x + 24, y: 400, w: LEFT.w - 48, h: 2 };
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
 const WIDE_GEAR_WINDOW = rect(1332, BAND.y, 128, BAND.h);
 const SEPARATOR = [rect(0, 646, 1196, 16), rect(1196, 646, 228, 12), rect(1424, 646, 496, 16)];
+// Create only the individual occupied parts of the band. A full-width
+// layer with a transparent hole could still reserve the gear's area.
+const LEFT_STRIP = rect(0, 662, 588, 58);
+// Meet the 12 px step above ECO PRO without a 4 px seam.
+const CENTRE_STRIP = rect(680, 658, 652, 62);
+const RIGHT_STRIP = rect(1460, 662, 460, 58);
+const CARD_RANGE = rect(1434, 328, 160, 44);
+const CARD_CHARGE = rect(1434, 373, 160, 38);
+const CARD_BAR = rect(1434, 419, 160, 7);
 const BLACK_FS = 'precision mediump float;void main(){gl_FragColor=vec4(0.0,0.0,0.0,1.0);}';
 /* The band's texts: on the left, left of the cluster's seat-belt light
  * (from about x 590-600), the range, its bar, the battery's charge and the
@@ -780,17 +790,18 @@ class Dashboard {
 
     preparingPanelTest() { return !!this._sceneTest && !this._sceneTest.shown; }
 
-    canSceneTest() {
+    canSceneTest(mode) {
         const rs = this._control.connectedRender() && this._control.renderStatus;
-        if (!rs || rs.target !== 'panel') return false;
+        if (!rs || rs.target !== 'panel' || rs.bmw_route || rs.cluster === 0) return false;
+        if (BAND_TESTS.includes(mode) && rs.panel_probe_max !== 'P') return false;
         if (!this._sceneTest) return rs.panel_probe === 'off' && this.canPanelTest();
         return this._sceneTest.shown && rs.panel_probe === this._test && this._vehicle.parkedForPanelTest();
     }
 
-    // G–K have their own short lease. No normal dashboard heartbeat or
+    // G–P have their own short lease. No normal dashboard heartbeat or
     // full-height layer may slip between releasing and creating the scene.
     _startSceneTest(mode) {
-        if (!this.canSceneTest()) return this._test;
+        if (!this.canSceneTest(mode)) return this._test;
         const old = this._test;
         const now = this._now();
         this._sceneTest = { phase: 'prepare', started: now, sent: null, released: null, shown: false };
@@ -827,6 +838,7 @@ class Dashboard {
             if (now >= this._testUntil || (s.sent !== null && now - s.sent >= 1500))
                 return this._stopSceneTest('timeout');
             if (!rs || rs.target !== 'panel' || !rs.panel_probe || rs.bmw_route || rs.cluster === 0 ||
+                (BAND_TESTS.includes(this._test) && rs.panel_probe_max !== 'P') ||
                 rs.state === 'error' || rs.state === 'frozen' || !this._vehicle.parkedForPanelTest())
                 return this._stopSceneTest('park or panel unavailable');
             if (!s.shown && now - s.started > SCENE_START_MS)
@@ -1597,19 +1609,32 @@ class Dashboard {
         const layout = this._layout;
         const effect = (r, fs, z) => cr.effect(Object.assign({ target: 'panel', klass: 'overlay',
             visible: false, fs, z }, r));
-        const probe = !!this._sceneTest;
-        const limit = this._test === 'I' ? 624 : 646;
-        const sides = probe && layout.theme === 'minimal'
+        const mode = this._test;
+        const fullBand = !this._sceneTest || mode === 'P';
+        const centre = fullBand || mode === 'O';
+        const right = centre || mode === 'N';
+        const left = right || mode === 'M';
+        const limit = mode === 'I' ? 624 : 646;
+        const sides = !fullBand && layout.theme === 'minimal'
             ? [sideEffect('minimal', false, limit), sideEffect('minimal', true, limit)] : layout.sides;
         const required = sides.map((b) => effect(b, b.fs, 0));
-        if (probe) {
-            cr.uniform(required[1], 'u_panelProbe', [2]);
-            if (this._test === 'H') SEPARATOR.forEach((r) => required.push(effect(r, BLACK_FS, 0)));
-        } else required.push(effect(BAND, BAND_FS, 0));
+        if (this._sceneTest && mode !== 'L') cr.uniform(required[1], 'u_panelProbe', [2]);
+        if (fullBand) {
+            required.push(effect(BAND, BAND_FS, 0));
+        } else {
+            const black = (r) => required.push(effect(r, BLACK_FS, 0));
+            if (mode === 'H' || BAND_TESTS.includes(mode)) SEPARATOR.forEach(black);
+            if (left) black(LEFT_STRIP);
+            if (right) black(RIGHT_STRIP);
+            if (centre) black(CENTRE_STRIP);
+        }
         layout.lines.forEach((line) => required.push(effect(line, LINE_FS, 1)));
+        let range = null;
+        if (mode === 'L') range = effect(CARD_BAR, rangeBarFs(CARD_BAR.w, CARD_BAR.h), 1);
+        else if (left) range = layout.theme === 'original' ? effect(RANGE_BAR, rangeBarFs(RANGE_BAR.w, RANGE_BAR.h), 1)
+            : effect(rect(82, 667, 54, 28), BATTERY_FS, 1);
         this._bars = {
-            range: probe ? null : layout.theme === 'original' ? effect(RANGE_BAR, rangeBarFs(RANGE_BAR.w, RANGE_BAR.h), 1)
-                : effect(rect(82, 667, 54, 28), BATTERY_FS, 1),
+            range,
             power: layout.bar ? effect(layout.bar, powerBarFs(layout.bar.w, layout.bar.h), 1) : required[1]
         };
         if (layout.theme === 'premium') this._bars.speed = required[0];
@@ -1619,18 +1644,26 @@ class Dashboard {
         this._powerHistory = null;
         this._powerAnim = 0;
         this._powerStatic = false;
-        if (!probe) required.push(this._bars.range);
+        if (range) required.push(range);
         if (layout.bar) required.push(this._bars.power);
         this._texts = {};
-        const items = probe ? layout.items.filter((it) => it.rect.y + it.rect.h <= limit) : layout.items;
+        const items = layout.items.filter((it) => fullBand || it.rect.y + it.rect.h <= limit ||
+            (left && it.rect.x + it.rect.w <= LEFT_STRIP.w) || (right && it.rect.x >= DATE.x) ||
+            (mode === 'L' && (it.key === 'range' || it.key === 'battery')));
         items.forEach((it) => {
+            let bounds = it.rect, align = it.align || 'center';
+            if (mode === 'L' && (it.key === 'range' || it.key === 'battery')) {
+                bounds = it.key === 'range' ? CARD_RANGE : CARD_CHARGE;
+                align = 'center';
+            }
+            if (!fullBand && it.key === 'date') bounds = Object.assign({}, DATE, { x: RIGHT_STRIP.x });
             const c = it.color ? it.color(this._vehicle) : WHITE;
             this._colors[it.key] = c;
             this._texts[it.key] = this._makeText(cr, this._fonts[it.font], refs[it.font], Object.assign({ target: 'panel',
-                klass: 'overlay', z: 1, align: it.align || 'center', maxGlyphs: it.maxGlyphs || 16, color: c, visible: false }, it.rect));
+                klass: 'overlay', z: 1, align, maxGlyphs: it.maxGlyphs || 16, color: c, visible: false }, bounds));
         });
         this._required = required.concat(items.map((it) => this._texts[it.key] && this._texts[it.key].ref));
-        this._drawSong(cr, refs.small);
+        this._drawSong(cr, refs.small, { right, centre, fullBand });
         this._drawAcc(cr, refs.small);
         cr.connect();
         this._log.info('readouts: drawn on the panel');
@@ -1639,7 +1672,7 @@ class Dashboard {
     /* The song's, the driving mode's and the odometer's layers, after
      * every readout's; none (and the readouts as they are) when the TEXT
      * font fails. smallRef: the SMALL font's asset. */
-    _drawSong(cr, smallRef) {
+    _drawSong(cr, smallRef, { right, centre, fullBand }) {
         try {
             const font = this._makeFont('TEXT');
             const ref = font.asset(cr, 'panel');
@@ -1666,21 +1699,24 @@ class Dashboard {
                 key: null, shown: false, pic: false, noteOn: false };
             cr.uniform(this._song.bar, 'u_level', [0]);
             cr.uniform(this._song.bar, 'u_pos', [0]);
-            if (this._sceneTest) return;
-            this._mode = { text: this._makeText(cr, font, ref, Object.assign({ target: 'panel', klass: 'overlay', z: 1, align: 'right',
-                maxGlyphs: 10, color: WHITE, visible: false }, MODE)), shown: false, value: null };
-            const label = this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: 'left', maxGlyphs: 4,
-                color: LABEL, visible: false, x: ODO_MID - ODO_W / 2, y: ODO_LABEL_Y, w: 60, h: ODO_LABEL_H });
-            label.set(ODO_LABEL);
-            this._odo = { label: label, labelFont: font, numberFont: this._fonts.small,
-                number: this._makeText(cr, this._fonts.small, smallRef, { target: 'panel', klass: 'overlay', z: 1, align: 'left',
-                    maxGlyphs: 16, color: ODO_COLOR, visible: false, x: ODO_MID - ODO_W / 2 + 60, y: BAND_TEXT_Y, w: ODO_W, h: BAND_TEXT_H }),
-                value: null, x: null, shown: false };
-            this._nerd = { text: this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: 'center',
-                maxGlyphs: 32, color: ODO_COLOR, visible: false, x: ODO_MID - NERD_W / 2, y: NERD_Y, w: NERD_W, h: NERD_H }),
-                value: null, shown: false };
+            if (!right) return;
+            if (centre) {
+                this._mode = { text: this._makeText(cr, font, ref, Object.assign({ target: 'panel', klass: 'overlay', z: 1, align: 'right',
+                    maxGlyphs: 10, color: WHITE, visible: false }, MODE)), shown: false, value: null };
+                const label = this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: 'left', maxGlyphs: 4,
+                    color: LABEL, visible: false, x: ODO_MID - ODO_W / 2, y: ODO_LABEL_Y, w: 60, h: ODO_LABEL_H });
+                label.set(ODO_LABEL);
+                this._odo = { label: label, labelFont: font, numberFont: this._fonts.small,
+                    number: this._makeText(cr, this._fonts.small, smallRef, { target: 'panel', klass: 'overlay', z: 1, align: 'left',
+                        maxGlyphs: 16, color: ODO_COLOR, visible: false, x: ODO_MID - ODO_W / 2 + 60, y: BAND_TEXT_Y, w: ODO_W, h: BAND_TEXT_H }),
+                    value: null, x: null, shown: false };
+                this._nerd = { text: this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: 'center',
+                    maxGlyphs: 32, color: ODO_COLOR, visible: false, x: ODO_MID - NERD_W / 2, y: NERD_Y, w: NERD_W, h: NERD_H }),
+                    value: null, shown: false };
+            }
+            const day = fullBand ? WEEKDAY : Object.assign({}, WEEKDAY, { x: RIGHT_STRIP.x });
             this._weekday = { text: this._makeText(cr, font, ref, Object.assign({ target: 'panel', klass: 'overlay', z: 1,
-                align: 'center', maxGlyphs: 16, color: SONG_DIM, visible: false }, WEEKDAY)), value: null, shown: false };
+                align: 'center', maxGlyphs: 16, color: SONG_DIM, visible: false }, day)), value: null, shown: false };
         } catch (e) {
             this._song = null;
             this._weekday = null;

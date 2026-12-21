@@ -1280,6 +1280,7 @@ function sceneRig(theme) {
     const r = panelTestRig(theme);
     r.rs = r.control.renderStatus;
     r.rs.panel_probe = 'off';
+    r.rs.panel_probe_max = 'P';
     r.control.sendDash = (live, cover, stats, chosenTheme, probe) => r.messages.push({ live, cover, probe });
     r.d._makeRender = () => {
         r.cr = new FakeCr();
@@ -1342,6 +1343,75 @@ test('G–K: fresh scenes, no bottom layers, one stepped separator, and a normal
         assert.ok(r.d._bars.range);
         r.d.stop();
     }
+});
+
+test('L–P: restore live readings in stages and keep the native gear free through O', () => {
+    for (const theme of ['original', 'classic', 'premium', 'minimal']) {
+        const r = sceneRig(theme), d = r.d;
+        Object.assign(r.vehicle.r, { gear: { value: 'P' }, battery: { value: 43 }, range: { value: 148 },
+            temperature: { value: 27 }, clock: { value: -180 }, driveMode: { value: 'ECO PRO' } });
+        const normal = Object.values(r.cr.layers).map((l) => [l.kind, l.x, l.y, l.w, l.h, l.fs]);
+        for (const mode of 'LMNOP') {
+            r.show(mode);
+            const layers = Object.values(r.cr.layers);
+            const right = r.cr.layers[d._required[1]];
+            const pattern = right.uniforms && right.uniforms.u_panelProbe;
+            assert.deepStrictEqual(pattern, mode === 'L' ? undefined : [2]);
+            const text = (key) => r.cr.layers[d._texts[key].ref];
+            assert.ok(text('range').visible && text('battery').visible);
+            assert.strictEqual(text('range').text, '148 km');
+            assert.strictEqual(text('battery').text, '43 %');
+            if (mode === 'L') {
+                for (const layer of [text('range'), text('battery'), r.cr.layers[d._bars.range]]) {
+                    assert.ok(layer.x >= 1422 && layer.x + layer.w <= 1607 && layer.y >= 323 && layer.y + layer.h <= 437);
+                }
+                r.vehicle.r.battery.value = 42;
+                r.step(5);
+                assert.strictEqual(text('battery').text, '42 %');
+                assert.deepStrictEqual(r.cr.layers[d._bars.range].uniforms.u_level, [0.42]);
+                r.vehicle.r.battery.value = 43;
+            }
+            assert.strictEqual(!!d._texts.consumption, mode !== 'L');
+            for (const key of ['date', 'temperature', 'clock']) assert.strictEqual(!!d._texts[key], 'NOP'.includes(mode));
+            assert.strictEqual(!!d._weekday, 'NOP'.includes(mode));
+            assert.strictEqual(!!d._mode && !!d._odo && !!d._nerd, 'OP'.includes(mode));
+            if (mode === 'P') {
+                assert.deepStrictEqual(layers.map((l) => [l.kind, l.x, l.y, l.w, l.h, l.fs]), normal);
+                continue;
+            }
+            const strips = layers.filter((l) => l.kind === 'effect' && l.z === 0 && l.y >= 646)
+                .map((l) => [l.x, l.y, l.w, l.h]);
+            const expected = [[0, 646, 1196, 16], [1196, 646, 228, 12], [1424, 646, 496, 16]];
+            if (mode !== 'L') expected.push([0, 662, 588, 58]);
+            if ('NO'.includes(mode)) expected.push([1460, 662, 460, 58]);
+            if (mode === 'O') expected.push([680, 658, 652, 62]);
+            assert.deepStrictEqual(strips, expected, theme + mode);
+            for (const l of layers.filter((l) => l.y + l.h > 662)) {
+                assert.ok(l.x + l.w <= 1332 || l.x >= 1460, 'no layer over the gear');
+                assert.ok(l.x + l.w <= 588 || l.x >= 680, 'no layer over the belt indicator');
+            }
+        }
+        d.stop();
+        assert.ok(!r.last().live && r.cr.closed);
+    }
+});
+
+test('L–P: older producers retain G–K without starting unsupported scenes', () => {
+    const r = sceneRig('classic');
+    delete r.rs.panel_probe_max;
+    for (const mode of 'LMNOP') {
+        assert.ok(!r.d.canSceneTest(mode));
+        assert.strictEqual(r.d.setPanelTest(mode), 'off');
+        assert.ok(r.d.live && !r.cr.closed);
+    }
+    r.show('H');
+    assert.strictEqual(r.d.setPanelTest('O'), 'H');
+    r.rs.panel_probe_max = 'P';
+    r.show('O');
+    delete r.rs.panel_probe_max;
+    r.step();
+    assert.ok(!r.last().live && r.cr.closed);
+    r.d.stop();
 });
 
 test('G–K: fail closed with an old service, lost Park, timeout, stalled start or renderer failure', () => {
@@ -2597,12 +2667,12 @@ async function withHostService(bin) {
         // Emulate only the map producer's replies. All probe layers and
         // shader uniforms go through the real renderer connection.
         const ack = (probe) => render._broadcast(Object.assign(render._status(), {
-            panel_probe: probe, state: ['prepare', 'K'].includes(probe) ? 'off' : 'showing'
+            panel_probe: probe, panel_probe_max: 'P', state: ['prepare', 'K'].includes(probe) ? 'off' : 'showing'
         }));
         render.on('command', (msg) => { if (msg.cmd === 'dash') ack(msg.panel_probe || 'off'); });
         ack('off');
         await until('scene control available', () => d.canSceneTest(), 3000);
-        for (const mode of 'GHIJK') {
+        for (const mode of 'GHIJKLMNOP') {
             assert.strictEqual(d.setPanelTest(mode), mode);
             await until('fresh panel scene ' + mode, () => d.panelTest() === mode && d.canSceneTest(), 16000);
             assert.strictEqual(cr.cutouts.size, 0);

@@ -1811,6 +1811,31 @@
           "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
           "rows": [{ "Text": { "value": "K · No map, strip at y = 646", "type": "Text" } }]
         },
+        "121": {
+          "type": "button", "name": "wocPanelTestL",
+          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
+          "rows": [{ "Text": { "value": "L · Battery and range in card", "type": "Text" } }]
+        },
+        "122": {
+          "type": "button", "name": "wocPanelTestM",
+          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
+          "rows": [{ "Text": { "value": "M · H + left custom strip + pattern", "type": "Text" } }]
+        },
+        "123": {
+          "type": "button", "name": "wocPanelTestN",
+          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
+          "rows": [{ "Text": { "value": "N · H + side strips/gear zone + pattern", "type": "Text" } }]
+        },
+        "124": {
+          "type": "button", "name": "wocPanelTestO",
+          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
+          "rows": [{ "Text": { "value": "O · H + full custom strip/gear window + pattern", "type": "Text" } }]
+        },
+        "125": {
+          "type": "button", "name": "wocPanelTestP",
+          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
+          "rows": [{ "Text": { "value": "P · Reset 1920 × 720 + normal strip + pattern", "type": "Text" } }]
+        },
         "209": {
           "type": "button",
           "name": "wocGlprobeResult",

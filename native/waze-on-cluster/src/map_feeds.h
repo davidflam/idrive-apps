@@ -80,9 +80,9 @@ public:
      * full_live), kept for a cluster feed made later. */
     void set_full_live(bool on);
     /* Experimental ID7 full-panel geometry probe. Empty restores the normal
-     * feed. `prepare` and K release the cluster feed; G-J recreate it with
-     * their fixed rect from its first layer. G-K are accepted only after
-     * prepare (or as a heartbeat of the already accepted mode). */
+     * feed. `prepare` and K release the cluster feed; the other G-P modes
+     * recreate it with their fixed rect from its first layer. G-P are
+     * accepted only after prepare (or as a heartbeat of the accepted mode). */
     bool set_panel_probe(const std::string &mode);
     bool panel_probe_supported() const { return base_.full_panel && base_.target == "panel"; }
     const std::string &panel_probe() const { return panel_probe_; }

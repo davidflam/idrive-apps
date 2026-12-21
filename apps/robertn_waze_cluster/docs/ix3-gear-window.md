@@ -10,7 +10,7 @@ All coordinates use the top left of the 1920 × 720 panel as the origin.
   Measuring the inner edges relative to the known 215 × 140 patch in
   each photo gives approximately (1422, 323), 185 × 114. Camera angle,
   edge blur and colour thresholds account for several pixels of uncertainty.
-  Keep moving detail out of the whole patch at (1400, 310). The map
+  Outside the parked tests, keep moving detail out of the whole patch at (1400, 310). The map
   encoder can skip only fully hidden blocks. D removes the right cover
   as well as making the card transparent.
 * The **lower** rectangle is a window through the app at the native gear
@@ -102,3 +102,35 @@ checker in K alone would implicate map placement or map layer presence.
 If even K stays black, the dashboard alone may be sufficient to trigger
 the native change. A video showing whether the large P first returned
 is essential for distinguishing that case from an incomplete reset.
+
+## Restoring the bottom readouts
+
+On the iX3 the recorded K sequence showed the large P returning at
+about 7.0 s, followed by a complete checker at 10.3 s. The parked
+photos for G, H, I and J also showed a complete checker. H concealed
+the residual outlines at the lower edge. These samples establish
+visibility at the times recorded. They cannot establish persistence
+or distinguish which part of the teardown and geometry change mattered.
+
+Use the same theme and stay in P at zero speed. For each letter, watch
+the return of the large P during preparation and record the right card
+for at least 15 seconds after it appears. Every test expires 60 seconds
+after selection, including the eight-second wait after release.
+
+* L keeps H's separator and uses the usual range and battery readings
+  inside the previously occluded rectangle. Look for both numbers and
+  the charge bar. Missing readings use the normal placeholders.
+* M starts again from H with the checker and adds the left readouts
+  from x = 0 to 588. N adds the right side from x = 1460 to 1920.
+* O adds the centre from x = 680 to 1332. Its upper edge starts at
+  y = 658 to meet H's step. The gaps from 588 to 680 and 1332 to
+  1460 below the separator are left to the belt and gear displays.
+  No full-width background or late cutout is used in M, N or O.
+* P requests a 1920 × 720 map with the usual band from y = 624.
+  Compare with E to see whether a fresh full-size composition can
+  display the same checker. As in the other fresh scenes, the map
+  service omits cover optimizations, host overrides and turn cards.
+  A positive result alone cannot isolate a single compositor mechanism.
+
+Bounds above are half-open. None of these choices changes the saved
+layout, the range estimator, or the normal dashboard on return.

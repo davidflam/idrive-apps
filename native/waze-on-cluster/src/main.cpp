@@ -223,7 +223,9 @@ std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const 
            (s.bmw_route ? ",\"bmw_route\":1" : "") +
            /* only while hosted: otherwise the line is as it always was */
            (s.hosted ? ",\"hosted\":1" : "") +
-           (panel_probe.empty() ? std::string() : ",\"panel_probe\":" + json_escape(panel_probe)) + "}";
+           (panel_probe.empty() ? std::string()
+                                : ",\"panel_probe\":" + json_escape(panel_probe) + ",\"panel_probe_max\":\"P\"") +
+           "}";
 }
 
 /* The app sends "dash" live 1 every half second while its readouts are
