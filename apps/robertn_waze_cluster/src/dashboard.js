@@ -97,7 +97,8 @@ const BAND_TEXT_H = 38, BAND_TEXT_Y = 664;
  * the time on the same baseline as the temperature in every theme. */
 const WEEKDAY = { x: 1458, y: 652, w: 146, h: 29 };
 const DATE = { x: WEEKDAY.x, y: 682, w: WEEKDAY.w, h: 27 };
-const CLOCK = { x: 1612, y: BAND_TEXT_Y, w: 98, h: 37 };
+/* 00:00 needs 102.37 px in Inter Small. Keep the right edge at 1710. */
+const CLOCK = { x: 1606, y: BAND_TEXT_Y, w: 104, h: 37 };
 const TEMPERATURE = { x: 1920 - BAND_IN - 124, y: BAND_TEXT_Y, w: 124, h: BAND_TEXT_H };
 /* the left texts' places, to x 584: the range (to "999 km"), the
  * battery's charge ("100 %"), the consumption's number right-aligned

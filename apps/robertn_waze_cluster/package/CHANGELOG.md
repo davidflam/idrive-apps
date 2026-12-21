@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Keep every hour and minute visible in the full-screen clock, including
+wide combinations such as 00:00.
+
 On iDrive 7, use the six A–F buttons under **Diagnostics** while parked
 with the full-screen map active. They replace a selector that could be
 missing on the iX3. Compare the right card with the map, a test pattern

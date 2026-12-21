@@ -1384,6 +1384,7 @@ test('dashboard: every theme shows the weekday, full date and time together acro
         makeText: fakeText, language: () => 'pt-BR', setInterval: timers.setInterval, clearInterval: timers.clearInterval,
         cover: fakeCover() });
     const glyphs = interGlyphs('TEXT'), font = Font.fromGlyphs(glyphs.line, glyphs.glyphs);
+    const digits = interGlyphs('SMALL'), clockFont = Font.fromGlyphs(digits.line, digits.glyphs);
     d.start();
     for (const theme of ['original', 'classic', 'premium', 'minimal']) {
         d.setTheme(theme);
@@ -1391,6 +1392,10 @@ test('dashboard: every theme shows the weekday, full date and time together acro
         const day = cr.layers[d._weekday.text.ref], date = layer('date'), time = layer('clock');
         assert(day.x >= 1457 && day.x + day.w <= time.x && day.y + day.h <= date.y);
         assert(date.y + date.h <= 720 && time.x + time.w < layer('temperature').x);
+        for (let minute = 0; minute < 24 * 60; ++minute) {
+            const label = clockText({ value: 0 }, minute * 60000).time;
+            assert(clockFont.measure(label, time.h, 0).width <= time.w, theme + ' ' + label);
+        }
         for (const lang of ['pt-BR', 'en', 'es-US', 'de', 'it', 'fr-CA']) {
             for (let i = 0; i < 7; ++i) {
                 const name = clockText({ value: 0 }, now + i * 86400000, lang).weekday;
@@ -1415,6 +1420,7 @@ test('dashboard: every theme shows the weekday, full date and time together acro
 
 test('dashboard: theme typography fits extreme readings and keeps the fixed black area clear', () => {
     const vehicle = fakeVehicle(), timers = fakeTimers();
+    vehicle.now = () => Date.UTC(2026, 11, 21, 20, 34);
     const values = { speed: 200, powerKw: -134, gear: 'B', consumption: 99.9, range: 999,
         temperature: -50, battery: 100, clock: 0, song: 'A very long title for the small panel\nA very long artist name',
         progress: { pos: 127, total: 369 } };
