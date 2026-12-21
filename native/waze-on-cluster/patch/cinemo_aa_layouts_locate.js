@@ -55,7 +55,7 @@
  * Node 8 on the unit, no dependencies. */
 'use strict';
 
-var E = require('./carplay_locate.js').elf;
+var E = require('./elf.js');
 var X86 = require('./x86_flow.js');
 
 var AA_CLASS = '17CinemoAndroidAuto', AA_IFACE = '18ICinemoAndroidAuto';

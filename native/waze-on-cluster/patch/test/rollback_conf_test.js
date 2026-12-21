@@ -63,17 +63,23 @@ function lines(text) {
     });
 }
 var KNOWN = {}, READS_FEATURES = {};
-RELEASES.forEach(function (v) {
-    var tag = 'waze-on-cluster@' + v;
-    KNOWN[v] = lines(git(['show', tag + ':native/waze-on-cluster/waze-on-cluster.conf'])).map(function (kv) { return kv[0]; });
-    var hits = '';
-    try {
-        hits = git(['grep', '-l', '-e', 'features.conf', '-e', 'features_file', tag, '--', 'native/waze-on-cluster',
-            'native/cluster-render', ':(exclude,glob)**/*.md', ':(exclude,glob)**/test/**']);
-    } catch (e) {
-        if (e.status !== 1) throw e;   /* 1: no match */
-    }
-    READS_FEATURES[v] = hits.trim();
+var configs = require('./history.js').batch(RELEASES.map(function (v) {
+    return 'waze-on-cluster@' + v + ':native/waze-on-cluster/waze-on-cluster.conf';
+}));
+RELEASES.forEach(function (v, i) { KNOWN[v] = lines(configs[i]).map(function (kv) { return kv[0]; }); });
+/* One git grep over every release that does not know both keys, which
+ * prints each match as <tag>:<path>. */
+var UNSURE = RELEASES.filter(function (v) { return !['hosted_vpp_scale', 'always_packed'].every(function (k) { return KNOWN[v].includes(k); }); });
+var hits = '';
+if (UNSURE.length) try {
+    hits = git(['grep', '-l', '-e', 'features.conf', '-e', 'features_file'].concat(UNSURE.map(function (v) { return 'waze-on-cluster@' + v; }),
+        ['--', 'native/waze-on-cluster', 'native/cluster-render', ':(exclude,glob)**/*.md', ':(exclude,glob)**/test/**']));
+} catch (e) {
+    if (e.status !== 1) throw e;   /* 1: no match */
+}
+hits.split('\n').filter(Boolean).forEach(function (l) {
+    var v = l.slice('waze-on-cluster@'.length, l.indexOf(':'));
+    READS_FEATURES[v] = (READS_FEATURES[v] ? READS_FEATURES[v] + '\n' : '') + l;
 });
 /* The releases that would refuse to start with this local conf, each with
  * the line it refuses. A release reads a local conf when its shipped conf
@@ -141,7 +147,7 @@ var ENV = Object.assign({}, process.env, {
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 var hookCode = null;   /* the last hook's exit code */
 function hook(which) {
-    var r = cp.spawnSync(process.execPath, [PATCHD, which], { encoding: 'utf8', env: ENV, timeout: 60000 });
+    var r = require('./fast_cli.js').hook(which, ENV, 60000);
     hookCode = r.status;
     return (r.stdout || '') + (r.stderr || '');
 }
@@ -229,7 +235,10 @@ var ON = 'hosted_vpp_scale = 1\nalways_packed = 1\n';
     var LOCAL0 = USER + 'always_packed = 1\n';
     set(LOCAL0, null);
     fs.mkdirSync(LOCAL + '.tmp');
+    var refusedDir = path.join(dir, 'refused');
+    ENV.WOC_PATCH_SOCK = path.join(refusedDir, 'patch.sock');
     out = hook('deactivate');
+    ENV.WOC_PATCH_SOCK = SOCK;
     ok('the local conf cannot be written: the removal refused, the local conf as it was',
         hookCode !== 0 && read(LOCAL) === LOCAL0 && /could not be moved/.test(out), hookCode + ' ' + out.slice(-300));
     fs.rmdirSync(LOCAL + '.tmp');
@@ -241,6 +250,9 @@ var ON = 'hosted_vpp_scale = 1\nalways_packed = 1\n';
     out = hook('activate');
     check('the move cut short between its writes', USER, null, out);
     fs.rmdirSync(FEATURES + '.tmp');
+    /* Check after the next hook so that an early reply cannot hide a
+     * removal continuing past the refusal. */
+    ok('a refused removal never creates its socket directory', !fs.existsSync(refusedDir));
 
     /* 5. A car with a local conf: the owner's settings (a target, a frame
      * rate), the app's map settings and an opt-in key, which releases up to

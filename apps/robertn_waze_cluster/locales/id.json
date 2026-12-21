@@ -165,6 +165,7 @@
     "See the next turn, distance and arrival time on the map during navigation.": "Saat navigasi aktif, panel menampilkan belokan berikutnya, jarak, dan waktu tiba.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Sembunyikan kartu belokan aplikasi. Petunjuk dari ponsel masih bisa muncul.",
     "Place directions on one line below your position, leaving the route ahead clear.": "Satu baris petunjuk di bawah panah membuat rute di depan tetap terlihat.",
+    "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Ubah ukuran kartu belokan kami. Tanpa petunjuk aktif, contoh ditampilkan selama 10 detik.",
     "Use two lines at the top of the map for the next turn and trip details.": "Dua baris di atas peta menunjukkan belokan berikutnya dan detail perjalanan.",
     "Let the iPhone app draw directions on a wider map. Some apps show no turn card.": "App iPhone menampilkan petunjuk di peta yang lebih lebar. Beberapa app tak menampilkan kartu belokan.",
     "Preview a turn on the cluster for 10 seconds to check the card position.": "Lihat contoh belokan di panel selama 10 detik untuk memeriksa posisi kartu.",

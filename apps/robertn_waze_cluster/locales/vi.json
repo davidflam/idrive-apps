@@ -165,6 +165,7 @@
     "See the next turn, distance and arrival time on the map during navigation.": "Khi dẫn đường, bảng đồng hồ hiển thị chỗ rẽ tiếp theo, khoảng cách và giờ đến.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Ẩn thẻ rẽ của ứng dụng. Chỉ dẫn từ điện thoại vẫn có thể xuất hiện.",
     "Place directions on one line below your position, leaving the route ahead clear.": "Chỉ dẫn nằm trên một dòng dưới mũi tên để bạn thấy rõ đường phía trước.",
+    "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Đổi kích thước thẻ rẽ của ứng dụng. Khi không có chỉ dẫn đang hoạt động, ví dụ xuất hiện trong 10 giây.",
     "Use two lines at the top of the map for the next turn and trip details.": "Hai dòng ở đầu bản đồ hiển thị chỗ rẽ tiếp theo và thông tin hành trình.",
     "Let the iPhone app draw directions on a wider map. Some apps show no turn card.": "Ứng dụng iPhone chỉ đường trên bản đồ rộng hơn. Một số ứng dụng không hiện thẻ rẽ.",
     "Preview a turn on the cluster for 10 seconds to check the card position.": "Xem ví dụ về một chỗ rẽ trên bảng đồng hồ trong 10 giây để kiểm tra vị trí thẻ.",

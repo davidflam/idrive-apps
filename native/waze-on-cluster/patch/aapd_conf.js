@@ -103,7 +103,8 @@ function srcCrop(card, dpi) {
 function numberSpans(text, unique) {
     var spans = {}, keys = {};
     var i = 0;
-    function ws() { while (i < text.length && /\s/.test(text[i])) i++; }
+    var space = /\s+/y;
+    function ws() { space.lastIndex = i; if (space.test(text)) i = space.lastIndex; }
     function str() {
         var start = ++i;
         while (text[i] !== '"') { if (text[i] === '\\') i++; i++; if (i >= text.length) throw new Error('unterminated string'); }
@@ -181,9 +182,23 @@ function wanted(codec, dpi, card, fps, wide) {
     return w;
 }
 
+/* Status, restore and plan compare the same original and edited texts.
+ * Keep only these two parsed layouts. The spans are private and read-only.
+ * Non-unique parsing for undo must never supply a layout for an edit. */
+var recent = [];
+function layout(text) {
+    for (var i = 0; i < recent.length; i++) if (recent[i].text === text) return recent[i].layout;
+    var l = parseLayout(text);
+    if (!l.err && typeof text === 'string' && text.length <= 65536) {
+        recent.unshift({ text: text, layout: l });
+        if (recent.length > 2) recent.pop();
+    }
+    return l;
+}
+
 /* The number spans, the 12.3 codec definition's key path and its name of
  * a text: { spans, codec, name } or { err }. */
-function layout(text) {
+function parseLayout(text) {
     var spans, k;
     try { spans = numberSpans(text, true); k = (JSON.parse(text).SCREENS || {}).KOMBI_DISPLAY; } catch (e) { return { err: 'not JSON (' + e.message + ')' }; }
     var sup = k && k.CODEC_SUPPORTED && k.CODEC_SUPPORTED[SIZE];
@@ -251,14 +266,27 @@ function stockOriginal(text) {
     return out === text || edited(out, text) ? out : null;
 }
 
+function replaceNumbers(text, spans, keys, values) {
+    var parts = [], start = 0;
+    keys.sort(function (a, b) { return spans[a][0] - spans[b][0]; });
+    keys.forEach(function (k) {
+        parts.push(text.slice(start, spans[k][0]), values ? String(values[k]) : '#');
+        start = spans[k][1];
+    });
+    parts.push(text.slice(start));
+    return parts.join('');
+}
+
 /* `text` with each number at a key path of `w` replaced by its value in w
  * (a number, or a number's text written as it is). */
 function setNumbers(text, spans, w) {
     var keys = Object.keys(w);
-    keys.sort(function (a, b) { return spans[b][0] - spans[a][0]; });
-    var out = text;
-    keys.forEach(function (k) { out = out.slice(0, spans[k][0]) + String(w[k]) + out.slice(spans[k][1]); });
-    var check = numberSpans(out);
+    var out = replaceNumbers(text, spans, keys, w);
+    // The source passed strict layout validation. Keep the validated
+    // output for status and undo, which read back the same configuration.
+    var parsed = layout(out);
+    if (parsed.err) throw new Error(parsed.err);
+    var check = parsed.spans;
     keys.forEach(function (k) { if (check[k][2] !== Number(w[k])) throw new Error('edit of ' + k + ' did not take'); });
     return out;
 }
@@ -289,12 +317,7 @@ function otherFile(cur, orig) {
     var a, b;
     try { a = numberSpans(cur); } catch (e) { return 'it is not JSON (' + e.message + ')'; }
     try { b = numberSpans(orig); } catch (e) { return 'its backup is not JSON (' + e.message + ')'; }
-    function masked(text, spans) {
-        var keys = Object.keys(spans).sort(function (x, y) { return spans[y][0] - spans[x][0]; }), out = text;
-        keys.forEach(function (k) { out = out.slice(0, spans[k][0]) + '#' + out.slice(spans[k][1]); });
-        return out;
-    }
-    if (masked(cur, a) !== masked(orig, b)) return 'its text differs outside the numbers';
+    if (replaceNumbers(cur, a, Object.keys(a)) !== replaceNumbers(orig, b, Object.keys(b))) return 'its text differs outside the numbers';
     var outside = Object.keys(a).filter(function (k) { return a[k][2] !== b[k][2] && k.indexOf(BLOCK) !== 0; });
     return outside.length ? outside[0] + ' differs' : null;
 }

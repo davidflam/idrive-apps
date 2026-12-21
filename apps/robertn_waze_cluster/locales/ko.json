@@ -165,6 +165,7 @@
     "See the next turn, distance and arrival time on the map during navigation.": "경로 안내 중 계기판 지도에 다음 회전, 거리, 도착 시간이 표시됩니다.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "앱의 회전 카드를 숨깁니다. 휴대폰에서 보내는 안내는 계속 표시될 수 있습니다.",
     "Place directions on one line below your position, leaving the route ahead clear.": "화살표 아래 한 줄로 안내를 표시해 앞쪽 경로를 가리지 않습니다.",
+    "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "앱의 회전 안내 카드 크기를 조절합니다. 활성 안내가 없으면 예시가 10초 동안 표시됩니다.",
     "Use two lines at the top of the map for the next turn and trip details.": "지도 상단 두 줄에 다음 회전과 여정 정보를 표시합니다.",
     "Let the iPhone app draw directions on a wider map. Some apps show no turn card.": "iPhone 앱이 더 넓은 지도에 길 안내를 표시합니다. 일부 앱은 회전 카드를 표시하지 않습니다.",
     "Preview a turn on the cluster for 10 seconds to check the card position.": "계기판에 회전 예시를 10초간 표시해 카드 위치를 확인합니다.",

@@ -165,6 +165,7 @@
     "See the next turn, distance and arrival time on the map during navigation.": "أثناء الملاحة، تعرض لوحة العدادات المنعطف التالي والمسافة ووقت الوصول.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "أخفِ بطاقة المنعطف الخاصة بالتطبيق. قد تظل إرشادات الهاتف ظاهرة.",
     "Place directions on one line below your position, leaving the route ahead clear.": "تظهر الإرشادات في سطر واحد أسفل السهم ليبقى الطريق أمامك واضحًا.",
+    "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "غيّر حجم بطاقة الانعطاف. عند عدم وجود إرشادات نشطة، يظهر مثال لمدة 10 ثوانٍ.",
     "Use two lines at the top of the map for the next turn and trip details.": "يظهر المنعطف التالي وتفاصيل الرحلة في سطرين أعلى الخريطة.",
     "Let the iPhone app draw directions on a wider map. Some apps show no turn card.": "يعرض تطبيق iPhone الاتجاهات على خريطة أوسع. بعض التطبيقات لا تعرض بطاقة المنعطف.",
     "Preview a turn on the cluster for 10 seconds to check the card position.": "تحقق من موضع البطاقة بعرض مثال لمنعطف على لوحة العدادات لمدة 10 ثوانٍ.",

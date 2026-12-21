@@ -4,8 +4,8 @@
  * an earlier release patched it in the file: waze-on-cluster 0.10.12, the
  * last release whose carplay_patch.js has `apply`, and 0.12.1, the last
  * whose aapd_patch.js has it. Each patch folder comes from its release tag
- * (fetched when missing) into a temporary folder, once per process, removed
- * at exit.
+ * (fetched when missing). A suite shares immutable release trees. A
+ * standalone invocation extracts just what it needs to a temporary folder.
  *
  *   var earlier = require('./earlier_patcher.js');
  *   earlier.script()             0.10.12's carplay_patch.js
@@ -33,6 +33,10 @@ var dirs = {};
 function patchDir(tag) {
     tag = tag || TAG;
     if (dirs[tag]) return dirs[tag];
+    if (process.env.WOC_HISTORY) {
+        var shared = require('./history.js').read().dirs[tag.split('@')[1]];
+        if (shared) return dirs[tag] = shared;
+    }
     if (!tags.has(tag)) {
         var why = tags.fetch(tag);
         if (!tags.has(tag)) throw new Error('earlier_patcher: no ' + tag + ' tag, and fetching it failed' + (why ? ': ' + why : ''));

@@ -96,6 +96,7 @@
  * - iDrive 8 (idrive8_hud): the HUD map alone, by default 85 % of the
  *   353x203 HUD, the status native for the cluster with the HUD's part as
  *   the HUD feed's, no layer on the cluster. */
+#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
@@ -229,7 +230,10 @@ struct Rig {
                         feed->offer_part(&spare, (uint64_t)now, part, now);
                     else
                         feed->offer(&spare, (uint64_t)now, now);
-                    offered = *frame;
+                    if (repeats)
+                        offered = *frame;
+                    else
+                        offered.clear();
                 }
                 if (watched) {
                     const bool changed = sampler.changed(frame->data());
@@ -1272,10 +1276,19 @@ struct OldRenderer {
     std::string targets = "map:1088x480,panel:1920x720";   /* its hello's */
     std::string backend = "id7";
 
+    static int nonblocking(int fd)
+    {
+        if (fd >= 0 && fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) < 0) {
+            close(fd);
+            return -1;
+        }
+        return fd;
+    }
+
     OldRenderer()
     {
         unlink(path.c_str());
-        lfd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+        lfd = nonblocking(socket(AF_UNIX, SOCK_STREAM, 0));
         sockaddr_un a{};
         a.sun_family = AF_UNIX;
         std::snprintf(a.sun_path, sizeof a.sun_path, "%s", path.c_str());
@@ -1292,7 +1305,7 @@ struct OldRenderer {
     void poll()
     {
         if (cfd < 0)
-            cfd = accept4(lfd, nullptr, nullptr, SOCK_NONBLOCK);
+            cfd = nonblocking(accept(lfd, nullptr, nullptr));
         if (cfd < 0)
             return;
         char buf[65536];
@@ -2043,6 +2056,20 @@ static void turn_card()
         for (const auto &kv : g->shown.buffers)
             pixels = pixels || kv.second.px == card;
     ok("turn card: its pixels in the map's scene", pixels);
+    r.feed->set_card(&card, kTurnCardW, kTurnCardH, TurnCardSetting::Top, 150);
+    r.pump(300, &f);
+    c = card_layer(&r);
+    ok("turn card: grows around top centre without changing the map",
+       c && c->params.sx == 1.5f && c->params.sy == 1.5f && c->params.px == 180 && c->params.py == 0 &&
+       c->params.rect.x == kTurnCardX && c->params.rect.y == kTurnCardTopY && r.st().state == "showing");
+    r.feed->set_card(&card, kTurnCardW, kTurnCardH, TurnCardSetting::Bottom, 75);
+    r.pump(300, &f);
+    c = card_layer(&r);
+    ok("turn card: shrinks around bottom centre", c && c->params.sx == 0.75f && c->params.sy == 0.75f && c->params.py == kTurnCardH);
+    r.feed->set_card(&card, kTurnCardW, kTurnCardH, TurnCardSetting::Bottom);
+    r.pump(300, &f);
+    c = card_layer(&r);
+    ok("turn card: and at 100% again", c && c->params.sx == 1 && c->params.sy == 1);
     m.distance = "150 m";
     std::vector<uint8_t> next;
     render_turn_card(m, &next);
@@ -2069,13 +2096,24 @@ static void turn_card()
     c = card_layer(&r);
     ok("turn card: and back at the top, two lines again",
        c && c->params.rect.y == kTurnCardTopY && c->params.rect.h == 56 && c->params.visible);
+    m.road = "North Circular Road / Great Cambridge Road";
+    std::vector<uint8_t> wide;
+    const unsigned w150 = render_turn_card(m, &wide, false, false, 150);
+    r.feed->set_card(&wide, w150, kTurnCardH, TurnCardSetting::Top, 150);
+    r.pump(300, &f);
+    c = card_layer(&r);
+    ok("turn card: at 150% a narrower picture, 450 px wide on the map, centred where it was",
+       c && c->params.rect.w == 300 && c->params.rect.h == 56 && c->params.sx == 1.5f &&
+           c->params.rect.x + c->params.px == 544 && c->params.rect.y == kTurnCardTopY);
     r.feed->set_stream(true, false, Picture::Blank);
     r.pump(300, &f);
     ok("turn card: no layer while the map is hidden", !card_layer(&r) && !r.feed->card_drawn() && r.st().state == "idle");
     r.feed->set_stream(true, false, Picture::Shown);
     r.pump(1500, &f);
     c = card_layer(&r);
-    ok("turn card: shown again with the map", c && c->params.visible && r.st().state == "showing");
+    ok("turn card: shown again with the map, at its size",
+       c && c->params.visible && r.st().state == "showing" && c->params.rect.w == 300 && c->params.rect.h == 56 &&
+       c->params.sx == 1.5f && c->params.rect.x + c->params.px == 544);
     /* The video stalls (no frame for stall_ms) with the card set: the card
      * goes, so nothing keeps the slot, which the map releases after its
      * linger; frames again bring both back. */
@@ -2143,6 +2181,14 @@ static void turn_card_full_panel()
     ok("turn card on the whole panel: compact below the arrow and above the band",
        c && c->params.visible && c->params.rect.y == 560 && c->params.rect.h == (int)kTurnCardLargeCompactH &&
            c->params.rect.y + c->params.rect.h == 608 && c->params.rect.x == 708 && c->params.rect.w == bw);
+    r.feed->set_card(&low, kTurnCardLargeW, kTurnCardLargeCompactH, TurnCardSetting::Bottom, 150);
+    r.pump(300, &f);
+    c = card_layer(&r);
+    const float scaled_top = c ? c->params.rect.y + c->params.py - c->params.py * c->params.sy : 999;
+    const float scaled_bottom = c ? scaled_top + c->params.rect.h * c->params.sy : 999;
+    ok("turn card on the whole panel: compact at 150% grows upward, still clear of the y=624 instrument band",
+       c && c->params.sy == 1.5f && c->params.py == kTurnCardLargeCompactH && scaled_top == 536 &&
+           scaled_bottom == 608 && scaled_bottom < 624);
     r.feed->set_card(&large, kTurnCardLargeW, kTurnCardLargeH, TurnCardSetting::Top);
     r.pump(300, &f);
     c = card_layer(&r);
@@ -2621,10 +2667,12 @@ int main()
            r.st().upload_reason.find("heartbeat replies silent") != std::string::npos);
     /* A minute of healthy upload raises it back to the ceiling, which the
      * status line leaves out. */
+    r.repeats = true;
     for (int s = 0; s < 62; s++) {
         r.svc->compositor().governor().activity(r.now);
         r.pump(1000, &f1);
     }
+    r.repeats = false;
     ok("back at the ceiling after healthy upload: the cap leaves the status line, its reason stays",
        r.st().upload_cap_kb == 5500 && r.st().page.find("upload cap") == std::string::npos &&
            r.st().upload_reason.find("raised from 5000 KB/s") == 0);
@@ -2708,6 +2756,7 @@ int main()
 
     Rig fz(true, 60000);
     fz.port.stock_map(0x100, 0x01000101);
+    fz.repeats = true;
     fz.pump(31000, &black, 65);   /* blank at 15 fps from the start */
     ok("blank at full rate from the start: frozen after 30 s, the slot never asked for",
        fz.st().state == "frozen" && fz.port.requests == 0 && !fz.map_layer()->params.visible);

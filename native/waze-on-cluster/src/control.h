@@ -20,14 +20,15 @@
  *                  {"cmd":"hud","hud_x":"-800".."800","hud_y":...}  where it is, from the centre
  *                  {"cmd":"hud","hud_keep_shown":"0"|"1"}  kept shown over BMW's pop-ups, or not
  *                  {"cmd":"guide","hide":0|1}  BMW's turn box hidden or not (guide_setting.h)
- *                  {"cmd":"turn_card","mode":"off"|"bottom"|"top"}  the turn card over the map (turn_card_setting.h)
+ *                  {"cmd":"turn_card_size","pct":75..150}  steps of 5; status turn_card_size_pct
+ *                  {"cmd":"turn_card","mode":"off"|"bottom"|"top"|"phone"}  the turn card (turn_card_setting.h)
+ *                  {"cmd":"maneuver","kind":...,"distance":...,"road":...,"exit":...,"if_idle":1}  what the card shows
+ *                  (turn_card.h's kinds; "exit": a roundabout's, in degrees; "if_idle": only while
+ *                  the navigation does not guide, card_choice.h); kind "none": nothing
  *                  {"cmd":"perf","stats":"0"|"1",
  *                  "adaptive":"0"|"1","profile":"0"|"1"|"2","gpu":"0"|"1",
  *                  "fixed_fps":"20"|"24"|"25"|"30","scale":"100"|"110"|"125"|"150"|"175"|"200"}  the map's performance techniques, any of
  *                  them (perf_setting.h)
- *                  mode may also be "phone" to use the phone's full CarPlay layout
- *                  {"cmd":"maneuver","kind":...,"distance":...,"road":...,"exit":...}  what the card shows
- *                  (turn_card.h's kinds; "exit": a roundabout's, in degrees); kind "none": nothing
  *                  {"cmd":"note","text":...}  a line for this tool's log, "app: <text>", which
  *                  Save logs collects (app_note.h: made safe, at most 30 a minute)
  *                  {"cmd":"acc","text":"{...}"}  one compact raw ACC JSON object for the

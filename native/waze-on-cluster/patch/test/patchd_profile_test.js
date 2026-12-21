@@ -23,12 +23,14 @@
 'use strict';
 var cp = require('child_process');
 var fs = require('fs');
-var net = require('net');
+var request = require('./patchd_request.js');
 var path = require('path');
 var tmp = require('./tmp.js');
 
 var PATCHD = path.join(__dirname, '..', 'patchd.js');
 var dir = tmp.dir();
+/* the cases up to the cut-short writes, and those from them on */
+var part = require('./part.js')(['earlier', 'later']);
 var SOCK = path.join(dir, 'sock', 'patch.sock');
 var CONF = path.join(dir, 'waze-on-cluster.local.conf');
 var STATE = path.join(dir, 'map.state.conf');
@@ -75,27 +77,7 @@ async function stop(signal) {
     await new Promise(function (resolve) { c.on('exit', resolve); });
 }
 
-/* Several requests on one connection, written at once; resolves to their replies. */
-function askAll(list) {
-    return new Promise(function (resolve, reject) {
-        var s = net.connect(SOCK), buf = '', replies = [];
-        s.setEncoding('utf8');
-        s.on('connect', function () { s.write(list.map(function (o) { return JSON.stringify(o) + '\n'; }).join('')); });
-        s.on('data', function (d) {
-            buf += d;
-            var i;
-            while ((i = buf.indexOf('\n')) >= 0) {
-                var m = null;
-                try { m = JSON.parse(buf.slice(0, i)); } catch (e) {}
-                buf = buf.slice(i + 1);
-                if (m && /-reply$/.test(m.ev)) replies.push(m);
-            }
-            if (replies.length === list.length) { s.end(); resolve(replies); }
-        });
-        s.on('error', reject);
-        setTimeout(function () { reject(new Error('no replies to ' + JSON.stringify(list))); }, 5000);
-    });
-}
+function askAll(list) { return request(SOCK, list); }
 function ask(obj) { return askAll([obj]).then(function (r) { return r[0]; }); }
 /* The settings the render reads: map.state.conf as key -> number, and its keys in order. */
 function state() {
@@ -140,7 +122,7 @@ function ok(name, cond, detail) {
 
 var A = 'a1b2c3d4-0000-4000-8000-000000000001', B = 'a1b2c3d4-0000-4000-8000-000000000002';
 
-(async function () {
+async function earlier() {
     await start();
     var first = fs.readFileSync(STATE, 'utf8');
     var r = await ask({ cmd: 'profile', id: A });
@@ -271,8 +253,8 @@ var A = 'a1b2c3d4-0000-4000-8000-000000000001', B = 'a1b2c3d4-0000-4000-8000-000
     ok('a corrupt profiles.json: a warning, the settings in effect are the shared ones, nothing written', r.ok && r.own === false &&
         r.changed === false && /WARNING: driver profiles: .* unreadable/.test(out) && fs.readFileSync(STATE, 'utf8') === before &&
         fs.readFileSync(PROFILES, 'utf8').indexOf('{"own"') === 0);
-    r = await ask({ cmd: 'status' }).catch(function () { return null; });
-    ok('patchd still answers', p.exitCode === null);
+    r = await ask({ cmd: 'profile', id: A });
+    ok('patchd still answers', r.ok && p.exitCode === null);
     r = await ask({ cmd: 'profile-own', id: A, on: 1 });
     ok('ticked again: a new profiles.json in place of the corrupt one', r.ok && r.own && await when(function () { return profiles().active === A; }));
     await stop();
@@ -303,7 +285,10 @@ var A = 'a1b2c3d4-0000-4000-8000-000000000001', B = 'a1b2c3d4-0000-4000-8000-000
         p.exitCode === null);
     await stop();
     fs.rmdirSync(PROFILES);
+}
 
+async function later() {
+    var r, pf, lines, i;
     /* A write cut short: no profile's own settings lost or swapped. A and B
      * each with their own (60 % and 40 %). */
     fs.writeFileSync(STATE, 'hud = 1\n');
@@ -497,7 +482,6 @@ var A = 'a1b2c3d4-0000-4000-8000-000000000001', B = 'a1b2c3d4-0000-4000-8000-000
     r = await ask({ cmd: 'profile', id: A });
     ok('back to A: kept shown, changed', r.ok && r.own && r.changed && r.settings.hud_keep_shown === 1 &&
         await when(function () { return state().hud_keep_shown === 1; }), JSON.stringify(r));
-
     /* The dashboard theme: part of the shared/own profile settings, but
      * never written to map.state.conf (older renderers parse numeric map
      * keys only). It survives patchd restarts and follows profile switches. */
@@ -527,11 +511,14 @@ var A = 'a1b2c3d4-0000-4000-8000-000000000001', B = 'a1b2c3d4-0000-4000-8000-000
         !/theme/.test(fs.readFileSync(STATE, 'utf8')), JSON.stringify(r));
     r = await ask({ cmd: 'theme', theme: 'unknown', profile: A, own: 1 });
     ok('an unknown dashboard theme is refused', !r.ok && r.reason === 'unknown dashboard theme');
-})().catch(function (e) {
+}
+
+(part.name === 'earlier' ? earlier() : later()).catch(function (e) {
     ok('no error: ' + e.message, false);
-}).then(function () {
+}).then(async function () {
     if (p) p.kill();
     try { fs.rmSync ? fs.rmSync(dir, { recursive: true, force: true }) : null; } catch (e) {}
     process.stdout.write(passed + '/' + total + ' passed\n');
     if (passed !== total) { process.stdout.write(out); process.exitCode = 1; }
+    if (!await part.others) process.exitCode = 1;
 });

@@ -38,14 +38,47 @@ fs.writeFileSync(path.join(bin, 'dmesg'), '#!/bin/sh\ncat ' + DMESG + ' 2>/dev/n
 var ENV = Object.assign({}, process.env, { PATH: bin + ':' + process.env.PATH, WOC_PROC_NET_DEV: DEV, WOC_WIFI_FILE: BAND,
     WOC_PATCH_LOGS_SOCK: path.join(dir, 'none.sock'), WOC_PING: 'true', WOC_STROKE: 'true', WOC_NETSTAT: 'true', WOC_JOURNALCTL: 'true' });
 
+// The filter tables exercise the real collector, scrubber and archive.
+// Only the full exports need unrelated probes and network diagnostics.
+var filters = path.join(dir, 'filters');
+fs.mkdirSync(filters);
+fs.writeFileSync(path.join(filters, 'node'), '#!/bin/sh\ncase "$2" in scrub|"$TEST_REPORT") exec "$TEST_NODE" "$@";; esac\n', { mode: 0o755 });
+function filterEnv(env, report) {
+    if (!process.env.WOC_SCANS) return env;
+    return Object.assign({}, env, { TEST_NODE: process.execPath, TEST_REPORT: report || '', PATH: filters + ':' + env.PATH });
+}
 function collect(file) {
     var out = path.join(dir, 'out-' + Date.now() + Math.random().toString(16).slice(2));
     fs.mkdirSync(out);
-    var archive = cp.execFileSync('sh', [SCRIPT, '-o', out], { env: ENV, encoding: 'utf8' }).trim();
+    var archive = cp.execFileSync('sh', [SCRIPT, '-o', out], { env: filterEnv(ENV), encoding: 'utf8' }).trim();
     cp.execFileSync('tar', ['-xzf', archive, '-C', out]);
     var name = path.basename(archive).replace(/\.tar\.gz$/, '');
     return fs.readFileSync(path.join(out, name, file || 'wifi.txt'), 'utf8');
 }
+
+/* the stand-in unit for logs_extra.js (WOC_LOGS_ROOT) */
+var U = path.join(dir, 'unit'), SNAP = path.join(dir, 'snapshot');
+function mk(rel, text) {
+    var f = path.join(U, rel);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, text);
+    return f;
+}
+/* aapd: a stand-in file, which the aapd patcher's status reads as no
+ * known build and prints the coding of */
+var AAPD = mk('usr/bin/aapd', 'not an aapd build\n');
+var XENV = Object.assign({}, ENV, { WOC_LOGS_ROOT: U, WOC_LOGS_SNAPSHOT: SNAP, WOC_BOOT_ID: path.join(U, 'boot_id'), WOC_AAPD: AAPD });
+
+/* The whole export and kombi-net.txt (their cases below) run in a process
+ * of their own, alongside the others. */
+var part = require('./part.js')(['local', 'net']);
+if (part.name === 'net') {
+    wholeExport();
+    kombiNet();
+    cp.execFileSync('rm', ['-rf', dir]);
+    return;
+}
+part.others.then(function (passed) { if (!passed) process.exitCode = 1; });
 
 var lines = [];
 for (var i = 0; i < 70; i++) lines.push('Nov 05 06:53:' + String(i % 60).padStart(2, '0') + '.000000 mgu kernel: DHCP[p2p-wlan0-1] - REQUEST [TX] ' + i);
@@ -177,13 +210,6 @@ console.log('ok   no band file, no P2P interface, no kernel line: each "(none)"'
 var SECRETS = ['ghp_FAKEtoken0123456789abcdefghijklmnop', 'hunter2-wifi-passphrase', 'BEGIN PRIVATE KEY', 'WBA8E9C50GK123456',
     'GK12345', '48.137154', '11.576124', 'CORE-DUMP-BYTES'];
 var VINS = ['WBA8E9C50GK123456', 'GK12345'];
-var U = path.join(dir, 'unit'), SNAP = path.join(dir, 'snapshot');
-function mk(rel, text) {
-    var f = path.join(U, rel);
-    fs.mkdirSync(path.dirname(f), { recursive: true });
-    fs.writeFileSync(f, text);
-    return f;
-}
 mk('usr/bin/carplay.woc-patch.json', '{"patched":true,"proven":true,"trial":false,"ino":5,"size":3484912,"mtime":1794170822000}\n');
 mk('usr/bin/aapd.woc-patch.json', '{"patched":false,"proven":true,"ino":6,"size":7367952,"mtime":1794170823000}\n');
 /* boot recovery's state with its log, and the services' last shutdown marks */
@@ -261,11 +287,6 @@ mk('etc/oap/someip/someip-interfaces.json', JSON.stringify({ version: 1, interfa
     'de.bmw.x.Resources': { methods: { getCoverImage: {} } },
     'de.bmw.infotainment.KombiIF': { fields: { statusShowTimeDate: { getter: { id: 1 } } } } },
     instanceIDs: { 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState': { HMI_CID: 1, HMI_FoMo_Left: 2 }, 'de.bmw.infotainment.KombiIF': { 1: 1 } } }));
-
-/* aapd: a stand-in file, which the aapd patcher's status reads as no
- * known build and prints the coding of */
-var AAPD = mk('usr/bin/aapd', 'not an aapd build\n');
-var XENV = Object.assign({}, ENV, { WOC_LOGS_ROOT: U, WOC_LOGS_SNAPSHOT: SNAP, WOC_BOOT_ID: path.join(U, 'boot_id'), WOC_AAPD: AAPD });
 var asRoot = process.getuid && process.getuid() === 0;
 if (!asRoot) {
     fs.mkdirSync(SNAP);
@@ -362,10 +383,10 @@ console.log('ok   the archive adds the patch records, aapd recovery, coding, aap
     fs.mkdirSync(hidden);
     fs.writeFileSync(path.join(hidden, 'ic_box_high'), '');
     fs.chmodSync(hidden, 0);
-    function archive(snap) {
+    function archive(snap, focused) {
         var out = fs.mkdtempSync(path.join(dir, 'out-as-user-'));
-        var a = cp.execFileSync('sh', [SCRIPT, '-o', out], { env: Object.assign({}, XENV, { PATH: ib + ':' + XENV.PATH,
-            WOC_LOGS_SNAPSHOT: snap, WOC_KOMBI: hidden }), encoding: 'utf8' }).trim();
+        var env = Object.assign({}, XENV, { PATH: ib + ':' + XENV.PATH, WOC_LOGS_SNAPSHOT: snap, WOC_KOMBI: hidden });
+        var a = cp.execFileSync('sh', [SCRIPT, '-o', out], { env: focused ? filterEnv(env, 'status') : env, encoding: 'utf8' }).trim();
         cp.execFileSync('tar', ['-xzf', a, '-C', out]);
         var d = path.join(out, path.basename(a).replace(/\.tar\.gz$/, ''));
         return function (n) { try { return fs.readFileSync(path.join(d, n), 'utf8'); } catch (e) { return null; } };
@@ -374,9 +395,9 @@ console.log('ok   the archive adds the patch records, aapd recovery, coding, aap
     var snap = path.join(dir, 'snapshot-as-user');
     fs.mkdirSync(snap);
     ['kombi high_4_1', 'kombi nicht_aktiv', 'kombi unexpected (the folder holds ["high_4_1","high_4_1.tmp"])',
-     'unreadable (/run/variant/kombi holds nothing)', 'unreadable (/run/variant/kombi unreadable)'].forEach(function (line) {
+     'unreadable (/run/variant/kombi holds nothing)', 'unreadable (/run/variant/kombi unreadable)'].forEach(function (line, i) {
         fs.writeFileSync(path.join(snap, 'coding.txt'), line + '\n');
-        var g = archive(snap);
+        var g = archive(snap, i > 0);
         assert.strictEqual(g('coding.txt'), line + '\n');
         assert.strictEqual(codingLine(g('aapd-status.txt')), line, g('aapd-status.txt'));
     });
@@ -492,7 +513,7 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
 /* The whole export from a stand-in unit: the tools' logs and the kept
  * journal holding identifiers, patchd answering on its logs socket; every
  * file of the archive scrubbed, patchd-logs.json and incidents.txt in it. */
-(function () {
+function wholeExport() {
     var R = path.join(dir, 'root2');
     function put(rel, text) { var f = path.join(R, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); }
     var IDS = ['WBA5R1C50KAB12345', 'AB12345', '4e:56:8d:d6:ba:f4', 'Alex Home WiFi', '203.0.113.77', 'Alex\'s iPhone', 'ghp_FAKEtoken0123456789abcdefghijklmnop'];
@@ -606,7 +627,7 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
     var listing = cp.execFileSync('tar', ['-tzf', archive], { encoding: 'utf8' }).trim().split('\n').map(function (l) { return l.replace(/^[^/]*\/?/, ''); }).filter(Boolean);
     assert.deepStrictEqual(listing, ['left-out.txt'], listing.join(' '));
     console.log('ok   a scrub out of time or missing: the archive holds only what was scrubbed, and says what is left out');
-})();
+}
 
 /* kombi-net.txt (logs_extra.js kombiNet), collected when Save logs runs: the
  * ping, strongSwan's associations and journal, the kernel's IPsec counters,
@@ -616,7 +637,7 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
  * vsomeipd journal read; not part of the snapshot taken when the Logs page
  * opens. Save logs not run by root asks patchd for it and writes patchd's
  * answer, scrubbed, into its folder; no patchd: said so. */
-(function () {
+function kombiNet() {
     function kombi(env) {
         return cp.execFileSync(process.execPath, ['-e', 'require(process.argv[1]).kombiNet(function (t) { process.stdout.write(t); })',
             path.join(CUR, 'logs_extra.js')], { env: env, encoding: 'utf8' });
@@ -665,6 +686,7 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
     var t0 = Date.now();
     var kh = kombi(Object.assign({}, XENV, NET, { WOC_NET_MS: '300' }));
     assert(/\(killed after 300 ms\)/.test(kh) && /AH SPIs: <spi>/.test(kh) && Date.now() - t0 < 10000, kh);
+    fs.writeFileSync(NET.WOC_PING, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     /* no such tools: said so */
     var kn = kombi(Object.assign({}, XENV,
         { WOC_PING: '/nonexistent/ping', WOC_STROKE: '/nonexistent/stroke', WOC_NETSTAT: '/nonexistent/netstat', WOC_JOURNALCTL: '/nonexistent/journalctl' }));
@@ -710,7 +732,7 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
     console.log('ok   kombi-net.txt: ping, IPsec associations and journal, IPsec counters, sockets to the cluster, vsomeipd\'s lines; ' +
         'fixed arguments, SPIs, keys and hex dumps left out, a hanging tool killed, a missing one said, a long journal read; ' +
         'not in the snapshot; from patchd at Save, scrubbed; no patchd said; a stopped collection kills its command');
-})();
+}
 
 /* The scrub's order: the samples last, newest first, so a scrub out of time
  * leaves out the oldest samples before anything else; 3 MiB of samples

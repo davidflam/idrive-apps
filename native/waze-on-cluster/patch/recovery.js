@@ -546,6 +546,16 @@ function tally(count, arm, end) {
     return { fails: count.fails, unknown: count.unknown + 1, why: 'ended with no record' };
 }
 
+function restoreReason(st, kind, crashThreshold, saved) {
+    /* A service with a crash threshold of its own (aapd) is restored at it
+     * when the last patched boot counted saw the service itself crash (also
+     * when the watcher retries a restore the boot step did not finish). */
+    var own = !!st.prev && !!st.prev.own && st.fails > 0;
+    var limit = own && crashThreshold ? Math.min(THRESHOLD[kind], crashThreshold) : THRESHOLD[kind];
+    if (saved && st.fails < limit) return null;
+    return own && crashThreshold ? 'crash' : 'boot';
+}
+
 /* ---- the restore ---- */
 
 /* / is read-only per /proc/mounts (the last `/` entry is the effective root). */
@@ -1018,12 +1028,14 @@ Recovery.prototype._stateUnlock = function () {
     if (readText(file) === String(process.pid)) { try { fs.unlinkSync(file); } catch (e) {} }
 };
 
+Recovery.prototype._readState = function () { return fs.readFileSync(this.statePath, 'utf8'); };
+
 /* read: the state file was read, or there is none. */
 Recovery.prototype._load = function () {
     this._stateLock();
     var read = false;
     try {
-        var st = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
+        var st = JSON.parse(this._readState());
         /* A state without unknown is 0.8.1's or older, counted by other
          * rules: its counts start again. */
         var legacy = !!st && typeof st === 'object' && !('unknown' in st);
@@ -1033,23 +1045,28 @@ Recovery.prototype._load = function () {
     return { fails: 0, unknown: 0, arm: null, prev: null, starts: null, ended: null, log: [], read: read };
 };
 
+Recovery.prototype._writeState = function (tmp, data) {
+    var dir = path.dirname(this.statePath);
+    try { fs.mkdirSync(dir, 0o755); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    var fd = fs.openSync(tmp, 'w', 0o644);
+    try {
+        fs.writeFileSync(fd, data);
+        fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, this.statePath);
+    try { fsyncPath(dir); } catch (e) { this._log('could not sync ' + dir + ': ' + e.message); }
+};
+
 /* Persist state atomically with full fsync durability on file and parent
  * directory. quiet: no line for it. false on error. */
 Recovery.prototype._save = function (st, quiet) {
     this._stateLock();
     /* The boot step, the watcher and patchd each write it: a temporary
      * file of each process's own, so no write lands in another's. */
-    var dir = path.dirname(this.statePath), tmp = this.statePath + '.tmp.' + process.pid, log = (st.log || []).slice(-LOG_MAX);
+    var tmp = this.statePath + '.tmp.' + process.pid, log = (st.log || []).slice(-LOG_MAX);
     function write(entries) {
-        var fd;
-        try { fs.mkdirSync(dir, 0o755); } catch (e) { if (e.code !== 'EEXIST') throw e; }
-        fd = fs.openSync(tmp, 'w', 0o644);
-        try {
-            fs.writeFileSync(fd, JSON.stringify({ fails: st.fails || 0, unknown: st.unknown || 0, arm: st.arm || null, prev: st.prev || null, starts: st.starts || null, ended: st.ended || null,
-                log: entries }) + '\n');
-            fs.fsyncSync(fd);
-        } finally { fs.closeSync(fd); }
-        fs.renameSync(tmp, this.statePath);
+        this._writeState(tmp, JSON.stringify({ fails: st.fails || 0, unknown: st.unknown || 0, arm: st.arm || null, prev: st.prev || null, starts: st.starts || null, ended: st.ended || null,
+            log: entries }) + '\n');
     }
     try {
         try { write.call(this, log); } catch (e) {
@@ -1065,7 +1082,6 @@ Recovery.prototype._save = function (st, quiet) {
         this._saveError = e.code;
         return false;
     }
-    try { fsyncPath(dir); } catch (e) { this._log('could not sync ' + dir + ': ' + e.message); }
     return true;
 };
 
@@ -1213,12 +1229,8 @@ Recovery.prototype._decide = function (cb) {
     }
     else if (inMem && !st.arm.inmem) { st.arm.inmem = true; dirty = true; }
     var saved = dirty ? this._save(st) : st.read;
-    /* A service with a crash threshold of its own (aapd) is restored at it
-     * when the last patched boot counted saw the service itself crash (also
-     * when the watcher retries a restore the boot step did not finish). */
-    var own = !!st.prev && !!st.prev.own && st.fails > 0;
-    var limit = own && t.crashThreshold ? Math.min(THRESHOLD[kind], t.crashThreshold) : THRESHOLD[kind];
-    if (saved && st.fails < limit) {
+    var why = restoreReason(st, kind, t.crashThreshold, saved);
+    if (!why) {
         /* In memory: the start is armed only now, once its record is saved. */
         var a = inMem ? this._arm(t.name) : null;
         if (a && !a.armed) this._log(t.name + ': not armed (' + a.why + '); it starts stock');
@@ -1228,7 +1240,7 @@ Recovery.prototype._decide = function (cb) {
     }
     /* why: 'crash' for a service its own crash restores (aapd), else
      * 'boot' (failed head-unit starts). */
-    this._restoreWith(st.fails, saved, cb, undefined, own && t.crashThreshold ? 'crash' : 'boot');
+    this._restoreWith(st.fails, saved, cb, undefined, why);
 };
 
 /* Restore at the threshold, (saved false) because the count could not be
@@ -1610,7 +1622,7 @@ Recovery.prototype.onShutdown = function (cb) {
 };
 
 module.exports = {
-    Recovery: Recovery, tally: tally, parseShow: parseShow, probeTargets: probeTargets, targets: targets, TARGETS: TARGETS, THRESHOLD: THRESHOLD, CRASH_THRESHOLD: CRASH_THRESHOLD,
+    Recovery: Recovery, tally: tally, restoreReason: restoreReason, parseShow: parseShow, probeTargets: probeTargets, targets: targets, TARGETS: TARGETS, THRESHOLD: THRESHOLD, CRASH_THRESHOLD: CRASH_THRESHOLD,
     RESTORE_BOUND_MS: RESTORE_BOUND_MS, BOOT_BOUND_MS: BOOT_BOUND_MS, BOOT_EXIT_MS: BOOT_EXIT_MS, CLOCK_WAIT_MS: CLOCK_WAIT_MS, CLOCK_FLOOR_MS: CLOCK_FLOOR_MS,
     restoreTarget: restoreTarget, repairModes: repairModes, freeInputRelays: freeInputRelays, serviceIds: serviceIds, AA_RELAYS_MS: AA_RELAYS_MS,
     PROVE_RETRY_MS: PROVE_RETRY_MS,
@@ -1643,6 +1655,9 @@ function runBoot(name) {
     }
     rec = new Recovery({ target: t, bootStep: true, restore: function (fails, cb, why) { restoreTarget(t, true, fails, cb, BOOT_LOCK_WAIT_MS, why); },
         repairModes: function (cb) { repairModes(t, BOOT_LOCK_WAIT_MS, cb); } });
+    /* startBoot can launch the remount before it returns. A stop from
+     * that point on must wait until the restore has finished. */
+    process.on('SIGTERM', function () { rec.whenRestored(exitBoot); });
     rec._bootMtimes = mtimes;
     function done(r) {
         log(t.name + ' boot check: ' + r.action + (r.patch ? ' (' + r.patch + ' patch, ' + r.fails + ' failed)' : '') +
@@ -1676,8 +1691,6 @@ function runBoot(name) {
             }, BOOT_CODING_WAIT_MS, BOOT_PLAN_MS);
         });
     });
-    /* A stop mid-restore lets the restore finish (it exits then). */
-    process.on('SIGTERM', function () { rec.whenRestored(exitBoot); });
 }
 
 /* A patch in memory whose plan is still to be made (inmem.js planFailed: a

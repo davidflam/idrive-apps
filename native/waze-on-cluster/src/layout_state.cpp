@@ -517,7 +517,12 @@ FileStamp stamp_file(const std::string &path, std::string *text)
     st.exists = true;
     st.ino = (uint64_t)sb.st_ino;
     st.size = (uint64_t)sb.st_size;
-    st.mtime_ns = (int64_t)sb.st_mtim.tv_sec * 1000000000 + sb.st_mtim.tv_nsec;
+#ifdef __APPLE__
+    const auto &modified = sb.st_mtimespec;
+#else
+    const auto &modified = sb.st_mtim;
+#endif
+    st.mtime_ns = (int64_t)modified.tv_sec * 1000000000 + modified.tv_nsec;
     if (text) {
         std::ifstream in(path, std::ios::binary);
         text->assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
@@ -553,6 +558,7 @@ bool make_layout_dir(const std::string &dir, const std::string &group, std::stri
     return true;
 }
 
+#ifdef __linux__
 int bind_view_socket(const std::string &path, const std::string &group, std::string *err)
 {
     struct sockaddr_un addr;
@@ -586,5 +592,6 @@ int bind_view_socket(const std::string &path, const std::string &group, std::str
     }
     return fd;
 }
+#endif
 
 }  // namespace woc

@@ -18,7 +18,7 @@
 'use strict';
 var cp = require('child_process');
 var fs = require('fs');
-var net = require('net');
+var request = require('./patchd_request.js');
 var path = require('path');
 var tmp = require('./tmp.js');
 
@@ -67,46 +67,13 @@ async function stop() {
     c.kill();
     await new Promise(function (resolve) { c.on('exit', resolve); });
 }
-/* Several requests on one connection, written at once; resolves to their replies. */
-function askAll(list) {
-    return new Promise(function (resolve, reject) {
-        var s = net.connect(SOCK), buf = '', replies = [];
-        s.setEncoding('utf8');
-        s.on('connect', function () { s.write(list.map(function (o) { return JSON.stringify(o) + '\n'; }).join('')); });
-        s.on('data', function (d) {
-            buf += d;
-            var i;
-            while ((i = buf.indexOf('\n')) >= 0) {
-                var m = null;
-                try { m = JSON.parse(buf.slice(0, i)); } catch (e) {}
-                buf = buf.slice(i + 1);
-                if (m && /-reply$/.test(m.ev)) replies.push(m);
-            }
-            if (replies.length === list.length) { s.end(); resolve(replies); }
-        });
-        s.on('error', reject);
-        setTimeout(function () { reject(new Error('no replies to ' + JSON.stringify(list))); }, 5000);
-    });
-}
+function askAll(list) { return request(SOCK, list); }
 function ask(obj) { return askAll([obj]).then(function (r) { return r[0]; }); }
 /* The status a new connection gets; statusNext: the next status after it. */
-function statusNow(next) {
-    return new Promise(function (resolve, reject) {
-        var s = net.connect(SOCK), buf = '', seen = 0;
-        s.setEncoding('utf8');
-        s.on('data', function (d) {
-            buf += d;
-            var i;
-            while ((i = buf.indexOf('\n')) >= 0) {
-                var m = null;
-                try { m = JSON.parse(buf.slice(0, i)); } catch (e) {}
-                buf = buf.slice(i + 1);
-                if (m && m.ev === 'status' && seen++ === (next ? 1 : 0)) { s.end(); resolve(m); return; }
-            }
-        });
-        s.on('error', reject);
-        setTimeout(function () { reject(new Error('no status')); }, 5000);
-    });
+async function statusNow(next) {
+    var seen = 0;
+    var replies = await request(SOCK, [], m => m.ev === 'status' && seen++ === (next ? 1 : 0));
+    return replies[0];
 }
 function statusNext() { return statusNow(true); }
 function state() {

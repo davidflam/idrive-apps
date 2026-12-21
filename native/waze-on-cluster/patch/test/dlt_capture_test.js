@@ -4,8 +4,11 @@
 var assert = require('assert'), fs = require('fs');
 var net = require('net'), path = require('path'), cp = require('child_process');
 var dir = require('./tmp.js').dir();
+/* The two halves of the lifecycle below, each against a fake daemon and a
+ * service of its own */
+var part = require('./part.js')(['earlier', 'later']);
 var helper = path.join(__dirname, '..', 'dlt_capture.js');
-var modeAt = [];
+var modeAt = [], holdRestore = null;
 var children = [], sockets = [], modes = [], levels = [], reqs = [], behavior = 'ok', tcp, level = 4, ctxDelay = 0, ctxReject = false, modeDelay = 0;
 // requests refused on top of behavior's, by their reqs entry
 var refuseIf = null;
@@ -125,15 +128,21 @@ async function closeTCP() {
     var old = tcp; tcp = null;
     await new Promise(function(r) { old.close(r); });
 }
-(async function() {
+var clientFD, ctrl, daemon;
+function follow(app, session) { return command({ cmd: 'follow', app: app, session: session }); }
+async function followOpen(app, session) {
+    var r; await until(async function() { r = await follow(app, session); return r.follow === 'open'; }); return r;
+}
+async function off() { var r; await until(async function() { r = await command('unfollow'); return r.follow === 'off'; }); return r; }
+async function setup() {
     fs.mkdirSync(env.WOC_DLT_PROC);fs.mkdirSync(path.join(env.WOC_DLT_PROC,'9'));
     fs.writeFileSync(path.join(env.WOC_DLT_PROC,'9','comm'),'dlt-daemon\n');
     fs.mkdirSync(path.join(env.WOC_DLT_PROC,'9','fd'));
-    var clientFD=path.join(env.WOC_DLT_PROC,'9','fd','10');
+    clientFD=path.join(env.WOC_DLT_PROC,'9','fd','10');
     fs.symlinkSync('/run/dlt-files/dltpipes/dlt99',clientFD);
     var reserve = net.createServer(); await listen(reserve, {host:'127.0.0.1',port:0});
     env.WOC_DLT_PORT = String(reserve.address().port);fs.mkdirSync(path.join(env.WOC_DLT_PROC,'net'));netState(false); await new Promise(function(r) { reserve.close(r); });
-    var ctrl = net.createServer(function(c) {
+    ctrl = net.createServer(function(c) {
         var buf = Buffer.alloc(0);
         c.on('error', function() {});
         c.on('data', async function(d) {
@@ -176,6 +185,7 @@ async function closeTCP() {
                 var mode = req[26]; modes.push(mode); reqs.push('mode ' + mode); modeAt.push([mode, Date.now()]);
                 if (behavior === 'hang' || (behavior === 'restore-hang' && mode !== 1)) return;
                 if (modeDelay) await delay(modeDelay);
+                if (mode === 0 && holdRestore) await holdRestore;
                 var rejectMode = behavior === 'reject' || (behavior === 'reject-on' && mode === 1) ||
                     (behavior === 'raise-and-restore-reject' && mode !== 1) || !!(refuseIf && refuseIf('mode ' + mode));
                 if (!rejectMode) {
@@ -190,7 +200,9 @@ async function closeTCP() {
     });
     await listen(ctrl, env.WOC_DLT_SOCKET);
     trace(2);
-    var daemon = spawn();
+}
+async function earlier() {
+    daemon = spawn();
     await until(function() { return fs.existsSync(path.join(env.WOC_CAPTURE_DIR,'control.sock')); });
     await command('status'); await delay(60); assert.deepStrictEqual(modes, [], 'startup/status must not toggle DLT');
     await command('start'); await until(function() { return state().state === 'open'; });
@@ -309,11 +321,6 @@ async function closeTCP() {
     console.log('ok ExecStopPost restores the default log level after SIGKILL');
 
     daemon = spawn(); await until(async function() { try { await command('status'); return true; } catch(e) { return false; } });
-    function follow(app, session) { return command({ cmd: 'follow', app: app, session: session }); }
-    async function followOpen(app, session) {
-        var r; await until(async function() { r = await follow(app, session); return r.follow === 'open'; }); return r;
-    }
-    async function off() { var r; await until(async function() { r = await command('unfollow'); return r.follow === 'off'; }); return r; }
     level = 0; records(RESUME); var from = reqs.length;
     var seen = await followOpen('carplay', 's1');
     assert.deepStrictEqual(reqs.slice(from), ['mode 1', 'info ACP', 'get', 'ctx ACP/CCIN 4', 'ctx ACP/CCLG 4']);
@@ -432,10 +439,20 @@ async function closeTCP() {
     assert(tries >= 2 && tries <= 6, 'put-backs tried by the backoff only, not per command: ' + tries);
     ctxReject = false; await off();
     console.log('ok repeated unfollows do not cut the backoff short (' + tries + ' tries in 1.2 s)');
-    modeDelay = 300; await command('start'); await until(function() { return state().state === 'open'; });
-    await command('stop'); await delay(100);
-    assert.strictEqual((await command('status')).follow, 'off', 'a window closing is no follow closing');
-    modeDelay = 0; await until(function() { return state().state === 'closed'; });
+    // Hold only the restore acknowledgement. Delaying the open consumes
+    // the capture window before we can observe it.
+    await command('start'); await until(function() { return state().state === 'open'; });
+    from = reqs.length;
+    var releaseRestore;
+    holdRestore = new Promise(function (resolve) { releaseRestore = resolve; });
+    try {
+        await command('stop');
+        await until(function() { return reqs.indexOf('mode 0', from) >= 0; });
+        seen = await command('status');
+        assert.strictEqual(seen.state, 'closing');
+        assert.strictEqual(seen.follow, 'off', 'a window closing is no follow closing');
+    } finally { holdRestore = null; releaseRestore(); }
+    await until(function() { return state().state === 'closed'; });
     console.log('ok a window that closes with no follow shows no follow closing');
 
     /* a restart of the followed app (a new session for it): its contexts
@@ -498,7 +515,9 @@ async function closeTCP() {
     for (var q = 1; q < backs.length; q++) assert(backs[q][1] - backs[q - 1][1] >= 50, 'one put-back a run, not two: ' + JSON.stringify(backs));
     behavior = 'ok'; await until(function() { return !state().owned; });
     console.log('ok one put-back of the mode a run');
-
+}
+async function later() {
+    var cleanup, seen, from;
     /* the window's bound on a monotonic clock: a step back of the wall clock does not keep it open */
     daemon.kill('SIGTERM'); await daemon.result;
     var STEP = path.join(dir, 'step'), PRE = path.join(dir, 'step.js');
@@ -610,17 +629,22 @@ async function closeTCP() {
 
     /* the default level put back at most once a run */
     function levelBacks() { return reqs.slice(from).filter(function (r) { return r === 'level 0'; }).length; }
+    async function checkLevelBack(why) {
+        // The service publishes the restore error only after the mode acknowledgement.
+        var result;
+        await until(function() { result = state(); return result.state === 'restore_failed' && !result.owned; });
+        assert.strictEqual(levelBacks(), 1, why + ': ' + JSON.stringify(reqs.slice(from)));
+        assert.strictEqual((result.error.match(/default log level not put back/g) || []).length, 1, result.error);
+    }
     await fresh(); level = 0;
     await command('start'); await until(function() { return state().state === 'open'; });
     await closeTCP(); behavior = 'restore-level-reject'; from = reqs.length;
-    await command('stop'); await until(function() { return !state().owned; }); await delay(300);
-    assert.strictEqual(levelBacks(), 1, 'a lost listener, then the end of the run: ' + JSON.stringify(reqs.slice(from)));
-    assert.strictEqual((state().error.match(/default log level not put back/g) || []).length, 1, state().error);
+    await command('stop');
+    await checkLevelBack('a lost listener, then the end of the run');
     await fresh(); level = 0; from = reqs.length;
     refuseIf = function (r) { return /^level/.test(r); };
-    await command('start'); await until(function() { return state().state !== 'open' && state().state !== 'opening'; }); await delay(300);
-    assert.strictEqual(levelBacks(), 1, 'a raise and its put-back failing, then the end of the run: ' + JSON.stringify(reqs.slice(from)));
-    assert.strictEqual((state().error.match(/default log level not put back/g) || []).length, 1, state().error);
+    await command('start');
+    await checkLevelBack('a raise and its put-back failing, then the end of the run');
     refuseIf = null;
     console.log('ok the default log level put back at most once a run');
 
@@ -689,9 +713,20 @@ async function closeTCP() {
     assert.deepStrictEqual(reqs.slice(from).filter(function (r) { return /^ctx/.test(r); }), ['ctx ACP/CCIN 4', 'ctx ACP/CCLG 4']);
     await off();
     console.log('ok the first follow after a restart raises its contexts again');
+    console.log('DLT capture lifecycle passed');
+}
+(async function() {
+    await setup();
+    if (part.name === 'earlier') await earlier();
+    else {
+        // the state the earlier half leaves
+        apps(); level = 0; records(RESUME);
+        daemon = spawn(); await until(async function() { try { await command('status'); return true; } catch(e) { return false; } });
+        await later();
+    }
     daemon.kill('SIGTERM'); await daemon.result;
     await new Promise(function(r) { ctrl.close(r); }); await closeTCP();
-    console.log('DLT capture lifecycle passed');
+    if (!await part.others) process.exitCode = 1;
 })().catch(function(err) { console.error(err.stack); process.exitCode=1; }).then(function() {
     children.forEach(function(c) { try { c.kill('SIGKILL'); } catch(e) {} });
     // This directory is exclusively created by this test.

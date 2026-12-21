@@ -60,7 +60,7 @@
  * lib(buf) -> { ok, reason, buildId, facts }. Node 8 on the unit, no dependencies. */
 'use strict';
 
-var E = require('./carplay_locate.js').elf;
+var E = require('./elf.js');
 var X86 = require('./x86_flow.js');
 
 /* The order the plan line carries the facts in (carplay_patch.js, wocpatch.c). */

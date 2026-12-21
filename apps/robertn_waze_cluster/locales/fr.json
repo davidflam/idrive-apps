@@ -165,6 +165,7 @@
     "See the next turn, distance and arrival time on the map during navigation.": "En guidage, le combiné affiche la prochaine manœuvre, la distance et l’heure d’arrivée.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Masquez la carte de manœuvre de l’appli. Le téléphone peut encore afficher ses indications.",
     "Place directions on one line below your position, leaving the route ahead clear.": "Les indications tiennent sur une ligne sous la flèche et laissent la route devant vous dégagée.",
+    "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Redimensionnez notre carte de manœuvre. Sans guidage actif, un exemple apparaît pendant 10 secondes.",
     "Use two lines at the top of the map for the next turn and trip details.": "La prochaine manœuvre et les détails du trajet occupent deux lignes en haut de la carte.",
     "Let the iPhone app draw directions on a wider map. Some apps show no turn card.": "L’appli de l’iPhone dispose d’une carte plus large. Certaines applis n’affichent pas les manœuvres.",
     "Preview a turn on the cluster for 10 seconds to check the card position.": "Un exemple s’affiche 10 secondes au combiné pour vérifier la position de la carte de manœuvre.",

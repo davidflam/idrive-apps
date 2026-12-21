@@ -72,7 +72,7 @@ struct Maneuver {
     int exit_deg = 0;
     std::string distance;   /* as shown: "200 m" */
     std::string road;       /* the road after the manoeuvre, or its description */
-    std::string arrival;    /* the arrival time at the destination, "HH:MM"; "" none */
+    std::string arrival;    /* the destination time in iDrive's format, "14:01" or "2:01 PM"; "" none */
     std::string remaining;  /* the time left to it, "12 min", "1 h 05"; only with arrival */
 
     bool operator==(const Maneuver &o) const
@@ -97,13 +97,16 @@ bool turn_card_theme(const std::string &name, TurnCardTheme *out);
 bool maneuver_kind(const std::string &name, Maneuver::Kind *out);
 
 /* The card's size: kTurnCardW x kTurnCardH, compact kTurnCardCompactH
- * high; large, the kTurnCardLarge ones. */
-void turn_card_size(bool compact, bool large, unsigned *w, unsigned *h);
+ * high; large, the kTurnCardLarge ones. Above 125%, the centre-map card's
+ * texture narrows so its scaled width stays within kTurnCardMaxW. */
+const unsigned kTurnCardMaxW = 450;
+void turn_card_size(bool compact, bool large, unsigned size_pct, unsigned *w, unsigned *h);
 
 /* The card for m as w * h * 4 bytes of RGBA (turn_card_size); compact, all
- * on one line; large, drawn 1.4 times as large. */
-void render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compact = false, bool large = false,
-                      TurnCardTheme theme = TurnCardTheme::Original);
+ * on one line; large, drawn with the 1.4-times fonts and geometry. Returns
+ * its actual texture width. */
+unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compact = false, bool large = false,
+                          unsigned size_pct = 100, TurnCardTheme theme = TurnCardTheme::Original);
 
 }  // namespace woc
 

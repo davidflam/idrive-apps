@@ -165,6 +165,7 @@
     "See the next turn, distance and arrival time on the map during navigation.": "Navigáláskor a műszerfalon látható a következő kanyar, a távolság és az érkezési idő.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Elrejti az alkalmazás kártyáját. A telefon saját útmutatásai továbbra is megjelenhetnek.",
     "Place directions on one line below your position, leaving the route ahead clear.": "Az utasítások a nyíl alatt egy sorban jelennek meg, így a hátralévő út látható marad.",
+    "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Méretezze át a kanyarodási kártyánkat. Aktív útmutatás nélkül 10 másodpercre megjelenik egy példa.",
     "Use two lines at the top of the map for the next turn and trip details.": "A térkép tetején két sorban látható a következő kanyar és az út adatai.",
     "Let the iPhone app draw directions on a wider map. Some apps show no turn card.": "Az iPhone appja szélesebb térképen mutatja az utat. Egyes appok nem adnak kanyarodási kártyát.",
     "Preview a turn on the cluster for 10 seconds to check the card position.": "Egy mintakanyar 10 másodpercre megjelenik a műszerfalon a kártya helyének ellenőrzéséhez.",

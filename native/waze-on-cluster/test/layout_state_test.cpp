@@ -99,6 +99,7 @@ int main()
             expect(parse_session(g, &s) != nullptr && !s.declared && s.areas.empty(), "session: a garbled one refused");
         }
     }
+#ifdef __linux__
     {
         /* a session file is its writer's only while it runs */
         std::ifstream in("/proc/self/comm");
@@ -108,6 +109,7 @@ int main()
                "runs_as: this process by its name only");
         expect(!runs_as(999999999, comm), "runs_as: no such process");
     }
+#endif
     {
         std::vector<CatalogueLayout> c;
         expect(parse_catalogue("woclayouts 1\ngen 0123456789abcdef\nlayout robertn_cluster/round 800 600 600 500 100 "
@@ -498,6 +500,7 @@ int main()
         unlink(path);
         expect(!stamp_file(path).exists && stamp_file(path) != b, "a removed file: gone");
     }
+#ifdef __linux__
     {
         /* the view socket: in place only once its mode is set */
         char dir[] = "/tmp/layout_sock_XXXXXX";
@@ -513,6 +516,7 @@ int main()
         unlink(path.c_str());
         rmdir(dir);
     }
+#endif
     if (failures) {
         fprintf(stderr, "layout_state_test: %d failures\n", failures);
         return 1;

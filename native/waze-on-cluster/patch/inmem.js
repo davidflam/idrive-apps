@@ -319,7 +319,7 @@ function planFailed(name, args, why, failed) {
 
 /* The GNU build-id of the file at f, or null. */
 function buildOf(f) {
-    try { return require('./carplay_locate.js').buildId(fs.readFileSync(f)) || null; } catch (e) { return null; }
+    try { return require('./elf.js').buildId(fs.readFileSync(f)) || null; } catch (e) { return null; }
 }
 
 /* Turns the patch off for later starts: the record enabled false with why

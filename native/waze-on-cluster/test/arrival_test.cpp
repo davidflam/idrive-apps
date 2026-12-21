@@ -48,7 +48,7 @@ std::vector<uint8_t> payload(uint8_t hour, uint8_t minute, uint8_t seconds = 0, 
             time_invalid, hour, minute, seconds};
 }
 
-std::string at(const std::vector<uint8_t> &p) { return arrival_time(p.data(), p.size()); }
+std::string at(const std::vector<uint8_t> &p) { return format_arrival(arrival_minute(p.data(), p.size()), false); }
 
 /* p with travelTime s */
 std::vector<uint8_t> travel(std::vector<uint8_t> p, uint32_t s)
@@ -79,9 +79,9 @@ int main()
     whole.insert(whole.end(), rest, rest + sizeof rest);
     ok("the rest of the struct after it: the same", at(whole) == "14:05");
 
-    ok("no payload: none", arrival_time(nullptr, 0).empty());
-    ok("one byte short of the fixed part: none", arrival_time(p.data(), p.size() - 1).empty());
-    ok("only the travel time: none", arrival_time(p.data(), 12).empty());
+    ok("no payload: none", arrival_minute(nullptr, 0) == -1);
+    ok("one byte short of the fixed part: none", arrival_minute(p.data(), p.size() - 1) == -1);
+    ok("only the travel time: none", arrival_minute(p.data(), 12) == -1);
     ok("time.invalid: none", at(payload(14, 5, 0, 1)).empty());
     ok("hour 24: none", at(payload(24, 0)).empty());
     ok("minute 60: none", at(payload(12, 60)).empty());
@@ -161,39 +161,70 @@ int main()
 
     /* the arrival time checked against the car's clock plus the time left */
     {
-        std::string t;
+        int t;
         int d = 0;
         ok("check: agrees (14:05:30 = 13:44:30 + 21 min): the payload's time",
-           check_arrival(p.data(), p.size(), NOW, &t, &d) == ArrivalCheck::Matches && t == "14:05" && d == 0);
+           check_arrival(p.data(), p.size(), NOW, &t, &d) == ArrivalCheck::Matches && t == 14 * 60 + 5 && d == 0);
         ok("check: 2 min off still agrees", check_arrival(p.data(), p.size(), NOW + 120, &t, &d) == ArrivalCheck::Matches &&
-                                                 t == "14:05" && d == -120);
+                                                 t == 14 * 60 + 5 && d == -120);
         ok("check: 2 min 1 s off: none", check_arrival(p.data(), p.size(), NOW + 121, &t, &d) == ArrivalCheck::Mismatch &&
-                                              t.empty() && d == -121);
+                                              t == -1 && d == -121);
         /* the car at 14:44:30 (UTC+1) and the phone's time in UTC: an hour off */
         ok("check: an hour off (a time zone): the car's clock plus the whole minutes left",
-           check_arrival(p.data(), p.size(), NOW + 3600, &t, &d) == ArrivalCheck::Corrected && t == "15:05" && d == -3600);
+           check_arrival(p.data(), p.size(), NOW + 3600, &t, &d) == ArrivalCheck::Corrected && t == 15 * 60 + 5 && d == -3600);
         ok("check: 5 h 30 min off, 1 min more (a half-hour zone, its slack): corrected",
            check_arrival(p.data(), p.size(), NOW - 5 * 3600 - 30 * 60 + 60, &t, &d) == ArrivalCheck::Corrected &&
-               t == "08:36" && d == 5 * 3600 + 30 * 60 - 60);
+               t == 8 * 60 + 36 && d == 5 * 3600 + 30 * 60 - 60);
         ok("check: 7 min off, no quarter hours: none", check_arrival(p.data(), p.size(), NOW + 420, &t, &d) == ArrivalCheck::Mismatch &&
-                                                          t.empty());
+                                                          t == -1);
         ok("check: 37 min off (between quarters): none", check_arrival(p.data(), p.size(), NOW + 37 * 60, &t, &d) == ArrivalCheck::Mismatch &&
-                                                            t.empty());
-        ok("check: the car's clock not known: none", check_arrival(p.data(), p.size(), -1, &t, &d) == ArrivalCheck::NoClock && t.empty());
+                                                            t == -1);
+        ok("check: the car's clock not known: none", check_arrival(p.data(), p.size(), -1, &t, &d) == ArrivalCheck::NoClock && t == -1);
         ok("check: no time left (travelTime 0): none", check_arrival(travel(p, 0).data(), p.size(), NOW, &t, &d) == ArrivalCheck::None &&
-                                                          t.empty());
+                                                          t == -1);
         const std::vector<uint8_t> nr = {0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0,
                                          1, 0, 0, 0, 0, 1, 0, 0, 0};
-        ok("check: the no-route default: none", check_arrival(nr.data(), nr.size(), NOW, &t, &d) == ArrivalCheck::None && t.empty());
+        ok("check: the no-route default: none", check_arrival(nr.data(), nr.size(), NOW, &t, &d) == ArrivalCheck::None && t == -1);
         /* past midnight: the car at 23:50:00, 20 min left, the phone's time 00:10 */
         const std::vector<uint8_t> late = travel(payload(0, 10, 0), 1200);
         ok("check: through midnight: agrees", check_arrival(late.data(), late.size(), 23 * 3600 + 50 * 60, &t, &d) == ArrivalCheck::Matches &&
-                                                   t == "00:10" && d == 0);
+                                                   t == 10 && d == 0);
         ok("check: through midnight an hour off: the car's clock plus the time left, past midnight",
-           check_arrival(late.data(), late.size(), 23 * 3600 + 50 * 60 - 3600, &t, &d) == ArrivalCheck::Corrected && t == "23:10" &&
+           check_arrival(late.data(), late.size(), 23 * 3600 + 50 * 60 - 3600, &t, &d) == ArrivalCheck::Corrected && t == 23 * 60 + 10 &&
                d == 3600);
         ok("check: NavController's rounding: the car's minute plus whole minutes left",
-           check_arrival(travel(p, 1290).data(), p.size(), NOW + 3600 + 59, &t, &d) == ArrivalCheck::Corrected && t == "15:06");
+           check_arrival(travel(p, 1290).data(), p.size(), NOW + 3600 + 59, &t, &d) == ArrivalCheck::Corrected && t == 15 * 60 + 6);
+    }
+
+    {
+        ArrivalShown a;
+        uint8_t units[] = {2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1};
+        ok("no units yet: the 24-hour clock", a.set(p.data(), p.size(), NOW) && a.time() == "14:05");
+        ok("12-hour clock: the same arrival while standing still",
+           !a.clock(NOW + 600) && a.units(units, sizeof units) && a.time() == "2:05 PM" && a.left() == "21 min");
+        ok("same format: no redraw", !a.units(units, sizeof units));
+        units[1] = 2;
+        ok("malformed units keep the format", !a.units(nullptr, 0) && !a.units(units, sizeof units - 1) &&
+                                              a.time() == "2:05 PM");
+        ok("back to 24-hour time without a new route update", a.units(units, sizeof units) && a.time() == "14:05");
+        a.clear();
+        units[1] = 1;
+        ok("units before a route: no arrival to redraw", !a.units(units, sizeof units) && a.time().empty());
+        for (int unknown : {0, 3, 255}) {
+            units[1] = unknown;
+            ok("default or unknown time unit: no change", !a.units(units, sizeof units));
+        }
+        ok("corrected arrival uses the car's hour and the saved format",
+           a.set(p.data(), p.size(), NOW - 6 * 3600) && a.time() == "8:05 AM" && a.left() == "21 min");
+        a.provider(1, 2);
+        const auto midnight = payload(0, 0);
+        ok("new provider and a late clock: midnight",
+           !a.set(midnight.data(), midnight.size(), -1) && a.clock(86400 - 1260) && a.time() == "12:00 AM");
+        const auto noon = payload(12, 0);
+        ok("noon", a.set(noon.data(), noon.size(), 12 * 3600 - 1260) && a.time() == "12:00 PM");
+        ok("mismatch: no arrival", a.set(p.data(), p.size(), NOW + 420) && a.time().empty());
+        units[1] = 2;
+        ok("a format change cannot bring back a rejected arrival", !a.units(units, sizeof units) && a.time().empty());
     }
 
     /* what the card shows across the navigation's changes */

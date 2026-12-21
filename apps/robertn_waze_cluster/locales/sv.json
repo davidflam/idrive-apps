@@ -165,6 +165,7 @@
     "See the next turn, distance and arrival time on the map during navigation.": "Under navigering visar kartan i kombiinstrumentet nästa sväng, avstånd och ankomsttid.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Dölj appens svängkort. Anvisningar från mobilen kan fortfarande visas.",
     "Place directions on one line below your position, leaving the route ahead clear.": "Anvisningarna ryms på en rad under pilen så att du ser rutten framför dig.",
+    "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Ändra storleken på vårt svängkort. Utan aktiva anvisningar visas ett exempel i 10 sekunder.",
     "Use two lines at the top of the map for the next turn and trip details.": "Två rader längst upp på kartan visar nästa sväng och reseinformation.",
     "Let the iPhone app draw directions on a wider map. Some apps show no turn card.": "Låt iPhone-appen visa vägen på en bredare karta. Vissa appar visar inget svängkort.",
     "Preview a turn on the cluster for 10 seconds to check the card position.": "Kontrollera svängkortets läge med en exempelsväng i kombiinstrumentet i 10 sekunder.",

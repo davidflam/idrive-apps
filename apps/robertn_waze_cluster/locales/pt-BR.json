@@ -175,6 +175,7 @@
     "See the next turn, distance and arrival time on the map during navigation.": "Durante a navegação, o painel mostra a próxima manobra, a distância e a hora de chegada.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Oculte o card de manobra do app. As instruções do celular ainda podem aparecer.",
     "Place directions on one line below your position, leaving the route ahead clear.": "As instruções ficam em uma linha sob a seta e deixam o trajeto à frente livre.",
+    "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Ajuste o tamanho do nosso cartão de manobra. Sem instruções ativas, um exemplo aparece por 10 segundos.",
     "Use two lines at the top of the map for the next turn and trip details.": "Duas linhas no topo do mapa mostram a próxima manobra e os dados da viagem.",
     "Let the iPhone app draw directions on a wider map. Some apps show no turn card.": "O app do iPhone mostra a rota em um mapa mais largo. Alguns apps não exibem o card de manobra.",
     "Preview a turn on the cluster for 10 seconds to check the card position.": "Confira a posição do card com uma manobra de exemplo no painel por 10 segundos.",

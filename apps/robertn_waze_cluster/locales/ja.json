@@ -165,6 +165,7 @@
     "See the next turn, distance and arrival time on the map during navigation.": "ルート案内中はメーターの地図に次の曲がり角、距離、到着時刻が表示されます。",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "アプリの案内カードを隠します。スマートフォンの案内は表示される場合があります。",
     "Place directions on one line below your position, leaving the route ahead clear.": "矢印の下に1行で案内を表示するので、進行方向の経路が見やすくなります。",
+    "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "アプリの案内カードのサイズを変更します。案内がないときは、サンプルを10秒間表示します。",
     "Use two lines at the top of the map for the next turn and trip details.": "地図の上部に次の曲がり角と行程の情報を2行で表示します。",
     "Let the iPhone app draw directions on a wider map. Some apps show no turn card.": "iPhoneのアプリが広い地図に経路を表示します。アプリによっては案内カードが表示されません。",
     "Preview a turn on the cluster for 10 seconds to check the card position.": "メーターに案内の例を10秒間表示し、カードの位置を確認できます。",

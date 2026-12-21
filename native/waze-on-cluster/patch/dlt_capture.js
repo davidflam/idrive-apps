@@ -171,10 +171,7 @@ function parseLogInfo(reply) {
     return apps;
 }
 
-/* The apps a follow names: CarPlay's and Android Auto's DLT app, each
- * checked by its description before its contexts change. Their Cinemo
- * contexts (by the context's description) carry Cinemo's lines. */
-var APPS = { carplay: { apid: 'ACP', desc: /carplay/i }, aapd: { apid: 'AAPD', desc: /android auto/i } };
+var APPS = require('./dlt_policy.js').apps;
 var CINEMO_CONTEXT = /^cinemo/i;
 
 /* One app's entry of get_log_info, or null when DLT does not list it; asked

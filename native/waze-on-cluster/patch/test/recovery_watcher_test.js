@@ -24,6 +24,7 @@ const crypto = require('crypto');
 const cp = require('child_process');
 const tmp = require('./tmp.js');
 const watcher = require('./watcher.js');
+const { inTurn } = require('./in_turn.js');
 
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -48,7 +49,7 @@ function synthetic(seed) {
 }
 
 const SYSTEMCTL = `#!/bin/sh
-D="$(dirname "$0")"
+D=\${0%/*}
 echo "$*" >> "$D/calls"
 case "$1" in
 show)
@@ -57,15 +58,25 @@ show)
     if [ -e "$D/stopping" ]; then printf 'ActiveState=active\\nJob=\\n\\nActiveState=inactive\\nJob=\\n'; else printf 'ActiveState=inactive\\nJob=\\n\\nActiveState=inactive\\nJob=\\n'; fi
     exit 0
   fi
+  while [ -e "$D/hold-probe" ]; do sleep 0.02; done
   first=1
   for u in "$@"; do
     case "$u" in -p) break;; esac
     [ $first = 1 ] || echo
     first=0
-    cat "$D/units/$u" 2>/dev/null
+    while IFS= read -r line; do
+      printf '%s\\n' "$line"
+      printf '%s\\n' "$line" >&3
+    done < "$D/units/$u" 3> "$D/units/$u.shown"
   done ;;
 is-system-running) if [ -e "$D/stopping" ]; then echo stopping; else echo running; fi ;;
-start) echo "$2" >> "$D/started"; if [ -e "$D/start-fails" ]; then echo "Job for $2 failed." >&2; exit 1; fi; [ -x "$D/on-start" ] && "$D/on-start" "$2" ;;
+start)
+  echo "$2" >> "$D/started"
+  if [ -e "$D/start-fails" ]; then echo "Job for $2 failed." >&2; exit 1; fi
+  if [ -f "$D/units/$2.next" ]; then
+    pid=$(sed -n 's/^MainPID=//p' "$D/units/$2.next") || exit 1
+    mkdir "$D/proc/$pid" && mv "$D/units/$2.next" "$D/units/$2" || exit 1
+  fi ;;
 esac
 exit 0
 `;
@@ -124,7 +135,13 @@ function world(impl, opts) {
     w.armed = (name) => fs.existsSync(p('run', (name || 'carplay') + '.env'));
 
     /* The unit as systemctl shows it. */
-    w.unit = (name, props) => fs.writeFileSync(p('units', name + '.service'), Object.keys(props).map((k) => k + '=' + props[k]).join('\n') + '\n');
+    function unit(props) {
+        return Object.keys(props).map((k) => k + '=' + props[k]).join('\n') + '\n';
+    }
+    function active(run, pid, start) {
+        return unit({ InvocationID: run, ExecMainStartTimestampMonotonic: start, MainPID: pid, ActiveState: 'active', Result: 'success',
+            ExecMainCode: '0', ExecMainStatus: '0', User: 'me', Group: 'mine' });
+    }
     /* A run of the service, its process in /proc running its file. */
     w.runs = (name, run, pid) => {
         const target = name === 'aapd' ? w.aapd : w.carplay, d = p('proc', String(pid)), st = fs.statSync(target);
@@ -135,17 +152,18 @@ function world(impl, opts) {
         fs.writeSync(mem, Buffer.from('2233', 'hex'), 0, 2, BASE + 0x10);
         fs.closeSync(mem);
         fs.writeFileSync(path.join(d, 'environ'), 'PATH=/bin\0' + (w.patchId[name] ? 'WOC_PATCH_ID=' + w.patchId[name] + '\0' : ''));
-        w.unit(name, { InvocationID: run, ExecMainStartTimestampMonotonic: '1000', MainPID: pid, ActiveState: 'active', Result: 'success', ExecMainCode: '0',
-            ExecMainStatus: '0', User: 'me', Group: 'mine' });
+        fs.writeFileSync(p('units', name + '.service'), active(run, pid, 1000));
         fs.writeFileSync(p('run', name + '.result'), JSON.stringify({ v: 1, pid, applied: true, edits: ['variant'] }) + '\n');
     };
     /* The run ends: its process gone, the unit as systemd leaves it. */
     w.ends = (name, run, pid, how) => {
-        cp.execFileSync('rm', ['-rf', p('proc', String(pid))]);
+        fs.rmSync(p('proc', String(pid)), { recursive: true, force: true });
         const end = { crash: ['failed', 'core-dump', '3', '11'], kill: name === 'aapd' ? ['failed', 'signal', '2', '9'] : ['inactive', 'success', '2', '9'],
             exit: ['inactive', 'success', '1', '0'] }[how];
-        w.unit(name, { InvocationID: run, ExecMainStartTimestampMonotonic: '1000', MainPID: 0, ActiveState: end[0], Result: end[1], ExecMainCode: end[2],
-            ExecMainStatus: end[3], User: 'me', Group: 'mine' });
+        const file = p('units', name + '.service');
+        fs.writeFileSync(file + '.end', unit({ InvocationID: run, ExecMainStartTimestampMonotonic: '1000', MainPID: 0,
+            ActiveState: end[0], Result: end[1], ExecMainCode: end[2], ExecMainStatus: end[3], User: 'me', Group: 'mine' }));
+        fs.renameSync(file + '.end', file);
     };
     /* carplay's patch in memory as patchd leaves it, and this boot armed
      * with it as the boot step leaves it (fields: proven, trial). */
@@ -202,11 +220,15 @@ function world(impl, opts) {
     w.mark = (name, text) => fs.writeFileSync(p('var', name === 'aapd' ? 'shutdown-aapd' : 'shutdown'), BOOT + ' ' + text + '\n');
     /* `systemctl start` runs the unit again as run, pid */
     w.onStart = (name, run, pid) => {
-        fs.writeFileSync(p('on-start'), `#!/bin/sh\n[ "$1" = "${name}.service" ] || exit 0\nnode -e ${JSON.stringify(`
-            var fs = require('fs'), d = ${JSON.stringify(dir)};
-            fs.writeFileSync(d + '/units/${name}.service', 'InvocationID=${run}\\nExecMainStartTimestampMonotonic=2000\\nMainPID=${pid}\\nActiveState=active\\nResult=success\\nExecMainCode=0\\nExecMainStatus=0\\nUser=me\\nGroup=mine\\n');
-            fs.mkdirSync(d + '/proc/${pid}');`)}\n`, { mode: 0o755 });
+        fs.writeFileSync(p('units', name + '.service.next'), active(run, pid, 2000));
     };
+    // A logged show request alone doesn't tell us which run it returned.
+    w.observed = (name, run, pid) => until(() => {
+        const shown = p('units', name + '.service.shown');
+        if (!fs.existsSync(shown) || !fs.existsSync(p('proc', String(pid)))) return false;
+        const lines = fs.readFileSync(shown, 'utf8').split('\n');
+        return lines.includes('InvocationID=' + run) && lines.includes('MainPID=' + pid) && lines.includes('ActiveState=active');
+    }, 5000, name + ' running as ' + run);
 
     w.out = '';
     w.start = () => {
@@ -214,13 +236,13 @@ function world(impl, opts) {
         w.child = cp.spawn(c.file, c.args, { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] });
         w.child.stdout.on('data', (d) => { w.out += d; });
         w.child.stderr.on('data', (d) => { w.out += d; });
-        w.exit = new Promise((r) => w.child.on('exit', (code, signal) => r({ code, signal })));
+        /* once its output is read too */
+        w.exit = new Promise((r) => w.child.on('close', (code, signal) => r({ code, signal })));
     };
     w.stop = async () => {
         w.child.kill('SIGTERM');
-        const r = await Promise.race([w.exit, sleep(10000).then(() => null)]);
-        if (!r) w.child.kill('SIGKILL');
-        return r;
+        const timer = setTimeout(() => w.child.kill('SIGKILL'), 10000);
+        try { return await w.exit; } finally { clearTimeout(timer); }
     };
     /* the watcher's first look at carplay */
     w.probed = (unit) => until(() => w.calls().some((c) => c.indexOf('show') === 0 && c.indexOf(unit || 'carplay.service') > 0 && /InvocationID/.test(c)), 8000, 'a probe');
@@ -310,12 +332,10 @@ test('a proven patch: the first crash starts carplay again, the second in the sa
     w.runs('carplay', 'run-1', 4001);
     w.onStart('carplay', 'run-2', 4002);
     w.start();
-    await w.probed();
-    await sleep(200);
+    await w.observed('carplay', 'run-1', 4001);
     w.ends('carplay', 'run-1', 4001, 'crash');
     await until(() => w.started().length === 1, 9000, 'the first start');
-    await until(() => w.calls().filter((c) => /^show carplay\.service .*InvocationID/.test(c)).length >= 3, 5000, 'the new run probed');
-    await sleep(200);
+    await w.observed('carplay', 'run-2', 4002);
     w.ends('carplay', 'run-2', 4002, 'crash');
     await until(() => { const r = w.record(); return r && r.enabled === false; }, 5000, 'turned off');
     await sleep(300);
@@ -420,9 +440,15 @@ test('the state file cannot be written: a crash turns the patch off at once', as
 test('a stop as it starts: it ends cleanly, the boot decision made or not begun', async (w) => {
     w.inmem({ proven: true, trial: false });
     w.runs('carplay', 'run-1', 4001);
+    // Stop both implementations before the first probe can mark the run
+    // as observed. The shutdown-state query must still be able to answer.
+    fs.writeFileSync(w.p('hold-probe'), '');
     w.start();
-    await until(() => w.calls().length > 0, 8000, 'the watcher started');
-    assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
+    try {
+        await w.probed();
+        assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
+    } finally { fs.unlinkSync(w.p('hold-probe')); }
+    assert.strictEqual(w.state('carplay').arm.ran, false);
     assert(w.armed() && w.record().enabled === true, 'nothing turned off');
 }, { sameLog: false });
 
@@ -454,7 +480,8 @@ test('aapd\'s patch in memory on trial: a healthy run records it proven and make
     await until(() => { const r = w.record('aapd'), s = w.state('aapd'); return r && r.proven === true && s && s.starts && s.starts.n === 0; }, 10000, 'proven, starts again quick');
     w.ends('aapd', 'run-a1', 5001, 'crash');
     await until(() => w.started().indexOf('aapd.service') >= 0, 8000, 'the start');
-    await sleep(300);
+    await w.observed('aapd', 'run-a2', 5002);
+    await until(() => w.state('aapd')?.starts?.n === 0, 8000, 'healthy stock restart resets the delay');
     assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
     const rec = w.record('aapd');
     assert(rec.enabled === false && rec.by === 'recovery' && rec.fails === 1 && rec.why === 'crash' && rec.future === 'kept', JSON.stringify(rec));
@@ -495,11 +522,12 @@ test('the state lock held by a live process is taken over after 2 s, by a dead o
     await w.probed();
     await sleep(200);
     const holder = cp.spawn('sleep', ['30']);
-    fs.writeFileSync(w.p('shm', 'boot-recovery.json.lock'), String(holder.pid));
+    /* taken as a holder takes it: not while the watcher holds it */
+    await until(() => { try { fs.writeFileSync(w.p('shm', 'boot-recovery.json.lock'), String(holder.pid), { flag: 'wx' }); return true; } catch (e) { return false; } }, 5000, 'the lock');
     w.ends('carplay', 'run-1', 4001, 'crash');
     await until(() => { const s = w.state('carplay'); return s && s.arm && s.arm.crashes === 1; }, 8000, 'the crash counted');
+    await until(() => /boot-recovery\.json\.lock held by \d+ for 2000 ms: taken over/.test(w.out), 8000, 'the takeover logged');
     holder.kill();
-    assert(/boot-recovery\.json\.lock held by \d+ for 2000 ms: taken over/.test(w.out), w.out);
     fs.writeFileSync(w.p('shm', 'aa-boot-recovery.json.lock'), '999999');
     assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
 }, { recmgr: false });
@@ -619,11 +647,11 @@ async function main() {
     if (impls.length < 2) console.log('note: WOC_WATCHER unset: recovery.js\'s watcher only');
     const only = process.env.TEST_ONLY;
     let failed = 0, ran = 0;
-    for (const c of cases.filter((x) => !only || x.name.indexOf(only) >= 0)) {
-        ran++;
+    async function run(c) {
         try {
-            const results = [];
-            for (const impl of impls) {
+            // Each implementation has its own files and fake services. Both
+            // must finish cleanup before the case reports, even after a failure.
+            const runs = await Promise.allSettled(impls.map(async impl => {
                 const w = world(impl, c.opts);
                 try { await c.fn(w); } catch (e) { throw new Error(impl.name + ": " + (e && e.message) + "\n--- its log:\n" + w.out); } finally {
                     if (w.child && w.child.exitCode === null && w.child.signalCode === null) w.child.kill('SIGKILL');
@@ -631,15 +659,21 @@ async function main() {
                 const o = outcome(w);
                 /* where the stop lands depends on how fast each starts: what it wrote must agree, not what it said */
                 if (c.opts && c.opts.sameLog === false) delete o.log;
-                results.push({ name: impl.name, outcome: o });
-            }
+                return { name: impl.name, outcome: o };
+            }));
+            const results = runs.map(run => {
+                if (run.status === 'rejected') throw run.reason;
+                return run.value;
+            });
             for (let i = 1; i < results.length; i++)
                 assert.deepStrictEqual(results[i].outcome, results[0].outcome, results[i].name + ' differs from ' + results[0].name);
-            console.log('ok   ' + c.name);
-        } catch (e) {
-            failed++;
-            console.log('FAIL ' + c.name + '\n     ' + (e && e.stack));
-        }
+            return null;
+        } catch (e) { return e; }
+    }
+    for await (const [c, error] of inTurn(cases.filter((x) => !only || x.name.indexOf(only) >= 0), run)) {
+        ran++;
+        if (error) failed++;
+        console.log(error ? 'FAIL ' + c.name + '\n     ' + (error && error.stack) : 'ok   ' + c.name);
     }
     if (!only) {
         try { const r = await starterDiesWithWatcher(); console.log('ok   the boot decision\'s Node process ends with a watcher killed outright: ' + r); ran++; }

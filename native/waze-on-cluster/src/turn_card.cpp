@@ -422,20 +422,21 @@ bool turn_card_theme(const std::string &name, TurnCardTheme *out)
     return false;
 }
 
-void turn_card_size(bool compact, bool large, unsigned *w, unsigned *h)
+void turn_card_size(bool compact, bool large, unsigned size_pct, unsigned *w, unsigned *h)
 {
-    *w = large ? kTurnCardLargeW : kTurnCardW;
+    *w = large || size_pct <= 125 ? (large ? kTurnCardLargeW : kTurnCardW) : kTurnCardMaxW * 100 / size_pct;
     *h = large ? (compact ? kTurnCardLargeCompactH : kTurnCardLargeH) : (compact ? kTurnCardCompactH : kTurnCardH);
 }
 
-void render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compact, bool large, TurnCardTheme theme)
+unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compact, bool large, unsigned size_pct,
+                          TurnCardTheme theme)
 {
-    unsigned cw, h;
-    turn_card_size(compact, large, &cw, &h);
-    rgba->assign((size_t)cw * h * 4, 0);
+    unsigned w, h;
+    turn_card_size(compact, large, size_pct, &w, &h);
+    rgba->assign((size_t)w * h * 4, 0);
     if (m.kind == Maneuver::None)
-        return;
-    Canvas c{rgba, cw, h};
+        return w;
+    Canvas c{rgba, w, h};
     /* the card's measures, in the card's own pixels: 1.4 times them on the
      * large one */
     const float scale = large ? (float)kTurnCardLargeW / kTurnCardW : 1.0f;
@@ -447,9 +448,9 @@ void render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compac
     /* the plate: dark, a little see-through, its corners rounded */
     const float rad = themed && theme == TurnCardTheme::Premium ? 13 : S(compact ? 10 : 12);
     for (int y = 0; y < (int)h; y++)
-        for (int x = 0; x < (int)cw; x++) {
+        for (int x = 0; x < (int)w; x++) {
             const float fx = x + 0.5f, fy = y + 0.5f;
-            const float cx = fx < rad ? rad : fx > cw - rad ? cw - rad : fx;
+            const float cx = fx < rad ? rad : fx > w - rad ? w - rad : fx;
             const float cy = fy < rad ? rad : fy > h - rad ? h - rad : fy;
             const float d = std::sqrt((fx - cx) * (fx - cx) + (fy - cy) * (fy - cy));
             const float inside = edge(rad - d);
@@ -457,12 +458,12 @@ void render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compac
                 c.blend(x, y, themed ? 5 : 16, themed ? 9 : 20, themed ? 14 : 28,
                         inside * (themed ? 0.98f : 0.88f));
             } else if (theme == TurnCardTheme::Premium) {
-                const float t = x / (float)(cw - 1);
+                const float t = x / (float)(w - 1);
                 c.blend(x, y, (uint8_t)(9 - 2 * t), (uint8_t)(48 - 26 * t), (uint8_t)(78 - 40 * t), inside * 0.97f);
                 if (inside > 0 && d > rad - 1.4f)
                     c.blend(x, y, 91, 186, 224, inside * 0.45f);
             } else {
-                const float nx = std::fabs((x + 0.5f) - cw / 2.0f) / (cw / 2.0f);
+                const float nx = std::fabs((x + 0.5f) - w / 2.0f) / (w / 2.0f);
                 const float fade = nx < 0.45f ? 0.94f : nx >= 1 ? 0 : 0.94f * (1 - nx) / 0.55f;
                 c.blend(x, y, 3, 11, 23, fade);
             }
@@ -473,10 +474,22 @@ void render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compac
      * the time in the distance's bold, the time left in grey (on the
      * second line; on the compact card after the time, where it fits). The
      * text left of the divider ends before it. No arrival time: no segment. */
-    const int text_end = (int)cw - S(12), gap = S(10);
+    const int text_end = (int)w - S(12), gap = S(10);
     int arrival_w = 0, left_w = 0;
-    const std::vector<CardRun> arrival = card_line(df, m.arrival, S(100), &arrival_w);
-    std::vector<CardRun> left = arrival.empty() ? std::vector<CardRun>() : card_line(rf, m.remaining, S(100), &left_w);
+    const size_t space = m.arrival.find(' ');
+    std::vector<CardRun> arrival = card_line(df, m.arrival.substr(0, space), S(100), &arrival_w);
+    /* AM/PM in the road font leaves room for the road and time left. */
+    if (space != std::string::npos) {
+        int suffix_w = 0;
+        arrival_w += S(4);
+        for (CardRun run : card_line(rf, m.arrival.substr(space + 1), S(40), &suffix_w)) {
+            run.x16 += arrival_w * 16;
+            arrival.push_back(run);
+        }
+        arrival_w += suffix_w;
+    }
+    std::vector<CardRun> left =
+        arrival.empty() ? std::vector<CardRun>() : card_line(rf, m.remaining, S(100), &left_w);
     auto divider = [&](int x, int y0, int y1) {
         for (int y = y0; y < y1; y++)
             c.blend(x, y, 96, 102, 112, 1);
@@ -514,7 +527,7 @@ void render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compac
             if (!left.empty())
                 draw_line(&c, left, text_end - left_w, base, 176, 182, 190);
         }
-        return;
+        return w;
     }
     draw_icon(&c, m, S(6), S(4), S(48));
     /* the text right of the arrow: the distance in bold on top, the road
@@ -534,6 +547,7 @@ void render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compac
         if (!left.empty())
             draw_line(&c, left, text_end - left_w, S(48), 176, 182, 190);
     }
+    return w;
 }
 
 }  // namespace woc

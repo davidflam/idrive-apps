@@ -38,6 +38,7 @@ const MAIN = {
     wocPacked: { image: 'cluster', text: 'Smoother map (experimental)' },
     wocGuide: { image: 'turn-box', text: "Hide BMW's turn box over the map. The app's turn card stays available." },
     wocTurnCard: TURN_CARD,
+    wocTurnCardSize: { image: TURN_CARD.image, text: 'Resize our turn card. When no directions are active, an example appears for 10 seconds.' },
     wocTurnCardCp: Object.assign({}, TURN_CARD, {
         choices: TURN_CARD.choices.concat(
             { label: 'From map app (CarPlay)', image: 'card-carplay', text: 'Let the iPhone app draw directions on a wider map. Some apps show no turn card.' })

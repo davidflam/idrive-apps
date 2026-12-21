@@ -13,7 +13,7 @@
 #                             AAPD_BINS, the Android Auto layouts' locator (CINEMO_AA_LIB), patchd patch/install activation/DLT/restart/driver profiles, the CarPlay
 #                             Wi-Fi band, capture, boot-recovery, journal keeper, logs
 #                             page, the logs archive and its firewall rule, unit tests,
-#                             every release's patcher and boot recovery against this one's patch,
+#                             rollback against the latest release (test-history for every release),
 #                             and the daemons' own tests and lints (cargo test, clippy)
 #   make test-x86             the C++ host tests built and run with the unit's toolchain
 #                             in Docker (x86-64: the SSE2 paths against their scalar twins)
@@ -94,59 +94,102 @@ CPP_TESTS += $(LINUX_TESTS)
 all: test
 
 # ---- host tests (no unit libraries) ---------------------------------------
-# The test binaries build in parallel, then the tests run at once, each its own
-# target (--output-sync keeps a test's lines together); rollback_test.js, the
-# longest, in parts (its --part I/N), one per entry of ROLLBACK_PART_IDS.
+# A single job pool for host builds and tests. Start long-running suites
+# alongside compilation. Only daemon clients need to wait for Cargo.
 ROLLBACK_PART_IDS = 0 1 2 3 4 5 6 7 8 9 10 11
 RUN_JOBS ?= $(JOBS)
+SYNC = $(if $(filter output-sync,$(.FEATURES)),--output-sync=target)
 
-test:
-	$(MAKE) -j$(JOBS) test-bin
-	$(MAKE) -j$(RUN_JOBS) --output-sync=target $(CPP_RUNS) $(NODE_RUNS) test-daemon
+.PHONY: test-history test-fast test-rollback
+HISTORY = latest
+test-history: override HISTORY = all
+test test-history:
+	$(NODE) patch/test/history.js $(HISTORY) - $(MAKE) -j$(RUN_JOBS) $(SYNC) run-daemon-tests $(INDEPENDENT) $(OTHER_RUNS)
 
+# Fast runs need the host executables before deciding which tests to reuse.
+CACHE_BINARIES = $(if $(filter-out cargo ../cluster-render,$(CARGO) $(CR)),,$(CPP_TESTS) $(if $(LINUX_TESTS),$(GLPROBE_HOST_LIB)))
+test-fast:
+	$(MAKE) -j$(JOBS) $(SYNC) daemons-host test-bin
+	HOST_TEST_BINARIES="$(CACHE_BINARIES)" HOST_TEST_TOOLS="$(CXX) $(CXXFLAGS)" $(NODE) patch/test/history.js fast $(DAEMON_BIN) $(MAKE) -j$(RUN_JOBS) $(SYNC) -o daemons-host $(COMBINED) test-daemon $(OTHER_RUNS)
+
+test-rollback:
+	$(NODE) patch/test/history.js $(HISTORY) - $(MAKE) -j$(RUN_JOBS) $(SYNC) $(ROLLBACK_RUNS)
+
+KIT_MAKE = -C $(CR) -f Makefile -f $(abspath test/kit.mk) BUILD=$(abspath $(BUILD))/kit CXX="$(HOST_CXX)"
 test-bin: $(CPP_TESTS)
-	$(MAKE) -C $(CR) test-kit-bin BUILD=$(abspath $(BUILD))/kit
+	$(MAKE) $(KIT_MAKE) test-kit-bin
 
 # The patchers, patchd and boot recovery under the umask an installer may
 # set (077): every file they replace keeps the mode its service needs.
-NODE_TESTS = locate permissions file_mode mutation undo rollback_conf patch patchd_patch patchd_activate \
-	patchd_hud patchd_cluster_size patchd_packed patchd_profile patchd_profile_write patchd_dlt patchd_reboot patchd_wifi patchd_view patchd_problem wifi_band projection dlt_capture capture_host recovery recovery_watcher recovery_boot \
-	recovery_lock recmgr_list inmem journal_keep journal_keep_native logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit coding patch_report cinemo_view_locate cinemo_layouts_locate \
-	layouts patchd_layouts cinemo_aa_layouts_locate conf
-NODE_RUNS = $(addprefix node-,$(NODE_TESTS)) $(addprefix node-rollback.,$(ROLLBACK_PART_IDS))
+# Make starts goals in this order: longest first by measured time, so the
+# pool ends on short tests. The recovery suites wait on real time and
+# start apart, with the journal keeper's between them.
+SLOW_TESTS = patchd_activate.coding patch aapd.socket aapd.hooks patchd_patch patchd_dlt patchd_activate.conflicts aapd.patcher \
+	dlt_capture collect_logs patchd_activate.migration patchd_profile capture_host patch_report recovery aapd.head-unit aapd.recovery \
+	journal_keep patchd_activate.install recovery_boot aapd_locate rollback_conf
+QUICK_TESTS = journal_keep_native recovery_watcher locate undo patchd_profile_write inmem logs patchd_hud patchd_cluster_size patchd_packed mutation conf patchd_view \
+	patchd_problem recovery_lock coding patchd_reboot permissions patchd_wifi patchd_layouts head_unit cinemo_aa_layouts_locate \
+	cinemo_view_locate logs_fw cinemo_layouts_locate units layouts wifi_band file_mode recmgr_list projection x86_flow
+ROLLBACK_RUNS = $(addprefix node-rollback.,$(ROLLBACK_PART_IDS))
+NODE_RUNS = $(filter node-%,$(COMBINED))
+# Keep the long native checks off the tail of the combined suite.
+COMBINED = $(addprefix node-,$(SLOW_TESTS)) run-map_feed run-linux run-packet_queue $(ROLLBACK_RUNS) $(addprefix node-,$(QUICK_TESTS))
+OTHER_RUNS = $(filter-out run-map_feed run-linux run-packet_queue,$(CPP_RUNS))
 
-test-node: $(DAEMONS_HOST)
-	$(MAKE) -j$(RUN_JOBS) --output-sync=target $(NODE_RUNS)
+# Make may leave a target with a pending prerequisite until it has
+# exhausted all independent goals. A submake shares the jobserver and can
+# start the watcher tests as soon as the binaries are available.
+DAEMON_RUNS = $(filter $(addprefix node-,$(DAEMON_TESTS)),$(NODE_RUNS))
+INDEPENDENT = $(filter-out $(DAEMON_RUNS),$(COMBINED))
+.PHONY: run-daemon-tests
+run-daemon-tests:
+	$(MAKE) daemons-host
+	$(MAKE) -o daemons-host $(DAEMON_RUNS) test-daemon
+
+test-node:
+	$(NODE) patch/test/history.js $(HISTORY) - $(MAKE) -j$(RUN_JOBS) $(SYNC) $(NODE_RUNS)
 
 # The daemons (daemon/, Rust): the tests that run the watcher or the journal
 # keeper run them, built for this host with the toolchain
 # daemon/rust-toolchain.toml pins (WOC_WATCHER, WOC_JOURNAL_KEEPER).
 CARGO        ?= cargo
-DAEMON_SRC    = daemon/Cargo.toml daemon/Cargo.lock daemon/rust-toolchain.toml $(wildcard daemon/src/*.rs daemon/src/bin/*.rs)
-DAEMONS_HOST  = $(BUILD)/cargo/host.stamp
-DAEMON_BIN    = $(abspath $(BUILD))/cargo/host/release
+DAEMON_BIN = $(abspath $(BUILD))/cargo/host/release
+# Host tools only. The release builds retain their own clean target trees.
+HOST_CARGO = RUSTC_WRAPPER="$(RUSTC_WRAPPER)" CARGO_TARGET_DIR=$(abspath $(BUILD))/cargo/host CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 $(CARGO)
+# Cargo and rustdoc need Make's jobserver descriptors open. A literal "+"
+# would also execute Cargo during dry runs, queries and touch-only builds.
+SHORT_FLAGS = $(filter-out -%,$(firstword $(MAKEFLAGS)))
+CARGO_JOBSERVER = $(if $(or $(findstring n,$(SHORT_FLAGS)),$(findstring q,$(SHORT_FLAGS)),$(findstring t,$(SHORT_FLAGS))),,+)
+.PHONY: daemons-host
+daemons-host:
+	$(CARGO_JOBSERVER)cd daemon && $(HOST_CARGO) build --release --locked
 
-$(DAEMONS_HOST): $(DAEMON_SRC)
-	cd daemon && CARGO_TARGET_DIR=$(abspath $(BUILD))/cargo/host $(CARGO) build --release --locked
-	touch $@
+test-daemon: daemons-host
+	$(CARGO_JOBSERVER)cd daemon && $(HOST_CARGO) test --release --locked
+	$(CARGO_JOBSERVER)cd daemon && $(HOST_CARGO) clippy --release --locked --all-targets -- -D warnings
 
-# The daemons' unit tests, and clippy with every warning an error.
-test-daemon: $(DAEMONS_HOST)
-	cd daemon && CARGO_TARGET_DIR=$(abspath $(BUILD))/cargo/host $(CARGO) test --release --locked
-	cd daemon && CARGO_TARGET_DIR=$(abspath $(BUILD))/cargo/host $(CARGO) clippy --release --locked --all-targets -- -D warnings
+DAEMON_TESTS = recovery recovery_boot recovery_watcher journal_keep journal_keep_native patchd_activate patchd_activate.coding units
+$(addprefix node-,$(DAEMON_TESTS)): daemons-host
+$(addprefix node-,$(DAEMON_TESTS)): WATCHER_ENV = WOC_WATCHER=$(DAEMON_BIN)/woc-recovery WOC_JOURNAL_KEEPER=$(DAEMON_BIN)/woc-journal
 
-WATCHER_ENV = WOC_WATCHER=$(DAEMON_BIN)/woc-recovery WOC_JOURNAL_KEEPER=$(DAEMON_BIN)/woc-journal
+# Only a completed test can leave a pass marker, even with make -k.
+record_pass = $(if $(WOC_PASSES),&& touch "$(WOC_PASSES)/$@")
+node-patchd_activate.%:
+	umask 077 && $(WATCHER_ENV) $(NODE) patch/test/patchd_activate_test.js $* $(record_pass)
 
-node-rollback.%: $(DAEMONS_HOST)
-	umask 077 && $(WATCHER_ENV) $(NODE) patch/test/rollback_test.js --part $*/$(words $(ROLLBACK_PART_IDS))
+node-aapd.%:
+	umask 077 && $(NODE) patch/test/aapd_test.js $* $(record_pass)
 
-node-%: $(DAEMONS_HOST)
-	umask 077 && $(WATCHER_ENV) $(NODE) patch/test/$*_test.js
+node-rollback.%:
+	umask 077 && $(NODE) $(ROLLBACK_NODE_FLAGS) patch/test/rollback_test.js --part $*/$(words $(ROLLBACK_PART_IDS)) $(record_pass)
+
+node-%:
+	umask 077 && $(WATCHER_ENV) $(NODE) patch/test/$*_test.js $(record_pass)
 
 CPP_RUNS = $(patsubst $(BUILD)/host/%_test,run-%,$(filter-out $(LINUX_TESTS),$(CPP_TESTS))) run-linux run-kit
 
 test-cpp: $(CPP_TESTS)
-	$(MAKE) -j$(RUN_JOBS) --output-sync=target $(CPP_RUNS)
+	$(MAKE) -j$(RUN_JOBS) $(SYNC) $(CPP_RUNS)
 
 run-rtp_h264: $(BUILD)/host/rtp_h264_test
 	$(BUILD)/host/rtp_h264_test test/data/stream15_start.rtp
@@ -158,7 +201,7 @@ run-linux: $(LINUX_TESTS)
 	$(if $(LINUX_TESTS),$(foreach t,$(filter %_test,$(LINUX_TESTS)),$(t) &&) sh test/glprobe/glprobe_test.sh $(BUILD)/host/glprobe/woc-glprobe $(BUILD)/host/glprobe,@echo 'refused_test, video_producer_test, glprobe_test: Linux only (make test-x86)')
 
 run-kit:
-	$(MAKE) -C $(CR) test-kit BUILD=$(abspath $(BUILD))/kit
+	$(MAKE) $(KIT_MAKE) woc-kit-runs
 
 test-x86:
 	$(DOCKER_IMAGE)
@@ -177,36 +220,14 @@ test-firmware:
 	@test -n "$(ROOTFS)" || { echo "set ROOTFS (a copy of the unit's root file system)"; exit 2; }
 	sh patch/test/firmware/run.sh "$(ROOTFS)"
 
-$(BUILD)/host/source_crop_test: test/source_crop_test.cpp src/source_crop.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/source_crop_test.cpp
-
-# The decoder against a fake MSDK and libva.
 DEC_SRC = test/decoder_test.cpp test/fake_msdk.cpp src/decoder_msdk.cpp src/nal_reader.cpp $(KIT)/yuv_atlas.cpp $(CR)/src/log.cpp
-$(BUILD)/host/decoder_test: $(DEC_SRC) test/fake_msdk.h src/decoder_msdk.h src/source_crop.h src/map_rect.h src/nal_reader.h src/bit_reader.h \
-		$(KIT)/yuv_atlas.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -I$(KIT) -I$(CR)/src -Iabi/include -o $@ $(DEC_SRC) -lpthread
-
-# The producer's picture pace against the fake MSDK, over its UDP source and FIFO.
 VP_SRC = test/video_producer_test.cpp test/fake_msdk.cpp src/video_producer.cpp src/decoder_msdk.cpp src/nal_reader.cpp \
          src/rtp_h264.cpp src/framing_probe.cpp src/sps_info.cpp src/stream_health.cpp src/freeze_watch.cpp \
          src/h264_source.cpp src/udp_source.cpp src/avb_source.cpp src/layout_state.cpp $(KIT)/yuv_atlas.cpp $(CR)/src/log.cpp
-$(BUILD)/host/video_producer_test: $(VP_SRC) $(wildcard src/*.h) test/fake_msdk.h $(KIT)/yuv_atlas.h $(KIT)/frame_clock.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -I$(KIT) -I$(CR)/src -Iabi/include -o $@ $(VP_SRC) -lpthread
-
-$(BUILD)/host/layout_state_test: test/layout_state_test.cpp src/layout_state.cpp src/layout_state.h src/source_crop.h src/turn_card_setting.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/layout_state_test.cpp src/layout_state.cpp
-
 # The decoder's layouts against the unit's software Media SDK (test/msdk_sw.cpp):
 # MFXSW names a folder with the unit's libmfxsw64.so (copies or links)
 # and libva.so.1 (its /usr/lib); built and run with the unit's toolchain in Docker.
 LSW_SRC = test/layout_sw_test.cpp test/msdk_sw.cpp src/decoder_msdk.cpp src/nal_reader.cpp $(KIT)/yuv_atlas.cpp $(CR)/src/log.cpp
-$(BUILD)/host/layout_sw_test: $(LSW_SRC) src/decoder_msdk.h src/source_crop.h src/nal_reader.h $(KIT)/yuv_atlas.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -I$(KIT) -I$(CR)/src -Iabi/include -o $@ $(LSW_SRC) -lpthread -ldl
 
 test-msdk-sw:
 	@test -n "$(MFXSW)" || { echo "set MFXSW (a folder with the unit's libmfxsw64.so and libva.so.1)"; exit 2; }
@@ -216,23 +237,6 @@ test-msdk-sw:
 		-w /w $(IMAGE) sh -c 'make -s BUILD=$(BUILD)/x86 CR=/cr CXX=g++ $(BUILD)/x86/host/layout_sw_test && \
 		LD_LIBRARY_PATH=/mfxsw $(BUILD)/x86/host/layout_sw_test test/data/layout_1920x720.h264'
 
-$(BUILD)/host/map_rect_test: test/map_rect_test.cpp src/map_rect.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/map_rect_test.cpp
-
-$(BUILD)/host/nal_reader_test: test/nal_reader_test.cpp src/nal_reader.cpp src/nal_reader.h src/bit_reader.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/nal_reader_test.cpp src/nal_reader.cpp
-
-$(BUILD)/host/rtp_h264_test: test/rtp_h264_test.cpp src/rtp_h264.cpp src/rtp_h264.h src/gap_settler.h src/nal_reader.cpp src/nal_reader.h \
-		src/bit_reader.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/rtp_h264_test.cpp src/rtp_h264.cpp src/nal_reader.cpp
-
-$(BUILD)/host/udp_probe_test: test/udp_probe_test.cpp src/framing_probe.cpp src/framing_probe.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/udp_probe_test.cpp src/framing_probe.cpp -lpthread
-
 # The map feed against the shared renderer's service on fake display
 # backends, over its socket, with the freeze watch driving it: every service
 # source but the units' backends, the starter and its main.
@@ -240,58 +244,13 @@ CR_CORE = $(filter-out $(addprefix $(CR)/src/,main.cpp rgb_worker.cpp settings.c
                          unit_idrive7.cpp ramses_dlt.cpp unit_idrive8.cpp graph_ramses27.cpp launch.cpp generation.cpp refused.cpp head_unit.cpp), \
           $(wildcard $(CR)/src/*.cpp)) $(wildcard $(KIT)/*.cpp)
 # Each of its sources compiles once, with its header dependencies.
-MF       = $(BUILD)/host/map_feed
-MF_FLAGS = $(CXXFLAGS) -Isrc -I$(KIT) -I$(CR)/include -I$(CR) -I$(CR)/src -isystem $(CR)/dcsm/third_party/vsomeip/interface
+OBJ      = $(BUILD)/host/obj
+HOST_FLAGS = $(filter-out -g,$(CXXFLAGS)) -Isrc -Iabi/include -I$(KIT) -I$(CR)/include -I$(CR) -I$(CR)/src -isystem $(CR)/dcsm/third_party/vsomeip/interface
 MF_SRC   = test/map_feed_test.cpp src/map_feed.cpp src/map_feeds.cpp src/turn_card.cpp src/card_font.cpp src/card_font_data.cpp src/card_font_large_data.cpp src/card_pack.cpp src/atlas_scale.cpp src/freeze_watch.cpp $(filter-out $(CR)/client/protocol.cpp,$(CR_CORE)) $(CR_SRC) \
            $(CR)/src/log.cpp
 
 # objects of sources in this tree under <dir>/, of the shared renderer's under <dir>/cr/
 objs = $(foreach s,$(1),$(if $(filter $(CR)/%,$(s)),$(patsubst $(CR)/%.cpp,$(2)/cr/%.o,$(s)),$(patsubst %.cpp,$(2)/%.o,$(s))))
-
-$(MF)/cr/%.o: $(CR)/%.cpp
-	@mkdir -p $(@D)
-	$(CXX) $(MF_FLAGS) -MMD -MP -c -o $@ $<
-
-$(MF)/%.o: %.cpp
-	@mkdir -p $(@D)
-	$(CXX) $(MF_FLAGS) -MMD -MP -c -o $@ $<
-
--include $(wildcard $(MF)/*/*.d $(MF)/cr/*/*.d)
-
-$(BUILD)/host/map_feed_test: $(call objs,$(MF_SRC),$(MF))
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
-
-$(BUILD)/host/sps_info_test: test/sps_info_test.cpp src/sps_info.cpp src/sps_info.h src/bit_reader.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/sps_info_test.cpp src/sps_info.cpp
-
-$(BUILD)/host/keyframe_wait_test: test/keyframe_wait_test.cpp src/keyframe_wait.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/keyframe_wait_test.cpp
-
-$(BUILD)/host/app_note_test: test/app_note_test.cpp src/app_note.h src/dash_stats.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/app_note_test.cpp
-
-$(BUILD)/host/acc_trace_test: test/acc_trace_test.cpp src/acc_trace.h
-	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/acc_trace_test.cpp
-
-$(BUILD)/host/picture_pace_test: test/picture_pace_test.cpp src/picture_pace.h $(KIT)/frame_clock.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -I$(KIT) -o $@ test/picture_pace_test.cpp
-
-$(BUILD)/host/freeze_watch_test: test/freeze_watch_test.cpp src/freeze_watch.cpp src/freeze_watch.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/freeze_watch_test.cpp src/freeze_watch.cpp
-
-$(BUILD)/host/alt_screen_test: test/alt_screen_test.cpp src/alt_screen.cpp src/alt_screen.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/alt_screen_test.cpp src/alt_screen.cpp
-
-$(BUILD)/host/glprobe_run_test: test/glprobe_run_test.cpp src/glprobe_run.cpp src/glprobe_run.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/glprobe_run_test.cpp src/glprobe_run.cpp
 
 # woc-glprobe built for this host against a stand-in libramses 19
 # (test/glprobe/fake_ramses19.cpp), for test/glprobe/glprobe_test.sh.
@@ -304,84 +263,55 @@ $(BUILD)/host/glprobe/woc-glprobe: src/glprobe.cpp $(CR)/src/ramses_dlt.cpp $(CR
 	$(CXX) $(CXXFLAGS) -I$(CR)/abi/include -I$(CR)/src -pthread -Wl,--dynamic-list=$(CR)/src/ramses_dlt.list -o $@ \
 		src/glprobe.cpp $(CR)/src/ramses_dlt.cpp $(CR)/src/log.cpp $(GLPROBE_HOST_LIB) -ldl
 
-$(BUILD)/host/packet_queue_test: test/packet_queue_test.cpp src/packet_queue.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/packet_queue_test.cpp -lpthread
-
-$(BUILD)/host/frame_timing_test: test/frame_timing_test.cpp src/frame_timing.h $(KIT)/frame_clock.h
-	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -I$(KIT) -o $@ test/frame_timing_test.cpp
-
-$(BUILD)/host/stream_health_test: test/stream_health_test.cpp src/stream_health.cpp src/stream_health.h $(CR)/src/log.cpp
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -I$(CR)/src -o $@ test/stream_health_test.cpp src/stream_health.cpp $(CR)/src/log.cpp -lpthread
-
-$(BUILD)/host/keyframe_ask_test: test/keyframe_ask_test.cpp src/keyframe_ask.cpp src/keyframe_ask.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/keyframe_ask_test.cpp src/keyframe_ask.cpp
-
-$(BUILD)/host/refused_test: test/refused_test.cpp src/refused.cpp src/refused.h src/control.cpp src/control.h \
-		$(CR)/src/config.cpp $(CR)/src/log.cpp
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -I$(CR)/src -o $@ test/refused_test.cpp src/refused.cpp src/control.cpp $(CR)/src/config.cpp \
-		$(CR)/src/log.cpp -lpthread
-
-$(BUILD)/host/guide_setting_test: test/guide_setting_test.cpp src/guide_setting.cpp src/guide_setting.h $(CR)/src/log.cpp
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -I$(CR)/src -o $@ test/guide_setting_test.cpp src/guide_setting.cpp $(CR)/src/log.cpp -lpthread
-
-$(BUILD)/host/gpu_trial_test: test/gpu_trial_test.cpp src/gpu_trial.h src/map_rect.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/gpu_trial_test.cpp
-
-$(BUILD)/host/perf_setting_test: test/perf_setting_test.cpp src/perf_setting.cpp src/perf_setting.h src/map_feed.h $(CR)/src/log.cpp
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -I$(CR)/src -I$(CR)/kit -I$(CR)/include -I$(CR) -o $@ test/perf_setting_test.cpp src/perf_setting.cpp $(CR)/src/log.cpp -lpthread
-
+# Every host test uses the same include order. Only the turn card test
+# embeds the absolute font directory; keep that define off shared objects.
 CARD_SRC = src/turn_card.cpp src/card_font.cpp src/card_font_data.cpp src/card_font_large_data.cpp src/card_pack.cpp
-# the road font's packs (card_pack.h) in this tree
 CARD_FONTS = -DWOC_FONTS='"$(abspath fonts)"'
+$(OBJ)/test/turn_card_test.o: HOST_FLAGS += $(CARD_FONTS)
+HOST_CXX := $(if $(shell command -v ccache 2>/dev/null),CCACHE_BASEDIR=$(abspath ..) ccache )$(CXX)
 
-$(BUILD)/host/turn_card_test: test/turn_card_test.cpp $(CARD_SRC) src/turn_card.h src/card_font.h src/card_pack.h src/card_choice.h src/turn_card_setting.cpp src/turn_card_setting.h $(CR)/src/log.cpp $(wildcard fonts/*.font)
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) $(CARD_FONTS) -Isrc -I$(CR)/src -o $@ test/turn_card_test.cpp $(CARD_SRC) src/turn_card_setting.cpp $(CR)/src/log.cpp -lpthread
+$(OBJ)/cr/%.o: $(CR)/%.cpp Makefile
+	@mkdir -p $(@D)
+	$(HOST_CXX) $(HOST_FLAGS) -MMD -MP -c -o $@ $<
+
+$(OBJ)/%.o: %.cpp Makefile
+	@mkdir -p $(@D)
+	$(HOST_CXX) $(HOST_FLAGS) -MMD -MP -c -o $@ $<
+
+-include $(wildcard $(OBJ)/*/*.d $(OBJ)/cr/*/*.d)
+
+# List only the sources each binary links. Compiler-generated .d files
+# track transitive includes, including headers in the sibling renderer.
+define host_test
+$(BUILD)/host/$(1)_test: $(call objs,$(2),$(OBJ))
+	$$(CXX) $$(CXXFLAGS) -o $$@ $$^ -lpthread $(3)
+endef
+
+HEADERS_ONLY = frame_timing app_note acc_trace gpu_trial source_crop map_rect keyframe_wait picture_pace packet_queue cluster_nav_view arrival aa_relays
+$(foreach t,$(HEADERS_ONLY),$(eval $(call host_test,$t,test/$(t)_test.cpp)))
+ONE_SOURCE = glprobe_run layout_state nal_reader sps_info freeze_watch alt_screen keyframe_ask route_box
+$(foreach t,$(ONE_SOURCE),$(eval $(call host_test,$t,test/$(t)_test.cpp src/$(t).cpp)))
+CONFIG_TESTS = map_state opt_in keys
+$(foreach t,$(CONFIG_TESTS),$(eval $(call host_test,$t,test/$(t)_test.cpp src/$(t).cpp $(CR)/src/config.cpp $(CR)/src/log.cpp)))
+$(eval $(call host_test,decoder,$(DEC_SRC)))
+$(eval $(call host_test,video_producer,$(VP_SRC)))
+$(eval $(call host_test,layout_sw,$(LSW_SRC),-ldl))
+$(eval $(call host_test,map_feed,$(MF_SRC)))
+$(eval $(call host_test,rtp_h264,test/rtp_h264_test.cpp src/rtp_h264.cpp src/nal_reader.cpp))
+$(eval $(call host_test,udp_probe,test/udp_probe_test.cpp src/framing_probe.cpp))
+$(eval $(call host_test,stream_health,test/stream_health_test.cpp src/stream_health.cpp $(CR)/src/log.cpp))
+$(eval $(call host_test,refused,test/refused_test.cpp src/refused.cpp src/control.cpp $(CR)/src/config.cpp $(CR)/src/log.cpp))
+$(eval $(call host_test,perf_setting,test/perf_setting_test.cpp src/perf_setting.cpp $(CR)/src/log.cpp))
+$(eval $(call host_test,guide_setting,test/guide_setting_test.cpp src/guide_setting.cpp $(CR)/src/log.cpp))
+$(eval $(call host_test,turn_card,test/turn_card_test.cpp $(CARD_SRC) src/turn_card_setting.cpp $(CR)/src/log.cpp))
+$(eval $(call host_test,guidance_hook,test/guidance_hook_test.cpp src/guidance_hook.cpp src/route_box.cpp))
+$(eval $(call host_test,atlas_scale,test/atlas_scale_test.cpp src/atlas_scale.cpp $(KIT)/yuv_atlas.cpp))
 
 # every kind of card as one picture (PAM) to look at, with or without an
 # arrival time: not a test
 $(BUILD)/host/turn_card_preview: tools/turn_card_preview.cpp $(CARD_SRC) src/turn_card.h src/card_font.h src/card_pack.h $(CR)/src/log.cpp
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) $(CARD_FONTS) -Isrc -I$(CR)/src -o $@ tools/turn_card_preview.cpp $(CARD_SRC) $(CR)/src/log.cpp -lpthread
-
-$(BUILD)/host/route_box_test: test/route_box_test.cpp test/event_payload.h src/route_box.cpp src/route_box.h src/guided_card.h src/turn_card.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/route_box_test.cpp src/route_box.cpp
-
-$(BUILD)/host/guidance_hook_test: test/guidance_hook_test.cpp test/event_payload.h src/guidance_hook.cpp src/guidance_hook.h src/route_box.cpp \
-		src/route_box.h src/turn_card.h src/card_guidance.h src/guided_card.h src/cluster_nav_view.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/guidance_hook_test.cpp src/guidance_hook.cpp src/route_box.cpp
-
-$(BUILD)/host/cluster_nav_view_test: test/cluster_nav_view_test.cpp src/cluster_nav_view.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/cluster_nav_view_test.cpp
-
-$(BUILD)/host/arrival_test: test/arrival_test.cpp src/arrival.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/arrival_test.cpp
-
-$(BUILD)/host/map_state_test: test/map_state_test.cpp src/map_state.cpp src/map_state.h $(CR)/src/config.cpp $(CR)/src/log.cpp
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -I$(CR)/src -o $@ test/map_state_test.cpp src/map_state.cpp $(CR)/src/config.cpp $(CR)/src/log.cpp -lpthread
-
-$(BUILD)/host/opt_in_test: test/opt_in_test.cpp src/opt_in.cpp src/opt_in.h $(CR)/src/config.cpp $(CR)/src/log.cpp
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -I$(CR)/src -o $@ test/opt_in_test.cpp src/opt_in.cpp $(CR)/src/config.cpp $(CR)/src/log.cpp -lpthread
-
-# the shipped waze-on-cluster.conf against the keys the program knows; run from
-# this directory (it reads the conf and src/)
-$(BUILD)/host/keys_test: test/keys_test.cpp src/keys.cpp src/keys.h $(CR)/src/config.cpp $(CR)/src/log.cpp
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -I$(CR)/src -o $@ test/keys_test.cpp src/keys.cpp $(CR)/src/config.cpp $(CR)/src/log.cpp -lpthread
 
 # ---- target binary (in Docker) --------------------------------------------
 target: daemons-target
@@ -424,37 +354,96 @@ $(T)/libwocpatch.so: preload/wocpatch.c preload/panel_layout.h
 test-preload:
 	$(DOCKER_IMAGE)
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w" -v "$(abspath $(CR)):/cr" -w /w $(IMAGE) \
-		make -s BUILD=$(BUILD)/x86 CR=/cr test-preload-in-docker
+		make -s -j$(JOBS) BUILD=$(BUILD)/x86 CR=/cr test-preload-in-docker
 
-test-preload-in-docker: $(BUILD)/preload/libwocpatch.so $(BUILD)/preload/libwocpatch-crash.so
-	gcc -std=gnu99 -O2 -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/target preload/test/target.c
-	gcc -std=gnu99 -O2 -fPIC -shared -o $(BUILD)/preload/libthread.so preload/test/thread.c -lpthread
-	gcc -std=gnu99 -O2 -fPIC -shared -o $(BUILD)/preload/libfstatfail.so preload/test/fstatfail.c -ldl
-	g++ -O2 -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/ifstream preload/test/ifstream.cpp
-	gcc -std=gnu99 -O2 -fPIC -shared -o $(BUILD)/preload/libcinemo.so preload/test/cinemo.c -lstdc++
-	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/guide preload/test/guide.c -ldl \
-		-L$(BUILD)/preload -lcinemo -lstdc++ -Wl,-rpath,'$$ORIGIN'
-	gcc -std=gnu99 -O2 -fPIC -shared -o $(BUILD)/preload/libkfcinemo.so preload/test/kf_cinemo.c -lstdc++
-	mkdir -p $(BUILD)/preload/bare
-	gcc -std=gnu99 -O2 -fPIC -shared -DKF_BARE -o $(BUILD)/preload/bare/libkfcinemo.so preload/test/kf_cinemo.c -lstdc++
-	gcc -std=gnu99 -O2 -fPIC -shared -o $(BUILD)/preload/libkfloop.so preload/test/kf_loop.c
-	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/keyframe preload/test/keyframe.c -ldl -lpthread \
-		-L$(BUILD)/preload -lkfcinemo -lkfloop -lstdc++ -Wl,-rpath,'$$ORIGIN'
-	gcc -std=gnu99 -O2 -Wall -Werror -fPIC -shared -Wl,--build-id -o $(BUILD)/preload/liblaycinemo.so preload/test/lay_cinemo.c -lpthread -lstdc++
-	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/layouts preload/test/layouts.c \
-		-L$(BUILD)/preload -llaycinemo -lkfloop -lstdc++ -lpthread -Wl,-rpath,'$$ORIGIN'
-	gcc -std=gnu99 -O2 -Wall -Werror -fPIC -shared -Wl,--build-id -o $(BUILD)/preload/libaalcinemo.so preload/test/aal_cinemo.c -lpthread -lstdc++
-	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/aal preload/test/aal.c \
-		-L$(BUILD)/preload -laalcinemo -lkfloop -lstdc++ -Wl,-rpath,'$$ORIGIN'
-	g++ -std=c++14 -O2 -fPIC -shared -isystem $(CR)/dcsm/third_party/vsomeip/interface -o $(BUILD)/preload/libvsomeip-standin.so preload/test/vsomeip.cpp
-	g++ -std=c++14 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -isystem $(CR)/dcsm/third_party/vsomeip/interface -o $(BUILD)/preload/someip \
-		preload/test/someip.cpp -L$(BUILD)/preload -lvsomeip-standin -Wl,-rpath,'$$ORIGIN'
-	gcc -std=gnu99 -O2 -Wall -Wextra -Werror -fno-optimize-sibling-calls -fPIC -shared -Wl,--build-id -o $(BUILD)/preload/libcinemocp.so preload/test/cinemo_cp.c -lpthread -ldl -lstdc++
-	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/view preload/test/view.c -ldl \
-		-L$(BUILD)/preload -lcinemocp -lstdc++ -Wl,-rpath,'$$ORIGIN'
-	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/view-kf preload/test/view.c -ldl \
-		-L$(BUILD)/preload -lcinemocp -Wl,--no-as-needed -lkfloop -Wl,--as-needed -lstdc++ -Wl,-rpath,'$$ORIGIN'
+PRELOAD_FIXTURES = target libthread.so libfstatfail.so ifstream libcinemo.so guide libkfcinemo.so bare/libkfcinemo.so libkfloop.so \
+    keyframe liblaycinemo.so layouts libaalcinemo.so aal libvsomeip-standin.so someip libcinemocp.so view view-kf
+test-preload-in-docker: $(BUILD)/preload/libwocpatch.so $(BUILD)/preload/libwocpatch-crash.so \
+    $(addprefix $(BUILD)/preload/,$(PRELOAD_FIXTURES))
 	sh preload/test/preload_test.sh $(abspath $(BUILD)/preload/libwocpatch.so) $(abspath $(BUILD)/preload/target) $(abspath $(BUILD)/preload/work)
+
+$(BUILD)/preload/target: preload/test/target.c Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -fPIE -pie -Wl,--build-id -o $@ $<
+
+$(BUILD)/preload/libthread.so: preload/test/thread.c Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -fPIC -shared -o $@ $< -lpthread
+
+$(BUILD)/preload/libfstatfail.so: preload/test/fstatfail.c Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -fPIC -shared -o $@ $< -ldl
+
+$(BUILD)/preload/ifstream: preload/test/ifstream.cpp Makefile
+	@mkdir -p $(@D)
+	g++ -O2 -fPIE -pie -Wl,--build-id -o $@ $<
+
+$(BUILD)/preload/libcinemo.so: preload/test/cinemo.c Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -fPIC -shared -o $@ $< -lstdc++
+
+$(BUILD)/preload/guide: preload/test/guide.c $(BUILD)/preload/libcinemo.so Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $@ $< -ldl  \
+		-L$(BUILD)/preload -lcinemo -lstdc++ -Wl,-rpath,'$$ORIGIN'
+
+$(BUILD)/preload/libkfcinemo.so: preload/test/kf_cinemo.c Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -fPIC -shared -o $@ $< -lstdc++
+
+$(BUILD)/preload/bare/libkfcinemo.so: preload/test/kf_cinemo.c Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -fPIC -shared -DKF_BARE -o $@ $< -lstdc++
+
+$(BUILD)/preload/libkfloop.so: preload/test/kf_loop.c Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -fPIC -shared -o $@ $<
+
+$(BUILD)/preload/keyframe: preload/test/keyframe.c $(BUILD)/preload/libkfcinemo.so $(BUILD)/preload/libkfloop.so Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $@ $< -ldl -lpthread  \
+		-L$(BUILD)/preload -lkfcinemo -lkfloop -lstdc++ -Wl,-rpath,'$$ORIGIN'
+
+$(BUILD)/preload/liblaycinemo.so: preload/test/lay_cinemo.c Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIC -shared -Wl,--build-id -o $@ $< -lpthread -lstdc++
+
+$(BUILD)/preload/layouts: preload/test/layouts.c $(BUILD)/preload/liblaycinemo.so $(BUILD)/preload/libkfloop.so Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $@ $<  \
+		-L$(BUILD)/preload -llaycinemo -lkfloop -lstdc++ -lpthread -Wl,-rpath,'$$ORIGIN'
+
+$(BUILD)/preload/libaalcinemo.so: preload/test/aal_cinemo.c Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIC -shared -Wl,--build-id -o $@ $< -lpthread -lstdc++
+
+$(BUILD)/preload/aal: preload/test/aal.c $(BUILD)/preload/libaalcinemo.so $(BUILD)/preload/libkfloop.so Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $@ $<  \
+		-L$(BUILD)/preload -laalcinemo -lkfloop -lstdc++ -Wl,-rpath,'$$ORIGIN'
+
+$(BUILD)/preload/libvsomeip-standin.so: preload/test/vsomeip.cpp Makefile
+	@mkdir -p $(@D)
+	g++ -std=c++14 -O2 -fPIC -shared -isystem $(CR)/dcsm/third_party/vsomeip/interface -o $@ $<
+
+$(BUILD)/preload/someip: preload/test/someip.cpp $(BUILD)/preload/libvsomeip-standin.so Makefile
+	@mkdir -p $(@D)
+	g++ -std=c++14 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -isystem $(CR)/dcsm/third_party/vsomeip/interface -o $@  $< \
+		-L$(BUILD)/preload -lvsomeip-standin -Wl,-rpath,'$$ORIGIN'
+
+$(BUILD)/preload/libcinemocp.so: preload/test/cinemo_cp.c Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -Wall -Wextra -Werror -fno-optimize-sibling-calls -fPIC -shared -Wl,--build-id -o $@ $< -lpthread -ldl -lstdc++
+
+$(BUILD)/preload/view: preload/test/view.c $(BUILD)/preload/libcinemocp.so Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $@ $< -ldl  \
+		-L$(BUILD)/preload -lcinemocp -lstdc++ -Wl,-rpath,'$$ORIGIN'
+
+$(BUILD)/preload/view-kf: preload/test/view.c $(BUILD)/preload/libcinemocp.so $(BUILD)/preload/libkfloop.so Makefile
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $@ $< -ldl  \
+		-L$(BUILD)/preload -lcinemocp -Wl,--no-as-needed -lkfloop -Wl,--as-needed -lstdc++ -Wl,-rpath,'$$ORIGIN'
 
 # A test build that aborts once it has applied: an armed start that crashes.
 $(BUILD)/preload/libwocpatch-crash.so: preload/wocpatch.c preload/panel_layout.h
@@ -572,13 +561,5 @@ $(T)/woc-glprobe: src/glprobe.cpp $(CR)/src/ramses_dlt.cpp $(CR)/src/ramses_dlt.
 	$(PYTHON) $(CR)/tools/ramses_abi.py check-imports $@ $(CR)/abi/libramses19.symbols
 	$(PYTHON) $(CR)/dcsm/tools/abi.py check $@ $(CR)/dcsm/abi/libvsomeip3.so.3.symbols   # loader, glibc/libstdc++ limits
 
-$(BUILD)/host/aa_relays_test: test/aa_relays_test.cpp src/aa_relays.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/aa_relays_test.cpp
-
 clean:
 	rm -rf $(BUILD)
-
-$(BUILD)/host/atlas_scale_test: test/atlas_scale_test.cpp src/atlas_scale.cpp src/atlas_scale.h $(KIT)/yuv_atlas.cpp $(KIT)/yuv_atlas.h
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -Isrc -I$(KIT) -o $@ test/atlas_scale_test.cpp src/atlas_scale.cpp $(KIT)/yuv_atlas.cpp -lpthread

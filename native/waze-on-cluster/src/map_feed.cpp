@@ -372,7 +372,8 @@ void MapFeed::make_layer()
     sync_card();
 }
 
-void MapFeed::set_card(const std::vector<uint8_t> *rgba, unsigned w, unsigned h, TurnCardSetting::Mode position)
+void MapFeed::set_card(const std::vector<uint8_t> *rgba, unsigned w, unsigned h, TurnCardSetting::Mode position,
+                       unsigned size_pct)
 {
     card_refused_ = false;
     if (position == TurnCardSetting::Off || !rgba || !w || !h || rgba->size() != (size_t)w * h * 4) {
@@ -415,6 +416,7 @@ void MapFeed::set_card(const std::vector<uint8_t> *rgba, unsigned w, unsigned h,
     card_w_ = w;
     card_h_ = h;
     card_position_ = position;
+    card_size_pct_ = size_pct;
     sync_card();
 }
 
@@ -456,14 +458,20 @@ void MapFeed::sync_card()
         lo.x = lo_.x + ((int)lo_.w - (int)lo.w) / 2;
         lo.y = bottom && whole_panel() ? kPanelCardBottomY : std::max(lo_.y + kPanelCardTop, kPanelCardMinY);
     } else {
-        lo.x = lo_.x + kTurnCardX;
+        lo.x = lo_.x + kTurnCardX + ((int)kTurnCardW - (int)lo.w) / 2;
         lo.y = lo_.y + (bottom ? kTurnCardBottomY : kTurnCardTopY);
     }
+    // Keep the horizontal centre and the edge nearest the cluster frame fixed.
+    lo.sx = lo.sy = card_size_pct_ / 100.0f;
+    lo.pivot = true;
+    lo.px = card_w_ / 2.0f;
+    lo.py = bottom ? card_h_ : 0;
     if (!card_layer_) {
         cr::ImageOptions io;
         io.w = card_w_;
         io.h = card_h_;
         io.fps = 5;
+        io.bilinear = true;   /* scaled by the owner's size */
         card_layer_ = client_.image(lo, io);
         if (!card_layer_) {
             card_refused_ = true;
@@ -474,7 +482,8 @@ void MapFeed::sync_card()
         log_info("render: turn card on %s, %ux%u at %d,%d", lo.target.c_str(), lo.w, lo.h, lo.x, lo.y);
         return;
     }
-    if (lo.x != card_lo_.x || lo.y != card_lo_.y || lo.w != card_lo_.w || lo.h != card_lo_.h) {
+    if (lo.x != card_lo_.x || lo.y != card_lo_.y || lo.w != card_lo_.w || lo.h != card_lo_.h ||
+        lo.sx != card_lo_.sx || lo.sy != card_lo_.sy || lo.px != card_lo_.px || lo.py != card_lo_.py) {
         card_lo_ = lo;
         client_.set(card_layer_, lo);
     }

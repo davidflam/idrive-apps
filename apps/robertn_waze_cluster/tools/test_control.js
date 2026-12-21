@@ -120,6 +120,32 @@ test('explicit capture and early stop follow capture status without applying a p
     c.close();
 });
 
+test('turn card size: range, immediate choice, phone mode and older tools', async (render) => {
+    const c = control();
+    c.open();
+    await until('size reported', () => c.turnCardSize() === 100);
+    assert(c.canSetTurnCardSize());
+    for (const step of [-1, 16, 1.5, '5']) c.setTurnCardSizeStep(step);
+    c.setTurnCardSizeStep(15);
+    assert.strictEqual(c.turnCardSize(), 150);
+    await until('150 acknowledged', () => render.turnCardSize === 150 && c._turnCardSizeAsked === null);
+    assert.strictEqual(render.count('turn_card_size'), 1, 'only the valid step sent');
+    c.setTurnCardSizeStep(0);
+    await until('75 acknowledged', () => render.turnCardSize === 75 && c._turnCardSizeAsked === null);
+    render.carplayCard = 1;
+    render.announce(render.state, render.reason);
+    await until('phone card', () => c.turnCard() === 'phone');
+    assert(!c.canSetTurnCardSize());
+    c.setTurnCardSizeStep(5);
+    assert.strictEqual(c.turnCardSize(), 75);
+    render.carplayCard = 0;
+    render.turnCardSize = null;
+    render.announce(render.state, render.reason);
+    await until('older tool', () => c.turnCardSize() === null);
+    assert(!c.canSetTurnCardSize());
+    c.close();
+});
+
 test('the turn card\'s line: what to set in the car while the render names a cluster setting as the cause; none otherwise or from a render without it',
     async (render) => {
         const c = control();

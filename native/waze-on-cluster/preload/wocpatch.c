@@ -4031,17 +4031,26 @@ static void __attribute__((format(printf, 1, 2))) view_say(const char *fmt, ...)
     errno = saved;
 }
 
-/* The state file, whole, in one write. */
-static void view_state(void) {
+/* A close notification from the last report can arrive during the next
+ * O_TRUNC. Check for a newly created empty file under the same mutex as
+ * the writes, without holding the state spinlock across file I/O. */
+static void view_state(int only_empty) {
+    static pthread_mutex_t writer = PTHREAD_MUTEX_INITIALIZER;
+    struct stat st;
     char out[300];
+    int saved = errno;
+    pthread_mutex_lock(&writer);
+    if (only_empty && (stat(vp.state, &st) < 0 || st.st_size != 0)) goto done;
     lock(&state_lock);
     int info = panels_info, dropped = panels_dropped;
     int n = snprintf(out, sizeof out, "wocviewstate 1\npid %ld\nhooks %s%s\npanels-info %s\npanels-dropped %d\nend\n", (long)getpid(),
                      view_why[0] ? "off " : "on", view_why, info < 0 ? "-" : info ? "1" : "0", dropped);
     unlock(&state_lock);
-    if (n <= 0 || n >= (int)sizeof out) return;
-    int saved = errno, fd = open(vp.state, O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW);
+    if (n <= 0 || n >= (int)sizeof out) goto done;
+    int fd = open(vp.state, O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW);
     if (fd >= 0) { (void)!write(fd, out, (size_t)n); close(fd); }
+done:
+    pthread_mutex_unlock(&writer);
     errno = saved;
 }
 
@@ -4051,7 +4060,7 @@ static void view_off(const char *why) {
     for (char *c = view_why; *c; c++) if (*c == '\n') *c = ' ';
     unlock(&state_lock);
     view_say("off: %s", why);
-    view_state();
+    view_state(0);
 }
 
 /* The settings file: 0 when it is whole and one of its forms; else -1,
@@ -4272,7 +4281,7 @@ static void *view_info(void *a, void *b, void *c) {
     panels_info = panels;
     panels_said = panels_dropped;
     unlock(&state_lock);
-    if (changed) view_state();
+    if (changed) view_state(0);
     return info;
 }
 
@@ -4301,7 +4310,7 @@ static void *view_thread(void *arg) {
                 int was = panels_dropped;
                 panels_dropped = panels_n = 0;
                 unlock(&state_lock);
-                if (was) view_state();
+                if (was) view_state(0);
             }
             __atomic_store_n(&view_colours, c, __ATOMIC_RELEASE);
             __atomic_store_n(&view_panels, p, __ATOMIC_RELEASE);
@@ -4326,8 +4335,7 @@ static void *view_thread(void *arg) {
         }
         if (ino < 0) reread = restate = 1;
         /* the state file made after carplay started (patchd's start): written now */
-        struct stat sst;
-        if (restate && stat(vp.state, &sst) == 0 && sst.st_size == 0) view_state();
+        if (restate) view_state(1);
         restate = 0;
         /* the session: started, another one, or lasting */
         int state = 0;
@@ -4495,7 +4503,7 @@ static void view_take(void *obj) {
     pthread_sigmask(SIG_SETMASK, &old, NULL);
     if (r != 0) view_say("no thread (%s): the colours apply at the next connection only", strerror(r));
     view_say("on: SetNightMode slot %d, /info at %p", slot, (void *)site);
-    view_state();
+    view_state(0);
 }
 
 /* The plan's cp-view line, once the plan is applied. */

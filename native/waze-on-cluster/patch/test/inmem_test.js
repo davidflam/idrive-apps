@@ -33,6 +33,16 @@ const tests = [];
 function test(name, fn, needsBin) { tests.push({ name, fn, needsBin }); }
 const P = inmem.paths('carplay');
 
+/* carplay_patch.js run on args: {status, stdout, stderr}. */
+const fast = require('./fast_cli.js');
+if (process.env.WOC_SCANS) fast.install(true);
+function patcher(args) {
+    const argv = [path.join(__dirname, '..', 'carplay_patch.js')].concat(args);
+    if (!process.env.WOC_SCANS) return cp.spawnSync(process.execPath, argv, { encoding: 'utf8' });
+    const r = fast.run(argv);
+    return { status: r.code, stdout: r.stdout, stderr: r.stderr };
+}
+
 function plan(args) {
     return new Promise((res, rej) => inmem.makePlan('carplay', ['--panel', 'high'].concat(args || []), 60000, (e, r) => e ? rej(e) : res(r)));
 }
@@ -50,7 +60,7 @@ test('a plan of the stock build: the record on trial, the overlay reads patched,
     assert(/^wocplan 1\nbuild-id 5de62156575d737391ea42254e778a97dbbb51f8\n/.test(text) && /\nend 11\n$/.test(text));
     assert(text.indexOf('edit variant 2ba4f0 ecf2f7ff bcf2f7ff\n') > 0, 'Edit 1 at its PATCH.md site');
     assert(text.indexOf('edit fps-1 ') < 0, 'Edit 7 not written: the max FPS stays stock');
-    const o = cp.execFileSync(process.execPath, [path.join(__dirname, '..', 'carplay_patch.js'), 'overlay', '--target', T, '--plan', P.plan], { encoding: 'utf8' });
+    const o = patcher(['overlay', '--target', T, '--plan', P.plan]).stdout;
     assert(/^variant:\s+PATCHED -> IC_HIGH/m.test(o) && /^selfstart:\s+SELF-START/m.test(o) && /^showui:\s+PATCHED/m.test(o) && /^fps:\s+ORIGINAL/m.test(o) && /^overlay:\s+ok$/m.test(o), o);
 }, true);
 
@@ -66,7 +76,7 @@ test('with Cinemo\'s CarPlay library located (CINEMO_CP_LIB): the plan carries t
         const p = inmem.parsePlan(fs.readFileSync(P.plan, 'utf8'));
         assert(!p.err && p.view && p.layouts && p.layouts.build === '7eaabb0fd9fdb8450394dea0a9367f46a2de9c59' && p.layouts.catalogue === '/var/opt/waze-on-cluster/layouts' &&
             p.layouts.run === '/run/waze-on-cluster/layouts' && p.layouts.view === '/run/waze-on-cluster/view.sock', JSON.stringify(p));
-        const o = cp.execFileSync(process.execPath, [path.join(__dirname, '..', 'carplay_patch.js'), 'overlay', '--target', T, '--plan', P.plan], { encoding: 'utf8' });
+        const o = patcher(['overlay', '--target', T, '--plan', P.plan]).stdout;
         assert(/^overlay:\s+ok$/m.test(o), o);
         const r2 = await plan(['--res', '1280x480']);
         assert.strictEqual(r2.v, 4, 'another size: the cp-view line alone, record v 4');
@@ -82,7 +92,7 @@ test('the plan of a patched file is refused; a changed file or plan is no longer
     const buf = fs.readFileSync(T);
     buf[0x2ba4f0] = 0xbc;
     fs.writeFileSync(T + '.patched', buf);
-    const r = cp.spawnSync(process.execPath, [path.join(__dirname, '..', 'carplay_patch.js'), 'plan', '--target', T + '.patched', '--panel', 'high', '--out', path.join(dir, 'x.plan')], { encoding: 'utf8' });
+    const r = patcher(['plan', '--target', T + '.patched', '--panel', 'high', '--out', path.join(dir, 'x.plan')]);
     assert.notStrictEqual(r.status, 0);
     assert(/pristine build/.test(r.stderr), r.stderr);
     const t = new Date(Date.now() - 5000);

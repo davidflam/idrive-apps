@@ -252,6 +252,10 @@ budget, with a slightly softer picture. Unticked, the default, nothing
 changes. It takes effect at the next head-unit start, and the row says
 "(after restart)" while the render runs the other choice. Not yet tried on
 a car.
+## 0.11.0
+
+Resize the turn card over the iDrive 7 map from 75% to 150%. Without
+directions, moving the size shows an example.
 
 ## 0.10.1
 

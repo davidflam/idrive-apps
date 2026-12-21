@@ -45,42 +45,58 @@ namespace woc {
 
 const size_t kArrivalFixedBytes = 26;
 
-/* The arrival time in a finalDestinationInfo payload as "HH:MM" (24-hour,
- * zero-padded), or "" when there is none to show: a payload shorter than
- * its fixed part, a Bool that is neither 0 nor 1 (laid out otherwise than
+/* Minutes since midnight in finalDestinationInfo, or -1 for no arrival:
+ * a short payload, a Bool that is neither 0 nor 1 (laid out otherwise than
  * read here), time.invalid set, an hour, minute or second out of range, or
  * a valid date with a month or day out of range. */
-inline std::string arrival_time(const uint8_t *p, size_t n)
+inline int arrival_minute(const uint8_t *p, size_t n)
 {
     if (!p || n < kArrivalFixedBytes)
-        return "";
+        return -1;
     if (p[12] > 1 || p[17] > 1 || p[22] != 0)
-        return "";
+        return -1;
     const unsigned hour = p[23], minute = p[24], seconds = p[25];
     if (hour > 23 || minute > 59 || seconds > 59)
-        return "";
+        return -1;
     if (p[17] == 0 && (p[20] < 1 || p[20] > 12 || p[21] < 1 || p[21] > 31))
+        return -1;
+    return hour * 60 + minute;
+}
+
+inline std::string format_arrival(int minute, bool twelve_hour)
+{
+    if (minute < 0)
         return "";
-    char out[8];
-    std::snprintf(out, sizeof out, "%02u:%02u", hour, minute);
+    const int hour = minute / 60;
+    char out[16];
+    if (twelve_hour)
+        std::snprintf(out, sizeof out, "%d:%02d %s", (hour + 11) % 12 + 1, minute % 60, hour < 12 ? "AM" : "PM");
+    else
+        std::snprintf(out, sizeof out, "%02d:%02d", hour, minute % 60);
     return out;
 }
 
 /* At most this much time left reads as sane: a few days. */
 const uint32_t kMaxTravelSeconds = 4 * 24 * 3600;
 
+inline uint32_t travel_seconds(const uint8_t *p, size_t n)
+{
+    if (!p || n < kArrivalFixedBytes)
+        return 0;
+    const uint32_t s = (uint32_t)p[8] << 24 | (uint32_t)p[9] << 16 | (uint32_t)p[10] << 8 | (uint32_t)p[11];
+    return s <= kMaxTravelSeconds ? s : 0;
+}
+
 /* The time left to the destination (travelTime, the u32 at 8) as the card
  * shows it, in whole minutes rounded: "12 min" under an hour, "1 h 05" from
- * one; "" without an arrival time to show (arrival_time) or with a travel
+ * one; "" without an arrival time to show (arrival_minute) or with a travel
  * time of 0 or more than kMaxTravelSeconds. "min" and "h" stay as they are
  * in every language: the card's font covers Latin, Greek and Cyrillic
  * only. */
 inline std::string time_left(const uint8_t *p, size_t n)
 {
-    if (arrival_time(p, n).empty())
-        return "";
-    const uint32_t s = (uint32_t)p[8] << 24 | (uint32_t)p[9] << 16 | (uint32_t)p[10] << 8 | (uint32_t)p[11];
-    if (s == 0 || s > kMaxTravelSeconds)
+    const uint32_t s = travel_seconds(p, n);
+    if (s == 0 || arrival_minute(p, n) < 0)
         return "";
     const unsigned minutes = (s + 30) / 60 > 0 ? (s + 30) / 60 : 1;
     char out[16];
@@ -155,38 +171,35 @@ enum class ArrivalCheck {
 const int kArrivalSlackS = 120;
 
 /* The arrival time the card shows for payload p at the car's local time of
- * day local_now (-1: not known), in *time ("" for none), and the difference
+ * day local_now (-1: not known), in *minute (-1 for none), and the difference
  * the check found in *diff_s: the payload's time minus local_now plus the
  * time left, wrapped into (-12 h, 12 h]. Matches within kArrivalSlackS:
- * the payload's HH:MM. At least 15 min off and within kArrivalSlackS of a
+ * the payload's minute. At least 15 min off and within kArrivalSlackS of a
  * multiple of 15 min: the car's clock's minute plus the whole minutes left,
  * as NavController rounds. Otherwise none. */
-inline ArrivalCheck check_arrival(const uint8_t *p, size_t n, int local_now, std::string *time, int *diff_s)
+inline ArrivalCheck check_arrival(const uint8_t *p, size_t n, int local_now, int *minute, int *diff_s)
 {
-    time->clear();
+    *minute = -1;
     *diff_s = 0;
-    const std::string payload = arrival_time(p, n);
-    if (payload.empty() || time_left(p, n).empty())
+    const int payload = arrival_minute(p, n);
+    const uint32_t travel = travel_seconds(p, n);
+    if (payload < 0 || travel == 0)
         return ArrivalCheck::None;
     if (local_now < 0)
         return ArrivalCheck::NoClock;
-    const uint32_t travel = (uint32_t)p[8] << 24 | (uint32_t)p[9] << 16 | (uint32_t)p[10] << 8 | (uint32_t)p[11];
-    const int64_t expected = ((int64_t)local_now + travel) % 86400, got = (int64_t)p[23] * 3600 + p[24] * 60 + p[25];
+    const int64_t expected = ((int64_t)local_now + travel) % 86400, got = payload * 60 + p[25];
     int64_t d = ((got - expected) % 86400 + 86400) % 86400;
     if (d > 43200)
         d -= 86400;
     *diff_s = (int)d;
     const int64_t ad = d < 0 ? -d : d;
     if (ad <= kArrivalSlackS) {
-        *time = payload;
+        *minute = payload;
         return ArrivalCheck::Matches;
     }
     const int64_t off = ad % 900, to_quarter = off < 900 - off ? off : 900 - off;
     if (ad >= 900 && to_quarter <= kArrivalSlackS) {
-        const unsigned minute = (unsigned)((local_now / 60 + travel / 60) % 1440);
-        char out[8];
-        std::snprintf(out, sizeof out, "%02u:%02u", minute / 60, minute % 60);
-        *time = out;
+        *minute = (local_now / 60 + travel / 60) % 1440;
         return ArrivalCheck::Corrected;
     }
     return ArrivalCheck::Mismatch;
@@ -206,6 +219,21 @@ inline ArrivalCheck check_arrival(const uint8_t *p, size_t n, int local_now, std
  * the clock's time when the payload came. */
 class ArrivalShown {
 public:
+    /* Vehicle.statusNewCurrentUnitsStatusExt is 11 one-byte enums.
+     * unitOfMeasurementTime follows language: 1 is 12 h, 2 is 24 h.
+     * Keep the last known format through missing or invalid samples.
+     * A format change must not recheck an old ETA against a later clock. */
+    bool units(const uint8_t *p, size_t n)
+    {
+        if (!p || n != 11 || (p[1] != 1 && p[1] != 2))
+            return false;
+        const bool twelve_hour = p[1] == 1;
+        if (twelve_hour_ == twelve_hour)
+            return false;
+        twelve_hour_ = twelve_hour;
+        time_ = format_arrival(minute_, twelve_hour_);
+        return !time_.empty();
+    }
     /* A finalDestinationInfo payload, checked against the car's local time
      * of day local_now (-1: not known); true when what the card shows
      * changed. */
@@ -238,6 +266,7 @@ public:
     void clear()
     {
         payload_.clear();
+        minute_ = -1;
         time_.clear();
         left_.clear();
         check_ = ArrivalCheck::None;
@@ -252,8 +281,8 @@ public:
 private:
     bool check(int local_now)
     {
-        std::string time;
-        check_ = check_arrival(payload_.data(), payload_.size(), local_now, &time, &diff_s_);
+        check_ = check_arrival(payload_.data(), payload_.size(), local_now, &minute_, &diff_s_);
+        const std::string time = format_arrival(minute_, twelve_hour_);
         const std::string left = time.empty() ? std::string() : time_left(payload_.data(), payload_.size());
         const bool changed = time != time_ || left != left_;
         time_ = time;
@@ -262,6 +291,8 @@ private:
     }
 
     std::vector<uint8_t> payload_;   /* the last payload's fixed part */
+    int minute_ = -1;
+    bool twelve_hour_ = false;
     std::string time_, left_;
     ArrivalCheck check_ = ArrivalCheck::None;
     int diff_s_ = 0;

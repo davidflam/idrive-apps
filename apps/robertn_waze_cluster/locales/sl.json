@@ -165,6 +165,7 @@
     "See the next turn, distance and arrival time on the map during navigation.": "Med vodenjem se na armaturi prikažejo naslednji zavoj, razdalja in čas prihoda.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Skrijte kartico zavoja aplikacije. Navodila telefona lahko ostanejo vidna.",
     "Place directions on one line below your position, leaving the route ahead clear.": "Navodila so v eni vrstici pod puščico, da ne zakrijejo poti pred vami.",
+    "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Spremenite velikost naše kartice zavoja. Brez aktivnih navodil se za 10 sekund prikaže primer.",
     "Use two lines at the top of the map for the next turn and trip details.": "Dve vrstici na vrhu zemljevida prikazujeta naslednji zavoj in podatke o poti.",
     "Let the iPhone app draw directions on a wider map. Some apps show no turn card.": "Aplikacija v iPhonu kaže pot na širšem zemljevidu. Nekatere ne prikažejo kartice zavoja.",
     "Preview a turn on the cluster for 10 seconds to check the card position.": "Preverite položaj kartice s primerom zavoja, ki se za 10 sekund prikaže na armaturi.",

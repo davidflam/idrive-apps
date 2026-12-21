@@ -263,7 +263,8 @@ public:
      * at picture size or on the scaled panel. It is hidden on hosted and
      * HUD maps. Its layer never asks for or holds the slot or BMW's turn
      * box. Pixels that differ from the last card's go as one rectangle. */
-    void set_card(const std::vector<uint8_t> *rgba, unsigned w, unsigned h, TurnCardSetting::Mode position);
+    void set_card(const std::vector<uint8_t> *rgba, unsigned w, unsigned h, TurnCardSetting::Mode position,
+                  unsigned size_pct = 100);
     /* The card has a layer (for the tests and the status). */
     bool card_drawn() const { return card_layer_ != 0; }
     const std::string &target() const { return cfg_.target; }
@@ -459,6 +460,7 @@ private:
     std::vector<uint8_t> card_px_;
     unsigned card_w_ = 0, card_h_ = 0;
     TurnCardSetting::Mode card_position_ = TurnCardSetting::Off;
+    unsigned card_size_pct_ = 100;
     bool card_refused_ = false;   /* the renderer refused its layer: none until the card is set again */
     uint32_t card_layer_ = 0;
     cr::LayerOptions card_lo_;

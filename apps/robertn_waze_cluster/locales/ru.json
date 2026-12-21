@@ -165,6 +165,7 @@
     "See the next turn, distance and arrival time on the map during navigation.": "Во время навигации на приборной панели видны следующий манёвр, расстояние и время прибытия.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Скройте карточку манёвра приложения. Подсказки телефона могут остаться на карте.",
     "Place directions on one line below your position, leaving the route ahead clear.": "Подсказки занимают одну строку под стрелкой и не закрывают маршрут впереди.",
+    "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Измените размер карточки манёвра. Если активных подсказок нет, на 10 секунд появится пример.",
     "Use two lines at the top of the map for the next turn and trip details.": "В двух строках вверху карты видны следующий манёвр и сведения о поездке.",
     "Let the iPhone app draw directions on a wider map. Some apps show no turn card.": "Приложение на iPhone ведёт по более широкой карте. Карточку манёвра показывают не все приложения.",
     "Preview a turn on the cluster for 10 seconds to check the card position.": "Пример манёвра появится на панели приборов на 10 секунд, чтобы вы оценили положение карточки.",

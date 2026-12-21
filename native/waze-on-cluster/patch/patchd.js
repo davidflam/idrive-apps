@@ -1760,7 +1760,8 @@ var AUDIO_LINE_MAX = 600;
 var audioLines = [];
 var audio = { lines: 0, since: Date.now() };
 /* dlt-receive -a: "<date> <time> <timestamp> <counter> <ECU> <app> <context> ..." */
-var AUDIO_APPS = Object.keys(require('./dlt_capture.js').APPS).map(function (k) { return require('./dlt_capture.js').APPS[k].apid; });
+var dltPolicy = require('./dlt_policy.js');
+var AUDIO_APPS = Object.keys(dltPolicy.apps).map(function (k) { return dltPolicy.apps[k].apid; });
 var DLT_APP = /^\S+ \S+\s+[\d.-]+ [\d-]+ \S+ (\S+) /;
 function isAudioLine(line) {
     var m = DLT_APP.exec(line);
@@ -1824,17 +1825,6 @@ function dltEnded(run, code, signal) {
             '); backing off, see "dlt" in the logs reply');
         dltStreakLogged = true;
     }
-}
-
-/* How long to wait before the next dlt-receive start. A capped doubling delay
- * over consecutive failed starts, from DLT_RETRY_MS up to DLT_RETRY_MAX_MS, so a
- * DLT daemon that never accepts a local client (its socket is not opened at
- * startup) is not respawned every few seconds for the life of the unit; a run
- * that carries DLT data resets failed_runs and so the delay to the base. */
-function dltRetryDelay() {
-    var n = dlt.failed_runs > 0 ? dlt.failed_runs - 1 : 0;
-    var d = DLT_RETRY_MS * Math.pow(2, n < 20 ? n : 20);
-    return d < DLT_RETRY_MAX_MS ? d : DLT_RETRY_MAX_MS;
 }
 
 function followDlt() {
@@ -1902,7 +1892,7 @@ function followDlt() {
         if (!dltWanted()) { dlt.state = 'idle'; return; }
         dlt.state = 'retrying';
         dltRetryTimer = setTimeout(function () { dltRetryTimer = null; if (dltWanted()) followDlt(); else dlt.state = 'idle'; },
-            dltRetryDelay());
+            dltPolicy.retryDelay(dlt.failed_runs, DLT_RETRY_MS, DLT_RETRY_MAX_MS));
     });
     j.on('error', function (e) {
         run.error = e.message;
@@ -1930,8 +1920,11 @@ function captureCommand(command, cb) {
         clearTimeout(timer);
         socket.destroy();
         var state = err ? { state: 'unavailable', error: err.message } : result;
-        if (sent >= captureChanged) captureMayBeOpen = !!err || state.state === 'opening' || state.state === 'open';
-        if (sent >= captureChanged) captureWindow = !err && state.state === 'open';
+        var window = dltPolicy.windowState(sent, captureChanged, !!err, state.state);
+        if (window) {
+            captureMayBeOpen = window.poll;
+            captureWindow = window.open;
+        }
         if (!err && state.follow && sent >= followChanged) followSeen(state);
         if (dltWanted()) dltRetryNow();
         cb(state);
@@ -2519,24 +2512,33 @@ function inmemRevert(t, noRestart, removal, done, run) {
 /* What t runs against what is wanted (action): nothing to do, a restart
  * where allowed (restartBlocked), else pending until the next start. */
 function activate(t, action, noRestart, done, planText, keepPending, run) {
-    memOf(t, function (pid, mem) {
-        if (action === 'apply' ? runsPatch(t, pid, mem) : mem === 'stock' || !pid) {
-            if (!keepPending) unlinkQuiet(t.pending);
+    activateWith(activationIO, t, action, noRestart, done, planText, keepPending, run);
+}
+
+var activationIO = {
+    memOf: memOf, runsPatch: runsPatch, unlinkQuiet: unlinkQuiet, restartBlocked: restartBlocked,
+    writePending: writePending, restartUnit: restartUnit, afterStart: afterStart, log: log
+};
+
+function activateWith(io, t, action, noRestart, done, planText, keepPending, run) {
+    io.memOf(t, function (pid, mem) {
+        if (action === 'apply' ? io.runsPatch(t, pid, mem) : mem === 'stock' || !pid) {
+            if (!keepPending) io.unlinkQuiet(t.pending);
             done(null, null, null);
             return;
         }
-        (noRestart ? function (cb) { cb('installing'); } : function (cb) { restartBlocked(t, cb); })(function (blocked) {
+        (noRestart ? function (cb) { cb('installing'); } : function (cb) { io.restartBlocked(t, cb); })(function (blocked) {
             if (blocked) {
-                log(t.name + ' not restarted (' + blocked + '); ' + t.reasons[action]);
-                writePending(t, action, run);
+                io.log(t.name + ' not restarted (' + blocked + '); ' + t.reasons[action]);
+                io.writePending(t, action, run);
                 done(null, null, 'deferred');
                 return;
             }
-            restartUnit(t, function (rErr) {
+            io.restartUnit(t, function (rErr) {
                 if (rErr) { done(rErr, null, null); return; }
-                afterStart(t, action, function (pid2, mem2) {
-                    var good = action === 'apply' ? runsPatch(t, pid2, mem2) : mem2 === 'stock';
-                    log(t.name + ' restarted (MainPID ' + pid2 + '); its memory reads ' + (mem2 || 'unreadable') + ' at the edit sites');
+                io.afterStart(t, action, function (pid2, mem2) {
+                    var good = action === 'apply' ? io.runsPatch(t, pid2, mem2) : mem2 === 'stock';
+                    io.log(t.name + ' restarted (MainPID ' + pid2 + '); its memory reads ' + (mem2 || 'unreadable') + ' at the edit sites');
                     done(good ? null : new Error(t.name + ' restarted but runs ' + (mem2 || 'unknown') + ' bytes at the edit sites; see ' + inmem.paths(t.name).result), null, 'restarted');
                 }, 0, planText);
             });
@@ -2796,6 +2798,20 @@ function aaApply(noRestart, done, preSt) {
             });
         }, run, st);
     }, preSt);
+}
+
+function aaChoice(msg, elapsed, spacing) {
+    var density = msg.cmd === 'aa-density', value = density ? Number(msg.value) : String(msg.value);
+    if ((density ? aapdConf.DENSITIES : aapdConf.CARDS).indexOf(value) < 0) {
+        return { error: density ? 'density must be ' + aapdConf.DENSITY_MIN + '-' + aapdConf.DENSITY_MAX + ' in steps of ' + aapdConf.DENSITY_STEP
+            : 'card must be ' + aapdConf.CARDS.join(' or ') };
+    }
+    if (elapsed < spacing) return { error: 'changed moments ago; try again in a few seconds' };
+    return { density: density, value: value };
+}
+
+function aaNeedsPlan(st, rec) {
+    return (rec && rec.enabled === true) || st.state === 'patched' || st.binary === 'patched' || st.pending === 'apply';
 }
 
 /* A conflict a new plan may clear: a plan the library or the overlay
@@ -3425,13 +3441,9 @@ function handle(line, sock) {
     } else if (msg.cmd === 'aa-revert') {
         operate('aa', 'reverting', function (cb) { aaRevert(false, false, cb); });
     } else if (msg.cmd === 'aa-density' || msg.cmd === 'aa-card') {
-        var density = msg.cmd === 'aa-density', v = density ? Number(msg.value) : String(msg.value), now = monoMs();
-        if ((density ? aapdConf.DENSITIES : aapdConf.CARDS).indexOf(v) < 0) {
-            refuse(density ? 'density must be ' + aapdConf.DENSITY_MIN + '-' + aapdConf.DENSITY_MAX + ' in steps of ' + aapdConf.DENSITY_STEP
-                : 'card must be ' + aapdConf.CARDS.join(' or '));
-            return;
-        }
-        if (now - lastDensityAt < DENSITY_SPACING_MS) { refuse('changed moments ago; try again in a few seconds'); return; }
+        var now = monoMs(), choice = aaChoice(msg, now - lastDensityAt, DENSITY_SPACING_MS);
+        if (choice.error) { refuse(choice.error); return; }
+        var density = choice.density, v = choice.value;
         /* Busy from here on. A conflict Patch is refused for refuses the
          * choice too, before it is saved; otherwise a patch of ours on disk
          * gets the new geometry, and without one the choice waits for the
@@ -3451,7 +3463,7 @@ function handle(line, sock) {
             log('Android Auto: ' + (density ? 'density ' + v + ' dpi' : 'turn card ' + v) + ' chosen');
             invalidateStatusCache(AA);
             var arec = inmem.readRecord('aapd');
-            if ((arec && arec.enabled === true) || aa.state === 'patched' || aa.binary === 'patched' || aa.pending === 'apply') {
+            if (aaNeedsPlan(aa, arec)) {
                 operate('aa', 'applying', aaEnable);
                 return;
             }
@@ -3746,7 +3758,7 @@ function main() {
         /* The capture's state each second while a client is connected or a
          * capture may be open (for dltRetryNow); broadcast only when the state
          * changes or to a newly connected client. */
-        setInterval(function () {
+        setInterval(function pollCapture() {
             if (!clients.length && !captureMayBeOpen) return;
             captureCommand('status', function (state) { broadcastCapture(state); });
         }, 1000);
@@ -3756,8 +3768,7 @@ function main() {
     process.on('SIGINT', quit);
 }
 
-/* editState: for the tests, which require this file without starting it. */
-module.exports = { editState: editState };
+module.exports = { editState: editState, aaChoice: aaChoice, aaNeedsPlan: aaNeedsPlan, activateWith: activateWith };
 
 if (require.main === module) {
     if (process.argv[2] === 'activate' || process.argv[2] === 'deactivate') oneShot(process.argv[2]);

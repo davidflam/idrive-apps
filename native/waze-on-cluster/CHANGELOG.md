@@ -198,6 +198,43 @@ render's status gives `always_packed` as it runs. It is the app's
 head-unit start, and is kept like every opt-in setting (a removal, Undo
 update, a reinstall).
 
+## 0.19.1
+
+Maps on cluster reuses the checked Android Auto display settings when
+verifying a change. The supported densities and turn card options stay
+the same. CarPlay keeps the map view status intact when it stops sharing
+the same view after repeated disconnections.
+
+## 0.19.0
+
+Resize the turn card over the iDrive 7 map from 75% to 150%. Without
+directions, moving the size shows an example.
+
+## 0.18.7
+
+Maps on cluster checks Android Auto’s display configuration faster when
+preparing or removing the map.
+
+## 0.18.6
+
+Maps on cluster reads the diagnostic app IDs without starting up the
+capture service’s code. CarPlay and Android Auto share the same checks
+for firmware build IDs.
+
+## 0.18.5
+
+Maps on cluster checks CarPlay and Android Auto compatibility faster.
+
+## 0.18.4
+
+The turn card shows arrival times in iDrive's 12-hour or 24-hour format,
+even when you change the setting during navigation.
+
+## 0.18.3
+
+The boot check waits for an ongoing restore to finish if a stop arrives
+as soon as the restore starts.
+
 ## 0.18.2
 
 On iDrive 8, the experimental HUD map follows the CarPlay cluster stream.

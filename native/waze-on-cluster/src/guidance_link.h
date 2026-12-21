@@ -39,7 +39,9 @@
  * their layout against a drive. From KombiIF it also reads the cluster's
  * navigation view, statusConfigurationKombi5 (event 0x8037 in the same
  * eventgroup, cluster_nav_view.h), logged with its bytes (the first payload,
- * then each change), for main's status.
+ * then each change), for main's status. The arrival time follows iDrive's
+ * clock format from Vehicle (0xB510 major 1, instance 1),
+ * statusNewCurrentUnitsStatusExt (event 0x802E in eventgroup 1).
  *
  * vsomeip is the unit's libvsomeip3.so.3, loaded at start(), which main
  * calls when it starts: the binary does not link it, so it
@@ -138,6 +140,7 @@ private:
     void on_kombi_availability(bool up);
     void on_clock(const std::shared_ptr<vsomeip_v3::message> &msg);
     void on_nav_view(const std::shared_ptr<vsomeip_v3::message> &msg);
+    void on_units(const std::shared_ptr<vsomeip_v3::message> &msg);
     /* Logs a change of the arrival time's check (arrival.h); under mutex_. */
     void note_check();
     bool open_hook(std::string *err);
@@ -158,6 +161,9 @@ private:
     bool kombi_up_ = false;   /* KombiIF, the car's clock */
     std::chrono::steady_clock::time_point kombi_up_since_;
     bool kombi_subscribed_ = false;
+    bool vehicle_up_ = false;
+    std::chrono::steady_clock::time_point vehicle_up_since_;
+    bool vehicle_subscribed_ = false;
     bool clock_logged_ = false;
     CardGuidance card_;
     LocalClock clock_;       /* the car's local time of day (arrival.h) */

@@ -371,11 +371,11 @@ static void white_box(const std::vector<uint8_t> &c, unsigned w, unsigned x0, un
 static void large_test()
 {
     unsigned w = 0, h = 0;
-    turn_card_size(false, true, &w, &h);
+    turn_card_size(false, true, 100, &w, &h);
     ok("large: 504 x 78", w == 504 && h == 78);
-    turn_card_size(true, true, &w, &h);
+    turn_card_size(true, true, 100, &w, &h);
     ok("large: compact 504 x 48", w == 504 && h == 48);
-    turn_card_size(true, false, &w, &h);
+    turn_card_size(true, false, 100, &w, &h);
     ok("its own size: compact 360 x 34", w == 360 && h == 34);
     ok("large fonts: 36 and 25 px, every glyph of the small ones",
        card_font_distance_large().px == 36 && card_font_road_large().px == 25 &&
@@ -432,16 +432,16 @@ static void large_test()
            !turn_card_theme("premium-bmw", &theme));
     std::vector<uint8_t> original, explicit_original, classic, premium, minimal, centre;
     render_turn_card(m, &original, true, true);
-    render_turn_card(m, &explicit_original, true, true, TurnCardTheme::Original);
-    render_turn_card(m, &classic, true, true, TurnCardTheme::Classic);
-    render_turn_card(m, &premium, true, true, TurnCardTheme::Premium);
-    render_turn_card(m, &minimal, true, true, TurnCardTheme::Minimal);
+    render_turn_card(m, &explicit_original, true, true, 100, TurnCardTheme::Original);
+    render_turn_card(m, &classic, true, true, 100, TurnCardTheme::Classic);
+    render_turn_card(m, &premium, true, true, 100, TurnCardTheme::Premium);
+    render_turn_card(m, &minimal, true, true, 100, TurnCardTheme::Minimal);
     ok("themes: original remains byte-for-byte the default", original == explicit_original);
     ok("themes: full-panel compact styles differ without changing geometry",
        classic.size() == original.size() && premium.size() == original.size() && minimal.size() == original.size() &&
            classic != original && premium != classic && minimal != premium);
-    render_turn_card(m, &centre, true, false, TurnCardTheme::Premium);
-    render_turn_card(m, &small, true, false, TurnCardTheme::Original);
+    render_turn_card(m, &centre, true, false, 100, TurnCardTheme::Premium);
+    render_turn_card(m, &small, true, false, 100, TurnCardTheme::Original);
     ok("themes: centre compact card remains unchanged", centre == small);
     m.road = u8"한국로";
     std::vector<uint8_t> korean;
@@ -628,6 +628,18 @@ int main()
         ok("compact: no room for the road with the time left: the time alone at the end",
            low_long == low_long_time && white(low_long, end - tw, 4, end, 27) > 30 &&
                divider(low_long, end - tw - 10, 7, end - tw - 9, 28) >= 15);
+
+        a.remaining = "21 min";
+        for (bool compact : {false, true}) {
+            std::vector<uint8_t> am, pm;
+            a.arrival = "12:59 AM";
+            render_turn_card(a, &am, compact);
+            a.arrival = "12:59 PM";
+            render_turn_card(a, &pm, compact);
+            ok(compact ? "compact: AM and PM fit after two digits" : "arrival: AM and PM fit after two digits",
+               am != pm && white(am, end - 26, 12, end - 16, 27) > 10 &&
+                   white(am, end - 16, 12, end, 27) > 25 && white(pm, end - 16, 12, end, 27) > 25);
+        }
     }
 
     /* the compact card below the arrow: one line */
@@ -654,6 +666,27 @@ int main()
         clear = clear && b == 0;
     ok("compact: no manoeuvre, no card", clear);
 
+    {
+        Maneuver m;
+        m.kind = Maneuver::Right;
+        m.distance = "300 m";
+        m.road = "North Circular Road / Great Cambridge Road";
+        m.arrival = "12:59 PM";
+        m.remaining = "1 h 05";
+        for (bool compact : {false, true}) {
+            std::vector<uint8_t> original, px;
+            render_turn_card(m, &original, compact);
+            bool fits = true, same = true;
+            for (unsigned pct = 75; pct <= 150; pct += 5) {
+                const unsigned w = render_turn_card(m, &px, compact, false, pct);
+                fits = fits && w * pct <= 450 * 100 && px.size() == (size_t)w * (compact ? 34 : 56) * 4;
+                same = same && (pct > 125 || (w == 360 && px == original));
+            }
+            ok(compact ? "size: compact, 450 px wide at most on the map" : "size: 450 px wide at most on the map", fits);
+            ok(compact ? "size: compact, the 100% card up to 125%" : "size: the 100% card up to 125%", same);
+        }
+    }
+
     /* the app's example over the navigation's, and its end (card_choice.h) */
     {
         CardChoice ch;
@@ -677,11 +710,61 @@ int main()
         g.distance = "100 m";
         ch.set_guided(g);
         ok("choice: the navigation's next one", ch.shown().distance == "100 m");
+        ch.set_example(ex, 80000, true);
+        ok("choice: automatic preview never replaces real guidance", ch.shown() == g && !ch.example());
+        ch.set_guided(Maneuver());
+        ch.set_example(ex, 81000, true);
+        ch.set_example(ex, 82000, true);
+        ok("choice: automatic preview refreshes while idle", ch.shown() == ex && !ch.expire(81000 + CardChoice::kExampleMs));
+        ch.set_guided(g);
+        ok("choice: navigation starting ends an automatic preview immediately", ch.shown() == g && !ch.example());
+        ch.set_guided(Maneuver());
+        ok("choice: a cancelled automatic preview never comes back", ch.shown().kind == Maneuver::None);
+        ch.set_guiding(true);
+        ch.set_example(ex, 83000, true);
+        ok("choice: no automatic preview while the navigation guides between manoeuvres", !ch.example());
+        ch.set_guiding(false);
+        ch.set_example(ex, 83500, true);
+        ok("choice: the navigation starting to guide ends an automatic preview", ch.set_guiding(true) && !ch.example());
+        ch.set_guided(g);
+        ch.set_example(ex, 84000);
+        ch.set_guided(g);
+        ok("choice: the explicit example button still overrides guidance", !ch.set_guiding(true) && ch.shown() == ex);
     }
-
     const std::string path = "/tmp/woc-turn-card-test-" + std::to_string(getpid()) + ".conf";
     unlink(path.c_str());
+    unlink((path + ".size").c_str());
+    {
+        TurnCardSetting s("top", path);
+        ok("size: default 100 percent", s.size_pct() == 100);
+        ok("size: rejects invalid values", !s.set_size("74", 1000) && !s.set_size("155", 1000) && !s.set_size("101", 1000) &&
+           !s.set_size("100x", 1000) && !s.set_size("-75", 1000) && s.size_pct() == 100);
+        ok("size: accepts both ends", s.set_size("75", 1000) && s.size_pct() == 75 && s.set_size("150", 1400));
+        s.tick(1500);
+        ok("size: another step postpones persistence", TurnCardSetting("top", path).size_pct() == 100);
+        s.tick(1899);
+        ok("size: no write before the final idle deadline", access((path + ".size").c_str(), F_OK) != 0);
+        s.tick(1900);
+        TurnCardSetting restored("top", path);
+        ok("size: survives restart without changing projection defaults", restored.size_pct() == 150 &&
+           restored.mode() == TurnCardSetting::Top && restored.set_projection(true, false) && restored.mode() == TurnCardSetting::Off);
+        ok("size: mode changes preserve it", s.set("bottom") && TurnCardSetting("top", path).size_pct() == 150);
+        unlink(path.c_str());
+        std::ofstream(path + ".size") << "999\n";
+        ok("size: corrupt saved value uses 100 percent", TurnCardSetting("top", path).size_pct() == 100);
+        unlink((path + ".size").c_str());
+    }
     ok("no saved choice: the configuration's top, as shipped", TurnCardSetting("top", path).mode() == TurnCardSetting::Top);
+    {
+        TurnCardSetting s("top", path);
+        s.set_size("150", 1000);
+        s.set_size("100", 1100);
+        s.tick(2000);
+        ok("size: returning to the saved value avoids a write", access((path + ".size").c_str(), F_OK) != 0);
+        s.set_size("125", 2100);
+    }
+    ok("size: orderly shutdown flushes the last pending choice", TurnCardSetting("top", path).size_pct() == 125);
+    unlink((path + ".size").c_str());
     ok("no saved choice: the configuration's off", TurnCardSetting("off", path).mode() == TurnCardSetting::Off);
     {
         TurnCardSetting s("top", path);

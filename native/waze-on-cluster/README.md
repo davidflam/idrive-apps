@@ -179,6 +179,13 @@ card** sets where, kept in `turn_card_state_file`. Where the carplay
 build allows it, CarPlay asks the phone for the map alone and centres its
 car arrow in a narrow safe area (PATCH.md, Edit 4 "Safe area" and Edit 6).
 
+**Size** (`turn_card_size`, 75-150%, kept in `turn_card_state_file.size`)
+scales the card's layer around its horizontal centre and its top edge (the
+compact card's bottom edge). Above 125% the card is drawn narrower, so it
+stays within 450 pixels of the map, the part the cluster shows in full.
+The app's slider sends a `maneuver` example with `if_idle` while it moves:
+shown only while the navigation does not guide, ended once it does.
+
 **From map app (CarPlay)** selects the full cluster page with a 504x368
 safe area on the central map or 800x448 on the live iDrive 7 dashboard,
 and turns off the overlay. The phone decides which directions
@@ -279,13 +286,19 @@ whether it guides (Guidance 0xFB1A: guidanceState, event 0x8002, for BMW's
 own route, and guidingProvider, event 0x8015, for CarPlay's or Android
 Auto's), and outside the CarPlay fallback the card keeps an instruction with no distance
 (the way out) through those spells and one with a distance for 2.5 s
-(`src/guided_card.h`). The arrival time, `HH:MM` in bold, over the time
-left (`12 min`, `1 h 05`) in a segment of its own after a thin divider at
-the card's right end (on the compact card the time left only where the
-road still fits), is the destination's as the navigation has it
-(Guidance's finalDestinationInfo, event 0x8005, `src/arrival.h`). Nothing
-in it says whether its hour is the car's (CarPlay's is UTC until the phone
-sends its time zone), so the card checks each payload, as it comes, against
+(`src/guided_card.h`).
+
+The arrival time at the right of the card follows iDrive's clock format
+(`2:01 PM` or `14:01`), even during navigation. The card reads the time
+unit from Vehicle's statusNewCurrentUnitsStatusExt (SOME/IP 0xB510, event
+0x802E) and uses 24-hour time until it receives a valid setting. The time
+left (`12 min`, `1 h 05`) goes below the arrival time, or beside it on the
+compact card when there is room for the road.
+
+The destination time comes from Guidance's finalDestinationInfo (event
+0x8005, `src/arrival.h`). Nothing in it says whether its hour is the car's
+(CarPlay's is UTC until the phone sends its time zone), so the card checks
+each payload, as it comes, against
 the car's own clock (KombiIF's statusShowTimeDate) plus the time left, and
 keeps the outcome until the next one: within 2 min, it shows
 it; off by a time zone's whole quarter hours, it shows the car's clock plus
@@ -1091,13 +1104,86 @@ It remounts `/` read-write only for the write.
 ### Building and testing
 
 ```sh
-make test                         # host tests
+make test-fast                    # incremental host checks for development
+make test                         # fresh host tests against the latest release
+make test-rollback                # just the rollback scenarios
+make test-history                 # fresh host tests including the historical matrix
 make test-preload                 # libwocpatch.so against a test program, with the unit's toolchain in Docker
 make test-x86                     # the C++ tests with the unit's toolchain in Docker (SSE2 paths)
 make target                       # build/target/waze-on-cluster, woc-aa-relays and woc-glprobe in Docker, imports checked
 make test-firmware ROOTFS=<dir>   # DLT capture against the unit's own dlt-daemon in Docker
 make test-msdk-sw MFXSW=<dir>     # the decoder's layouts against the unit's software Media SDK in Docker
 ```
+
+Use `make test-fast` between edits. Make builds the host binaries before
+checking for matching passes in this clone's private Git directory. Native
+checks depend on the executables and fixtures they use. Rust tests and
+Clippy also depend on the daemon sources, lockfile and tool versions.
+Each Node target tracks the files it reads, including helpers and host
+daemons. The runner also checks test drivers, release tags, Node version,
+platform and supplied firmware. Matching firmware scans and compiled Node
+code can be reused between fast runs. CI and filtered runs bypass saved passes.
+
+`make test` executes every target with a new, empty scan directory. The
+tests share firmware scans and SHA-256 work on byte-identical inputs.
+The first command of each kind through the CLI helper and the first
+install and removal hooks in each group use real subprocesses. Repeated
+hooks and their repeated reverts run in a worker local to the test.
+It reloads modules that depend on the fixture and keeps the scanners.
+Repeated systemctl queries for the same simulated service state reuse
+the fixture script's answer. The worker exits with the test. Nothing
+runs between suites.
+
+Socket daemons with the CLI helper run each patcher's first status, plan
+and overlay read per test group in a separate process, then use a worker.
+The rollback parts count as one group. This checkout and the latest
+release (0.18.7 or later) each run repeated plans and restores in an
+isolated worker loaded from that version. Each scenario gets private
+copies of the saved plan and state. Reuse requires unchanged stock bytes
+and file identity. Older releases run in separate processes.
+
+The tests exercise density and card decisions directly. At every density
+from 150 to 400 the CLI must write the expected binary edits and a copy
+of the configuration with that density. Android Auto socket cases that
+need only a second service use a small synthetic CarPlay image.
+Dual-service checks use both originals.
+Recovery trip sequences share serialized state in memory between boots
+under a controlled clock. File durability, native boots, signals, fault
+injection and hook deadlines retain their integration tests.
+
+Use `make test WOC_REAL_CLI=1` to run the CLI in separate processes, use
+real firmware where supplied and keep state on disk, without worker reuse
+or shared scans.
+Boot recovery, logging and capture tests run independent cases side by
+side, each with its own temporary files.
+For one test, e.g. `make node-patchd_activate` or `make node-aapd.socket`,
+the named target always runs. Use `make test` for fresh verification.
+
+Routine rollback checks compare this checkout with the newest release tag.
+Fetch tags when updating the checkout. Two earlier patchers still create
+on-disk fixtures for recovery tests because current versions only plan in
+memory. The configuration checks read shipped defaults in a batch.
+A single Make target such as `make node-rollback.4` also uses the latest
+release. Use `make node-rollback.4 HISTORY=all` for the whole history of
+that group. Direct Node runs also default to the latest release. Use
+`HISTORY=all node patch/test/rollback_test.js` for the complete matrix.
+
+Use `make test-rollback HISTORY=all` for all tags, older release pairs and
+the transition from a separate capture service to capture inside patchd.
+The weekly and manual Historical rollback compatibility workflow runs that
+matrix on synthetic inputs. For full coverage run `make test-history` with
+the firmware inputs below. Release trees are shared by Git tree ID across
+worktrees. Rollback workers share the stock CarPlay scan and the on-disk
+patch fixture for the duration of a run. Each worker tests its own copy.
+Local caches live in `woc-release-trees`, `woc-test-results`, `woc-test-scans`
+and `woc-node-compile-cache` under the common Git directory. They can be
+removed between runs.
+
+The host suite starts long tests early. The renderer kit and Cargo share
+Make's job pool with the other tests. Host C++ builds use ccache when
+installed. Pass `RUSTC_WRAPPER=sccache` to opt in to a persistent cache
+server for host Cargo builds. The head-unit release builds are independent
+of these caches.
 
 `test-msdk-sw` takes `MFXSW`, a folder with the unit's `libmfxsw64.so` and
 the `libva.so.1` it needs (links to them do), and decodes

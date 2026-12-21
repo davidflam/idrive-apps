@@ -18,6 +18,7 @@ var assert = require('assert');
 var cp = require('child_process');
 var fs = require('fs');
 var net = require('net');
+var request = require('./patchd_request.js');
 var path = require('path');
 var tmp = require('./tmp.js');
 
@@ -77,23 +78,9 @@ var p = start();
 
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
-/* One request on a fresh connection; resolves to the first reply. */
-function ask(obj) {
-    return new Promise(function (resolve, reject) {
-        var s = net.connect(SOCK), buf = '';
-        s.setEncoding('utf8');
-        s.on('connect', function () { s.write(JSON.stringify(obj) + '\n'); });
-        s.on('data', function (d) {
-            buf += d;
-            buf.split('\n').forEach(function (l) {
-                var m = null;
-                try { m = JSON.parse(l); } catch (e) {}
-                if (m && /^(cluster|hud|hud-size|hud-pos|hud-keep-shown)-reply$/.test(m.ev)) { s.end(); resolve(m); }
-            });
-        });
-        s.on('error', reject);
-        setTimeout(function () { reject(new Error('no reply')); }, 5000);
-    });
+async function ask(obj) {
+    var replies = await request(SOCK, [obj], m => /^(cluster|hud|hud-size|hud-pos|hud-keep-shown)-reply$/.test(m.ev));
+    return replies[0];
 }
 
 var passed = 0, total = 0;

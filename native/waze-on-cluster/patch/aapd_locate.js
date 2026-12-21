@@ -9,7 +9,7 @@
  * their logging prologues load, function bounds come from the .eh_frame_hdr
  * search table, aapd's raw KI_KOMBI_VARIANT -> class mapping must be the
  * one the edits rely on, and a site a dynamic relocation would rewrite at
- * load is not taken (carplay_locate.js's ELF reading). It only reads the
+ * load is not taken (elf.js). It only reads the
  * buffer.
  *
  * Each cross-check has a name (CHECKS); locate(buf, { off: [names] }) skips
@@ -18,7 +18,7 @@
  * Node 8 on the unit, no dependencies. */
 'use strict';
 
-var E = require('./carplay_locate.js').elf;
+var E = require('./elf.js');
 var X86 = require('./x86_flow.js');
 
 /* A function's own name string is loaded by its logging prologue within

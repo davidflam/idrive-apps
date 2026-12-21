@@ -167,6 +167,7 @@
     "See the next turn, distance and arrival time on the map during navigation.": "导航时，仪表盘地图会显示下一次转向、距离和到达时间。",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "隐藏本应用的转向卡片。手机提供的指引仍可能显示。",
     "Place directions on one line below your position, leaving the route ahead clear.": "在位置箭头下方用一行显示指引，避免遮挡前方路线。",
+    "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "调整应用转向卡片的大小。没有正在进行的指引时，将显示示例10秒。",
     "Use two lines at the top of the map for the next turn and trip details.": "在地图顶部用两行显示下一次转向和行程信息。",
     "Let the iPhone app draw directions on a wider map. Some apps show no turn card.": "让 iPhone 应用在更宽的地图上显示路线。部分应用不会显示转向卡片。",
     "Preview a turn on the cluster for 10 seconds to check the card position.": "在仪表盘上显示转向示例 10 秒，以便确认卡片位置。",

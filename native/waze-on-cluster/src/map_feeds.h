@@ -103,6 +103,8 @@ public:
      * shows and the selected position, kept for a cluster feed made later. */
     void set_turn_card(TurnCardSetting::Mode mode);
     void set_turn_card_theme(TurnCardTheme theme);
+    /* The card's size, 75-150 (%), around its top or bottom edge. */
+    void set_turn_card_size(unsigned pct);
     void set_maneuver(const Maneuver &m);
     const Maneuver &maneuver() const { return maneuver_; }
 
@@ -177,6 +179,7 @@ private:
     Picture picture_ = Picture::None;
     TurnCardSetting::Mode card_mode_ = TurnCardSetting::Off;
     TurnCardTheme card_theme_ = TurnCardTheme::Original;
+    unsigned card_size_pct_ = 100;
     Maneuver maneuver_;
     std::vector<uint8_t> card_;
 };

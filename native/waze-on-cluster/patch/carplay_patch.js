@@ -158,7 +158,7 @@ var SHOWUI_ETA_URL = locator.SHOWUI_ETA_URL;
  * file is kept only when its SHA-256 is the shipped one, so a list that
  * lacks an offset rebuilds nothing. loads and unloaded: the SHA-256 of
  * each loaded segment of the shipped file and of the bytes none loads
- * (carplay_locate.js loadedParts), which the probe names where a file
+ * (elf.js loadedParts), which the probe names where a file
  * differs. Whether a build is patched never depends on the rest of the
  * file: the plan is made for any build whose sites are found and verify. */
 var SHIPPED = {

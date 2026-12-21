@@ -36,6 +36,8 @@ function check(name, fn) {
     try { fn(); passed++; console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e.stack || e)); }
 }
 
+require('./decisions.js')(patchd, check);
+
 /* ---- the locator ---- */
 var s = S.build(), loc = L.locate(s.buf);
 check('a build reading carplay.conf: the variant found; sink and geometry the build\'s own; no self-start, map URL or ShowUI URL site', function () {
@@ -65,8 +67,8 @@ var main21 = process.env.WOC_MAINAPP21 = path.join(dir, 'oap-mainapp21');
 fs.mkdirSync(main21);
 fs.writeFileSync(process.env.WOC_CARPLAY, s.buf);
 function patcher(args) {
-    var r = cp.spawnSync(process.execPath, [PATCHER].concat(args), { encoding: 'utf8' });
-    return { code: r.status, out: r.stdout, err: r.stderr };
+    var r = require('./fast_cli.js').execute([PATCHER].concat(args));
+    return { code: r.code, out: r.stdout, err: r.stderr };
 }
 var seq = 0;
 function plan(extra) {

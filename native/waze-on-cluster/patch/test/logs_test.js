@@ -69,8 +69,18 @@ function app(sock) {
     });
 }
 async function connect(sock) {
-    await until('the socket', function () { return fs.existsSync(sock); });
-    return app(sock);
+    // The socket path can appear between bind and listen.
+    var client;
+    await until('the logs service', async function () {
+        if (!fs.existsSync(sock)) return false;
+        try { client = await app(sock); }
+        catch (e) {
+            if (e.code === 'ECONNREFUSED') return false;
+            throw e;
+        }
+        return true;
+    });
+    return client;
 }
 
 /* one raw request line to host:port; resolves the status code, or 0 when the server closed without one */

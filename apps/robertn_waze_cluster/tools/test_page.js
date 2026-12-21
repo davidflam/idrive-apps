@@ -243,7 +243,7 @@ async function main() {
     const main = xmlIds('1').filter(([, type]) => type !== 'preview' && type !== 'separator').map(([id]) => [id, components[id].type, components[id].name, shipped(components[id])]);
     assert.deepStrictEqual(main.map(([id, type, name, text]) => (type === 'title' ? name : `${name} ${text}`)), [
         'wocTitle',
-        'wocHeadGeneral General', 'wocShowOn Show on: Cluster', 'wocTheme Panel theme: Current', 'wocProfile Own settings for this driver', 'wocProfileStatus ', 'wocMap Cluster map: Off', 'wocLayoutsPending ', 'wocPacked Smoother map (experimental)', "wocGuide Hide BMW's turn box", 'wocTurnCard Turn card: Off', 'wocTurnCardCp Turn card: Off', 'wocTurnCardShow Show an example', 'wocTurnCardHint ', 'wocLogs Logs', 'wocDiag Diagnostics', 'wocPerf Map performance ›',
+        'wocHeadGeneral General', 'wocShowOn Show on: Cluster', 'wocTheme Panel theme: Current', 'wocProfile Own settings for this driver', 'wocProfileStatus ', 'wocMap Cluster map: Off', 'wocLayoutsPending ', 'wocPacked Smoother map (experimental)', "wocGuide Hide BMW's turn box", 'wocTurnCard Turn card: Off', 'wocTurnCardCp Turn card: Off', 'wocTurnCardSize Size: —', 'wocTurnCardShow Show an example', 'wocTurnCardHint ', 'wocLogs Logs', 'wocDiag Diagnostics', 'wocPerf Map performance ›',
         'wocHeadHud Head-up display', 'wocHud HUD map: \u2014', "wocHudKeep Keep HUD map over BMW's pop-ups", 'wocHudSize Size: \u2014', 'wocHudPos Position: \u2014', 'wocHudLeft Move left',
         'wocHudRight Move right', 'wocHudUp Move up', 'wocHudDown Move down', 'wocHudCentre Centre',
         'wocHeadCarPlay CarPlay', 'wocStatus Status: Connecting…', 'wocEnable Patch', 'wocDisable Remove patch', 'wocClusterFull Map on the whole cluster (experimental)', 'wocCpColours Cluster map colours: Auto',
@@ -294,7 +294,7 @@ async function main() {
         .every(([, , , text]) => /^[A-Z][A-Za-z ]+: [A-Z\u2014]/.test(text)), 'info rows as Name: Value');
     const hidden = Object.values(components).filter((d) => d.properties && d.properties.Visible.value !== 1).map((d) => d.name);
     assert.deepStrictEqual(hidden.sort(), ['wocCpSameViewOff', 'wocLayoutsPending', 'wocProfileStatus', 'wocRestart', 'wocRestartStatus',
-        'wocTurnCardCp', 'wocTurnCardHint', 'wocWifi', 'wocWifiHint']);
+        'wocTurnCardCp', 'wocTurnCardHint', 'wocTurnCardSize', 'wocWifi', 'wocWifiHint']);
     assert(/<component id="34" type="button" widget="LT_Button_2Row_1TextDyn">\s*<property id="2" value="0"\/>/.test(XML), 'application.xml: the restart, hidden');
     ['29', '30', '64', '94', '97', '98'].forEach((id) => assert(new RegExp(`<component id="${id}" type="label" widget="LT_Label_[23]Row_1TextDyn">\\s*<property id="2" value="0"\\/>\\s*` +
         '<property id="3" value="0"\\/>').test(XML), `application.xml: ${components[id].name}, hidden and unfocusable`));
@@ -549,9 +549,29 @@ async function main() {
             const items = (menu) => menu.desc.rows.map((_, r) => menu.cells[`${r}:ItemText`]);
             await until('the turn card at the top, its example enabled', () => card.shown() === 'Turn card: At the top' && card.enabled === true && show.enabled === true);
             assert.deepStrictEqual(items(card), ['Off', 'Below the arrow', 'At the top']);
+            const size = byName.wocTurnCardSize;
+            assert(size.visible && size.enabled);
+            assert.strictEqual(size.cells['0:Value'], 5);
+            for (let i = 0; i < 10; i++) size.turn(1);
+            assert.strictEqual(size.text, 'Size: 150 %');
+            await until('card enlarged', () => render.turnCardSize === 150);
+            for (let i = 0; i < 15; i++) size.turn(-1);
+            await until('card reduced', () => render.turnCardSize === 75);
+            await until('each slider change previews the card', () => (render.maneuvers || []).length === 25);
+            assert(render.maneuvers.every((m) => m.kind === 'left' && m.if_idle === 1 && m.road === 'Example street'));
+            render.maneuvers = [];
+            render.turnCardSize = null;
+            render._broadcast(render._status());
+            await until('old tool: no size slider', () => !size.visible);
+            render.turnCardSize = 100;
+            render._broadcast(render._status());
+            await until('size supported again', () => size.visible && size.cells['0:Value'] === 5);
+            render.received = render.received.filter((m) => !['turn_card_size', 'maneuver'].includes(m.cmd));
+
             card.pick(0);
             assert.strictEqual(card.shown(), 'Turn card: Off', 'at once');
             await until('off', () => render.turnCard === 'off' && card.shown() === 'Turn card: Off' && show.enabled === false);
+            assert(!size.visible && !size.enabled);
             await sleep(450);   /* past the press debounce */
             byName.wocTurnCardShow.emit('focus', { value: true });
             assert.strictEqual(preview['0:Description'], HINTS.example);
@@ -1108,7 +1128,7 @@ async function main() {
         console.log('ok   map layouts: the line only while one waits for the next phone connection');
 
         assert.deepStrictEqual([...shownOrHidden].filter((n) => !n.startsWith('wocLogsRow')).sort(), ['wocCpSameViewOff', 'wocLayoutsPending', 'wocProfileStatus', 'wocRestart', 'wocRestartStatus',
-            'wocTurnCard', 'wocTurnCardCp', 'wocTurnCardHint', 'wocTurnCardShow', 'wocWifi', 'wocWifiHint'], 'only the conditional rows are shown and hidden');
+            'wocTurnCard', 'wocTurnCardCp', 'wocTurnCardHint', 'wocTurnCardShow', 'wocTurnCardSize', 'wocWifi', 'wocWifiHint'], 'only the conditional rows are shown and hidden');
         Object.values(components).filter((d) => !/^(wocRestart|wocWifi|wocProfileStatus|wocTurnCard|wocCpSameViewOff|wocLayoutsPending)/.test(d.name) && d.type !== 'title' && d.type !== 'preview')
             .forEach((d) => assert.strictEqual(byName[d.name].visible, true, `${d.name} stays on the page`));
         ['wocEnable', 'wocDisable', 'wocAaEnable', 'wocAaDisable', 'wocAaZoom', 'wocAaCard', 'wocGuide', 'wocTurnCard', 'wocShowOn', 'wocTheme', 'wocProfile', 'wocHudSize',

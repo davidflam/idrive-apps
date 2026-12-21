@@ -150,6 +150,7 @@ const SIZE = '1088x480';
  * about what iDrive 7's fitted box is. */
 const HUD_MIN_PCT = 30, HUD_MAX_PCT = 85, HUD_STEP_PCT = 5, HUD_STANDARD_PCT = 57;
 const HUD_SIZE_STEPS = (HUD_MAX_PCT - HUD_MIN_PCT) / HUD_STEP_PCT;
+const CARD_MIN_PCT = 75, CARD_MAX_PCT = 150, CARD_STEP_PCT = 5;
 /* Where the map can show, the choices in their order on the page. */
 const SHOWN_ON = ['cluster', 'hud', 'both', 'off'];
 /* iDrive 8's: its cluster always shows the map, so the HUD map is the choice. */
@@ -451,7 +452,8 @@ class WazeClusterControl extends EventEmitter {
         this.captureState = { state: 'unavailable' };
         this.renderStatus = null;   /* the render tool's last status while connected */
         this.glprobe = new GlProbe();   /* the Diagnostics page's shader test (glprobe.js) */
-        this._turnCardAsked = null; /* the turn card a pick asked for, until the render's status has it */
+        this._turnCardAsked = null; /* the position asked for, until the render confirms it */
+        this._turnCardSizeAsked = null; /* the size asked for, until the render confirms it */
         this._theme = 'original';
         /* what a map setting written now is for ({profile, own}), null while
          * none may be written; {} names none (a page without driver profiles) */
@@ -483,6 +485,7 @@ class WazeClusterControl extends EventEmitter {
             this.renderStatus = null;
             this._askedShownOn = null;
             this._turnCardAsked = null;
+            this._turnCardSizeAsked = null;
             this._clearAskedHud();
             this.emit('change');
         };
@@ -634,6 +637,7 @@ class WazeClusterControl extends EventEmitter {
         this._turnCardExample = null;
         this._askedPos = null;
         this._turnCardAsked = null;
+        this._turnCardSizeAsked = null;
         this._stored = null;
         this._isOpen = false;
         this._storedShown(null, true);
@@ -1273,17 +1277,50 @@ class WazeClusterControl extends EventEmitter {
         }
     }
 
+    turnCardSize() {
+        const v = this.renderStatus && this.renderStatus.turn_card_size_pct;
+        if (!Number.isInteger(v) || v < CARD_MIN_PCT || v > CARD_MAX_PCT || v % CARD_STEP_PCT) return null;
+        return this._turnCardSizeAsked == null ? v : this._turnCardSizeAsked;
+    }
+
+    canSetTurnCardSize() {
+        return this.canShowTurnCardExample() && this.turnCardSize() !== null;
+    }
+
+    turnCardSizeStep() {
+        const pct = this.turnCardSize();
+        return pct == null ? null : (pct - CARD_MIN_PCT) / CARD_STEP_PCT;
+    }
+
+    turnCardSizeText() {
+        const pct = this.turnCardSize();
+        return t('Size: {0}', pct == null ? '—' : t('{0} %', pct));
+    }
+
+    setTurnCardSizeStep(step) {
+        const pct = CARD_MIN_PCT + step * CARD_STEP_PCT;
+        if (!Number.isInteger(step) || step < 0 || pct > CARD_MAX_PCT || !this.canSetTurnCardSize()) return;
+        if (pct === this.turnCardSize()) return;
+        this._turnCardSizeAsked = pct;
+        this.render.send({ cmd: 'turn_card_size', pct });
+        this.showTurnCardExample(true);
+        this.emit('change');
+    }
+
     canShowTurnCardExample() {
         return this.canSetTurnCard() && ['bottom', 'top'].includes(this.turnCard());
     }
 
     /* An example manoeuvre on the card for TURN_CARD_EXAMPLE_MS, to see
      * where it lands on the cluster. */
-    showTurnCardExample() {
+    showTurnCardExample(ifIdle = false) {
         if (!this.canShowTurnCardExample()) {
             return;
         }
-        this.render.send({ cmd: 'maneuver', kind: 'left', distance: '200 m', road: t('Example street') });
+        const example = { cmd: 'maneuver', kind: 'left', distance: '200 m',
+            road: t('Example street') };
+        if (ifIdle) example.if_idle = 1;
+        this.render.send(example);
         clearTimeout(this._turnCardExample);
         this._turnCardExample = setTimeout(() => {
             this._turnCardExample = null;
@@ -1824,6 +1861,9 @@ class WazeClusterControl extends EventEmitter {
         } else if (msg.ev === 'status') {
             const hadPhoneCard = this.hasPhoneCard();
             this.renderStatus = msg;
+            if (msg.turn_card_size_pct === this._turnCardSizeAsked || !Number.isInteger(msg.turn_card_size_pct)) {
+                this._turnCardSizeAsked = null;
+            }
             if (this._turnCardAsked && (this._turnCardAsked === this._reportedTurnCard() || hadPhoneCard !== this.hasPhoneCard())) {
                 this._turnCardAsked = null;
             }

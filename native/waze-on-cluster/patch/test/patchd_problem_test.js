@@ -125,6 +125,12 @@ function ok(name, cond, detail) {
     process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (!cond && detail !== undefined ? '  — ' + detail : '') + '\n');
 }
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+// A poll can see a truncated file and replace it before the write finishes.
+// Use a different temporary name from patchd's own status.json.tmp.
+function writeStatus(fields) {
+    fs.writeFileSync(STATUS + '.fixture', JSON.stringify(fields) + '\n');
+    fs.renameSync(STATUS + '.fixture', STATUS);
+}
 function readStatus() { try { return fs.readFileSync(STATUS, 'utf8'); } catch (e) { return null; } }
 function problem() { var t = readStatus(); return t === null ? undefined : JSON.parse(t).problem; }
 function stamp() { try { var s = fs.statSync(STATUS); return s.ino + ':' + s.mtimeMs; } catch (e) { return null; } }
@@ -215,7 +221,7 @@ function shows() { return out.split('\n').filter(function (l) { return /the Stor
     ok('a patcher killed by a signal after its first lines concludes nothing: the problem stays, unwritten',
         problem() === 'CarPlay patch not working: the read broke off' && stamp() === s0, readStatus());
 
-    fs.writeFileSync(STATUS, JSON.stringify({ problem: want, other: 'kept' }) + '\n');
+    writeStatus({ problem: want, other: 'kept' });
     fs.writeFileSync(MODE, 'ok');
     needsPlan('carplay', 'not planned yet: putting carplay back was cut short');
     await expect('a plan cut short: no problem; the file\'s other fields kept', function () { return readStatus() === JSON.stringify({ other: 'kept' }) + '\n'; });
@@ -262,7 +268,7 @@ function shows() { return out.split('\n').filter(function (l) { return /the Stor
         function () { return problem() === 'CarPlay patch not working: could not be armed (no user for carplay.service)'; });
     fs.unlinkSync(ARMERR);
     await expect('the patch works again: the field removed, the other fields kept', function () { return readStatus() === JSON.stringify({ other: 'kept' }) + '\n'; });
-    fs.writeFileSync(STATUS, JSON.stringify({ problem: 'old' }) + '\n');
+    writeStatus({ problem: 'old' });
     await expect('nothing left but the problem: the file goes', function () { return readStatus() === null; });
 })().catch(function (e) {
     ok('no error: ' + e.message, false);

@@ -3074,7 +3074,9 @@ tool in the Store, or over SSH with `woc-patch.sh` as above.
 
 ## Tests
 
-`make test` runs them all. The binary tests take copies of the unit's files
+`make test` exercises the current and latest released versions plus
+recovery from older file layouts. `make test-history` runs the full historical
+matrix. The binary tests take copies of the unit's files
 (the repository carries no BMW binary) and are skipped without them:
 `CARPLAY_BIN` (carplay 22.28.3, the SHA above), `CARPLAY_BINS` (other
 carplay builds, separated by `:`), `AAPD_BIN` (aapd 22.39.3),

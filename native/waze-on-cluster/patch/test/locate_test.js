@@ -34,7 +34,6 @@ require('./head_unit_env.js');   /* a HIGH head unit for every patcher and patch
 var fs = require('fs');
 var path = require('path');
 var tmp = require('./tmp.js');
-var cp = require('child_process');
 var locator = require('../carplay_locate.js');
 var synthetic = require('./synthetic_carplay.js');
 var earlier = require('./earlier_patcher.js');
@@ -48,10 +47,23 @@ function ok(name, cond, detail) {
 }
 /* `apply`: an earlier release's patch of the file (this version has none). */
 function run(args) {
-    var r = cp.spawnSync(process.execPath, [earlier.scriptFor(args, SCRIPT)].concat(args), { encoding: 'utf8' });
-    return { code: r.status, out: (r.stdout || '') + (r.stderr || '') };
+    return require('./fast_cli.js').invoke([earlier.scriptFor(args, SCRIPT)].concat(args));
 }
 function json(x) { return JSON.stringify(x); }
+
+(function fixtureHashes() {
+    var create = require('./reuse_scan.js').createHash;
+    var original = Buffer.alloc(1024 * 1024, 17), b = Buffer.from(original);
+    function digest(buf) { return require('crypto').createHash('sha256').update(buf).digest('hex'); }
+    var prefix = create('sha256').update(b);
+    var extended = create('sha256').update(original).update('tail');
+    b[b.length - 1] ^= 1;
+    ok('firmware snapshots keep separate hash state for changed bytes and appended data',
+        create('sha256').update(b).digest('hex') === digest(b) &&
+        extended.digest('hex') === digest(Buffer.concat([original, Buffer.from('tail')])) &&
+        prefix.digest('hex') === digest(original) &&
+        create('sha256').update(original).digest('hex') === digest(original));
+})();
 
 /* The sites the locator reports, in the fixture's terms. */
 function sites(loc) {
@@ -225,6 +237,26 @@ var SHIFTED = { pad: 0x123, codeVa: 0x7a000, dataVa: 0x1234000, dataAt: 0x2800, 
         b.set([0xb8, 0, 0, 0, 0], 0x1083);           /* a mov across the end of the reach */
     });
     ok('branchesInto, functions after the first decoded: no branch read from a mov\'s immediate', json(im.branchesInto(0x1001, 0x1006, true, [0x1000, 0x1007])) === '[]', json(im.branchesInto(0x1001, 0x1006, true, [0x1000, 0x1007])));
+    /* rel32 call, jcc and jmp from afar, in that order, and a jcc whose
+     * displacement would end past the code */
+    im = image([], function (b) {
+        b.set([0xe8, 0xfb, 0x0e, 0, 0], 0x100);
+        b.set([0x0f, 0x85, 0xfa, 0x0d, 0, 0], 0x200);
+        b.set([0xe9, 0xfb, 0x0c, 0, 0], 0x300);
+        b.set([0x0f, 0x84], SIZE - 5);
+    });
+    var into = [{ at: 0x100, to: 0x1000 }, { at: 0x200, to: 0x1000 }, { at: 0x300, to: 0x1000 }];
+    ok('branchesInto, rel32 call, jcc and jmp: in offset order, the call only when asked, on one image asked again',
+        json([im.branchesInto(0x1000, 0x1006, true), im.branchesInto(0x1000, 0x1006, false), im.branchesInto(0x1000, 0x1006, true)]) === json([into, into.slice(1), into]),
+        json([im.branchesInto(0x1000, 0x1006, true), im.branchesInto(0x1000, 0x1006, false)]));
+})();
+/* scan over a range of 256 bytes or more, a pattern starting with 48: the
+ * matches at the range's two ends found, none outside it */
+(function () {
+    var b = Buffer.alloc(0x400, 0x48), pat = [0x48, 0x8d, 0x35, null, 0xe8];
+    [0xff, 0x200, 0x2fb].forEach(function (o) { b.set([0x48, 0x8d, 0x35, 0x77, 0xe8], o); });
+    var got = [locator.elf.scan(b, 0x100, 0x300, pat), locator.elf.scan(b, 0x100, 0x2ff, pat)];
+    ok('scan, a pattern starting with 48: the matches at both ends of the range', json(got) === json([[0x200, 0x2fb], [0x200]]), json(got));
 })();
 (function () {
     var s = synthetic.build({}), b = Buffer.from(s.buf);
@@ -778,7 +810,7 @@ try {
     });
 
 } finally {
-    cp.execFileSync('rm', ['-rf', dir]);
+    fs.rmSync(dir, { recursive: true, force: true });
 }
 
 /* carplay 22.28.3's stock bytes of the map URL sites, for a revert without

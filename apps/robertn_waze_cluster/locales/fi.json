@@ -165,6 +165,7 @@
     "See the next turn, distance and arrival time on the map during navigation.": "Opastuksen aikana mittariston kartalla näkyvät seuraava käännös, etäisyys ja saapumisaika.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Piilota sovelluksen käännöskortti. Puhelimen omat ohjeet voivat yhä näkyä.",
     "Place directions on one line below your position, leaving the route ahead clear.": "Ohjeet näkyvät yhdellä rivillä nuolen alla, joten näet edessä olevan reitin.",
+    "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Muuta kääntymiskorttimme kokoa. Ilman aktiivisia ajo-ohjeita esimerkki näkyy 10 sekuntia.",
     "Use two lines at the top of the map for the next turn and trip details.": "Seuraava käännös ja matkan tiedot näkyvät kahdella rivillä kartan yläreunassa.",
     "Let the iPhone app draw directions on a wider map. Some apps show no turn card.": "Anna iPhonen sovelluksen näyttää ohjeet leveämmällä kartalla. Kaikki eivät näytä käännöskorttia.",
     "Preview a turn on the cluster for 10 seconds to check the card position.": "Tarkista kortin sijainti näyttämällä mittaristossa esimerkkikäännös 10 sekunnin ajan.",

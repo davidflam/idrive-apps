@@ -58,6 +58,7 @@ var dir = tmp.dir();
 var TGT = path.join(dir, 'carplay');
 var DROPIN = path.join(dir, 'carplay.service.d', '50-waze-on-cluster.conf');
 var SYSTEMD = path.join(dir, 'systemd.json');   /* the fake unit: main pid, state, behaviour */
+var UNIT_SH = path.join(dir, 'systemd.sh');     /* the same for the shell: MODE, PID, DROPIN */
 var CALLS = path.join(dir, 'systemctl.calls');
 var MOUNTS = path.join(dir, 'mounts');
 var MOUNT_CALLS = path.join(dir, 'mount.calls');
@@ -95,7 +96,35 @@ var HELPER = path.join(__dirname, 'carplay_proc.js');
  * its user is cia_13002. A start runs carplay from the file on disk, armed
  * when this boot's env file is there. restart/stop are recorded and
  * otherwise do nothing; the test asserts they never occur. */
-fs.writeFileSync(path.join(BIN, 'systemctl'), '#!' + process.execPath + '\n' + [
+var active = path.join(BIN, 'active');
+var control = path.join(BIN, 'control.js');
+/* Every status reads the main PID, and is-active can be polled 41 times
+ * for one restart: the shell answers both. Only start loads Node and the
+ * binary overlay. */
+fs.writeFileSync(path.join(BIN, 'systemctl'), [
+    '#!/bin/sh',
+    'case "$1" in',
+    'is-active)',
+    '  echo "$*" >> "' + CALLS + '"',
+    '  if [ -f "' + active + '" ]; then echo active; exit 0; fi',
+    '  echo failed; exit 3;;',
+    'show)',
+    '  echo "$*" >> "' + CALLS + '"',
+    '  . "' + UNIT_SH + '"',
+    '  case " $* " in',
+    '  *" DropInPaths "*) [ "$DROPIN" = 1 ] && echo "DropInPaths=/run/other.conf ' + DROPIN + '" || echo DropInPaths=/run/other.conf;;',
+    '  *" Environment "*|*" User "*)',
+    '    case " $* " in *" Environment "*) echo Environment=LD_PRELOAD=/usr/lib/libschedconfig.so.1;; esac',
+    '    case " $* " in *" User "*) echo User=cia_13002;; esac;;',
+    '  *)',
+    '    if [ "$MODE" = nopid ]; then rm -rf "' + PROC + '"/[0-9]*; PID=0; fi',
+    '    printf "MainPID=%s\\nInvocationID=inv-%s\\nExecMainStartTimestampMonotonic=5\\n" "$PID" "$PID";;',
+    '  esac',
+    '  exit 0;;',
+    'esac',
+    'exec "' + process.execPath + '" "' + control + '" "$@"',
+].join('\n') + '\n');
+fs.writeFileSync(control, [
     "var cp = require('child_process'), path = require('path');",
     "var P = " + JSON.stringify(PROC) + ", T = " + JSON.stringify(TGT) + ", RUN = " + JSON.stringify(RUN) + ";",
     "var proc = require(" + JSON.stringify(HELPER) + ");",
@@ -107,18 +136,14 @@ fs.writeFileSync(path.join(BIN, 'systemctl'), '#!' + process.execPath + '\n' + [
     "var line = a.join(' ');",
     "if (a[0] === 'start') line += ' killed-pid-alive=' + alive(st.pid);",
     "fs.appendFileSync(" + JSON.stringify(CALLS) + ", line + '\\n');",
-    "if (a[0] === 'show' && a.indexOf('DropInPaths') >= 0) process.stdout.write('DropInPaths=/run/other.conf' + (st.dropin === false ? '' : ' ' + " + JSON.stringify(DROPIN) + ") + '\\n');",
-    "else if (a[0] === 'show' && (a.indexOf('Environment') >= 0 || a.indexOf('User') >= 0)) {",
-    "    if (a.indexOf('Environment') >= 0) process.stdout.write('Environment=LD_PRELOAD=/usr/lib/libschedconfig.so.1\\n');",
-    "    if (a.indexOf('User') >= 0) process.stdout.write('User=cia_13002\\n');",
-    "}",
-    "else if (a[0] === 'show') { if (st.mode === 'nopid') proc.stop(P); var p = st.mode === 'nopid' ? 0 : st.pid; process.stdout.write('MainPID=' + p + '\\nInvocationID=inv-' + p + '\\nExecMainStartTimestampMonotonic=5\\n'); }",
-    "else if (a[0] === 'start') {",
+    "if (a[0] === 'start') {",
     "    if (st.mode === 'startfail') { proc.stop(P); process.stderr.write('Job for carplay.service failed.\\n'); process.exit(1); }",
     "    st.state = st.mode === 'inactive' ? 'failed' : 'active';",
     "    fs.writeFileSync(ST, JSON.stringify(st));",
+    "    if (st.state === 'active') fs.writeFileSync(" + JSON.stringify(active) + ", '');",
+    "    else fs.rmSync(" + JSON.stringify(active) + ", { force: true });",
     "    proc.start(P, st.pid, T, RUN);",
-    "} else if (a[0] === 'is-active') { process.stdout.write(st.state + '\\n'); process.exit(st.state === 'active' ? 0 : 3); }",
+    "}",
 ].join('\n') + '\n');
 fs.chmodSync(path.join(BIN, 'systemctl'), 0o755);
 fs.writeFileSync(path.join(BIN, 'journalctl'), '#!/bin/sh\nexit 0\n');
@@ -132,16 +157,15 @@ fs.chmodSync(REBOOT, 0o755);
 /* Each call recorded; remount,ro fails while carplay runs a file no name
  * links any more, as the kernel refuses it. */
 var MOUNT = path.join(dir, 'mount');
-fs.writeFileSync(MOUNT, '#!' + process.execPath + '\n' + [
-    "var fs = require('fs'), path = require('path');",
-    "var a = process.argv.slice(2).join(' '), P = " + JSON.stringify(PROC) + ", M = " + JSON.stringify(MOUNTS) + ";",
-    "fs.appendFileSync(" + JSON.stringify(MOUNT_CALLS) + ", a + '\\n');",
-    "if (/remount,rw/.test(a)) fs.writeFileSync(M, '/dev/root / ext4 rw 0 0\\n');",
-    "else if (/remount,ro/.test(a)) {",
-    "    var open = fs.readdirSync(P).some(function (p) { try { return fs.statSync(path.join(P, p, 'exe')).nlink <= 1; } catch (e) { return false; } });",
-    "    if (open) { process.stderr.write('mount: / is busy\\n'); process.exit(32); }",
-    "    fs.writeFileSync(M, '/dev/root / ext4 ro 0 0\\n');",
-    "}",
+fs.writeFileSync(MOUNT, [
+    '#!/bin/sh',
+    'echo "$*" >> "' + MOUNT_CALLS + '"',
+    'case "$*" in',
+    '*remount,rw*) echo "/dev/root / ext4 rw 0 0" > "' + MOUNTS + '";;',
+    '*remount,ro*)',
+    '  if [ -n "$(find "' + PROC + '" -mindepth 2 -maxdepth 2 -name exe -links -2)" ]; then echo "mount: / is busy" >&2; exit 32; fi',
+    '  echo "/dev/root / ext4 ro 0 0" > "' + MOUNTS + '";;',
+    'esac',
 ].join('\n') + '\n');
 fs.chmodSync(MOUNT, 0o755);
 
@@ -161,7 +185,11 @@ function nextStart() {
     return carplayStarts();
 }
 function diedWithin(c) { return Promise.race([c.died, sleep(5000).then(function () { return 'still running'; })]); }
-function setUnit(mode, pid, dropin) { fs.writeFileSync(SYSTEMD, JSON.stringify({ mode: mode, pid: pid, state: 'active', dropin: dropin !== false })); }
+function setUnit(mode, pid, dropin) {
+    fs.writeFileSync(active, '');
+    fs.writeFileSync(SYSTEMD, JSON.stringify({ mode: mode, pid: pid, state: 'active', dropin: dropin !== false }));
+    fs.writeFileSync(UNIT_SH, 'MODE=' + mode + ' PID=' + pid + ' DROPIN=' + (dropin !== false ? 1 : 0) + '\n');
+}
 var callsSeen = 0;
 function newCalls() {
     var all = fs.readFileSync(CALLS, 'utf8').split('\n').filter(Boolean);
@@ -183,10 +211,16 @@ function libResult() { try { return JSON.parse(fs.readFileSync(path.join(RUN, 'c
 /* Nothing of the patch in memory: no record, no plan, nothing armed. */
 function noInmem() {
     [path.join(STATE, 'inmem-carplay.json'), path.join(STATE, 'inmem-carplay.plan')].forEach(function (f) { try { fs.unlinkSync(f); } catch (e) {} });
-    cp.execFileSync('rm', ['-rf', RUN]);
+    fs.rmSync(RUN, { recursive: true, force: true });
 }
 /* `apply`: an earlier release's patch of the file (this version has none). */
-function patcher(args) { return cp.execFileSync(process.execPath, [earlier.scriptFor(args, PATCHER)].concat(args), { encoding: 'utf8' }); }
+function patcher(args) {
+    var argv = [earlier.scriptFor(args, PATCHER)].concat(args);
+    if (!process.env.WOC_SCANS) return cp.execFileSync(process.execPath, argv, { encoding: 'utf8' });
+    var r = require('./fast_cli.js').run(argv);
+    if (r.code) throw new Error('Command failed: ' + argv.join(' ') + '\n' + r.stderr);
+    return r.stdout;
+}
 
 function edit12Only() {
     var b = Buffer.from(SRCBUF);
@@ -203,7 +237,8 @@ function edit123Only() {
 
 /* A crash restart cut across Remove patch: with CRASH_START, carplay starts
  * again while the patcher reads its status once this boot's next start is
- * disarmed. */
+ * disarmed. With scan reuse patchd can answer reads in a worker
+ * (fast_cli.js), except while CRASH_START exists. */
 var CRASH_START = path.join(dir, 'crash-start');
 var CRASH_HOOK = path.join(dir, 'crash-hook.js');
 fs.writeFileSync(CRASH_HOOK, [
@@ -241,7 +276,9 @@ var patchd = cp.spawn(process.execPath, [PATCHD], {
         WOC_PASSWD: PASSWD,
         WOC_REMOUNT_LOCK: path.join(dir, 'sock', 'remount.lock'),
         WOC_PROC: PROC,
-        NODE_OPTIONS: '--require=' + CRASH_HOOK,
+        NODE_OPTIONS: (process.env.NODE_OPTIONS || '') + (process.env.WOC_SCANS ? ' --require=' + JSON.stringify(path.join(__dirname, 'fast_cli.js')) : '') +
+            ' --require=' + CRASH_HOOK,
+        WOC_FAST_CLI_PAUSE: CRASH_START,
     }),
     stdio: ['ignore', 'pipe', 'inherit'],
 });
@@ -563,7 +600,13 @@ async function main() {
     ok('never systemctl restart or stop', !/^(restart|stop|try-restart|reload-or-restart)\b/m.test(all), all);
 }
 
-main().catch(function (e) { ok('no exception', false, e.stack); }).then(function () {
+main().catch(function (e) { ok('no exception', false, e.stack); }).then(async function () {
+    if (patchd.exitCode === null && patchd.signalCode === null) {
+        await new Promise(function (resolve) {
+            patchd.once('exit', resolve);
+            patchd.kill('SIGKILL');
+        });
+    }
     process.stdout.write(fails ? fails + ' FAILED\n' : 'all passed\n');
     process.exit(fails ? 1 : 0);
 });

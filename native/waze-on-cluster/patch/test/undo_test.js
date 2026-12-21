@@ -42,10 +42,7 @@ function ok(name, cond, detail) {
     if (!cond) fails++;
 }
 /* `apply`: an earlier release's patch of the file (this version has none). */
-function run(args) {
-    var r = cp.spawnSync(process.execPath, [earlier.scriptFor(args, SCRIPT)].concat(args), { encoding: 'utf8' });
-    return { code: r.status, out: (r.stdout || '') + (r.stderr || '') };
-}
+function run(args) { return require('./fast_cli.js').invoke([earlier.scriptFor(args, SCRIPT)].concat(args)); }
 
 /* The target as an older release left it: the patched binary, its backup and
  * the record of the original. */

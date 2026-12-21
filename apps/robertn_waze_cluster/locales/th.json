@@ -165,6 +165,7 @@
     "See the next turn, distance and arrival time on the map during navigation.": "ขณะนำทาง หน้าปัดจะแสดงจุดเลี้ยวถัดไป ระยะทางและเวลาถึง",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "ซ่อนการ์ดเลี้ยวของแอป คำแนะนำจากโทรศัพท์อาจยังแสดงอยู่",
     "Place directions on one line below your position, leaving the route ahead clear.": "แสดงคำแนะนำหนึ่งบรรทัดใต้ลูกศร เพื่อให้เห็นเส้นทางข้างหน้า",
+    "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "ปรับขนาดการ์ดเลี้ยวของแอป หากไม่มีคำแนะนำที่ใช้งานอยู่ จะแสดงตัวอย่างเป็นเวลา 10 วินาที",
     "Use two lines at the top of the map for the next turn and trip details.": "แสดงจุดเลี้ยวถัดไปและข้อมูลการเดินทาง สองบรรทัดที่ด้านบนของแผนที่",
     "Let the iPhone app draw directions on a wider map. Some apps show no turn card.": "ให้แอปบน iPhone แสดงเส้นทางบนแผนที่ที่กว้างขึ้น บางแอปไม่แสดงการ์ดเลี้ยว",
     "Preview a turn on the cluster for 10 seconds to check the card position.": "ดูตัวอย่างการเลี้ยวบนหน้าปัด 10 วินาที เพื่อตรวจตำแหน่งการ์ด",

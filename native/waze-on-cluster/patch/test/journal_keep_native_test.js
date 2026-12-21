@@ -128,6 +128,11 @@ async function service(impl, backlog, live, inRam) {
         { mode: 0o755 });
     const env = Object.assign({}, process.env, { WOC_JOURNAL_DIR: ram, WOC_JOURNAL_KEPT: kept, WOC_JOURNALCTL: ctl, WOC_JOURNAL_FLUSH_MS: '50',
         WOC_JOURNAL_KEEP_DELAY_MS: '200', WOC_JOURNAL_KEEP_AFTER_MS: '100000', WOC_JOURNAL_KEEP_GAP_MS: '100000', WOC_JOURNAL_LOAD_MS: '600000' });
+    if (!fs.existsSync('/proc/self/stat')) {
+        env.WOC_PROC = path.join(d, 'proc');
+        fs.mkdirSync(path.join(env.WOC_PROC, '7'), { recursive: true });
+        fs.writeFileSync(path.join(env.WOC_PROC, '7/stat'), '7 (woc-journal) S ' + '0 '.repeat(18) + '123\n');
+    }
     const c = impl.command([]);
     const child = require('child_process').spawn(c.file, c.args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
