@@ -210,15 +210,15 @@
     "Compact black cards around the map.": "Kompakte svarte kort rundt kartet.",
     "Blue arcs show speed and power beside the map.": "Blå buer viser hastighet og effekt ved siden av kartet.",
     "Large speed and current gear over the map.": "Stor hastighet og gjeldende gir over kartet.",
-    "Black-area test": "Black-area test",
     "A · Current rendering": "A · Current rendering",
     "B · Native gear window": "B · Native gear window",
     "C · Entire bottom strip open": "C · Entire bottom strip open",
     "D · Map in right rectangle": "D · Map in right rectangle",
     "E · Right test pattern": "E · Right test pattern",
     "F · Pattern + gear window": "F · Pattern + gear window",
-    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
     "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
-    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P",
+    "Stop test": "Stopp test",
+    "Test {0} active; choose Stop test": "Test {0} active; choose Stop test"
   }
 }

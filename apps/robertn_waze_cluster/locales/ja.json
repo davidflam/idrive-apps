@@ -210,15 +210,15 @@
     "Compact black cards around the map.": "地図の周囲にコンパクトな黒いカードを表示します。",
     "Blue arcs show speed and power beside the map.": "地図の横に青い円弧で速度と出力を表示します。",
     "Large speed and current gear over the map.": "地図上に速度と現在のギアを大きく表示します。",
-    "Black-area test": "Black-area test",
     "A · Current rendering": "A · Current rendering",
     "B · Native gear window": "B · Native gear window",
     "C · Entire bottom strip open": "C · Entire bottom strip open",
     "D · Map in right rectangle": "D · Map in right rectangle",
     "E · Right test pattern": "E · Right test pattern",
     "F · Pattern + gear window": "F · Pattern + gear window",
-    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
     "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
-    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P",
+    "Stop test": "テストを停止",
+    "Test {0} active; choose Stop test": "Test {0} active; choose Stop test"
   }
 }

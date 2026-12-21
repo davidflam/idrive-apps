@@ -336,12 +336,15 @@ async function main() {
     const named = (page, name) => Object.values(page.components).find((component) => component.name === name);
     assert.strictEqual(new Set(allIds).size, allIds.length, 'every component id once');
     assert.deepStrictEqual(xmlIds('3').map(([id, , w]) => `${diagPage.components[id].name} ${w || ''}`.trim()), ['wocDiagTitle',
-        'wocDiagHead1 LT_Label_Header_1Row', 'wocGlprobe LT_Button_1Row', 'wocDiagHead2 LT_Label_Header_1Row', 'wocPanelTest LT_ValueList_Regular',
-        'wocPanelTestStatus LT_Label_1Row',
+        'wocDiagHead1 LT_Label_Header_1Row', 'wocGlprobe LT_Button_1Row', 'wocDiagHead2 LT_Label_Header_1Row',
+        'wocPanelTestStatus LT_Label_1Row', 'wocPanelTestA LT_Button_1Row', 'wocPanelTestB LT_Button_1Row',
+        'wocPanelTestC LT_Button_1Row', 'wocPanelTestStop LT_Button_1Row', 'wocPanelTestD LT_Button_1Row',
+        'wocPanelTestE LT_Button_1Row', 'wocPanelTestF LT_Button_1Row',
         'wocGlprobeResult LT_Button_1Row']);
-    assert.deepStrictEqual(named(diagPage, 'wocPanelTest').rows.map((row) => row.ItemText.value), ['Off', 'A · Current rendering',
-        'B · Native gear window', 'C · Entire bottom strip open', 'D · Map in right rectangle', 'E · Right test pattern',
-        'F · Pattern + gear window'], 'the parked cluster test is an explicit, non-persistent native selection');
+    assert.deepStrictEqual(['A', 'B', 'C', 'D', 'E', 'F'].map((mode) => named(diagPage, `wocPanelTest${mode}`).rows[0].Text.value),
+        ['A · Current rendering', 'B · Native gear window', 'C · Entire bottom strip open', 'D · Map in right rectangle',
+            'E · Right test pattern', 'F · Pattern + gear window'], 'the parked cluster tests are explicit native buttons');
+    assert.strictEqual(named(diagPage, 'wocPanelTestStop').rows[0].Text.value, 'Stop test');
     const { VERSIONS, FEATURES } = require('../src/glprobe.js');
     assert.deepStrictEqual(xmlIds('4').map(([id]) => resultPage.components[id].name), ['wocResultTitle', 'wocResultHead', 'wocResultVersions']
         .concat(VERSIONS.map((_, i) => `wocResultV${i + 1}`), ['wocResultFeatures'], FEATURES.map((_, i) => `wocResultF${i + 1}`)));
@@ -442,7 +445,8 @@ async function main() {
         assert.strictEqual(logsPreview['0:Description'], LOGS.capture, 'layout events are not focus');
         const bound = logs.filter((l) => l.startsWith('info: BIND OK: ')).map((l) => l.split(' ')[3]).sort();
         assert.deepStrictEqual(bound, ['wocAaCard', 'wocAaDisable', 'wocAaEnable', 'wocCapture', 'wocClusterFull', 'wocCpSameView', 'wocDiag', 'wocDisable', 'wocEnable',
-            'wocGlprobe', 'wocGlprobeResult', 'wocGuide', 'wocHudCentre', 'wocHudDown', 'wocHudKeep', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocLogs', 'wocLogsSave', 'wocPacked', 'wocPerf',
+            'wocGlprobe', 'wocGlprobeResult', 'wocGuide', 'wocHudCentre', 'wocHudDown', 'wocHudKeep', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocLogs', 'wocLogsSave', 'wocPacked',
+            'wocPanelTestA', 'wocPanelTestB', 'wocPanelTestC', 'wocPanelTestD', 'wocPanelTestE', 'wocPanelTestF', 'wocPanelTestStop', 'wocPerf',
             'wocPerfAdaptive', 'wocPerfGpu', 'wocPerfProfile', 'wocPerfScale', 'wocPerfStats', 'wocProfile', 'wocRestart', 'wocTurnCardShow'],
             'bound buttons and checkbox');
         assert.strictEqual(byName.wocRestart.visible, false, 'restart button hidden while the map shows');
@@ -1270,41 +1274,47 @@ async function main() {
         await until('Diagnostics opened', () => rhmi.opened.indexOf('ST_OnlineApps_WazeClusterDiag') >= 0);
         main.emit('visible', { visible: false });
         diagState.emit('visible', { visible: true });
+        const panelButtons = Object.fromEntries(['A', 'B', 'C', 'D', 'E', 'F'].map((mode) => [mode, byName[`wocPanelTest${mode}`]]));
         await until('the shader test offered, the panel test unavailable, no result', () => byName.wocGlprobe.enabled === true &&
-            byName.wocPanelTest.enabled === false && byName.wocPanelTest.shown() === 'Black-area test: Off' &&
+            Object.values(panelButtons).every((button) => button.enabled === false) && byName.wocPanelTestStop.enabled === false &&
+            byName.wocPanelTestStop.text === 'Stop test' &&
             byName.wocPanelTestStatus.text === 'Available only with the full-screen map shown, car stopped in P' &&
             byName.wocGlprobeResult.text === 'Last result: None' &&
             byName.wocGlprobeResult.enabled === false && byName.wocGlprobe.text === 'Test what RAMSES accepts');
-        byName.wocPanelTest.pick(6);
-        await until('an unavailable panel test is refused and visibly returns to Off', () => panelTest.mode === 'off' &&
-            byName.wocPanelTest.cells.SelectedItem === 0);
+        panelButtons.F.emit('action');
+        await until('an unavailable panel test is refused', () => panelTest.mode === 'off');
         await sleep(450);
         panelTest.available = true;
-        await until('the parked panel test becomes available', () => byName.wocPanelTest.enabled === true &&
+        await until('the parked panel tests become available', () => Object.values(panelButtons).every((button) => button.enabled === true) &&
+            byName.wocPanelTestStop.enabled === false &&
             byName.wocPanelTestStatus.text === 'Choose A–F; each test stops automatically after 60 seconds');
-        byName.wocPanelTest.pick(1);
-        await until('test A selected', () => panelTest.mode === 'A' && byName.wocPanelTest.cells.SelectedItem === 1 &&
-            byName.wocPanelTestStatus.text === 'Test A active; choose Off to stop');
+        for (const mode of ['A', 'B', 'C', 'D', 'E', 'F']) {
+            panelButtons[mode].emit('action');
+            await until(`test ${mode} selected`, () => panelTest.mode === mode && panelButtons[mode].text.endsWith(' · On') &&
+                byName.wocPanelTestStatus.text === `Test ${mode} active; choose Stop test` && byName.wocPanelTestStop.enabled === true);
+        }
         panelTest.available = false;
         OnlineApp.instance._renderDiag();
-        assert.strictEqual(byName.wocPanelTest.enabled, true, 'an active test remains enabled so Off can always stop it');
+        assert(Object.values(panelButtons).every((button) => button.enabled === false), 'unsafe conditions disable every start button');
+        assert.strictEqual(byName.wocPanelTestStop.enabled, true, 'an active test remains stoppable when starts are unavailable');
         await sleep(450);
-        byName.wocPanelTest.pick(0);
-        await until('Off stops the test even when starting a test is unavailable', () => panelTest.mode === 'off' &&
-            byName.wocPanelTest.cells.SelectedItem === 0);
+        byName.wocPanelTestStop.emit('action');
+        await until('Stop test stops even when starting is unavailable', () => panelTest.mode === 'off' &&
+            byName.wocPanelTestStop.enabled === false);
         await sleep(450);
         panelTest.available = true;
-        byName.wocPanelTest.pick(5);
-        await until('test E selected', () => panelTest.mode === 'E' && byName.wocPanelTest.cells.SelectedItem === 5);
+        panelButtons.E.emit('action');
+        await until('test E selected', () => panelTest.mode === 'E');
         panelTest.mode = 'off';
-        await until('automatic expiry is reflected by the open Diagnostics page', () => byName.wocPanelTest.cells.SelectedItem === 0 &&
+        await until('automatic expiry is reflected by the open Diagnostics page', () => byName.wocPanelTestStop.enabled === false &&
+            !panelButtons.E.text.endsWith(' · On') &&
             byName.wocPanelTestStatus.text === 'Choose A–F; each test stops automatically after 60 seconds');
         displayLanguage('PORTUGIESISCH__BR');
-        await until('the panel test follows Brazilian Portuguese', () => byName.wocPanelTest.shown() === 'Teste da área preta: Desativado' &&
-            byName.wocPanelTest.cells['6:ItemText'] === 'F · Padrão + janela da marcha' &&
+        await until('the panel test follows Brazilian Portuguese', () => byName.wocPanelTestStop.text === 'Parar teste' &&
+            panelButtons.F.text === 'F · Padrão + janela da marcha' &&
             byName.wocPanelTestStatus.text === 'Escolha A–F; cada teste para automaticamente após 60 segundos');
         displayLanguage('ENGLISCH__US');
-        await until('the panel test returns to English', () => byName.wocPanelTest.shown() === 'Black-area test: Off');
+        await until('the panel test returns to English', () => byName.wocPanelTestStop.text === 'Stop test');
         render.glprobeFail = 'exit 3';
         byName.wocGlprobe.emit('action');
         await until('failed', () => byName.wocGlprobeResult.text === 'Last result: Failed, exit 3' && byName.wocGlprobe.enabled === true);
@@ -1317,7 +1327,7 @@ async function main() {
         assert.deepStrictEqual([byName.wocResultHead.text, byName.wocResultV1.text, byName.wocResultV3.text, byName.wocResultF1.text,
             byName.wocResultF23.text], ['RAMSES 19.0.14 · 23 of 27 accepted', 'OpenGL ES 2.0 · GLSL 1.00: accepted',
             'OpenGL ES 3.1 · GLSL 3.10 es: refused', 'highp float (GLSL 1.00): accepted', 'bitCount, findMSB (GLSL 3.10): refused']);
-        byName.wocPanelTest.pick(6);
+        panelButtons.F.emit('action');
         await until('test F selected before leaving Diagnostics', () => panelTest.mode === 'F');
         byName.wocGlprobeResult.emit('action');
         await until('Result opened', () => rhmi.opened.indexOf('ST_OnlineApps_WazeClusterResult') >= 0);
@@ -1326,7 +1336,7 @@ async function main() {
         await until('leaving Diagnostics stops the panel test', () => panelTest.mode === 'off');
         render.glprobeHold = true;
         await sleep(450);
-        byName.wocPanelTest.pick(6);
+        panelButtons.F.emit('action');
         assert.strictEqual(panelTest.mode, 'off', 'late actions cannot reactivate a test off the Diagnostics page');
         byName.wocGlprobe.emit('action');
         await until('testing: the button greyed', () => byName.wocGlprobeResult.text === 'Last result: Testing…' && byName.wocGlprobe.enabled === false);

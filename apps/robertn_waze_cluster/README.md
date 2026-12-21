@@ -347,10 +347,11 @@ time and how many were accepted; pressing it opens the Result page, a row
 for each version and feature, accepted or refused. Each one's reason is in
 the logs (`glprobe: …`).
 
-On iDrive 7, **Black-area test** checks which parts of the right card
-the cluster can display. Park in P at 0 km/h with the full-screen map
-and instruments active. Keep Diagnostics open and choose one mode at
-a time. Each selection expires after 60 seconds. Leaving Diagnostics,
+On iDrive 7, **Step 2** checks which parts of the right card the cluster
+can display. Park in P at 0 km/h with the full-screen map and instruments
+active. Keep Diagnostics open and scroll to the individual A–F buttons.
+Press a letter to switch modes or **Stop test** to restore the instruments.
+You can skip Step 1. Each selection expires after 60 seconds. Leaving Diagnostics,
 losing fresh Park or zero speed, or losing the full-screen panel ends
 the test. The selection is never saved.
 

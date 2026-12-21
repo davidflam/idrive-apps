@@ -210,15 +210,15 @@
     "Compact black cards around the map.": "Các thẻ màu đen nhỏ gọn quanh bản đồ.",
     "Blue arcs show speed and power beside the map.": "Các cung màu xanh hiển thị tốc độ và công suất bên cạnh bản đồ.",
     "Large speed and current gear over the map.": "Tốc độ và số hiện tại cỡ lớn trên bản đồ.",
-    "Black-area test": "Black-area test",
     "A · Current rendering": "A · Current rendering",
     "B · Native gear window": "B · Native gear window",
     "C · Entire bottom strip open": "C · Entire bottom strip open",
     "D · Map in right rectangle": "D · Map in right rectangle",
     "E · Right test pattern": "E · Right test pattern",
     "F · Pattern + gear window": "F · Pattern + gear window",
-    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
     "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
-    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P",
+    "Stop test": "Dừng kiểm tra",
+    "Test {0} active; choose Stop test": "Test {0} active; choose Stop test"
   }
 }

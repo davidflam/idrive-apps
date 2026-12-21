@@ -210,15 +210,15 @@
     "Compact black cards around the map.": "지도 주변에 작은 검은색 카드를 표시합니다.",
     "Blue arcs show speed and power beside the map.": "지도 옆의 파란색 호로 속도와 출력을 표시합니다.",
     "Large speed and current gear over the map.": "지도 위에 속도와 현재 기어를 크게 표시합니다.",
-    "Black-area test": "Black-area test",
     "A · Current rendering": "A · Current rendering",
     "B · Native gear window": "B · Native gear window",
     "C · Entire bottom strip open": "C · Entire bottom strip open",
     "D · Map in right rectangle": "D · Map in right rectangle",
     "E · Right test pattern": "E · Right test pattern",
     "F · Pattern + gear window": "F · Pattern + gear window",
-    "Test {0} active; choose Off to stop": "Test {0} active; choose Off to stop",
     "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
-    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P"
+    "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P",
+    "Stop test": "테스트 중지",
+    "Test {0} active; choose Stop test": "Test {0} active; choose Stop test"
   }
 }

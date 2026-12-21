@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-On iDrive 7, use **Black-area test** in **Diagnostics** while parked
-with the full-screen map active. Compare the right card with the map,
-a test pattern and windows onto the original cluster. Each selection
-lasts up to one minute and is never saved.
+On iDrive 7, use the six A–F buttons under **Diagnostics** while parked
+with the full-screen map active. They replace a selector that could be
+missing on the iX3. Compare the right card with the map, a test pattern
+and windows onto the original cluster. Choose **Stop test** to finish
+early. Each selection lasts up to one minute and is never saved.
 
 Show the cruise control's requested speed in km/h when active or on
 standby on a compatible iDrive 7. Keep the icon alone for an invalid

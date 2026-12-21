@@ -149,9 +149,11 @@ const DIAG_STATE = 'ST_OnlineApps_WazeClusterDiag';
 const DIAG_HEAD1 = 'wocDiagHead1';
 const DIAG_HEAD2 = 'wocDiagHead2';
 const GLPROBE_NAME = 'wocGlprobe';
-const PANEL_TEST_NAME = 'wocPanelTest';
+const PANEL_TEST_STOP = 'wocPanelTestStop';
 const PANEL_TEST_STATUS = 'wocPanelTestStatus';
 const PANEL_TEST_MODES = ['off', 'A', 'B', 'C', 'D', 'E', 'F'];
+const PANEL_TEST_CHOICES = PANEL_TEST_MODES.slice(1);
+const panelTestName = (mode) => `wocPanelTest${mode}`;
 const GLPROBE_RESULT = 'wocGlprobeResult';
 const RESULT_STATE = 'ST_OnlineApps_WazeClusterResult';
 const PERF_NAME = 'wocPerf';
@@ -337,7 +339,8 @@ class WazeClusterApp extends OnlineApp {
                 LOGS_NAME, LOGS_SAVE, LOGS_STATUS, LOGS_PREVIEW, LOGS_URL], LOGS_ROW_NAMES);
         if (!this._id8()) names.push(PREVIEW_NAME, THEME_NAME, CP_TURN_CARD_NAME, CLUSTER_FULL_NAME, PACKED_NAME,
             TURN_CARD_SIZE_NAME,
-            DIAG_NAME, DIAG_HEAD1, DIAG_HEAD2, GLPROBE_NAME, PANEL_TEST_NAME, PANEL_TEST_STATUS, GLPROBE_RESULT,
+            DIAG_NAME, DIAG_HEAD1, DIAG_HEAD2, GLPROBE_NAME, PANEL_TEST_STOP, PANEL_TEST_STATUS,
+            ...PANEL_TEST_CHOICES.map(panelTestName), GLPROBE_RESULT,
             RESULT_HEAD, RESULT_VERSIONS, RESULT_FEATURES, ...RESULT_V_NAMES, ...RESULT_F_NAMES,
             PERF_NAME, PERF_HEAD0, PERF_PROFILE_NAME, PERF_SCALE_NAME, PERF_SCALE_HINT, PERF_PROFILE_HINT, PERF_HEAD2,
             ...[].concat(...Object.values(PERF_BOXES).map((b) => [b.name, b.hint])));
@@ -427,13 +430,14 @@ class WazeClusterApp extends OnlineApp {
             this._bind(DIAG_NAME, () => Promise.resolve(rhmi.openState(DIAG_STATE))
                 .catch((err) => logger.warn(`openState ${DIAG_STATE} failed: ${err && err.message}`)));
             this._bind(GLPROBE_NAME, () => this._control.startGlprobe());
-            this._components[PANEL_TEST_NAME].on('action', (ev) => this._press(PANEL_TEST_NAME, () => {
+            const choosePanelTest = (mode) => {
                 if (this._shutdownPromise || !this._pages.diag) return;
-                delete this._written[`cell:${PANEL_TEST_NAME}:SelectedItem`];
-                this._dashboard.setPanelTest(PANEL_TEST_MODES[ev && ev.row] || 'off', 'Diagnostics selection');
+                this._dashboard.setPanelTest(mode, 'Diagnostics selection');
                 this._panelTestSnapshot = '';
                 this._renderDiag();
-            }));
+            };
+            this._bind(PANEL_TEST_STOP, () => choosePanelTest('off'));
+            PANEL_TEST_CHOICES.forEach((mode) => this._bind(panelTestName(mode), () => choosePanelTest(mode)));
             this._bind(PERF_NAME, () => Promise.resolve(rhmi.openState(PERF_STATE))
                 .catch((err) => logger.warn(`openState ${PERF_STATE} failed: ${err && err.message}`)));
             this._bind(PERF_PROFILE_NAME, () => {
@@ -750,21 +754,23 @@ class WazeClusterApp extends OnlineApp {
 
     _writePanelTest() {
         const mode = this._dashboard.panelTest();
-        const index = Math.max(PANEL_TEST_MODES.indexOf(mode), 0);
-        const labels = [t('Off'), t('A · Current rendering'), t('B · Native gear window'),
-            t('C · Entire bottom strip open'), t('D · Map in right rectangle'),
-            t('E · Right test pattern'), t('F · Pattern + gear window')];
-        this._writeCell(PANEL_TEST_NAME, 'HeaderText', t('Black-area test'), 'Text');
-        labels.forEach((label, row) => {
-            this._writeCell(PANEL_TEST_NAME, 'ItemText', label, 'Text', row);
-            this._writeCell(PANEL_TEST_NAME, 'ItemSelectionText', label, 'Text', row);
+        const canStart = this._dashboard.canPanelTest();
+        const labels = {
+            A: t('A · Current rendering'), B: t('B · Native gear window'),
+            C: t('C · Entire bottom strip open'), D: t('D · Map in right rectangle'),
+            E: t('E · Right test pattern'), F: t('F · Pattern + gear window')
+        };
+        PANEL_TEST_CHOICES.forEach((choice) => {
+            const name = panelTestName(choice);
+            this._write(name, labels[choice] + (mode === choice ? ` · ${t('On')}` : ''));
+            this._setEnabled(name, canStart);
         });
-        this._writeCell(PANEL_TEST_NAME, 'SelectedItem', index, 'UInt');
         /* An active test must remain stoppable even if the car moves or the
          * live panel disappears before the dashboard's next safety check. */
-        this._setEnabled(PANEL_TEST_NAME, mode !== 'off' || this._dashboard.canPanelTest());
+        this._write(PANEL_TEST_STOP, t('Stop test'));
+        this._setEnabled(PANEL_TEST_STOP, mode !== 'off');
         this._write(PANEL_TEST_STATUS, mode !== 'off' ?
-            t('Test {0} active; choose Off to stop', mode) : this._dashboard.canPanelTest() ?
+            t('Test {0} active; choose Stop test', mode) : canStart ?
                 t('Choose A–F; each test stops automatically after 60 seconds') :
                 t('Available only with the full-screen map shown, car stopped in P'));
     }
@@ -791,7 +797,6 @@ class WazeClusterApp extends OnlineApp {
         this._panelTestSnapshot = '';
         if (reset && this._dashboard.panelTest() !== 'off') {
             this._dashboard.setPanelTest('off', 'left Diagnostics');
-            delete this._written[`cell:${PANEL_TEST_NAME}:SelectedItem`];
         }
     }
 
