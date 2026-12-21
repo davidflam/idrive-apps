@@ -6,6 +6,7 @@ The full-screen iDrive 7 map now uses **Minimalist** for everyone.
 Song titles and artists are larger, with more contrast behind the
 estimated range. The top and bottom turn cards make more room for
 the street name. Existing driver profiles keep their bottom band.
+Draw the power arc on graphics chips that calculate at reduced precision.
 
 On iDrive 7, choose **Bottom band** under **General**. The new
 **Segmented** layout shows range and battery charge in the right card

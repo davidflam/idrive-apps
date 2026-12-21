@@ -77,6 +77,14 @@ test('Minimalist contrast stays mirrored at the panel edges and out of the navig
     }
 });
 
+test('the power arc asks for highp and never squares a pixel distance past a 16-bit float', () => {
+    for (const stepped of [false, true]) {
+        const { fs: shader } = sideEffect(true, stepped ? 646 : 660, stepped);
+        assert(shader.startsWith('#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n'));
+        assert(shader.includes('length(g/268.0)') && !shader.includes('length(g)'));
+    }
+});
+
 test('dashboard safe areas end above the bottom information band', () => {
     for (const area of areas) assert(!overlaps(area, BAND), JSON.stringify(area));
     assert.strictEqual(BAND.y - bottom(DASH), 16, 'dashboard corridor margin');
