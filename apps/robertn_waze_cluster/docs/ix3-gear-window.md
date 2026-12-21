@@ -70,6 +70,35 @@ the same theme and remain stopped in P for the entire comparison.
 | C | 1920 × 96 | A larger part of the bottom strip matters. |
 
 If the centre clears, return to E to check reversibility. If it stays
-black throughout, these live openings did not clear it. The next distinct
-experiment would keep the strip clear from the first frame, including
-the map. Keep all warning and parked-test gates intact.
+black throughout, these live openings did not clear it. G–K test the initial geometry of a newly created scene.
+
+## Native selector timing on the iX3
+
+In the first parked recording the checker fills the rectangle in the
+samples at 1.20, 1.23 and 1.27 s as the lower P disappears. The test
+pattern itself is gone at 1.30 s. Its absence after that point cannot
+measure how long the mask stayed clear. Do not shift to reproduce this.
+
+In the second recording, after **Show on → Off**, the map is gone by
+4.78 s. Around 5.03 s the custom cards fade out but the black rectangle
+remains over the original gauge. ECO PRO returns to the right before
+the gear. The large P appears inside the rectangle around 10.71 s, briefly
+sharing a frame with the lower P. The black patch recedes as the lower P
+disappears. This strongly suggests a native selector transition. The
+recording does not identify its trigger or establish a fixed timeout.
+
+G–K close the dashboard connection and release the cluster map feed.
+The eight-second wait starts at the first off acknowledgement, allowing
+margin over the roughly six seconds observed. The acknowledgement
+confirms the producer state only. Check the large P visually. Each
+selection starts its own 60-second deadline including preparation. Log
+markers are `panel probe:` in the producer and `panel test:` with the
+delay until all required layers are shown in the app.
+
+Use G as the reference. H changes only the separator, I opens more of
+the strip, J confines the map to the centre and K removes the map.
+All five omit the custom bottom readouts and keep the checker. A full
+checker in K alone would implicate map placement or map layer presence.
+If even K stays black, the dashboard alone may be sufficient to trigger
+the native change. A video showing whether the large P first returned
+is essential for distinguishing that case from an incomplete reset.

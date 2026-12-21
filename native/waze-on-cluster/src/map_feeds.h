@@ -79,6 +79,13 @@ public:
     /* The cluster's map on the whole panel now or not (FeedConfig::
      * full_live), kept for a cluster feed made later. */
     void set_full_live(bool on);
+    /* Experimental ID7 full-panel geometry probe. Empty restores the normal
+     * feed. `prepare` and K release the cluster feed; G-J recreate it with
+     * their fixed rect from its first layer. G-K are accepted only after
+     * prepare (or as a heartbeat of the already accepted mode). */
+    bool set_panel_probe(const std::string &mode);
+    bool panel_probe_supported() const { return base_.full_panel && base_.target == "panel"; }
+    const std::string &panel_probe() const { return panel_probe_; }
     /* What the app's readouts hide whole (FeedConfig::cover), kept for a
      * cluster feed made later. */
     void set_cover(const std::vector<crk::QuadRect> &rects);
@@ -170,6 +177,8 @@ private:
     unsigned hud_fps_;
     bool cluster_on_, hud_on_;
     bool bmw_route_ = false;
+    std::string panel_probe_;
+    bool panel_probe_seen_ = false;
     std::unique_ptr<MapFeed> cluster_, hud_;
     std::vector<uint8_t> copy_;   /* a picture on its way from one feed to the other */
     uint64_t id_ = 0;   /* the newest frame's */

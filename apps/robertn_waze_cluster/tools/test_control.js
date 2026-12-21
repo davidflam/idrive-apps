@@ -96,6 +96,21 @@ function test(name, fn) {
     tests.push({ name, fn });
 }
 
+test('panel scene requests are temporary dash messages, absent on release and normal updates', () => {
+    const c = control(), messages = [];
+    c.render.send = (m) => messages.push(m);
+    c.sendDash(true, '', undefined, 'classic', 'prepare');
+    c.sendDash(true, '', undefined, 'original', 'K');
+    c.sendDash(false, '', undefined, 'original', 'K');
+    c.sendDash(true, '1,2,3,4');
+    assert.deepStrictEqual(messages, [
+        { cmd: 'dash', live: '1', theme: 'classic', panel_probe: 'prepare' },
+        { cmd: 'dash', live: '1', panel_probe: 'K' },
+        { cmd: 'dash', live: '0' },
+        { cmd: 'dash', live: '1', cover: '1,2,3,4' }
+    ]);
+});
+
 test('patch daemon unreachable: reported, not an error', async () => {
     /* Neither socket exists — the patch service has not come up yet. */
     const c = control();

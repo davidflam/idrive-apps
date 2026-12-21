@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+On iDrive 7, compare five fresh dashboard layouts with **Diagnostics**
+buttons G–K while parked. Each waits eight seconds after the old map
+is released so the native gear display can settle. Stop the test as
+soon as the requested gear leaves Park, even before the readout changes.
+
 Blend the right card around the measured iX3 black rectangle. In parked
 Diagnostics, compare E, F, B and C to see whether opening more of the
 original gear area clears the centre of the same test pattern. Record

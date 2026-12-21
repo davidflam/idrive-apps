@@ -49,6 +49,11 @@ const FAST_TICK_MS = 100;
 const HEARTBEAT_MS = 300;
 const THEME_HANDOFF_MS = 1000;
 const PANEL_TEST_MS = 60000;
+// On the iX3 the native P moves back about 6 s after the map exits,
+// beyond the renderer's 3 s linger. Start after a confirmed quiet interval.
+const PANEL_RELEASE_MS = 8000;
+const SCENE_TESTS = ['G', 'H', 'I', 'J', 'K'];
+const SCENE_START_MS = PANEL_RELEASE_MS + 7000;
 const TEST_CUT = 113;
 // F reproduces M Track's default gear window. B extends it left to the
 // end of the drive mode and up to the top of our band.
@@ -81,6 +86,8 @@ const SPEED_Y = 146, UNIT_Y = 262, STAGE_Y = 452;
 const SONG_LINE = { x: LEFT.x + 24, y: 400, w: LEFT.w - 48, h: 2 };
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
 const WIDE_GEAR_WINDOW = rect(1332, BAND.y, 128, BAND.h);
+const SEPARATOR = [rect(0, 646, 1196, 16), rect(1196, 646, 228, 12), rect(1424, 646, 496, 16)];
+const BLACK_FS = 'precision mediump float;void main(){gl_FragColor=vec4(0.0,0.0,0.0,1.0);}';
 /* The band's texts: on the left, left of the cluster's seat-belt light
  * (from about x 590-600), the range, its bar, the battery's charge and the
  * consumption; on the right, after the cluster's own gear (P, about x
@@ -709,6 +716,10 @@ class Dashboard {
         this._layout = panelLayout('original');
         this._test = 'off';
         this._testUntil = 0;
+        this._sceneTest = null;
+        this._parkLost = () => {
+            if (this._test !== 'off') this.setPanelTest('off', 'park lost');
+        };
         this._control = o.control;
         this._vehicle = o.vehicle;
         this._log = o.log || { info() {}, warn() {} };
@@ -762,15 +773,112 @@ class Dashboard {
 
     canPanelTest() {
         const cr = this._cr;
-        return !!(this.live && !this._transition && cr && cr.cuts && !cr.quarantine &&
+        return !!(!this._sceneTest && this.live && !this._transition && cr && cr.cuts && !cr.quarantine &&
             this._control.connectedRender() && !this._viewUnavailable(this, this._control.renderStatus) &&
             this._vehicle.parkedForPanelTest && this._vehicle.parkedForPanelTest());
+    }
+
+    preparingPanelTest() { return !!this._sceneTest && !this._sceneTest.shown; }
+
+    canSceneTest() {
+        const rs = this._control.connectedRender() && this._control.renderStatus;
+        if (!rs || rs.target !== 'panel') return false;
+        if (!this._sceneTest) return rs.panel_probe === 'off' && this.canPanelTest();
+        return this._sceneTest.shown && rs.panel_probe === this._test && this._vehicle.parkedForPanelTest();
+    }
+
+    // G–K have their own short lease. No normal dashboard heartbeat or
+    // full-height layer may slip between releasing and creating the scene.
+    _startSceneTest(mode) {
+        if (!this.canSceneTest()) return this._test;
+        const old = this._test;
+        const now = this._now();
+        this._sceneTest = { phase: 'prepare', started: now, sent: null, released: null, shown: false };
+        this._test = mode;
+        this._testUntil = now + PANEL_TEST_MS;
+        this.live = false;
+        this._stats = null;
+        this._heartbeatAt = this._refreshAt = null;
+        this._dropLayers();
+        this._sayNote(`panel test: ${old} -> ${mode} theme=${this.theme()} prepare`);
+        this._sceneTick(false);
+        return this._test;
+    }
+
+    _stopSceneTest(why) {
+        const mode = this._test;
+        this._test = 'off';
+        this._sceneTest = null;
+        this._testUntil = 0;
+        this._dropLayers();
+        this._refreshAt = null;
+        try { this._control.sendDash(false, ''); } catch (e) { /* owner loss also releases the map */ }
+        this._sayNote(`panel test: ${mode} -> off ${why || 'selection'}`);
+    }
+
+    _sceneTick(full) {
+        const s = this._sceneTest;
+        try {
+            if (full) this._poll(false, true, s.shown);
+            else if (s.shown) this._poll(true);
+            if (this._sceneTest !== s) return;  // vehicle notification during poll
+            const now = this._now();
+            const rs = this._control.connectedRender() && this._control.renderStatus;
+            if (now >= this._testUntil || (s.sent !== null && now - s.sent >= 1500))
+                return this._stopSceneTest('timeout');
+            if (!rs || rs.target !== 'panel' || !rs.panel_probe || rs.bmw_route || rs.cluster === 0 ||
+                rs.state === 'error' || rs.state === 'frozen' || !this._vehicle.parkedForPanelTest())
+                return this._stopSceneTest('park or panel unavailable');
+            if (!s.shown && now - s.started > SCENE_START_MS)
+                return this._stopSceneTest('scene not confirmed');
+            if (s.phase === 'prepare') {
+                if (rs.panel_probe === 'prepare' && rs.state === 'off') {
+                    if (s.released === null) s.released = now;
+                    if (now - s.released >= PANEL_RELEASE_MS) {
+                        s.phase = this._test;
+                        s.sent = null;
+                    }
+                } else if (s.released !== null) return this._stopSceneTest('release lost');
+            }
+            if (s.phase !== 'prepare') {
+                if (rs.panel_probe === this._test) {
+                    if (!this._cr) this._draw();
+                    const cr = this._cr;
+                    const mapReady = this._test === 'K' ? rs.state === 'off' : rs.state === 'showing';
+                    if (cr.quarantine || (s.shown && (!mapReady || !cr.ready || !cr.texts)))
+                        return this._stopSceneTest('render lost');
+                    if (cr.ready && cr.texts && mapReady) {
+                        if (full || !this._shown) this._write(false);
+                        else this._writePower(this._writeSpeed(), true);
+                        this._visible(true);
+                        const shown = this._required.length && this._required.every((r) => r && this._states[r] === 'shown');
+                        if (s.shown && !shown) return this._stopSceneTest('layers lost');
+                        if (shown && !s.shown) {
+                            s.shown = true;
+                            this._sayNote(`panel test: ${this._test} shown theme=${this.theme()} delay_ms=${Math.round(now - s.started)}`);
+                        }
+                    }
+                } else if (this._cr || rs.panel_probe !== 'prepare') return this._stopSceneTest('probe lost');
+            }
+            if (s.sent === null || now - s.sent >= HEARTBEAT_MS) {
+                if (this._control.sendDash(true, '', undefined, this.theme(), s.phase) === false)
+                    return this._stopSceneTest('heartbeat failed');
+                s.sent = now;
+            }
+        } catch (e) {
+            this._stopSceneTest('scene failed: ' + e.message);
+        }
     }
 
     // A single, temporary cut-out belongs to this connection. The client
     // caches both cut-outs and uniforms for replay even when disconnected,
     // so clear both on every exit, including a lost renderer.
     setPanelTest(mode, reason) {
+        if (SCENE_TESTS.includes(mode)) return mode === this._test ? mode : this._startSceneTest(mode);
+        if (this._sceneTest) {
+            this._stopSceneTest(reason);
+            return 'off';
+        }
         if (!['A', 'B', 'C', 'D', 'E', 'F'].includes(mode) || !this.canPanelTest()) mode = 'off';
         if (mode === this._test) return mode;
         const old = this._test;
@@ -844,6 +952,7 @@ class Dashboard {
             return;
         }
         this._control.holdRender(true);
+        if (this._vehicle.on) this._vehicle.on('parkLost', this._parkLost);
         this._vehicle.start();
         // Speed comes from notifications. Only every fifth tick handles
         // trip integration and media. Count actual timer delays separately.
@@ -877,6 +986,7 @@ class Dashboard {
         }
         this._say(false, 'the app stops');
         this._undraw();
+        if (this._vehicle.removeListener) this._vehicle.removeListener('parkLost', this._parkLost);
         this._vehicle.stop();
         this._control.holdRender(false);
     }
@@ -892,6 +1002,7 @@ class Dashboard {
     }
 
     _tickFast() {
+        if (this._sceneTest) return this._sceneTick(false);
         this._checkPanelTest();
         const active = this._transition ? this._transition.old : null;
         const shown = active ? active._shown : this._shown;
@@ -939,6 +1050,7 @@ class Dashboard {
 
     /* The full tick owns entry into full-screen mode. Any tick may revoke it. */
     tick() {
+        if (this._sceneTest) return this._sceneTick(true);
         this._checkPanelTest();
         let why = '';
         try {
@@ -1401,7 +1513,7 @@ class Dashboard {
         const { v, shown } = write;
         shown.clock = clockText(v.reading('clock'), v.now ? v.now() : Date.now(), shown.language);
         this._layout.slow.forEach((it) => this._writeItem(it, shown));
-        this._writeBar('range', rangeLevel(v.reading('battery')));
+        if (this._bars.range) this._writeBar('range', rangeLevel(v.reading('battery')));
         const mode = modeText(v.reading('driveMode'));
         this._writeBandLabel(this._mode, mode, MODE_COLORS[mode]);
         this._writeBandLabel(this._weekday, shown.clock.weekday);
@@ -1448,6 +1560,7 @@ class Dashboard {
             }
             if (this._cr !== cr) return;
             this.setPanelTest('off', 'renderer disconnected');
+            if (this._cr !== cr) return;
             if (this._transition) {
                 this._abortThemeChange('new renderer disconnected');
                 return;
@@ -1461,6 +1574,10 @@ class Dashboard {
             if (this._powerAnim) this._holdPowerBar(this._levels.power);
         });
         cr.on('refused', (op, ref) => {
+            if (this._cr === cr && this._sceneTest) {
+                this.setPanelTest('off', 'renderer refused ' + op);
+                return;
+            }
             if (this._cr === cr && (op === 'cutout' || (op === 'uniform' && ref === this._required[1]))) {
                 this.setPanelTest('off', 'renderer refused ' + op);
             }
@@ -1480,11 +1597,18 @@ class Dashboard {
         const layout = this._layout;
         const effect = (r, fs, z) => cr.effect(Object.assign({ target: 'panel', klass: 'overlay',
             visible: false, fs, z }, r));
-        const required = layout.sides.map((b) => effect(b, b.fs, 0));
-        required.push(effect(BAND, BAND_FS, 0));
+        const probe = !!this._sceneTest;
+        const limit = this._test === 'I' ? 624 : 646;
+        const sides = probe && layout.theme === 'minimal'
+            ? [sideEffect('minimal', false, limit), sideEffect('minimal', true, limit)] : layout.sides;
+        const required = sides.map((b) => effect(b, b.fs, 0));
+        if (probe) {
+            cr.uniform(required[1], 'u_panelProbe', [2]);
+            if (this._test === 'H') SEPARATOR.forEach((r) => required.push(effect(r, BLACK_FS, 0)));
+        } else required.push(effect(BAND, BAND_FS, 0));
         layout.lines.forEach((line) => required.push(effect(line, LINE_FS, 1)));
         this._bars = {
-            range: layout.theme === 'original' ? effect(RANGE_BAR, rangeBarFs(RANGE_BAR.w, RANGE_BAR.h), 1)
+            range: probe ? null : layout.theme === 'original' ? effect(RANGE_BAR, rangeBarFs(RANGE_BAR.w, RANGE_BAR.h), 1)
                 : effect(rect(82, 667, 54, 28), BATTERY_FS, 1),
             power: layout.bar ? effect(layout.bar, powerBarFs(layout.bar.w, layout.bar.h), 1) : required[1]
         };
@@ -1495,16 +1619,17 @@ class Dashboard {
         this._powerHistory = null;
         this._powerAnim = 0;
         this._powerStatic = false;
-        required.push(this._bars.range);
+        if (!probe) required.push(this._bars.range);
         if (layout.bar) required.push(this._bars.power);
         this._texts = {};
-        layout.items.forEach((it) => {
+        const items = probe ? layout.items.filter((it) => it.rect.y + it.rect.h <= limit) : layout.items;
+        items.forEach((it) => {
             const c = it.color ? it.color(this._vehicle) : WHITE;
             this._colors[it.key] = c;
             this._texts[it.key] = this._makeText(cr, this._fonts[it.font], refs[it.font], Object.assign({ target: 'panel',
                 klass: 'overlay', z: 1, align: it.align || 'center', maxGlyphs: it.maxGlyphs || 16, color: c, visible: false }, it.rect));
         });
-        this._required = required.concat(layout.items.map((it) => this._texts[it.key] && this._texts[it.key].ref));
+        this._required = required.concat(items.map((it) => this._texts[it.key] && this._texts[it.key].ref));
         this._drawSong(cr, refs.small);
         this._drawAcc(cr, refs.small);
         cr.connect();
@@ -1539,6 +1664,9 @@ class Dashboard {
                     color: SONG_DIM, visible: false, x: SONG_RIGHT - SONG_TIME_W, y: SONG_TIME_Y, w: SONG_TIME_W, h: SONG_TIME_H }),
                 barKey: null, timeText: null, rowOn: false,
                 key: null, shown: false, pic: false, noteOn: false };
+            cr.uniform(this._song.bar, 'u_level', [0]);
+            cr.uniform(this._song.bar, 'u_pos', [0]);
+            if (this._sceneTest) return;
             this._mode = { text: this._makeText(cr, font, ref, Object.assign({ target: 'panel', klass: 'overlay', z: 1, align: 'right',
                 maxGlyphs: 10, color: WHITE, visible: false }, MODE)), shown: false, value: null };
             const label = this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: 'left', maxGlyphs: 4,
@@ -1553,8 +1681,6 @@ class Dashboard {
                 value: null, shown: false };
             this._weekday = { text: this._makeText(cr, font, ref, Object.assign({ target: 'panel', klass: 'overlay', z: 1,
                 align: 'center', maxGlyphs: 16, color: SONG_DIM, visible: false }, WEEKDAY)), value: null, shown: false };
-            cr.uniform(this._song.bar, 'u_level', [0]);
-            cr.uniform(this._song.bar, 'u_pos', [0]);
         } catch (e) {
             this._song = null;
             this._weekday = null;
@@ -1586,6 +1712,10 @@ class Dashboard {
 
     _undraw() {
         this.setPanelTest('off', 'layers removed');
+        this._dropLayers();
+    }
+
+    _dropLayers() {
         if (!this._cr && !this._transition) {
             return;
         }

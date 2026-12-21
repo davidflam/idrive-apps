@@ -182,7 +182,8 @@ private:
 /* turn_card_blocked: why the turn card gets no manoeuvres
  * (cluster_nav_view.h), "" when nothing keeps them away. */
 std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const char *turn_card_blocked, bool always_packed,
-                        const FeedConfig::Perf &perf = FeedConfig::Perf(), bool gpu_failed = false)
+                        const FeedConfig::Perf &perf = FeedConfig::Perf(), bool gpu_failed = false,
+                        const std::string &panel_probe = std::string())
 {
     /* stats: the map's updates a second and KB an update, once cluster-render
      * reported them */
@@ -221,7 +222,8 @@ std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const 
            /* only while BMW's own route keeps the map away */
            (s.bmw_route ? ",\"bmw_route\":1" : "") +
            /* only while hosted: otherwise the line is as it always was */
-           (s.hosted ? ",\"hosted\":1" : "") + "}";
+           (s.hosted ? ",\"hosted\":1" : "") +
+           (panel_probe.empty() ? std::string() : ",\"panel_probe\":" + json_escape(panel_probe)) + "}";
 }
 
 /* The app sends "dash" live 1 every half second while its readouts are
@@ -288,13 +290,15 @@ public:
              * kDashLiveMs at least; otherwise back in the centre, the
              * gauges shown (tick). */
             const bool live = msg.at("live") == "1";
+            bool full_live = live;
+            const int64_t now = now_ms();
+            const bool prior_fresh = feeds_->full_live() && now - dash_at_ <= kDashLiveMs;
             TurnCardTheme theme = TurnCardTheme::Original;
             auto tv = msg.find("theme");
             if (tv != msg.end() && !turn_card_theme(tv->second, &theme))
                 log_warn("dash: unknown theme %s; using original", tv->second.c_str());
             feeds_->set_turn_card_theme(theme);
             if (live) {
-                const int64_t now = now_ms();
                 dash_stats_.live(now);
                 dash_at_ = now;
                 auto stats = msg.find("stats");
@@ -305,20 +309,38 @@ public:
             } else {
                 dash_stats_.reset();
             }
-            if (live != feeds_->full_live())
-                log_info("dash: the app's readouts %s", live ? "shown" : "gone");
+            auto pv = msg.find("panel_probe");
+            if (!live || pv == msg.end()) {
+                if (!live)
+                    feeds_->set_full_live(false);
+                feeds_->set_panel_probe(std::string());
+            } else if (!id8_ && feeds_->panel_probe_supported()) {
+                const std::string &requested = pv->second;
+                const bool starts = requested == "prepare";
+                if ((!starts && !prior_fresh) || !feeds_->set_panel_probe(requested)) {
+                    log_warn("dash: panel probe %s refused; returning to the normal feed", requested.c_str());
+                    full_live = false;
+                    feeds_->set_full_live(false);
+                    feeds_->set_panel_probe(std::string());
+                }
+            } else {
+                log_warn("dash: panel probe unsupported; returning to the normal feed");
+                full_live = false;
+                feeds_->set_full_live(false);
+                feeds_->set_panel_probe(std::string());
+            }
+            if (full_live != feeds_->full_live())
+                log_info("dash: the app's readouts %s", full_live ? "shown" : "gone");
             /* what they hide whole, while shown: the map not sent there
              * (none from an older app, or with live 0) */
             auto cv = msg.find("cover");
             std::vector<crk::QuadRect> cover;
-            if (live && cv != msg.end() && !parse_cover(cv->second, &cover)) {
+            if (full_live && feeds_->panel_probe().empty() && cv != msg.end() && !parse_cover(cv->second, &cover)) {
                 log_warn("dash: cover \"%s\" not understood; the map sent whole", cv->second.c_str());
                 cover.clear();
             }
-            if (!live)
-                feeds_->set_full_live(false);   /* the map whole again first, then the cover off */
             feeds_->set_cover(cover);
-            if (live)
+            if (full_live)
                 feeds_->set_full_live(true);
         } else if (cmd == "acc" && msg.count("text")) {
             /* Dedicated bounded raw ACC trace, outside the general app-note
@@ -399,6 +421,7 @@ public:
         if (feeds_->full_live())
             log_info("dash: the app is gone; the map back in the centre");
         feeds_->set_full_live(false);
+        feeds_->set_panel_probe(std::string());
         dash_stats_.reset();
     }
 
@@ -420,6 +443,7 @@ public:
             log_warn("dash: no word from the app's readouts for %lld ms; the map back in the centre",
                      (long long)(now - dash_at_));
             feeds_->set_full_live(false);
+            feeds_->set_panel_probe(std::string());
         }
         card_->tick(now);
         const bool yielded = choice_.set_guiding(guiding);
@@ -1170,7 +1194,10 @@ int serve(Config cfg)
                                  turn_card_blocked(guided && !guidance.on_hook() && card.mode() != TurnCardSetting::Off &&
                                                        feed.card_has_map(),
                                                    guidance.guiding(), guidance.nav_view()),
-                                 fc.always_packed, perf.perf(), perf.gpu_has_failed());
+                                 fc.always_packed, perf.perf(), perf.gpu_has_failed(),
+                                 !id8 && feed.panel_probe_supported()
+                                     ? (feed.panel_probe().empty() ? std::string("off") : feed.panel_probe())
+                                     : std::string());
             /* The frame rate changes the status every second; the log keeps
              * to its state, reason and target, so the app's last lines are not
              * all status. */

@@ -1161,7 +1161,7 @@ function dashRig(render) {
 }
 
 function panelTestRig(theme) {
-    const vehicle = fakeVehicle(), timers = fakeTimers(), cr = new FakeCr(), messages = [], notes = [];
+    const vehicle = Object.assign(new EventEmitter(), fakeVehicle()), timers = fakeTimers(), cr = new FakeCr(), messages = [], notes = [];
     const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
         holdRender() {}, sendNote(line) { notes.push(line); }, sendDash(live, cover) { messages.push({ live, cover }); } };
     const r = { vehicle, cr, control, messages, notes, now: 0, parked: true };
@@ -1274,6 +1274,111 @@ test('panel diagnostics: every exit clears both controls, including cached state
     r.parked = false;
     assert.ok(r.cover().includes('1424,324,180,112'), 'restore the normal cover on leaving Park');
     r.d.stop();
+});
+
+function sceneRig(theme) {
+    const r = panelTestRig(theme);
+    r.rs = r.control.renderStatus;
+    r.rs.panel_probe = 'off';
+    r.control.sendDash = (live, cover, stats, chosenTheme, probe) => r.messages.push({ live, cover, probe });
+    r.d._makeRender = () => {
+        r.cr = new FakeCr();
+        r.cr.cuts = true;
+        return r.cr;
+    };
+    r.step = (n = 1) => {
+        for (let i = 0; i < n; ++i) {
+            r.now += 100;
+            if (r.now % 500 === 0) r.d.tick();
+            else r.d._tickFast();
+            r.d._heartbeat();
+            if (!r.cr.closed) r.cr.showAll();
+        }
+    };
+    r.last = () => r.messages[r.messages.length - 1];
+    r.show = (mode) => {
+        const old = r.cr;
+        assert.strictEqual(r.d.setPanelTest(mode), mode);
+        assert.ok(old.closed && r.d.preparingPanelTest());
+        r.rs.panel_probe = 'prepare';
+        r.rs.state = 'off';
+        r.step(80);
+        assert.strictEqual(r.last().probe, 'prepare');
+        assert.strictEqual(r.cr, old);
+        r.step();
+        assert.strictEqual(r.last().probe, mode);
+        assert.strictEqual(r.cr, old, 'wait for the native acknowledgement');
+        r.rs.panel_probe = mode;
+        r.rs.state = mode === 'K' ? 'off' : 'showing';
+        r.step(5);
+        assert.ok(r.d.canSceneTest(), r.notes.join('\n'));
+        assert.ok(!r.d.preparingPanelTest() && !r.d.canPanelTest());
+        assert.strictEqual(r.last().probe, mode);
+    };
+    return r;
+}
+
+test('G–K: fresh scenes, no bottom layers, one stepped separator, and a normal dashboard after stop', () => {
+    for (const theme of ['original', 'classic', 'premium', 'minimal']) {
+        const r = sceneRig(theme);
+        r.messages.length = 0;
+        for (const mode of 'GHIJK') {
+            r.show(mode);
+            const layers = Object.values(r.cr.layers);
+            const limit = mode === 'I' ? 624 : 646;
+            const below = layers.filter((l) => l.y + l.h > limit).map((l) => [l.x, l.y, l.w, l.h]);
+            assert.deepStrictEqual(below, mode === 'H' ?
+                [[0, 646, 1196, 16], [1196, 646, 228, 12], [1424, 646, 496, 16]] : [], theme + mode + JSON.stringify(below));
+            assert.deepStrictEqual(r.cr.layers[r.d._required[1]].uniforms.u_panelProbe, [2]);
+            assert.ok(r.messages.every((m) => m.live && m.probe && m.cover === ''));
+        }
+        r.d.setPanelTest('off', 'page closed');
+        assert.ok(r.cr.closed && !r.last().live);
+        r.rs.panel_probe = 'off';
+        r.rs.state = 'showing';
+        r.step(10);
+        assert.ok(r.d.live && r.d.canPanelTest());
+        assert.ok(r.last().cover && !r.last().probe);
+        assert.ok(r.d._bars.range);
+        r.d.stop();
+    }
+});
+
+test('G–K: fail closed with an old service, lost Park, timeout, stalled start or renderer failure', () => {
+    for (const why of ['old', 'park', 'notification', 'disabled', 'lost', 'stalled', 'expired', 'refused', 'route', 'failed', 'disconnect', 'theme', 'stop']) {
+        const r = sceneRig('classic');
+        if (why === 'old') {
+            delete r.rs.panel_probe;
+            assert.strictEqual(r.d.setPanelTest('G'), 'off');
+            assert.ok(r.d.live && !r.cr.closed);
+            r.d.stop();
+            continue;
+        }
+        if (why === 'stalled') {
+            r.d.setPanelTest('G');
+            r.step(151);
+        } else {
+            r.show('G');
+            if (why === 'park') r.parked = false;
+            if (why === 'notification') {
+                r.vehicle.emit('parkLost');
+                assert.strictEqual(r.d.panelTest(), 'off', 'stop before the next tick');
+            }
+            if (why === 'disabled') r.rs.cluster = 0;
+            if (why === 'lost') r.rs.panel_probe = 'off';
+            if (why === 'expired') r.step(514);
+            if (why === 'refused') r.cr.emit('refused', 'uniform', 2);
+            if (why === 'route') r.rs.bmw_route = 1;
+            if (why === 'failed') r.now += 1501;
+            if (why === 'disconnect') r.cr.emit('disconnected');
+            if (why === 'theme') r.d.setTheme('premium');
+            if (why === 'stop') r.d.stop();
+            if (r.d.panelTest() !== 'off') r.step();
+        }
+        assert.strictEqual(r.d.panelTest(), 'off', why);
+        assert.ok(!r.last().live, why);
+        r.d.stop();
+    }
 });
 
 test('eDrive: ten live power checks per second, one request, slower reads off the panel', () => {
@@ -2489,6 +2594,22 @@ async function withHostService(bin) {
             assert.strictEqual(cr.cutouts.size, ['B', 'C', 'F'].includes(mode) ? 1 : 0, 'cutout in ' + mode);
             assert.deepStrictEqual(errors, [], 'real service accepts panel test ' + mode);
         }
+        // Emulate only the map producer's replies. All probe layers and
+        // shader uniforms go through the real renderer connection.
+        const ack = (probe) => render._broadcast(Object.assign(render._status(), {
+            panel_probe: probe, state: ['prepare', 'K'].includes(probe) ? 'off' : 'showing'
+        }));
+        render.on('command', (msg) => { if (msg.cmd === 'dash') ack(msg.panel_probe || 'off'); });
+        ack('off');
+        await until('scene control available', () => d.canSceneTest(), 3000);
+        for (const mode of 'GHIJK') {
+            assert.strictEqual(d.setPanelTest(mode), mode);
+            await until('fresh panel scene ' + mode, () => d.panelTest() === mode && d.canSceneTest(), 16000);
+            assert.strictEqual(cr.cutouts.size, 0);
+            assert.deepStrictEqual(errors, []);
+        }
+        d.setPanelTest('off');
+        await until('normal layers restored', () => d.live && d.canPanelTest(), 5000);
         d.stop();
         console.log('ok   with host_service: the font and text layers drawn on the panel and shown, live 1 sent');
     } finally {

@@ -137,6 +137,10 @@ struct FeedConfig {
     std::vector<crk::QuadRect> cover;
     cr::VideoOptions video;   /* w and h are the decoded frame's */
     MapRect rect;             /* where in the target; unset: the map area */
+    /* Ignore renderer host offers and keep the layer on its own target.
+     * Used by the bounded panel probe, whose measured rect must not be
+     * replaced by a stale dashboard host layout. */
+    bool accept_host = true;
     bool guide_hold = true;   /* the layer's guide_hold: BMW's turn box hidden while the map shows */
     /* On the HUD: the map's width in percent of the HUD's (its height follows
      * the picture's shape, at most the HUD's), centred. 0: kHudMaxPct on

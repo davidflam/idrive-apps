@@ -1785,6 +1785,106 @@ static void full_panel_live(unsigned tw, unsigned th)
     feeds.set_full_live(false);
     ok("MapFeeds: and back", !feeds.full_live());
 }
+
+/* The guarded G-K panel probe releases the normal cluster connection before
+ * every measured layer, keeps the HUD connection alone, and creates the
+ * requested rect as the layer's initial geometry. */
+static void panel_probe()
+{
+    std::printf("-- panel probe G-K\n");
+    OldRenderer r;
+    FeedConfig fc;
+    fc.socket = r.path;
+    fc.target = "panel";
+    fc.full_panel = true;
+    fc.video.w = 1920;
+    fc.video.h = 720;
+    MapFeeds feeds(fc, true, false, 10);
+    feeds.set_stream(true, false, Picture::Shown);
+    int64_t now = 100000;
+    const auto run = [&] {
+        for (int i = 0; i < 500 && r.layer_op().empty(); ++i) {
+            now += 5;
+            r.poll();
+            feeds.poll(now);
+            r.poll();
+        }
+    };
+    const auto rect_is = [&](unsigned x, unsigned y, unsigned w, unsigned h) {
+        cr::Json j;
+        return cr::parse_json(r.layer_op(), &j) && std::strtoul(j["x"].c_str(), nullptr, 10) == x &&
+               std::strtoul(j["y"].c_str(), nullptr, 10) == y &&
+               std::strtoul(j["w"].c_str(), nullptr, 10) == w &&
+               std::strtoul(j["h"].c_str(), nullptr, 10) == h;
+    };
+    run();
+    ok("panel probe: supported only by the ID7 full-panel feed, initially off",
+       feeds.panel_probe_supported() && feeds.panel_probe().empty() && feeds.cluster());
+    ok("panel probe: a measured mode cannot start without prepare", !feeds.set_panel_probe("G") && feeds.cluster());
+
+    const struct {
+        const char *mode;
+        unsigned x, y, w, h;
+    } tests[] = {{"G", 0, 0, 1920, 646}, {"H", 0, 0, 1920, 646}, {"I", 0, 0, 1920, 624},
+                 {"J", 416, 120, 1088, 480}};
+    for (const auto &test : tests) {
+        ok("panel probe: prepare releases the cluster feed", feeds.set_panel_probe("prepare") && !feeds.cluster() &&
+                                                              !feeds.wants_frames());
+        r.hang_up();
+        ok("panel probe: mode accepted after prepare", feeds.set_panel_probe(test.mode) && feeds.cluster() &&
+                                                         feeds.panel_probe() == test.mode);
+        run();
+        char label[120];
+        std::snprintf(label, sizeof label, "panel probe %s: initial layer rect is %u,%u,%u,%u", test.mode, test.x,
+                      test.y, test.w, test.h);
+        ok(label, rect_is(test.x, test.y, test.w, test.h));
+    }
+
+    ok("panel probe: K cannot replace a video mode directly", !feeds.set_panel_probe("K") && feeds.panel_probe() == "J");
+    ok("panel probe K: prepare then K leaves no cluster feed and needs no frames",
+       feeds.set_panel_probe("prepare") && feeds.set_panel_probe("K") && !feeds.cluster() && !feeds.wants_frames());
+    feeds.set_stream(false, false, Picture::None);
+    ok("panel probe K: loss of pictures does not end the no-video test", feeds.panel_probe() == "K" && !feeds.cluster());
+
+    feeds.set_stream(true, false, Picture::Shown);
+    ok("panel probe: prepare can restart from K", feeds.set_panel_probe("prepare") && feeds.set_panel_probe("G"));
+    feeds.set_stream(true, false, Picture::None);
+    ok("panel probe: creation tolerates no decoded picture until its first shown one", feeds.panel_probe() == "G");
+    feeds.set_stream(true, false, Picture::Shown);
+    feeds.set_stream(true, false, Picture::None);
+    ok("panel probe: picture loss after first shown fails closed", feeds.panel_probe().empty() && feeds.cluster());
+    ok("panel probe: prepare can start again after picture loss",
+       feeds.set_panel_probe("prepare") && feeds.set_panel_probe("G"));
+    feeds.set_stream(false, false, Picture::None);
+    ok("panel probe: stream loss in G-J fails closed to the normal feed",
+       feeds.panel_probe().empty() && feeds.cluster());
+    feeds.set_stream(true, false, Picture::Shown);
+    feeds.set_full_live(true);
+    feeds.set_panel_probe("prepare");
+    feeds.set_panel_probe("K");
+    feeds.set_cluster(false);
+    ok("panel probe: Show on Off cancels K and rejects new starts", !feeds.full_live() &&
+       feeds.panel_probe().empty() && !feeds.cluster() && !feeds.set_panel_probe("prepare"));
+    feeds.set_cluster(true);
+    ok("panel probe: BMW guidance exits the probe and releases both cluster and probe state",
+       feeds.set_panel_probe("prepare") && feeds.set_panel_probe("I") && (feeds.set_bmw_route(true), true) &&
+           feeds.panel_probe().empty() && !feeds.cluster());
+
+    FeedConfig map = fc;
+    map.target = "map";
+    map.full_panel = false;
+    MapFeeds unsupported(map, true, false, 10);
+    ok("panel probe: a normal map target does not advertise or accept it",
+       !unsupported.panel_probe_supported() && !unsupported.set_panel_probe("prepare"));
+
+    FeedConfig with_hud = fc;
+    with_hud.socket += "-no-renderer";
+    MapFeeds hud(with_hud, true, true, 10);
+    MapFeed *hud_connection = hud.hud_feed();
+    ok("panel probe: prepare and K leave the HUD feed untouched",
+       hud.set_panel_probe("prepare") && hud.hud_feed() == hud_connection && hud.set_panel_probe("K") &&
+           hud.hud_feed() == hud_connection);
+}
 /* An exclusive alert of another app over a target: every layer under it
  * suspended, still written by the renderer. */
 static uint32_t alert_over(cr::Client *c, const char *target)
@@ -2574,6 +2674,7 @@ int main()
     full_panel_live(1920, 720);
     full_panel_live(1536, 576);
     full_panel_live(1280, 480);
+    panel_probe();
     turn_card_full_panel();
     idrive8_hud();
     hud_layout_part();

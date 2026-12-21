@@ -349,8 +349,8 @@ the logs (`glprobe: …`).
 
 On iDrive 7, **Step 2** checks which parts of the right card the cluster
 can display. Park in P at 0 km/h with the full-screen map and instruments
-active. Keep Diagnostics open and scroll to the individual A–F buttons.
-Press a letter to switch modes or **Stop test** to restore the instruments.
+active. Keep Diagnostics open and scroll to the individual A–K buttons.
+Press an available letter or **Stop test** to restore the instruments.
 You can skip Step 1. Each selection expires after 60 seconds. Leaving Diagnostics,
 losing fresh Park or zero speed, or losing the full-screen panel ends
 the test. The selection is never saved.
@@ -363,6 +363,19 @@ the test. The selection is never saved.
 | D | The map behind the right card, with the map feed's black cover removed there. |
 | E | A blue and violet checker at (1400, 310), 215 × 140 pixels. |
 | F | The checker with the M Track default gear window at (1380, 660), 80 × 60 pixels. |
+| G | Create a 1920 × 646 map above the native bottom strip. |
+| H | Same map as G, with a black separator down to y = 662, shortened to 658 between x = 1196 and 1424. |
+| I | Create a 1920 × 624 map to leave the whole bottom 96 pixels to the car. |
+| J | Create a centred 1088 × 480 map at (416, 120). |
+| K | Keep the same test instruments as G with no map on the cluster. |
+
+G–K require a matching map service. During **Starting…**, the custom
+instruments and map disappear. The app waits eight seconds after the
+service confirms release before creating the test layers. This time
+counts towards the 60 seconds. Stay in P and keep Diagnostics open.
+Check whether the large native P returned before the checker appeared.
+Record any delay before the centre turns black or clears. Switch directly
+between G–K or use **Stop test** to return to A–F.
 
 While parked, compare **E → F → B → C** from the same position. The
 checker stays fixed while the opening grows. Look for colour across the

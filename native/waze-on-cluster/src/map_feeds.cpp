@@ -24,7 +24,10 @@ void MapFeeds::follow()
 {
     /* A feed made while the other is there starts from its newest picture:
      * the HUD's is made first, so it can still take the cluster's. */
-    const bool cluster_on = cluster_on_ && !bmw_route_, hud_on = hud_on_ && !bmw_route_;
+    const bool probe_video = panel_probe_ == "G" || panel_probe_ == "H" || panel_probe_ == "I" ||
+                             panel_probe_ == "J";
+    const bool cluster_on = cluster_on_ && !bmw_route_ && (panel_probe_.empty() || probe_video);
+    const bool hud_on = hud_on_ && !bmw_route_;
     if (hud_on && !hud_) {
         FeedConfig fc = base_;
         fc.target = "hud";
@@ -49,7 +52,19 @@ void MapFeeds::follow()
         /* off, its connection closes: the renderer drops its layer and the
          * KOMBI shows its own content again */
         if (cluster_on) {
-            cluster_.reset(new MapFeed(base_));
+            FeedConfig fc = base_;
+            if (probe_video) {
+                fc.cover.clear();
+                fc.full_live = true;
+                fc.accept_host = false;
+                if (panel_probe_ == "G" || panel_probe_ == "H")
+                    fc.rect = MapRect{0, 0, 1920, 646};
+                else if (panel_probe_ == "I")
+                    fc.rect = MapRect{0, 0, 1920, 624};
+                else
+                    fc.rect = MapRect{416, 120, 1088, 480};
+            }
+            cluster_.reset(new MapFeed(fc));
             cluster_->set_frame_size(frame_w_, frame_h_);
             cluster_->set_stream(live_, frozen_, picture_);
             send_card();
@@ -74,6 +89,10 @@ void MapFeeds::follow()
 void MapFeeds::set_cluster(bool on)
 {
     cluster_on_ = on;
+    if (!on && !panel_probe_.empty()) {
+        set_full_live(false);
+        set_panel_probe(std::string());
+    }
     follow();
 }
 
@@ -87,10 +106,42 @@ void MapFeeds::set_bmw_route(bool on)
 {
     if (on == bmw_route_)
         return;
+    if (on && !panel_probe_.empty()) {
+        set_full_live(false);
+        panel_probe_.clear();
+        panel_probe_seen_ = false;
+        cluster_.reset();
+        log_info("panel probe: BMW's route ends the probe");
+    }
     bmw_route_ = on;
     log_info(on ? "BMW's route guides: the map steps aside on the cluster and the HUD"
                 : "BMW's route ends: the map back where Show on puts it");
     follow();
+}
+
+bool MapFeeds::set_panel_probe(const std::string &mode)
+{
+    if (!mode.empty() && (!panel_probe_supported() || !cluster_on_ || bmw_route_))
+        return false;
+    const bool prepare = mode == "prepare";
+    const bool test = mode == "G" || mode == "H" || mode == "I" || mode == "J" || mode == "K";
+    if (!mode.empty() && !prepare && !test)
+        return false;
+    if (test && panel_probe_ != "prepare" && panel_probe_ != mode)
+        return false;
+    if (mode == panel_probe_)
+        return true;
+
+    /* Force a new connection and layer so the probe rect is the layer's
+     * geometry from creation, with no normal/hosted layer left to take it
+     * over between tests. The HUD connection is deliberately untouched. */
+    cluster_.reset();
+    panel_probe_ = mode;
+    panel_probe_seen_ = false;
+    log_info("panel probe: %s", panel_probe_.empty() ? "off" : panel_probe_.c_str());
+    follow();
+    send_card();
+    return true;
 }
 
 bool MapFeeds::wants_frames() const
@@ -192,6 +243,10 @@ void MapFeeds::send_card()
 {
     if (!cluster_)
         return;
+    if (!panel_probe_.empty()) {
+        cluster_->set_card(nullptr, 0, 0, TurnCardSetting::Off);
+        return;
+    }
     /* none to draw, or no map to draw it over: nothing rendered */
     if (card_mode_ == TurnCardSetting::Off || maneuver_.kind == Maneuver::None || !card_has_map()) {
         cluster_->set_card(nullptr, 0, 0, TurnCardSetting::Off);
@@ -332,6 +387,19 @@ void MapFeeds::repeat(uint64_t id, int64_t now_ms)
 void MapFeeds::set_stream(bool live, bool frozen, Picture picture)
 {
     const bool was = live_ && !frozen_ && picture_ == Picture::Shown;
+    const bool probe_video = panel_probe_ == "G" || panel_probe_ == "H" || panel_probe_ == "I" ||
+                             panel_probe_ == "J";
+    /* Starting after prepare may briefly have no decoded picture: pictures
+     * were deliberately stopped while neither cluster nor HUD wanted them.
+     * Accept that creation interval. Once the probe has seen a usable
+     * picture, any loss fails closed; loss of the stream itself always does. */
+    if (probe_video && (!live || (panel_probe_seen_ && (frozen || picture != Picture::Shown)))) {
+        log_warn("panel probe: stream or picture lost; returning to the normal feed");
+        set_full_live(false);
+        set_panel_probe(std::string());
+    } else if (probe_video && live && !frozen && picture == Picture::Shown) {
+        panel_probe_seen_ = true;
+    }
     live_ = live;
     frozen_ = frozen;
     picture_ = picture;

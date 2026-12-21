@@ -1086,14 +1086,18 @@ class VehicleData extends EventEmitter {
             value = null;
         }
         if (s.field === 'statusGearboxDrive') {
+            const wasParked = this._panelPark;
             this._panelPark = gearboxPark(raw);
             this._panelParkAt = this._panelPark === null ? null : this._elapsed();
+            // The target can change while the displayed gear is still P.
+            if (wasParked && !this._panelPark) this.emit('parkLost');
         }
         if (value === undefined) {
             return;     /* nothing new: the reading stays */
         }
         if (s.reading === 'speed') {
             this._speedAt = value === null ? null : this._elapsed();
+            if (value !== 0 && this._readings.speed && this._readings.speed.value === 0) this.emit('parkLost');
         }
         const before = this._readings[s.reading];
         /* since: when it changed (0 for the first value) */

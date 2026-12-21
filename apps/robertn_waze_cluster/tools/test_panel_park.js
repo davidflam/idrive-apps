@@ -43,6 +43,12 @@ assert.strictEqual(vehicle.parkedForPanelTest(), false, 'fallback gearbox never 
 vehicle._put(primary, raw('P', 'N_OR_P'));
 assert.strictEqual(vehicle.parkedForPanelTest(), true, 'fresh zero and direct P authorize the test');
 
+let losses = 0;
+vehicle.on('parkLost', () => losses++);
+vehicle._put(primary, Object.assign(raw('P', 'N_OR_P'), { statusTargetStageDrive: 'D' }));
+assert.strictEqual(losses, 1, 'a target change cancels a test even while actual gear remains P');
+vehicle._put(primary, raw('P', 'N_OR_P'));
+
 elapsed += data.PANEL_PARK_FRESH_MS;
 vehicle._put(speed, { speedVehicleCentreOfGravity: 0 });
 assert.strictEqual(vehicle.parkedForPanelTest(), true, 'the freshness limit is inclusive');
@@ -51,6 +57,7 @@ assert.strictEqual(vehicle.parkedForPanelTest(), false, 'stale P is rejected');
 vehicle._put(primary, raw('P', 'N_OR_P'));
 vehicle._put(speed, { speedVehicleCentreOfGravity: 1 });
 assert.strictEqual(vehicle.parkedForPanelTest(), false, 'any nonzero speed stops authorization');
+assert.strictEqual(losses, 2, 'a speed change cancels immediately');
 vehicle._put(speed, { speedVehicleCentreOfGravity: 0 });
 vehicle._put(primary, raw('N', 'N_OR_P'));
 assert.strictEqual(vehicle.parkedForPanelTest(), false, 'N at zero is not parked');

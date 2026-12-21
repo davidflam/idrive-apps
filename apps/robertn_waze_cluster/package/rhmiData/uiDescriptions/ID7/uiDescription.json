@@ -1786,6 +1786,31 @@
           "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
           "rows": [{ "Text": { "value": "F · Pattern + gear window", "type": "Text" } }]
         },
+        "116": {
+          "type": "button", "name": "wocPanelTestG",
+          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
+          "rows": [{ "Text": { "value": "G · Keep strip from y = 646", "type": "Text" } }]
+        },
+        "117": {
+          "type": "button", "name": "wocPanelTestH",
+          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
+          "rows": [{ "Text": { "value": "H · Stepped strip at y = 646", "type": "Text" } }]
+        },
+        "118": {
+          "type": "button", "name": "wocPanelTestI",
+          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
+          "rows": [{ "Text": { "value": "I · Keep strip from y = 624", "type": "Text" } }]
+        },
+        "119": {
+          "type": "button", "name": "wocPanelTestJ",
+          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
+          "rows": [{ "Text": { "value": "J · Centre map 1088 × 480", "type": "Text" } }]
+        },
+        "120": {
+          "type": "button", "name": "wocPanelTestK",
+          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
+          "rows": [{ "Text": { "value": "K · No map, strip at y = 646", "type": "Text" } }]
+        },
         "209": {
           "type": "button",
           "name": "wocGlprobeResult",

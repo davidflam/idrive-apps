@@ -339,11 +339,15 @@ async function main() {
         'wocDiagHead1 LT_Label_Header_1Row', 'wocGlprobe LT_Button_1Row', 'wocDiagHead2 LT_Label_Header_1Row',
         'wocPanelTestStatus LT_Label_1Row', 'wocPanelTestA LT_Button_1Row', 'wocPanelTestB LT_Button_1Row',
         'wocPanelTestC LT_Button_1Row', 'wocPanelTestStop LT_Button_1Row', 'wocPanelTestD LT_Button_1Row',
-        'wocPanelTestE LT_Button_1Row', 'wocPanelTestF LT_Button_1Row',
+        'wocPanelTestE LT_Button_1Row', 'wocPanelTestF LT_Button_1Row', 'wocPanelTestG LT_Button_1Row',
+        'wocPanelTestH LT_Button_1Row', 'wocPanelTestI LT_Button_1Row', 'wocPanelTestJ LT_Button_1Row',
+        'wocPanelTestK LT_Button_1Row',
         'wocGlprobeResult LT_Button_1Row']);
-    assert.deepStrictEqual(['A', 'B', 'C', 'D', 'E', 'F'].map((mode) => named(diagPage, `wocPanelTest${mode}`).rows[0].Text.value),
+    assert.deepStrictEqual(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K'].map((mode) => named(diagPage, `wocPanelTest${mode}`).rows[0].Text.value),
         ['A · Current rendering', 'B · Native gear window', 'C · Entire bottom strip open', 'D · Map in right rectangle',
-            'E · Right test pattern', 'F · Pattern + gear window'], 'the parked cluster tests are explicit native buttons');
+            'E · Right test pattern', 'F · Pattern + gear window', 'G · Keep strip from y = 646',
+            'H · Stepped strip at y = 646', 'I · Keep strip from y = 624', 'J · Centre map 1088 × 480',
+            'K · No map, strip at y = 646'], 'the parked cluster tests are explicit native buttons');
     assert.strictEqual(named(diagPage, 'wocPanelTestStop').rows[0].Text.value, 'Stop test');
     const { VERSIONS, FEATURES } = require('../src/glprobe.js');
     assert.deepStrictEqual(xmlIds('4').map(([id]) => resultPage.components[id].name), ['wocResultTitle', 'wocResultHead', 'wocResultVersions']
@@ -379,12 +383,18 @@ async function main() {
     try {
         process.exit = (code) => { throw new Error(`process.exit(${code})`); };
         runSource();
-        const panelTest = { mode: 'off', available: false, calls: [] };
+        const panelTest = { mode: 'off', available: false, sceneAvailable: false, calls: [] };
         OnlineApp.instance._dashboard.panelTest = () => panelTest.mode;
         OnlineApp.instance._dashboard.canPanelTest = () => panelTest.available;
+        OnlineApp.instance._dashboard.canSceneTest = () => panelTest.sceneAvailable;
+        OnlineApp.instance._dashboard.preparingPanelTest = () => !!panelTest.preparing;
         OnlineApp.instance._dashboard.setPanelTest = (mode, reason) => {
+            // The page fixture has no live instrument renderer. Its background
+            // tick must not override the simulated dashboard's availability.
+            if (reason === 'dashboard released') return panelTest.mode;
             panelTest.calls.push([mode, reason]);
-            panelTest.mode = mode === 'off' || panelTest.available ? mode : 'off';
+            const allowed = mode <= 'F' ? panelTest.available : panelTest.sceneAvailable;
+            panelTest.mode = mode === 'off' || allowed ? mode : 'off';
             return panelTest.mode;
         };
         OnlineApp.instance._profiles._pollMs = 20;
@@ -446,7 +456,8 @@ async function main() {
         const bound = logs.filter((l) => l.startsWith('info: BIND OK: ')).map((l) => l.split(' ')[3]).sort();
         assert.deepStrictEqual(bound, ['wocAaCard', 'wocAaDisable', 'wocAaEnable', 'wocCapture', 'wocClusterFull', 'wocCpSameView', 'wocDiag', 'wocDisable', 'wocEnable',
             'wocGlprobe', 'wocGlprobeResult', 'wocGuide', 'wocHudCentre', 'wocHudDown', 'wocHudKeep', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocLogs', 'wocLogsSave', 'wocPacked',
-            'wocPanelTestA', 'wocPanelTestB', 'wocPanelTestC', 'wocPanelTestD', 'wocPanelTestE', 'wocPanelTestF', 'wocPanelTestStop', 'wocPerf',
+            'wocPanelTestA', 'wocPanelTestB', 'wocPanelTestC', 'wocPanelTestD', 'wocPanelTestE', 'wocPanelTestF', 'wocPanelTestG',
+            'wocPanelTestH', 'wocPanelTestI', 'wocPanelTestJ', 'wocPanelTestK', 'wocPanelTestStop', 'wocPerf',
             'wocPerfAdaptive', 'wocPerfGpu', 'wocPerfProfile', 'wocPerfScale', 'wocPerfStats', 'wocProfile', 'wocRestart', 'wocTurnCardShow'],
             'bound buttons and checkbox');
         assert.strictEqual(byName.wocRestart.visible, false, 'restart button hidden while the map shows');
@@ -1274,7 +1285,8 @@ async function main() {
         await until('Diagnostics opened', () => rhmi.opened.indexOf('ST_OnlineApps_WazeClusterDiag') >= 0);
         main.emit('visible', { visible: false });
         diagState.emit('visible', { visible: true });
-        const panelButtons = Object.fromEntries(['A', 'B', 'C', 'D', 'E', 'F'].map((mode) => [mode, byName[`wocPanelTest${mode}`]]));
+        const panelButtons = Object.fromEntries(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K']
+            .map((mode) => [mode, byName[`wocPanelTest${mode}`]]));
         await until('the shader test offered, the panel test unavailable, no result', () => byName.wocGlprobe.enabled === true &&
             Object.values(panelButtons).every((button) => button.enabled === false) && byName.wocPanelTestStop.enabled === false &&
             byName.wocPanelTestStop.text === 'Stop test' &&
@@ -1285,15 +1297,27 @@ async function main() {
         await until('an unavailable panel test is refused', () => panelTest.mode === 'off');
         await sleep(450);
         panelTest.available = true;
+        panelTest.sceneAvailable = true;
         await until('the parked panel tests become available', () => Object.values(panelButtons).every((button) => button.enabled === true) &&
             byName.wocPanelTestStop.enabled === false &&
-            byName.wocPanelTestStatus.text === 'Choose A–F; each test stops automatically after 60 seconds');
-        for (const mode of ['A', 'B', 'C', 'D', 'E', 'F']) {
+            byName.wocPanelTestStatus.text === 'Choose A–K; each test stops automatically after 60 seconds');
+        for (const mode of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K']) {
             panelButtons[mode].emit('action');
             await until(`test ${mode} selected`, () => panelTest.mode === mode && panelButtons[mode].text.endsWith(' · On') &&
                 byName.wocPanelTestStatus.text === `Test ${mode} active; choose Stop test` && byName.wocPanelTestStop.enabled === true);
         }
+        panelTest.preparing = true;
+        OnlineApp.instance._renderDiag();
+        await until('preparation remains stoppable', () => byName.wocPanelTestStatus.text === 'K · Starting…' &&
+            byName.wocPanelTestStop.enabled === true);
+        panelTest.preparing = false;
         panelTest.available = false;
+        OnlineApp.instance._renderDiag();
+        assert(['A', 'B', 'C', 'D', 'E', 'F'].every((mode) => panelButtons[mode].enabled === false),
+            'a scene test disables live-only starts while its scene is active');
+        assert(['G', 'H', 'I', 'J', 'K'].every((mode) => panelButtons[mode].enabled === true),
+            'scene-test starts follow their independent standby gate');
+        panelTest.sceneAvailable = false;
         OnlineApp.instance._renderDiag();
         assert(Object.values(panelButtons).every((button) => button.enabled === false), 'unsafe conditions disable every start button');
         assert.strictEqual(byName.wocPanelTestStop.enabled, true, 'an active test remains stoppable when starts are unavailable');
@@ -1308,11 +1332,12 @@ async function main() {
         panelTest.mode = 'off';
         await until('automatic expiry is reflected by the open Diagnostics page', () => byName.wocPanelTestStop.enabled === false &&
             !panelButtons.E.text.endsWith(' · On') &&
-            byName.wocPanelTestStatus.text === 'Choose A–F; each test stops automatically after 60 seconds');
+            byName.wocPanelTestStatus.text === 'Choose A–K; each test stops automatically after 60 seconds');
         displayLanguage('PORTUGIESISCH__BR');
         await until('the panel test follows Brazilian Portuguese', () => byName.wocPanelTestStop.text === 'Parar teste' &&
             panelButtons.F.text === 'F · Padrão + janela da marcha' &&
-            byName.wocPanelTestStatus.text === 'Escolha A–F; cada teste para automaticamente após 60 segundos');
+            panelButtons.J.text === 'J · Mapa central 1088 × 480' &&
+            byName.wocPanelTestStatus.text === 'Escolha A–K; cada teste para automaticamente após 60 segundos');
         displayLanguage('ENGLISCH__US');
         await until('the panel test returns to English', () => byName.wocPanelTestStop.text === 'Stop test');
         render.glprobeFail = 'exit 3';
@@ -1346,7 +1371,7 @@ async function main() {
         assert.strictEqual(render.received.filter((m) => m.cmd === 'glprobe').length, 3, 'no second test while one runs');
         render.glprobeHold = false;
         console.log('ok   Diagnostics: the test runs on a press, its result counted and shown, row by row, on the Result page; ' +
-            'a failure with its reason; panel tests A–F are parked-only, expire visibly and stop on page exit');
+            'a failure with its reason; panel tests A–K are parked-only, expire visibly and stop on page exit');
 
         /* ---- the Map performance page ---- */
         assert.strictEqual(byName.wocPerfStats.enabled, false, 'greyed while the render says nothing of them');

@@ -151,7 +151,7 @@ const DIAG_HEAD2 = 'wocDiagHead2';
 const GLPROBE_NAME = 'wocGlprobe';
 const PANEL_TEST_STOP = 'wocPanelTestStop';
 const PANEL_TEST_STATUS = 'wocPanelTestStatus';
-const PANEL_TEST_MODES = ['off', 'A', 'B', 'C', 'D', 'E', 'F'];
+const PANEL_TEST_MODES = ['off', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K'];
 const PANEL_TEST_CHOICES = PANEL_TEST_MODES.slice(1);
 const panelTestName = (mode) => `wocPanelTest${mode}`;
 const GLPROBE_RESULT = 'wocGlprobeResult';
@@ -755,23 +755,28 @@ class WazeClusterApp extends OnlineApp {
     _writePanelTest() {
         const mode = this._dashboard.panelTest();
         const canStart = this._dashboard.canPanelTest();
+        const canSceneStart = this._dashboard.canSceneTest ? this._dashboard.canSceneTest() : false;
         const labels = {
             A: t('A · Current rendering'), B: t('B · Native gear window'),
             C: t('C · Entire bottom strip open'), D: t('D · Map in right rectangle'),
-            E: t('E · Right test pattern'), F: t('F · Pattern + gear window')
+            E: t('E · Right test pattern'), F: t('F · Pattern + gear window'),
+            G: t('G · Keep strip from y = 646'), H: t('H · Stepped strip at y = 646'),
+            I: t('I · Keep strip from y = 624'), J: t('J · Centre map 1088 × 480'),
+            K: t('K · No map, strip at y = 646')
         };
         PANEL_TEST_CHOICES.forEach((choice) => {
             const name = panelTestName(choice);
             this._write(name, labels[choice] + (mode === choice ? ` · ${t('On')}` : ''));
-            this._setEnabled(name, canStart);
+            this._setEnabled(name, choice <= 'F' ? canStart : canSceneStart);
         });
         /* An active test must remain stoppable even if the car moves or the
          * live panel disappears before the dashboard's next safety check. */
         this._write(PANEL_TEST_STOP, t('Stop test'));
         this._setEnabled(PANEL_TEST_STOP, mode !== 'off');
-        this._write(PANEL_TEST_STATUS, mode !== 'off' ?
-            t('Test {0} active; choose Stop test', mode) : canStart ?
-                t('Choose A–F; each test stops automatically after 60 seconds') :
+        const preparing = this._dashboard.preparingPanelTest && this._dashboard.preparingPanelTest();
+        this._write(PANEL_TEST_STATUS, preparing ? mode + ' · ' + t('Starting…') : mode !== 'off' ?
+            t('Test {0} active; choose Stop test', mode) : canStart || canSceneStart ?
+                t('Choose A–K; each test stops automatically after 60 seconds') :
                 t('Available only with the full-screen map shown, car stopped in P'));
     }
 
@@ -780,7 +785,9 @@ class WazeClusterApp extends OnlineApp {
         this._panelTestSnapshot = '';
         const update = () => {
             if (this._shutdownPromise || !this._pages.diag) return;
-            const snapshot = `${this._dashboard.panelTest()}:${this._dashboard.canPanelTest()}`;
+            const scene = this._dashboard.canSceneTest ? this._dashboard.canSceneTest() : false;
+            const preparing = this._dashboard.preparingPanelTest ? this._dashboard.preparingPanelTest() : false;
+            const snapshot = `${this._dashboard.panelTest()}:${this._dashboard.canPanelTest()}:${scene}:${preparing}`;
             if (snapshot !== this._panelTestSnapshot) {
                 this._panelTestSnapshot = snapshot;
                 this._renderDiag();

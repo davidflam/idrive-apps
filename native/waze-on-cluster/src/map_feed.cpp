@@ -130,7 +130,7 @@ MapFeed::MapFeed(const FeedConfig &cfg)
         holder_ = holder;
     };
     client_.on_host = [this](const cr::Host &h) {
-        if (h.target == cfg_.target)
+        if (cfg_.accept_host && h.target == cfg_.target)
             set_host(h);
     };
     client_.on_budget = [this](unsigned cap, unsigned max, const std::string &reason) {

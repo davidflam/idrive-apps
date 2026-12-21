@@ -79,7 +79,7 @@ ${sideMain(right, x, PREMIUM_Y, PREMIUM_W, PREMIUM_H)}
 }`;
 }
 
-function minimalFs(right, x) {
+function minimalFs(right, x, height) {
     const edge = right ? 'p.x' : '550.0-p.x';
     const power = right ? `
  vec2 g=p-vec2(170.0,351.0);float r=length(g);float a=atan(g.y,g.x);
@@ -99,8 +99,8 @@ function minimalFs(right, x) {
 
     return `precision mediump float;
 varying vec2 v_uv;${uniform}
-${sideMain(right, x, 0, 550, 660)}
- vec2 p=v_uv*vec2(550.0,660.0);float e=${edge};
+${sideMain(right, x, 0, 550, height)}
+ vec2 p=v_uv*vec2(550.0,${height}.0);float e=${edge};
  float alpha=0.92*smoothstep(0.0,235.0,e)+0.08*smoothstep(235.0,550.0,e);
  vec3 rgb=mix(vec3(0.008,0.032,0.065),vec3(0.0),smoothstep(110.0,520.0,p.y));
  rgb+=vec3(0.015,0.055,0.105)*(1.0-smoothstep(0.0,330.0,e));${power}
@@ -112,7 +112,7 @@ ${sideMain(right, x, 0, 550, 660)}
  * Returns the single overlay descriptor for one side of a theme.
  * Premium uses u_level on both sides.  Minimal uses it only on the right.
  */
-function sideEffect(theme, right) {
+function sideEffect(theme, right, height = 660) {
     right = !!right;
     const x = right ? 1370 : (theme === 'premium' ? 173 : 0);
     if (theme === 'premium') {
@@ -129,8 +129,8 @@ function sideEffect(theme, right) {
             x,
             y: 0,
             w: 550,
-            h: 660,
-            fs: minimalFs(right, x)
+            h: height,
+            fs: minimalFs(right, x, height)
         };
     }
     return null;

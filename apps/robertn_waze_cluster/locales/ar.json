@@ -216,9 +216,14 @@
     "D · Map in right rectangle": "D · Map in right rectangle",
     "E · Right test pattern": "E · Right test pattern",
     "F · Pattern + gear window": "F · Pattern + gear window",
-    "Choose A–F; each test stops automatically after 60 seconds": "Choose A–F; each test stops automatically after 60 seconds",
     "Available only with the full-screen map shown, car stopped in P": "Available only with the full-screen map shown, car stopped in P",
     "Stop test": "إيقاف الاختبار",
-    "Test {0} active; choose Stop test": "Test {0} active; choose Stop test"
+    "Test {0} active; choose Stop test": "Test {0} active; choose Stop test",
+    "G · Keep strip from y = 646": "G · Keep strip from y = 646",
+    "H · Stepped strip at y = 646": "H · Stepped strip at y = 646",
+    "I · Keep strip from y = 624": "I · Keep strip from y = 624",
+    "J · Centre map 1088 × 480": "J · Centre map 1088 × 480",
+    "K · No map, strip at y = 646": "K · No map, strip at y = 646",
+    "Choose A–K; each test stops automatically after 60 seconds": "Choose A–K; each test stops automatically after 60 seconds"
   }
 }
