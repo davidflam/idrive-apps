@@ -1132,7 +1132,7 @@ function fakeText(cr, font, ref, opts) {
         color(c) { cr.layers[this.ref].color = c; } };
 }
 function fakeVehicle() {
-    const v = { r: {}, started: 0, stopped: 0, freshSpeed: true };
+    const v = Object.assign(new EventEmitter(), { r: {}, started: 0, stopped: 0, freshSpeed: true });
     v.start = () => v.started++;
     v.stop = () => v.stopped++;
     v.reading = (n) => v.r[n] || null;
@@ -1161,7 +1161,7 @@ function dashRig(render) {
 }
 
 function panelTestRig(theme) {
-    const vehicle = Object.assign(new EventEmitter(), fakeVehicle()), timers = fakeTimers(), cr = new FakeCr(), messages = [], notes = [];
+    const vehicle = fakeVehicle(), timers = fakeTimers(), cr = new FakeCr(), messages = [], notes = [];
     const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
         holdRender() {}, sendNote(line) { notes.push(line); }, sendDash(live, cover) { messages.push({ live, cover }); } };
     const r = { vehicle, cr, control, messages, notes, now: 0, parked: true };
