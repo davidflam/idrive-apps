@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Blend the right card around the measured iX3 black rectangle. In parked
+Diagnostics, compare E, F, B and C to see whether opening more of the
+original gear area clears the centre of the same test pattern. Record
+brief selector changes in the logs.
+
 Keep every hour and minute visible in the full-screen clock, including
 wide combinations such as 00:00.
 

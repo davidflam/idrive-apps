@@ -40,7 +40,7 @@
 'use strict';
 
 const { interGlyphs } = require('./dash_font.js');
-const { THEMES, sideEffect, sideMain } = require('./theme_effects.js');
+const { THEMES, IX3_MASK, sideEffect, sideMain } = require('./theme_effects.js');
 const { DashboardStats } = require('./dashboard_stats.js');
 const i18n = require('./i18n.js');
 
@@ -50,6 +50,8 @@ const HEARTBEAT_MS = 300;
 const THEME_HANDOFF_MS = 1000;
 const PANEL_TEST_MS = 60000;
 const TEST_CUT = 113;
+// F reproduces M Track's default gear window. B extends it left to the
+// end of the drive mode and up to the top of our band.
 const GEAR_WINDOW = rect(1380, 660, 80, 60);
 const { SPEED_FRESH_MS } = require('./vehicle_data.js');
 const APP = 'robertn_waze_cluster';
@@ -61,12 +63,8 @@ const BIG_CHARS = '0123456789-PRNDMS ';
 const SMALL = 60;
 
 /* The boxes, the band and where each readout goes on the 1920x720 panel. */
-/* The iX3's cluster draws a black area of its own over the panel (about
- * x 1410-1605, y 320-440, seen on the car; it goes for a moment at each
- * change of gear), which nothing drawn here can cover. One black box is
- * built round it, black as it is, so they read as one: the speed and km/h
- * above it, the selector's stages (the one in use lit) and the power below
- * it. */
+/* The iX3 covers IX3_MASK in Park. A brief gap during gear changes
+ * was reported on the car, so keep a black backing even then. */
 /* Two boxes as high, from y 124 to 520: the right one round the cluster's
  * black area (x 1388-1730), the left one as far in from the panel's left
  * (x 190-532), clear of the bezel's top left corner (above y 97 at x 117,
@@ -82,6 +80,7 @@ const SPEED_Y = 146, UNIT_Y = 262, STAGE_Y = 452;
 /* the faint line over the song */
 const SONG_LINE = { x: LEFT.x + 24, y: 400, w: LEFT.w - 48, h: 2 };
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
+const WIDE_GEAR_WINDOW = rect(1332, BAND.y, 128, BAND.h);
 /* The band's texts: on the left, left of the cluster's seat-belt light
  * (from about x 590-600), the range, its bar, the battery's charge and the
  * consumption; on the right, after the cluster's own gear (P, about x
@@ -658,7 +657,7 @@ function panelLayout(theme) {
     // need the map behind them, except where the cluster itself is black.
     const opaque = classic ? sides.map((b) => coverOf(b.x + 12, b.y + 12, b.x + b.w - 12, b.y + b.h - 12))
         : premium ? sides.map((b) => coverOf(b.x + 60, b.y + 75, b.x + 317, b.y + 355))
-            : [coverOf(1410, 320, 1605, 440)];
+            : [coverOf(IX3_MASK.x, IX3_MASK.y, IX3_MASK.x + IX3_MASK.w, IX3_MASK.y + IX3_MASK.h)];
     const cover = coverText(opaque.concat(COVER.slice(BOXES.length)));
     const positions = {
         speed: classic ? rect(276, 148, 268, 132) : premium ? rect(257, 195, 240, 119) : rect(102, 179, 356, 178),
@@ -686,7 +685,7 @@ function panelLayout(theme) {
         items.push(unit);
     }
     if (theme === 'minimal') {
-        items.push({ key: 'stage', font: 'small', rect: rect(1643, 351, 96, 68),
+        items.push({ key: 'stage', font: 'small', rect: rect(IX3_MASK.x + IX3_MASK.w + 36, IX3_MASK.y + (IX3_MASK.h - 68) / 2, 96, 68),
             text: (v) => stageOf(v.reading('gear')) || '-',
             color: (v) => STAGE_COLORS[stageOf(v.reading('gear'))] || WHITE });
     }
@@ -777,8 +776,10 @@ class Dashboard {
         const old = this._test;
         this._test = mode;
         this._testUntil = mode === 'off' ? 0 : this._now() + PANEL_TEST_MS;
-        const windowFor = (m) => m === 'C' ? BAND : (m === 'B' || m === 'F' ? GEAR_WINDOW : null);
-        const probeFor = (m) => m === 'D' ? 1 : (m === 'E' || m === 'F' ? 2 : 0);
+        // Compare E -> F -> B -> C with only the lower opening changing.
+        // A black background in B/C would conceal a successful result.
+        const windowFor = (m) => m === 'C' ? BAND : m === 'B' ? WIDE_GEAR_WINDOW : m === 'F' ? GEAR_WINDOW : null;
+        const probeFor = (m) => m === 'D' ? 1 : (m === 'off' || m === 'A' ? 0 : 2);
         const cr = this._cr;
         try {
             if (cr && windowFor(old) !== windowFor(mode)) cr.cutout('panel', windowFor(mode), TEST_CUT);
@@ -791,7 +792,9 @@ class Dashboard {
             this._say(false, 'panel test renderer failed');
             return 'off';
         }
-        const note = `panel test: ${old} -> ${mode} theme=${this.theme()} ${reason || 'selection'}`;
+        const cut = windowFor(mode);
+        const note = `panel test: ${old} -> ${mode} theme=${this.theme()} probe=${probeFor(mode)} ` +
+            `cut=${cut ? coverText([cut]) : 'none'} ${reason || 'selection'}`;
         this._log.info(note);
         this._sayNote(note);
         return mode;

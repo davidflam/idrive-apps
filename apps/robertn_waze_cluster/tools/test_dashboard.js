@@ -74,7 +74,7 @@ test('range bar: under the range and the charge, under the digits\' foot, inside
 test('power bar: level in the right box above the cluster\'s black area, the power above it and its scale under it; on the eDrive app\'s scale, -50 to 100 kW', () => {
     const at = (k) => ITEMS.find((i) => i.key === k).rect;
     const box = RIGHT;
-    const kombi = { x: 1410, y: 320, w: 195, h: 120 };
+    const kombi = require('../src/theme_effects.js').IX3_MASK;
     /* the bar 12 px in from its layer's ends, centred across it */
     assert.deepStrictEqual({ x0: POWER_BAR.x + 12, x1: POWER_BAR.x + POWER_BAR.w - 12, mid: POWER_BAR.y + POWER_BAR.h / 2 },
         { x0: 1416, x1: 1702, mid: 238 }, 'as drawn: x 1416-1702, its middle at y 238');
@@ -359,6 +359,37 @@ test('notes: throttle before shaping but keep decoding on every sample', () => {
     assert.strictEqual(shapes, 2);
 });
 
+test('selector notes preserve brief actual/target and display changes between raw notes', () => {
+    let elapsed = 54;
+    const notes = [];
+    const v = new vd.VehicleData({ elapsed: () => elapsed, note: (line) => notes.push(line) });
+    const gear = vd.SIGNALS.find((s) => s.reading === 'gear');
+    const display = vd.SIGNALS.find((s) => s.reading === 'gearProgram');
+    const put = (actual, target) => {
+        v._put(gear, { statusActualStageDrive: actual, statusTargetStageDrive: target, alivStatusGearboxDrive: elapsed });
+        elapsed += 25;
+    };
+    put('D', 'D');
+    put(4, 4);
+    put('N', 'P');
+    put('P', 'P');
+    put('P', 'P');
+    for (const p of ['DUNKELSCHALTUNG', 'B_PROGRAMM', 'B_PROGRAMM', 'SIGNAL_UNGUELTIG']) {
+        v._put(display, { displayProgramGearbox: p });
+        elapsed += 10;
+    }
+    assert.deepStrictEqual(notes.filter((s) => s.startsWith('vehicle: selector ')), [
+        'vehicle: selector actual=D target=D elapsed_ms=54',
+        'vehicle: selector actual=N target=P elapsed_ms=104',
+        'vehicle: selector actual=P target=P elapsed_ms=129',
+        'vehicle: selector program=dark elapsed_ms=179',
+        'vehicle: selector program=B elapsed_ms=189',
+        'vehicle: selector program=unknown elapsed_ms=209'
+    ]);
+    assert.strictEqual(notes.filter((s) => s.includes('statusGearboxDrive')).length, 1);
+    assert.strictEqual(v.reading('gear').value, 'P');
+});
+
 test('notes: a value noted again only when more than its counters changed', () => {
     assert.deepStrictEqual(vd.withoutCounters({ cRCStatusGearboxDrive: 3, alivStatusGearboxDrive: 1, statusActualStageDrive: 'D', list: [{ cRCx: 1, y: 2 }] }),
         { statusActualStageDrive: 'D', list: [{ y: 2 }] });
@@ -454,7 +485,7 @@ test('the layout: one box round the cluster\'s own black area, the band at the b
     /* the cluster's own black area inside the box, the speed and km/h above
      * it, the stages and the power below it (a big glyph's ink is within
      * 15-105 of its 120 px line, a small one's within 5-42 of 48: scaled) */
-    const kombi = { x: 1410, y: 320, w: 195, h: 120 };
+    const kombi = require('../src/theme_effects.js').IX3_MASK;
     const inkTop = (k) => at(k).y + (ITEMS.find((i) => i.key === k).font === 'big' ? 15 : 5 * at(k).h / 48);
     const inkEnd = (k) => at(k).y + (ITEMS.find((i) => i.key === k).font === 'big' ? 105 : 42 * at(k).h / 48);
     assert.ok(within(kombi, box), "the iX3 cluster's own black area inside the box");
@@ -1159,6 +1190,20 @@ function panelTestRig(theme) {
     return r;
 }
 
+test('iX3 photos: reserve the entire calibration patch around the measured mask on all four themes', () => {
+    const { IX3_MASK } = require('../src/theme_effects.js');
+    assert.deepStrictEqual(IX3_MASK, { x: 1422, y: 323, w: 185, h: 114 });
+    for (const theme of ['original', 'classic', 'premium', 'minimal']) {
+        const r = panelTestRig(theme), layout = r.d._layout;
+        const side = layout.sides[1];
+        assert(side.x <= 1400 && side.x + side.w >= 1615 && side.y <= 310 && side.y + side.h >= 450);
+        for (const b of layout.items.map((it) => it.rect).concat(layout.lines, layout.bar || [])) {
+            assert(b.x + b.w <= 1400 || b.x >= 1615 || b.y + b.h <= 310 || b.y >= 450, theme + ' ' + JSON.stringify(b));
+        }
+        r.d.stop();
+    }
+});
+
 test('panel diagnostics: A-F isolate map cover, right shader and bottom windows on every theme', () => {
     for (const theme of ['original', 'classic', 'premium', 'minimal']) {
         const r = panelTestRig(theme), d = r.d;
@@ -1172,10 +1217,11 @@ test('panel diagnostics: A-F isolate map cover, right shader and bottom windows 
         });
         assert.ok(hits(normal));
         const gear = { x: 1380, y: 660, w: 80, h: 60 };
-        for (const mode of ['A', 'B', 'C', 'D', 'E', 'F', 'D', 'A', 'F', 'off']) {
+        const wide = { x: 1332, y: 624, w: 128, h: 96 };
+        for (const mode of ['A', 'B', 'C', 'D', 'E', 'F', 'B', 'C', 'E', 'D', 'A', 'F', 'off']) {
             assert.strictEqual(d.setPanelTest(mode), mode);
-            assert.deepStrictEqual(r.cut || null, mode === 'C' ? BAND : mode === 'B' || mode === 'F' ? gear : null);
-            assert.strictEqual(r.probe(), mode === 'D' ? 1 : ['E', 'F'].includes(mode) ? 2 : 0);
+            assert.deepStrictEqual(r.cut || null, mode === 'C' ? BAND : mode === 'B' ? wide : mode === 'F' ? gear : null);
+            assert.strictEqual(r.probe(), mode === 'D' ? 1 : ['B', 'C', 'E', 'F'].includes(mode) ? 2 : 0);
             const cover = r.cover();
             if (mode !== 'D') assert.strictEqual(cover, normal);
             else {
@@ -1183,7 +1229,9 @@ test('panel diagnostics: A-F isolate map cover, right shader and bottom windows 
                 assert.strictEqual(cover.split(';').length, normal.split(';').length - 1);
             }
         }
-        assert(r.notes.some((s) => s.includes('panel test: E -> F')));
+        assert(r.notes.some((s) => s.includes('panel test: E -> F') && s.includes('probe=2 cut=1380,660,80,60')));
+        assert(r.notes.some((s) => s.includes('probe=2 cut=1332,624,128,96')));
+        assert(r.notes.some((s) => s.includes('probe=2 cut=0,624,1920,96')));
         assert(r.messages.every((m) => m.live), 'no unnecessary panel release');
         d.stop();
     }
@@ -1224,7 +1272,7 @@ test('panel diagnostics: every exit clears both controls, including cached state
     const r = panelTestRig('minimal');
     r.d.setPanelTest('D');
     r.parked = false;
-    assert.ok(r.cover().includes('1412,320,192,120'), 'restore the normal cover on leaving Park');
+    assert.ok(r.cover().includes('1424,324,180,112'), 'restore the normal cover on leaving Park');
     r.d.stop();
 });
 
@@ -2423,7 +2471,9 @@ async function withHostService(bin) {
         for (const theme of ['classic', 'premium', 'minimal', 'original']) {
             d.setTheme(theme);
             cr.on('refused', (op, ref, why) => errors.push([op, ref, why]));
-            await until('live with ' + theme, () => d.live, 8000);
+            // The old client remains live while the candidate connects.
+            // Wait for the handoff before reading the new client's cutouts.
+            await until('live with ' + theme, () => d.live && !d._transition && d.theme() === theme && d._cr === cr, 8000);
             vehicle.r.powerKw.value = -vehicle.r.powerKw.value;
             await until('power settles with ' + theme, () => d._lastPowerKw === vehicle.r.powerKw.value && !d._powerAnim);
             assert.deepStrictEqual(errors, [], 'the service accepts ' + theme);
@@ -2432,11 +2482,11 @@ async function withHostService(bin) {
         vehicle.r.gear = { value: 'P' };
         vehicle.parkedForPanelTest = () => true;
         await until('parked panel ready', () => d.canPanelTest(), 3000);
-        for (const mode of ['A', 'B', 'C', 'D', 'E', 'F', 'off']) {
+        for (const mode of ['A', 'D', 'E', 'F', 'B', 'C', 'E', 'off']) {
             assert.strictEqual(d.setPanelTest(mode), mode);
             await sleep(70);
             assert.strictEqual(d.panelTest(), mode);
-            assert.strictEqual(cr.cutouts.size, ['B', 'C', 'F'].includes(mode) ? 1 : 0);
+            assert.strictEqual(cr.cutouts.size, ['B', 'C', 'F'].includes(mode) ? 1 : 0, 'cutout in ' + mode);
             assert.deepStrictEqual(errors, [], 'real service accepts panel test ' + mode);
         }
         d.stop();

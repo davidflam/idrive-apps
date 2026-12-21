@@ -12,18 +12,22 @@ const PREMIUM_Y = 104;
 const PREMIUM_W = 377;
 const PREMIUM_H = 422;
 
-// Only the right background participates. D exposes the live map. E and
-// F paint the same stationary checker, with a 10 px witness border beyond
-// the suspected 195 x 120 KOMBI mask. Keep the speed and warnings clear.
+// Approximate occlusion measured in the iX3 D/E/F photos. Keep the larger
+// reference patch unchanged so new photos can be compared to those frames.
+const IX3_MASK = { x: 1422, y: 323, w: 185, h: 114 };
+const PATCH = { x: 1400, y: 310, w: 215, h: 140 };
+
+// D exposes the live map. B/C/E/F paint the same opaque checker.
 function sideMain(right, x, y, w, h) {
     if (!right) return 'void main(){';
     return `uniform float u_panelProbe;
 void main(){
  if(u_panelProbe>0.5){
-  vec2 at=v_uv*vec2(${w}.0,${h}.0)-vec2(${1400-x}.0,${310-y}.0);
-  if(at.x>=0.0&&at.x<215.0&&at.y>=0.0&&at.y<140.0){
+  vec2 at=v_uv*vec2(${w}.0,${h}.0)-vec2(${PATCH.x-x}.0,${PATCH.y-y}.0);
+  vec2 size=vec2(${PATCH.w}.0,${PATCH.h}.0);
+  if(at.x>=0.0&&at.x<size.x&&at.y>=0.0&&at.y<size.y){
    if(u_panelProbe<1.5){gl_FragColor=vec4(0.0);return;}
-   vec2 edgeDist=min(at,vec2(215.0,140.0)-at);
+   vec2 edgeDist=min(at,size-at);
    float check=mod(floor(at.x/20.0)+floor(at.y/20.0),2.0);
    vec3 tile=mix(vec3(0.02,0.67,0.88),vec3(0.36,0.15,0.65),check);
    gl_FragColor=vec4(min(edgeDist.x,edgeDist.y)<3.0?vec3(1.0):tile,1.0);
@@ -41,9 +45,9 @@ function premiumFs(right, x) {
         : `float fill=ring*valid*(1.0-smoothstep(level-0.010,level+0.010,t));
  vec3 gauge=mix(vec3(0.04,0.43,0.96),vec3(0.48,0.88,1.0),t);`;
     const blackCore = right
-        ? `vec2 core=max(abs(p-vec2(137.5,276.0))-vec2(107.5,70.0),0.0);
- float shade=1.0-smoothstep(0.0,68.0,length(core));rgb=mix(rgb,vec3(0.0),shade*0.94);body=max(body,shade*0.98);
- if(p.x>=30.0&&p.x<=245.0&&p.y>=206.0&&p.y<=346.0){gl_FragColor=vec4(0.0,0.0,0.0,1.0);return;}`
+        ? `vec2 delta=p-vec2(${PATCH.x-x}.0,${PATCH.y-PREMIUM_Y}.0);
+ vec2 core=max(max(-delta,delta-vec2(${PATCH.w}.0,${PATCH.h}.0)),0.0);
+ float shade=1.0-smoothstep(0.0,68.0,length(core));rgb=mix(rgb,vec3(0.0),shade);body=max(body,shade);`
         : '';
 
     return `precision mediump float;
@@ -88,7 +92,7 @@ function minimalFs(right, x) {
         : '';
     const uniform = right ? 'uniform float u_level;' : '';
     const blackCore = right
-        ? `vec2 core=(p-vec2(170.0,380.0))*vec2(1.0,1.5);
+        ? `vec2 core=(p-vec2(${(IX3_MASK.x+IX3_MASK.w/2-x).toFixed(1)},${(IX3_MASK.y+IX3_MASK.h/2).toFixed(1)}))*vec2(1.0,1.5);
  float shade=(1.0-smoothstep(176.0,344.0,length(core)))*smoothstep(0.0,29.0,e);
  rgb=mix(rgb,vec3(0.0),shade);alpha=max(alpha,shade);`
         : '';
@@ -132,4 +136,4 @@ function sideEffect(theme, right) {
     return null;
 }
 
-module.exports = { THEMES, sideEffect, sideMain };
+module.exports = { THEMES, IX3_MASK, sideEffect, sideMain };

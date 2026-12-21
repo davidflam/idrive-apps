@@ -358,17 +358,20 @@ the test. The selection is never saved.
 | Mode | What to look for |
 | --- | --- |
 | A | Normal instruments, for comparison. |
-| B | A window onto the original gear area at (1380, 660), 80 × 60 pixels. |
-| C | The entire bottom strip from y = 624 opens onto the cluster. |
+| B | The checker with a wider window over the original gear at (1332, 624), 128 × 96 pixels. |
+| C | The checker with the entire bottom strip open from y = 624. |
 | D | The map behind the right card, with the map feed's black cover removed there. |
 | E | A blue and violet checker at (1400, 310), 215 × 140 pixels. |
-| F | The same checker with the gear window from B. |
+| F | The checker with the M Track default gear window at (1380, 660), 80 × 60 pixels. |
 
-Photograph the full cluster in E and F from the same position. A visible
-border with a black centre indicates that something covers the pattern
-after the app draws it. Compare the centre with the gear window closed
-and open. The exported logs record mode changes (`panel test:`), but
-only the photos show what the physical cluster has covered.
+While parked, compare **E → F → B → C** from the same position. The
+checker stays fixed while the opening grows. Look for colour across the
+centre of the checker. The white P at the bottom alone cannot tell you
+whether the black rectangle went away. Stop the test when finished.
+The exported logs record the requested pattern and opening (`panel test:`)
+and changes in reported selector state (`vehicle: selector`). Only a photo
+or video shows the final composition. See the [iX3 measurements and
+comparison with M Track](docs/ix3-gear-window.md).
 
 ## Map performance
 

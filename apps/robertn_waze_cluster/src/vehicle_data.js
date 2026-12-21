@@ -851,6 +851,7 @@ class VehicleData extends EventEmitter {
         this._edrive = o.edrive || null;   /* EdriveShare: the battery's charge and the range */
         this._trip = new TripEnergy();      /* this drive's average consumption */
         this._noted = {};       /* reading -> { same, at } of the last note */
+        this._gearNotes = {};
         this._now = o.now || Date.now;
         /* Keep wall timestamps for display. Speed expiry and outstanding
          * reads must keep advancing across head-unit clock corrections. */
@@ -894,6 +895,7 @@ class VehicleData extends EventEmitter {
         this._speedAt = null;
         this._panelPark = null;
         this._panelParkAt = null;
+        this._gearNotes = {};
         SIGNALS.forEach((s) => this._watch(s, this._gen));
     }
 
@@ -1102,14 +1104,28 @@ class VehicleData extends EventEmitter {
         }
     }
 
-    /* What the car sent, to note() when it changed, at most every noteMs,
-     * with the speed then. Never throws. */
+    /* Raw samples are throttled to noteMs. The selector also gets a
+     * compact change record so brief intermediate states survive. */
     _noteRaw(s, raw) {
         try {
+            const now = this._elapsed();
+            if (raw && (s.reading === 'gear' || s.reading === 'gearProgram')) {
+                let state;
+                if (s.reading === 'gear') {
+                    const actual = stageOf(raw.statusActualStageDrive), target = stageOf(raw.statusTargetStageDrive);
+                    if (actual && target) state = `actual=${actual} target=${target}`;
+                } else {
+                    const p = raw.displayProgramGearbox;
+                    state = 'program=' + (p === 'B_PROGRAMM' ? 'B' : p === 'DUNKELSCHALTUNG' ? 'dark' : 'unknown');
+                }
+                if (state !== this._gearNotes[s.reading]) {
+                    this._gearNotes[s.reading] = state;
+                    if (state) this._note(`vehicle: selector ${state} elapsed_ms=${Math.round(now)}`);
+                }
+            }
             // Rate-limit the diagnostic work itself. Decoding and change
             // events in _put still see every sample, including skipped notes.
             const last = this._noted[s.reading];
-            const now = this._elapsed();
             if (last && now >= last.at && now - last.at < s.noteMs) return;
             const shown = s.shape ? s.shape(raw) : raw;
             const same = JSON.stringify(withoutCounters(shown));
