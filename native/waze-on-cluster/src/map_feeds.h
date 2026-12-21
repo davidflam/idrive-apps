@@ -79,6 +79,10 @@ public:
     /* The cluster's map on the whole panel now or not (FeedConfig::
      * full_live), kept for a cluster feed made later. */
     void set_full_live(bool on);
+    /* The normal ID7 dashboard map either fills the panel or stops at the
+     * native lower strip. Diagnostics G-P keep their fixed geometry. */
+    void set_panel_layout(bool stepped);
+    std::string panel_layout() const { return panel_layout_stepped_ ? "stepped" : "full"; }
     /* Experimental ID7 full-panel geometry probe. Empty restores the normal
      * feed. `prepare` and K release the cluster feed; the other G-P modes
      * recreate it with their fixed rect from its first layer. G-P are
@@ -179,6 +183,7 @@ private:
     bool bmw_route_ = false;
     std::string panel_probe_;
     bool panel_probe_seen_ = false;
+    bool panel_layout_stepped_ = false;
     std::unique_ptr<MapFeed> cluster_, hud_;
     std::vector<uint8_t> copy_;   /* a picture on its way from one feed to the other */
     uint64_t id_ = 0;   /* the newest frame's */

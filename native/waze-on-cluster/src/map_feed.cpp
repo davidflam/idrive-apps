@@ -630,8 +630,12 @@ bool MapFeed::hud_scales(uint32_t sw, uint32_t sh) const
  * moved by the offset, held inside the scene. */
 crk::QuadRect MapFeed::quad(uint32_t tw, uint32_t th) const
 {
-    if (cfg_.target != "hud" || !cfg_.video.w || !cfg_.video.h)
+    if (cfg_.target != "hud" || !cfg_.video.w || !cfg_.video.h) {
+        if (cfg_.full_panel && cfg_.full_live && cfg_.full_live_rect.set() && cfg_.full_live_rect.fits(tw, th))
+            return crk::QuadRect{cfg_.full_live_rect.x, cfg_.full_live_rect.y,
+                                 cfg_.full_live_rect.w, cfg_.full_live_rect.h};
         return crk::map_quad(tw, th, cfg_.video.w, cfg_.video.h, cfg_.full_panel && cfg_.full_live);
+    }
     /* the shape of what the HUD shows: the frame, or a layout's part of it */
     const MapRect src = shown_part();
     crk::QuadRect q;
@@ -689,6 +693,22 @@ void MapFeed::set_full_live(bool on)
     if (on == cfg_.full_live)
         return;
     cfg_.full_live = on;
+    place_panel();
+}
+
+void MapFeed::set_full_live_rect(const MapRect &rect)
+{
+    if (cfg_.full_live_rect.x == rect.x && cfg_.full_live_rect.y == rect.y &&
+        cfg_.full_live_rect.w == rect.w && cfg_.full_live_rect.h == rect.h)
+        return;
+    cfg_.full_live_rect = rect;
+    if (cfg_.full_live)
+        place_panel();
+}
+
+void MapFeed::place_panel()
+{
+    const bool on = cfg_.full_live;
     if (!on && !outgoing_vpp_.empty())
         uncover_outgoing();
     else

@@ -131,6 +131,9 @@ struct FeedConfig {
      * (main.cpp); otherwise the map stays in the centred map area and the
      * gauges show around it. */
     bool full_live = false;
+    /* Optional geometry for the live dashboard only. The ordinary centred
+     * map remains unchanged when its heartbeat ends. */
+    MapRect full_live_rect;
     /* What of the panel the app's readouts hide whole while they show (the
      * "dash" cover, in the panel's pixels): while the map fills the panel,
      * its frames go black and unchanging there, so nothing is sent for it. */
@@ -283,6 +286,9 @@ public:
     /* The whole panel (FeedConfig::full_live) on or off, at once: the layer
      * only changes place and size, no new texture. */
     void set_full_live(bool on);
+    /* Change the dashboard map's geometry. A live layer is moved in place,
+     * preserving its scene lease and current performance path. */
+    void set_full_live_rect(const MapRect &rect);
     /* The readouts' cover (FeedConfig::cover), at once. */
     /* The performance techniques (FeedConfig::perf): the layer made again
      * when they change what it asks for. */
@@ -406,6 +412,7 @@ private:
     void keep_newest();
     /* On the HUD also notes the offset it places the map at. */
     crk::QuadRect quad(uint32_t tw, uint32_t th) const;
+    void place_panel();
     void count_second(int64_t now_ms);
     /* The layer is visible or about to be, on a connection. */
     bool sending() const;

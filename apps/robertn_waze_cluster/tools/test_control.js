@@ -111,6 +111,24 @@ test('panel scene requests are temporary dash messages, absent on release and no
     ]);
 });
 
+test('the segmented bottom band is capability-gated, saved, and only sent for normal live dashboards', () => {
+    const c = control(), messages = [];
+    c.render.send = (m) => messages.push(m);
+    c.renderStatus = null;
+    assert.strictEqual(c.panelLayout(), 'full');
+    assert.strictEqual(c.canSetPanelLayout(), false);
+    c.renderStatus = { panel_layout: 'stepped' };
+    assert.strictEqual(c.panelLayout(), 'stepped');
+    c.sendDash(true, '1,2,3,4', undefined, 'original', undefined, c.panelLayout());
+    c.sendDash(true, '', undefined, 'original', 'O', c.panelLayout());
+    c.sendDash(false, '', undefined, 'original', undefined, c.panelLayout());
+    assert.deepStrictEqual(messages, [
+        { cmd: 'dash', live: '1', cover: '1,2,3,4', panel_layout: 'stepped' },
+        { cmd: 'dash', live: '1', panel_probe: 'O' },
+        { cmd: 'dash', live: '0' }
+    ]);
+});
+
 test('patch daemon unreachable: reported, not an error', async () => {
     /* Neither socket exists — the patch service has not come up yet. */
     const c = control();

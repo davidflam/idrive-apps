@@ -14,7 +14,8 @@
  *     app  -> tool  {"cmd":"guide","hide":0|1}  BMW's turn box hidden while the map shows, or not
  *                   {"cmd":"turn_card","mode":"off"|"bottom"|"top"|"phone"}
  *                   {"cmd":"cluster"|"hud","on":"0"|"1"}, {"cmd":"hud","hud_width_pct"|"hud_x","hud_y"|"hud_keep_shown"}
- *                   {"cmd":"dash","live":"0"|"1"[,"cover":"x,y,w,h;..."]}  the readouts over the map on screen (dashboard.js), what they hide whole
+ *                   {"cmd":"dash","live":"0"|"1"[,"cover":"x,y,w,h;..."][,"panel_layout":"stepped"]}
+ *                    The readouts on screen, their opaque areas and the optional ID7 bottom band.
  *                    the map's settings (patchd saves them)
  *     tool -> app   {"ev":"status","state":"idle"|"starting"|"showing"|"frozen"|"error"|"unsupported"|"native",
  *                    "target","page","reason","hide_bmw_guidance","guide_disabled","cluster","hud",
@@ -45,6 +46,7 @@
  *                       {"cmd":"apply","panel":"high","mode":"avb"}
  *                       {"cmd":"revert"}
  *                       {"cmd":"theme","theme":"original"|"classic"|"premium"|"minimal"}
+ *                       {"cmd":"panel-layout","panel_layout":"stepped"|"full"}
  *                       {"cmd":"aa-apply"} | {"cmd":"aa-revert"}
  *                       {"cmd":"aa-density","value":n} | {"cmd":"aa-card","value":"shown"|"hidden"}
  *                       {"cmd":"reboot"}  activate a deferred change, CarPlay's or
@@ -455,6 +457,7 @@ class WazeClusterControl extends EventEmitter {
         this._turnCardAsked = null; /* the position asked for, until the render confirms it */
         this._turnCardSizeAsked = null; /* the size asked for, until the render confirms it */
         this._theme = 'original';
+        this._panelLayout = 'stepped';
         /* what a map setting written now is for ({profile, own}), null while
          * none may be written; {} names none (a page without driver profiles) */
         this._writeTarget = () => ({});
@@ -565,11 +568,21 @@ class WazeClusterControl extends EventEmitter {
         return this._theme;
     }
 
+    panelLayout() {
+        return this.renderStatus && this.renderStatus.panel_layout ? this._panelLayout : 'full';
+    }
+
     noteProfileSettings(settings) {
         const theme = settings && THEMES.includes(settings.theme) ? settings.theme : 'original';
+        const panelLayout = settings && ['stepped', 'full'].includes(settings.panel_layout) ? settings.panel_layout : 'stepped';
         if (theme !== this._theme) {
             this._theme = theme;
             this.emit('theme', theme);
+            this.emit('change');
+        }
+        if (panelLayout !== this._panelLayout) {
+            this._panelLayout = panelLayout;
+            this.emit('panelLayout', panelLayout);
             this.emit('change');
         }
     }
@@ -584,6 +597,18 @@ class WazeClusterControl extends EventEmitter {
 
     canSetTheme() {
         return this.connectedPatch() && !!this._writeTarget();
+    }
+
+    setPanelLayout(panelLayout) {
+        if (!['stepped', 'full'].includes(panelLayout) || panelLayout === this._panelLayout || !this.canSetPanelLayout()) return;
+        this._panelLayout = panelLayout;
+        this.emit('panelLayout', panelLayout);
+        this.emit('change');
+        this._write([[null, { cmd: 'panel-layout', panel_layout: panelLayout }]]);
+    }
+
+    canSetPanelLayout() {
+        return this.connectedPatch() && !!this._writeTarget() && !!(this.renderStatus && this.renderStatus.panel_layout);
     }
 
     /* The waits for stored settings the render shows now (w: that one, all: every one) end. */
@@ -668,7 +693,7 @@ class WazeClusterControl extends EventEmitter {
     /* The readouts over the map on screen or gone (the render's "dash"),
      * with what of the panel they hide whole ("x,y,w,h;...", dashboard.js
      * COVER) while on screen. */
-    sendDash(live, cover, stats, theme, panelProbe) {
+    sendDash(live, cover, stats, theme, panelProbe, panelLayout) {
         const m = { cmd: 'dash', live: live ? '1' : '0' };
         if (live && panelProbe)
             m.panel_probe = panelProbe;
@@ -678,6 +703,8 @@ class WazeClusterControl extends EventEmitter {
             m.stats = stats;
         if (live && theme && theme !== 'original')
             m.theme = theme;
+        if (live && !panelProbe && panelLayout === 'stepped')
+            m.panel_layout = panelLayout;
         return this.render.send(m);
     }
 
@@ -1906,7 +1933,7 @@ class WazeClusterControl extends EventEmitter {
             }
             this._wake();
             this.emit('change');
-        } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown|theme)-reply$/.test(msg.ev)) {
+        } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown|theme|panel-layout)-reply$/.test(msg.ev)) {
             if (!msg.ok) {
                 this._log.info(`patchd did not save the setting: ${msg.reason || 'refused'}`);
             }

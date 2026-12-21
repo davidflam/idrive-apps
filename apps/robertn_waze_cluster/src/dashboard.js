@@ -93,6 +93,9 @@ const SEPARATOR = [rect(0, 646, 1196, 16), rect(1196, 646, 228, 12), rect(1424, 
 const LEFT_STRIP = rect(0, 662, 588, 58);
 // Meet the 12 px step above ECO PRO without a 4 px seam.
 const CENTRE_STRIP = rect(680, 658, 652, 62);
+// O left part of the native ECO PRO visible next to our copy. End at
+// the separator step and let the cluster draw both mode and selector.
+const ODOMETER_STRIP = rect(680, 658, 1196 - 680, 62);
 const RIGHT_STRIP = rect(1460, 662, 460, 58);
 const CARD_RANGE = rect(1434, 328, 160, 44);
 const CARD_CHARGE = rect(1434, 373, 160, 38);
@@ -641,8 +644,8 @@ const POWER_ITEM = ITEMS.find((it) => it.key === 'power');
 const SLOW_ITEMS = ITEMS.filter((it) => it.key !== 'speed' && it.key !== 'power');
 
 /* A theme changes geometry, never the source or freshness of a reading.
- * Keep the centre clear for the map and turn card. No text or moving
- * detail in x 1400..1615, y 310..450, including the iX3 mask's margin. */
+ * Keep the centre clear for the map and turn card. Only the stepped
+ * layout and test L put live readings inside the iX3 mask. */
 const ORIGINAL_SONG = { x: SONG.x, y: SONG.y, titleX: SONG_TITLE_X, room: SONG_ROOM,
     artist: SONG_TOP_Y, title: SONG_BOTTOM_Y, one: SONG_ONE_Y, h: SONG_TEXT_H, artistH: SONG_TEXT_H, bar: SONG_BAR };
 function compactSong(x, y, w) {
@@ -661,9 +664,11 @@ const BATTERY_FS = 'precision mediump float;varying vec2 v_uv;uniform float u_le
     'float tip=step(49.0,p.x)*step(q.y,6.0);float fill=step(d,-3.0)*step(p.x,4.0+40.0*u_level);' +
     'gl_FragColor=vec4(mix(vec3(0.78),vec3(0.3,0.78,1.0),fill),max(fill,max(tip,outline)));}';
 
-function panelLayout(theme) {
+function panelLayout(theme, stepped = false) {
     if (theme === 'original') {
-        return { theme, sides: BOXES.map(boxLayer), lines: [SONG_LINE], cover: COVER_TEXT, probeCover: withoutRight(COVER.slice(0, BOXES.length)),
+        return { theme, stepped, sides: BOXES.map(boxLayer), lines: [SONG_LINE],
+            cover: stepped ? coverText(COVER.slice(0, BOXES.length).concat(BEZEL)) : COVER_TEXT,
+            probeCover: withoutRight(COVER.slice(0, BOXES.length)),
             items: ITEMS, slow: SLOW_ITEMS, power: POWER_ITEM, bar: POWER_BAR,
             song: ORIGINAL_SONG, accX: LEFT.x + LEFT.w / 2, accY: ACC_Y };
     }
@@ -675,7 +680,7 @@ function panelLayout(theme) {
     const opaque = classic ? sides.map((b) => coverOf(b.x + 12, b.y + 12, b.x + b.w - 12, b.y + b.h - 12))
         : premium ? sides.map((b) => coverOf(b.x + 60, b.y + 75, b.x + 317, b.y + 355))
             : [coverOf(IX3_MASK.x, IX3_MASK.y, IX3_MASK.x + IX3_MASK.w, IX3_MASK.y + IX3_MASK.h)];
-    const cover = coverText(opaque.concat(COVER.slice(BOXES.length)));
+    const cover = coverText(opaque.concat(stepped ? BEZEL : COVER.slice(BOXES.length)));
     const positions = {
         speed: classic ? rect(276, 148, 268, 132) : premium ? rect(257, 195, 240, 119) : rect(102, 179, 356, 178),
         speedUnit: classic ? rect(350, 277, 120, 36) : premium ? rect(317, 314, 120, 32) : rect(220, 353, 120, 38),
@@ -706,7 +711,7 @@ function panelLayout(theme) {
             text: (v) => stageOf(v.reading('gear')) || '-',
             color: (v) => STAGE_COLORS[stageOf(v.reading('gear'))] || WHITE });
     }
-    return { theme, sides, cover, probeCover: withoutRight(opaque), items, power, unit,
+    return { theme, stepped, sides, cover, probeCover: withoutRight(opaque), items, power, unit,
         slow: items.filter((it) => it.key !== 'speed' && it !== power && it !== unit),
         lines: classic ? [rect(298, 393, 224, 2), rect(1398, 453, 224, 2)] : [],
         bar: classic ? rect(1386, 238, 248, 40) : null,
@@ -724,6 +729,7 @@ class Dashboard {
     constructor(options) {
         const o = options || {};
         this._layout = panelLayout('original');
+        this._requestedStepped = false;
         this._test = 'off';
         this._testUntil = 0;
         this._sceneTest = null;
@@ -789,6 +795,10 @@ class Dashboard {
     }
 
     preparingPanelTest() { return !!this._sceneTest && !this._sceneTest.shown; }
+
+    // A–F modify the continuous band in place. The live battery and
+    // range would obscure their patterns on the segmented layout.
+    canLegacyPanelTest() { return !this._layout.stepped && this.canPanelTest(); }
 
     canSceneTest(mode) {
         const rs = this._control.connectedRender() && this._control.renderStatus;
@@ -891,7 +901,7 @@ class Dashboard {
             this._stopSceneTest(reason);
             return 'off';
         }
-        if (!['A', 'B', 'C', 'D', 'E', 'F'].includes(mode) || !this.canPanelTest()) mode = 'off';
+        if (!['A', 'B', 'C', 'D', 'E', 'F'].includes(mode) || !this.canLegacyPanelTest()) mode = 'off';
         if (mode === this._test) return mode;
         const old = this._test;
         this._test = mode;
@@ -928,15 +938,19 @@ class Dashboard {
 
     setTheme(value) {
         const theme = THEMES.includes(value) ? value : 'original';
+        this._changeLayout(theme, this._layout.stepped);
+        if (this._timer) this.tick();
+    }
+
+    _changeLayout(theme, stepped) {
+        const matches = (layout) => layout.theme === theme && layout.stepped === stepped;
+        if (matches(this._layout)) return;
         if (this._transition) {
-            if (theme === this.theme()) return;
-            const liveTheme = this._transition.old._layout.theme;
             this._abortThemeChange();
-            if (theme === liveTheme) return;
+            if (matches(this._layout)) return;
         }
-        if (theme === this.theme()) return;
-        this.setPanelTest('off', 'theme change');
-        const layout = panelLayout(theme);
+        this.setPanelTest('off', 'layout change');
+        const layout = panelLayout(theme, stepped);
         const rs = this._control.connectedRender && this._control.connectedRender() && this._control.renderStatus;
         if (this.live && this._cr && rs && rs.target === 'panel' && rs.state === 'showing') {
             // Build the new theme on a second connection. The current
@@ -951,12 +965,10 @@ class Dashboard {
                 this._abortThemeChange(err && err.message || 'new renderer failed');
                 return;
             }
-            if (this._timer) this.tick();
             return;
         }
         this._undraw();
         this._layout = layout;
-        if (this._timer) this.tick();
     }
 
     start() {
@@ -1069,6 +1081,17 @@ class Dashboard {
             const rs = this._control.connectedRender() ? this._control.renderStatus : null;
             const panel = !!rs && rs.target === 'panel';
             this._poll(false, panel, panel && rs.state === 'showing');
+            if (panel) {
+                // The first live heartbeat already carries the geometry.
+                // Retry a refused change on reconnect or a new selection,
+                // never on every refresh of the same profile.
+                const stepped = (rs.panel_layout === 'full' || rs.panel_layout === 'stepped') &&
+                    !!this._control.panelLayout && this._control.panelLayout() === 'stepped';
+                if (!this._cr || stepped !== this._requestedStepped) {
+                    this._requestedStepped = stepped;
+                    this._changeLayout(this.theme(), stepped);
+                }
+            }
             if (panel && !this._cr) {
                 this._draw();
             } else if (!panel && this._cr) {
@@ -1140,7 +1163,8 @@ class Dashboard {
             try {
                 const cover = this._test === 'D' ? layout.probeCover : layout.cover;
                 const accepted = this._control.sendDash(live, live ? cover : '',
-                    live ? this._stats.heartbeat(this._now()) : undefined, layout.theme);
+                    live ? this._stats.heartbeat(this._now()) : undefined, layout.theme, undefined,
+                    layout.stepped ? 'stepped' : 'full');
                 if (accepted === false) sent = false;
                 else if (live) this._heartbeatAt = this._now();
             } catch (e) {
@@ -1150,7 +1174,7 @@ class Dashboard {
         }
         if (!sent) this.setPanelTest('off', 'heartbeat failed');
         if (live !== this.live || why !== this._why) {
-            this._log.info(live ? 'readouts: on screen; the map may fill the cluster'
+            this._log.info(live ? `readouts: on screen; panel layout ${layout.stepped ? 'stepped' : 'full'}`
                 : `readouts: the map stays in the centre (${why})`);
         }
         this.live = live;
@@ -1200,7 +1224,7 @@ class Dashboard {
         if (!this._say(true, '', this._layout)) return false;
         this._transition = null;
         try { transition.old._cr.close(); } catch (e) { /* the candidate is already complete */ }
-        this._log.info(`readouts: instrument theme changed to ${this._layout.theme}`);
+        this._log.info(`readouts: ${this._layout.theme} layout ${this._layout.stepped ? 'stepped' : 'full'}`);
         return true;
     }
 
@@ -1610,8 +1634,10 @@ class Dashboard {
         const effect = (r, fs, z) => cr.effect(Object.assign({ target: 'panel', klass: 'overlay',
             visible: false, fs, z }, r));
         const mode = this._test;
-        const fullBand = !this._sceneTest || mode === 'P';
-        const centre = fullBand || mode === 'O';
+        const stepped = !this._sceneTest && layout.stepped;
+        const card = stepped || mode === 'L';
+        const fullBand = (!this._sceneTest && !stepped) || mode === 'P';
+        const centre = fullBand || stepped || mode === 'O';
         const right = centre || mode === 'N';
         const left = right || mode === 'M';
         const limit = mode === 'I' ? 624 : 646;
@@ -1623,14 +1649,14 @@ class Dashboard {
             required.push(effect(BAND, BAND_FS, 0));
         } else {
             const black = (r) => required.push(effect(r, BLACK_FS, 0));
-            if (mode === 'H' || BAND_TESTS.includes(mode)) SEPARATOR.forEach(black);
+            if (stepped || mode === 'H' || BAND_TESTS.includes(mode)) SEPARATOR.forEach(black);
             if (left) black(LEFT_STRIP);
             if (right) black(RIGHT_STRIP);
-            if (centre) black(CENTRE_STRIP);
+            if (centre) black(stepped ? ODOMETER_STRIP : CENTRE_STRIP);
         }
         layout.lines.forEach((line) => required.push(effect(line, LINE_FS, 1)));
         let range = null;
-        if (mode === 'L') range = effect(CARD_BAR, rangeBarFs(CARD_BAR.w, CARD_BAR.h), 1);
+        if (card) range = effect(CARD_BAR, rangeBarFs(CARD_BAR.w, CARD_BAR.h), 1);
         else if (left) range = layout.theme === 'original' ? effect(RANGE_BAR, rangeBarFs(RANGE_BAR.w, RANGE_BAR.h), 1)
             : effect(rect(82, 667, 54, 28), BATTERY_FS, 1);
         this._bars = {
@@ -1652,9 +1678,14 @@ class Dashboard {
             (mode === 'L' && (it.key === 'range' || it.key === 'battery')));
         items.forEach((it) => {
             let bounds = it.rect, align = it.align || 'center';
-            if (mode === 'L' && (it.key === 'range' || it.key === 'battery')) {
+            if (card && (it.key === 'range' || it.key === 'battery')) {
                 bounds = it.key === 'range' ? CARD_RANGE : CARD_CHARGE;
                 align = 'center';
+            }
+            if (stepped && (it.key === 'consumption' || it.key === 'consumptionUnit')) {
+                // Centre the trip average on the left now that the two
+                // battery readings have moved into the right card.
+                bounds = Object.assign({}, it.rect, { x: it.key === 'consumption' ? 192 : 192 + CONS_W + 5 });
             }
             if (!fullBand && it.key === 'date') bounds = Object.assign({}, DATE, { x: RIGHT_STRIP.x });
             const c = it.color ? it.color(this._vehicle) : WHITE;
@@ -1663,7 +1694,7 @@ class Dashboard {
                 klass: 'overlay', z: 1, align, maxGlyphs: it.maxGlyphs || 16, color: c, visible: false }, bounds));
         });
         this._required = required.concat(items.map((it) => this._texts[it.key] && this._texts[it.key].ref));
-        this._drawSong(cr, refs.small, { right, centre, fullBand });
+        this._drawSong(cr, refs.small, { right, centre, fullBand, stepped });
         this._drawAcc(cr, refs.small);
         cr.connect();
         this._log.info('readouts: drawn on the panel');
@@ -1672,7 +1703,7 @@ class Dashboard {
     /* The song's, the driving mode's and the odometer's layers, after
      * every readout's; none (and the readouts as they are) when the TEXT
      * font fails. smallRef: the SMALL font's asset. */
-    _drawSong(cr, smallRef, { right, centre, fullBand }) {
+    _drawSong(cr, smallRef, { right, centre, fullBand, stepped }) {
         try {
             const font = this._makeFont('TEXT');
             const ref = font.asset(cr, 'panel');
@@ -1700,9 +1731,11 @@ class Dashboard {
             cr.uniform(this._song.bar, 'u_level', [0]);
             cr.uniform(this._song.bar, 'u_pos', [0]);
             if (!right) return;
-            if (centre) {
+            if (centre && !stepped) {
                 this._mode = { text: this._makeText(cr, font, ref, Object.assign({ target: 'panel', klass: 'overlay', z: 1, align: 'right',
                     maxGlyphs: 10, color: WHITE, visible: false }, MODE)), shown: false, value: null };
+            }
+            if (centre) {
                 const label = this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: 'left', maxGlyphs: 4,
                     color: LABEL, visible: false, x: ODO_MID - ODO_W / 2, y: ODO_LABEL_Y, w: 60, h: ODO_LABEL_H });
                 label.set(ODO_LABEL);

@@ -494,10 +494,15 @@ async function later() {
     ok('a shared dashboard theme: saved with the profile settings, never in map.state.conf', r.ok && r.theme === 'premium' &&
         await when(function () { return profiles().shared.theme === 'premium'; }) && !/theme/.test(fs.readFileSync(STATE, 'utf8')),
         JSON.stringify(r));
+    r = await ask({ cmd: 'panel-layout', panel_layout: 'full', profile: B, own: 0 });
+    ok('the shared previous bottom band is saved with the profile settings', r.ok && r.panel_layout === 'full' &&
+        await when(function () { return profiles().shared.panel_layout === 'full'; }) && !/panel_layout/.test(fs.readFileSync(STATE, 'utf8')),
+        JSON.stringify(r));
     await stop();
     await start();
     r = await ask({ cmd: 'profile', id: B });
-    ok('the shared dashboard theme survives a patchd restart', r.ok && !r.changed && r.settings.theme === 'premium', JSON.stringify(r));
+    ok('the shared dashboard theme and bottom band survive a patchd restart', r.ok && !r.changed &&
+        r.settings.theme === 'premium' && r.settings.panel_layout === 'full', JSON.stringify(r));
     await ask({ cmd: 'profile', id: A });
     await ask({ cmd: 'profile-own', id: A, on: 1 });
     r = await ask({ cmd: 'theme', theme: 'classic', profile: A, own: 1 });
@@ -511,6 +516,17 @@ async function later() {
         !/theme/.test(fs.readFileSync(STATE, 'utf8')), JSON.stringify(r));
     r = await ask({ cmd: 'theme', theme: 'unknown', profile: A, own: 1 });
     ok('an unknown dashboard theme is refused', !r.ok && r.reason === 'unknown dashboard theme');
+    r = await ask({ cmd: 'panel-layout', panel_layout: 'stepped', profile: A, own: 1 });
+    ok('the segmented bottom band is saved only for that driver', r.ok && r.panel_layout === 'stepped' &&
+        await when(function () { return !('panel_layout' in profiles().own[A]) && profiles().shared.panel_layout === 'full'; }) &&
+        !/panel_layout/.test(fs.readFileSync(STATE, 'utf8')),
+        JSON.stringify(r));
+    r = await ask({ cmd: 'profile', id: B });
+    ok('switch to the shared previous bottom band', r.ok && r.changed && r.settings.panel_layout === 'full', JSON.stringify(r));
+    r = await ask({ cmd: 'profile', id: A });
+    ok('switch back to the own segmented bottom band', r.ok && r.changed && !('panel_layout' in r.settings), JSON.stringify(r));
+    r = await ask({ cmd: 'panel-layout', panel_layout: 'unknown', profile: A, own: 1 });
+    ok('an unknown panel layout is refused', !r.ok && r.reason === 'unknown panel layout');
 }
 
 (part.name === 'earlier' ? earlier() : later()).catch(function (e) {

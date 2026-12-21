@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Support the segmented iDrive 7 dashboard on the first live map update
+and save the bottom band with the driver's settings. Keep the normal
+map performance controls, cover and turn cards active. Older apps
+continue to request the full-height map.
+
 Add a guarded ID7 panel-geometry probe for tests G-P, with its maximum mode
 advertised in status. Release the cluster feed during preparation and test K,
 create every video test at its measured rect from the first layer, and fail

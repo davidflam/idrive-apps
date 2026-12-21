@@ -243,7 +243,7 @@ async function main() {
     const main = xmlIds('1').filter(([, type]) => type !== 'preview' && type !== 'separator').map(([id]) => [id, components[id].type, components[id].name, shipped(components[id])]);
     assert.deepStrictEqual(main.map(([id, type, name, text]) => (type === 'title' ? name : `${name} ${text}`)), [
         'wocTitle',
-        'wocHeadGeneral General', 'wocShowOn Show on: Cluster', 'wocTheme Panel theme: Current', 'wocProfile Own settings for this driver', 'wocProfileStatus ', 'wocMap Cluster map: Off', 'wocLayoutsPending ', 'wocPacked Smoother map (experimental)', "wocGuide Hide BMW's turn box", 'wocTurnCard Turn card: Off', 'wocTurnCardCp Turn card: Off', 'wocTurnCardSize Size: —', 'wocTurnCardShow Show an example', 'wocTurnCardHint ', 'wocLogs Logs', 'wocDiag Diagnostics', 'wocPerf Map performance ›',
+        'wocHeadGeneral General', 'wocShowOn Show on: Cluster', 'wocTheme Panel theme: Current', 'wocPanelLayout Bottom band: Segmented', 'wocProfile Own settings for this driver', 'wocProfileStatus ', 'wocMap Cluster map: Off', 'wocLayoutsPending ', 'wocPacked Smoother map (experimental)', "wocGuide Hide BMW's turn box", 'wocTurnCard Turn card: Off', 'wocTurnCardCp Turn card: Off', 'wocTurnCardSize Size: —', 'wocTurnCardShow Show an example', 'wocTurnCardHint ', 'wocLogs Logs', 'wocDiag Diagnostics', 'wocPerf Map performance ›',
         'wocHeadHud Head-up display', 'wocHud HUD map: \u2014', "wocHudKeep Keep HUD map over BMW's pop-ups", 'wocHudSize Size: \u2014', 'wocHudPos Position: \u2014', 'wocHudLeft Move left',
         'wocHudRight Move right', 'wocHudUp Move up', 'wocHudDown Move down', 'wocHudCentre Centre',
         'wocHeadCarPlay CarPlay', 'wocStatus Status: Connecting…', 'wocEnable Patch', 'wocDisable Remove patch', 'wocClusterFull Map on the whole cluster (experimental)', 'wocCpColours Cluster map colours: Auto',
@@ -270,7 +270,7 @@ async function main() {
     assert.deepStrictEqual([widgets.wocAaCard, widgets.wocHudKeep, widgets.wocCpSameView], Array(3).fill('LT_CheckBox_3Row_1TextDyn'),
         'room for long translations and pending changes');
     // A native value list can hide the state's preview unless it names the pane itself.
-    for (const id of ['62', '254', '40', '74', '95']) {
+    for (const id of ['62', '254', '126', '40', '74', '95']) {
         const list = components[id];
         assert.strictEqual(widgets[list.name], 'LT_ValueList_Regular');
         assert.deepStrictEqual(list.properties.Preview, { value: 70, type: 'UInt' });
@@ -284,6 +284,8 @@ async function main() {
     assert.deepStrictEqual(components['62'].rows.map((r) => r.ItemText.value), ['Cluster', 'HUD (experimental)', 'Cluster and HUD (experimental)', 'Off']);
     assert.deepStrictEqual([components['254'].name, components['254'].rows.map((r) => r.ItemText.value)],
         ['wocTheme', ['Current', 'Classic', 'Premium', 'Minimalist']]);
+    assert.deepStrictEqual([components['126'].name, components['126'].rows.map((r) => r.ItemText.value)],
+        ['wocPanelLayout', ['Segmented', 'Continuous (previous)']]);
     assert.deepStrictEqual([components['95'].name, components['95'].rows.map((r) => r.ItemText.value)], ['wocCpColours', ['Auto', 'Light', 'Dark']]);
     assert.deepStrictEqual(['MinValue', 'MaxValue', 'NumberOfSteps'].map((k) => components['52'].rows[0][k].value), [0, HUD_SIZE_STEPS, HUD_SIZE_STEPS],
         'the slider: one step for each 5 %');
@@ -376,6 +378,7 @@ async function main() {
         'children of the main page and of Diagnostics');
 
     const render = new FakeRender(RSOCK);
+    render.panelLayout = 'stepped';
     let patch = new FakePatch(PSOCK);
     await render.listen();
     await patch.listen();
@@ -745,6 +748,19 @@ async function main() {
         await until('current theme restored', () => OnlineApp.instance._dashboard.theme() === 'original' &&
             theme.shown() === 'Panel theme: Current' && patch.map.theme === 'original');
         console.log('ok   Panel theme: four native choices, applied live and saved with the shared profile settings');
+        await sleep(450);
+        const panelLayout = byName.wocPanelLayout;
+        assert.strictEqual(panelLayout.shown(), 'Bottom band: Segmented');
+        assert.strictEqual(panelLayout.enabled, true);
+        panelLayout.pick(1);
+        await until('previous continuous band saved', () => panelLayout.shown() === 'Bottom band: Continuous (previous)' &&
+            patch.map.panel_layout === 'full');
+        assert.deepStrictEqual(patch.received.filter((m) => m.cmd === 'panel-layout').slice(-1),
+            [{ cmd: 'panel-layout', panel_layout: 'full' }]);
+        await sleep(450);
+        panelLayout.pick(0);
+        await until('segmented band restored', () => panelLayout.shown() === 'Bottom band: Segmented' && patch.map.panel_layout === 'stepped');
+        console.log('ok   Bottom band: segmented default and previous continuous layout, saved with the driver profile');
         await sleep(450);
         showOn.pick(3);
         await until('Off, saved without a profile', () => render.cluster === 0 && patch.map.cluster === 0 &&

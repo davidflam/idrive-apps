@@ -134,3 +134,24 @@ after selection, including the eight-second wait after release.
 
 Bounds above are half-open. None of these choices changes the saved
 layout, the range estimator, or the normal dashboard on return.
+
+## Segmented dashboard
+
+The five parked iX3 photos from the L–P series show the 147 km and 42%
+readings in L, a complete checker in M through O and a black centre in P.
+O and P both had the release delay. P changed the map height and the
+band together, so the photos do not isolate the trigger or measure
+how long the readings stay visible.
+
+The normal segmented layout combines L's readings with O's stepped
+separator. The centre ends at x = 1196, leaving the car's mode and
+gear together until x = 1460. This avoids the partial second ECO PRO
+label seen at O's edge. The belt gap remains [588, 680). The map uses
+the normal performance profile and turn cards. The dashboard reports
+only the opaque card interiors and bezel for cover optimization.
+
+The first live dashboard message requests `panel_layout=stepped`.
+The normal speed and layer checks still precede that message. The
+eight-second preparation remains exclusive to G–P. Check the first
+appearance, a switch from continuous back to segmented, and a reconnect
+on the car. The software renderer cannot reproduce the native mask.

@@ -218,6 +218,18 @@ void MapFeeds::set_full_live(bool on)
         send_card();   /* large on the whole panel, else at its size */
 }
 
+void MapFeeds::set_panel_layout(bool stepped)
+{
+    if (!panel_probe_supported() || stepped == panel_layout_stepped_)
+        return;
+    panel_layout_stepped_ = stepped;
+    base_.full_live_rect = stepped ? MapRect{0, 0, 1920, 646} : MapRect();
+    log_info("panel layout: %s (%s)", stepped ? "stepped" : "full",
+             stepped ? "1920x646, native lower strip preserved" : "1920x720");
+    if (cluster_ && panel_probe_.empty())
+        cluster_->set_full_live_rect(base_.full_live_rect);
+}
+
 void MapFeeds::set_cover(const std::vector<crk::QuadRect> &rects)
 {
     base_.cover = rects;

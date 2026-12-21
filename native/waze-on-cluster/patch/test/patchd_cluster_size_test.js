@@ -82,7 +82,11 @@ function size(value) {
     });
 }
 function packed(value) {
-    return ask({ cmd: 'packed', value: value }, function (m) { return m.ev === 'refused' || m.ev === 'status'; });
+    // Another operation may broadcast its status after we connect but
+    // before patchd has applied this change and refreshed cluster-size.env.
+    return ask({ cmd: 'packed', value: value }, function (m) {
+        return m.ev === 'refused' || (m.ev === 'status' && m.packed === value);
+    });
 }
 function status() {
     return ask({ cmd: 'status' }, function (m) { return m.ev === 'status'; });

@@ -229,6 +229,11 @@
     "N · H + side strips/gear zone + pattern": "N · Faixas laterais + xadrez",
     "O · H + full custom strip/gear window + pattern": "O · Faixa com janela da marcha + xadrez",
     "P · Reset 1920 × 720 + normal strip + pattern": "P · Tela cheia 1920 × 720 + xadrez",
-    "Choose A–P; each test stops automatically after 60 seconds": "Escolha A–P; cada teste para automaticamente após 60 segundos"
+    "Choose A–P; each test stops automatically after 60 seconds": "Escolha A–P; cada teste para automaticamente após 60 segundos",
+    "Bottom band": "Faixa inferior",
+    "Segmented": "Segmentada",
+    "Continuous (previous)": "Contínua (anterior)",
+    "Keep the native gear and warning openings below the map.": "Mantenha as aberturas nativas da marcha e dos avisos sob o mapa.",
+    "Use the previous full-width bottom band.": "Use a faixa inferior anterior em toda a largura."
   }
 }

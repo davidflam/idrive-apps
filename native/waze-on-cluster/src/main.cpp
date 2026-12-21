@@ -183,7 +183,8 @@ private:
  * (cluster_nav_view.h), "" when nothing keeps them away. */
 std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const char *turn_card_blocked, bool always_packed,
                         const FeedConfig::Perf &perf = FeedConfig::Perf(), bool gpu_failed = false,
-                        const std::string &panel_probe = std::string())
+                        const std::string &panel_probe = std::string(),
+                        const std::string &panel_layout = std::string())
 {
     /* stats: the map's updates a second and KB an update, once cluster-render
      * reported them */
@@ -225,6 +226,7 @@ std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const 
            (s.hosted ? ",\"hosted\":1" : "") +
            (panel_probe.empty() ? std::string()
                                 : ",\"panel_probe\":" + json_escape(panel_probe) + ",\"panel_probe_max\":\"P\"") +
+           (panel_layout.empty() ? std::string() : ",\"panel_layout\":" + json_escape(panel_layout)) +
            "}";
 }
 
@@ -312,6 +314,16 @@ public:
                 dash_stats_.reset();
             }
             auto pv = msg.find("panel_probe");
+            /* Missing on a normal live heartbeat means the compatible old
+             * full-height layout. A live=0 or a diagnostic command keeps
+             * the selected normal layout, avoiding a temporary 720 layer. */
+            if (live && pv == msg.end()) {
+                auto lv = msg.find("panel_layout");
+                const bool stepped = lv != msg.end() && lv->second == "stepped";
+                if (lv != msg.end() && lv->second != "stepped" && lv->second != "full")
+                    log_warn("dash: unknown panel layout %s; using full", lv->second.c_str());
+                feeds_->set_panel_layout(stepped);
+            }
             if (!live || pv == msg.end()) {
                 if (!live)
                     feeds_->set_full_live(false);
@@ -1199,7 +1211,8 @@ int serve(Config cfg)
                                  fc.always_packed, perf.perf(), perf.gpu_has_failed(),
                                  !id8 && feed.panel_probe_supported()
                                      ? (feed.panel_probe().empty() ? std::string("off") : feed.panel_probe())
-                                     : std::string());
+                                     : std::string(),
+                                 !id8 && feed.panel_probe_supported() ? feed.panel_layout() : std::string());
             /* The frame rate changes the status every second; the log keeps
              * to its state, reason and target, so the app's last lines are not
              * all status. */

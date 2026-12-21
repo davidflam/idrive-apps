@@ -229,6 +229,11 @@
     "N · H + side strips/gear zone + pattern": "N · H + side strips/gear zone + pattern",
     "O · H + full custom strip/gear window + pattern": "O · H + full custom strip/gear window + pattern",
     "P · Reset 1920 × 720 + normal strip + pattern": "P · Reset 1920 × 720 + normal strip + pattern",
-    "Choose A–P; each test stops automatically after 60 seconds": "Choose A–P; each test stops automatically after 60 seconds"
+    "Choose A–P; each test stops automatically after 60 seconds": "Choose A–P; each test stops automatically after 60 seconds",
+    "Bottom band": "Bottom band",
+    "Segmented": "Segmented",
+    "Continuous (previous)": "Continuous (previous)",
+    "Keep the native gear and warning openings below the map.": "Keep the native gear and warning openings below the map.",
+    "Use the previous full-width bottom band.": "Use the previous full-width bottom band."
   }
 }

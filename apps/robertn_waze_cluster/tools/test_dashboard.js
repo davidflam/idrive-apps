@@ -1396,6 +1396,79 @@ test('L–P: restore live readings in stages and keep the native gear free throu
     }
 });
 
+test('stepped panel: first heartbeat, card readings, native openings and continuous fallback', () => {
+    for (const theme of ['original', 'classic', 'premium', 'minimal']) {
+        const messages = [], timers = fakeTimers(), vehicle = fakeVehicle(), renders = [];
+        let layout = 'stepped';
+        const rs = { target: 'panel', state: 'showing', panel_layout: 'full', panel_probe: 'off', panel_probe_max: 'P' };
+        const control = { connectedRender: () => true, renderStatus: rs, panelLayout: () => layout,
+            holdRender() {}, sendDash: WazeClusterControl.prototype.sendDash, render: { send(m) { messages.push(m); } } };
+        vehicle.parkedForPanelTest = () => true;
+        vehicle.r = { speed: { value: 0 }, gear: { value: 'P' }, battery: { value: 42 }, range: { value: 147 },
+            consumption: { value: 40.9 }, driveMode: { value: 'ECO PRO' } };
+        const d = new Dashboard({ control, vehicle, makeRender: () => {
+            const cr = new FakeCr();
+            cr.cuts = true;
+            renders.push(cr);
+            return cr;
+        }, makeFont: fakeFont, makeText: fakeText, cover: fakeCover(), now: () => 0,
+        setInterval: timers.setInterval, clearInterval: timers.clearInterval });
+        const last = () => messages[messages.length - 1];
+        d.setTheme(theme);
+        d.start();
+        assert.strictEqual(messages.length, 0);
+        const first = renders[0];
+        first.showAll();
+        d.tick();
+        assert.ok(d.live && !d.preparingPanelTest());
+        assert.strictEqual(messages.length, 1, 'direct entry without a timed probe');
+        assert.strictEqual(last().panel_layout, 'stepped');
+        assert.strictEqual(last().panel_probe, undefined);
+        assert.strictEqual(last().theme || 'original', theme);
+        const cover = last().cover.split(';').map((v) => v.split(',').map(Number));
+        assert.ok(cover.length > 8 && cover.every(([, y, , h]) => y + h <= 646));
+        assert.strictEqual(d.setPanelTest('E'), 'off');
+        assert.ok(d.canSceneTest('O'));
+        assert.ok(!d._mode && d._odo && d._weekday);
+        assert.strictEqual(first.layers[d._texts.range.ref].text, '147 km');
+        assert.strictEqual(first.layers[d._texts.battery.ref].text, '42 %');
+        assert.strictEqual(first.layers[d._bars.range].y, 419);
+        assert.ok(first.layers[d._texts.consumption.ref].visible);
+        for (const layer of Object.values(first.layers).filter((l) => l.y + l.h > 662)) {
+            assert.ok(layer.x + layer.w <= 1196 || layer.x >= 1460, 'leave native mode and gear clear');
+            assert.ok(layer.x + layer.w <= 588 || layer.x >= 680, 'leave native belt clear');
+        }
+        vehicle.parkedForPanelTest = () => false;
+        vehicle.r.speed.value = 62;
+        vehicle.r.gear.value = 'D';
+        d.tick();
+        assert.ok(d.live && !d.canSceneTest('O'));
+        assert.strictEqual(first.layers[d._texts.speed.ref].text, '62');
+        layout = 'full';
+        d.tick();
+        assert.ok(!first.closed && d.live);
+        assert.strictEqual(last().panel_layout, 'stepped');
+        renders[1].showAll();
+        d.tick();
+        assert.ok(first.closed && d.live && d._mode);
+        assert.ok(!('panel_layout' in last()) && !last().panel_probe);
+        assert.ok(renders[1].layers[d._texts.range.ref].y > 646);
+        layout = 'stepped';
+        delete rs.panel_layout;
+        d.tick();
+        assert.strictEqual(renders.length, 2, 'old service keeps the continuous band');
+        rs.panel_layout = 'full';
+        d.tick();
+        renders[2].showAll();
+        d.tick();
+        assert.strictEqual(last().panel_layout, 'stepped');
+        vehicle.freshSpeed = false;
+        d.tick();
+        assert.deepStrictEqual(last(), { cmd: 'dash', live: '0' });
+        d.stop();
+    }
+});
+
 test('L–P: older producers retain G–K without starting unsupported scenes', () => {
     const r = sceneRig('classic');
     delete r.rs.panel_probe_max;
@@ -2667,11 +2740,12 @@ async function withHostService(bin) {
         // Emulate only the map producer's replies. All probe layers and
         // shader uniforms go through the real renderer connection.
         const ack = (probe) => render._broadcast(Object.assign(render._status(), {
-            panel_probe: probe, panel_probe_max: 'P', state: ['prepare', 'K'].includes(probe) ? 'off' : 'showing'
+            panel_layout: 'stepped', panel_probe: probe, panel_probe_max: 'P', state: ['prepare', 'K'].includes(probe) ? 'off' : 'showing'
         }));
         render.on('command', (msg) => { if (msg.cmd === 'dash') ack(msg.panel_probe || 'off'); });
         ack('off');
-        await until('scene control available', () => d.canSceneTest(), 3000);
+        await until('stepped panel ready', () => d.canSceneTest() && d._layout.stepped, 5000);
+        assert.ok(render.received.some((m) => m.cmd === 'dash' && m.live === '1' && m.panel_layout === 'stepped'));
         for (const mode of 'GHIJKLMNOP') {
             assert.strictEqual(d.setPanelTest(mode), mode);
             await until('fresh panel scene ' + mode, () => d.panelTest() === mode && d.canSceneTest(), 16000);
@@ -2679,7 +2753,7 @@ async function withHostService(bin) {
             assert.deepStrictEqual(errors, []);
         }
         d.setPanelTest('off');
-        await until('normal layers restored', () => d.live && d.canPanelTest(), 5000);
+        await until('normal layers restored', () => d.live && d.canPanelTest() && d._layout.stepped, 5000);
         d.stop();
         console.log('ok   with host_service: the font and text layers drawn on the panel and shown, live 1 sent');
     } finally {

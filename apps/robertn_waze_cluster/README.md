@@ -160,9 +160,19 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   selected gear. The three alternatives put the song title first and show a
   progress bar without elapsed time. All four themes put the weekday
   above the full date, beside the time and the outside temperature.
-  All keep the cluster's fixed black area clear. The theme also changes
+  The theme also changes
   the compact turn card below the arrow. It follows the shared or
   individual map settings for the driver profile.
+
+  On iDrive 7, **Bottom band** works independently of the theme.
+  **Segmented** is the default with a compatible full-panel map service.
+  It places the map at 1920 × 646, shows range, charge and a charge bar
+  inside the right instrument and leaves the gear, driving mode and
+  seat-belt light to the cluster. The trip average stays on the left.
+  There is no diagnostic pause. If a vehicle covers the readings in the
+  right instrument, choose **Continuous (previous)** for a 1920 × 720
+  map with the battery readings in the bottom band. Older services use
+  this layout automatically. The choice follows the driver's map profile.
 
   With **Current** the app shows two equally tall black boxes: on the
   left the speed, large, with km/h, and the song (below); on the right,
@@ -197,8 +207,8 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   event loop confirms the dashboard only after a new successful update
   within the last 500 ms, with fresh speed and all required layers shown.
   If the app stalls, the service still restores the gauges after 1.5 s.
-  The bottom band shows the range, high-voltage battery charge and average
-  consumption to the left of the seat-belt light. The range and charge
+  The continuous band shows the range, high-voltage battery charge and
+  average consumption to the left of the seat-belt light. The range and charge
   appear above a bar and come from the
   [eDrive](https://github.com/cauliflowermossgrape/idrive7-apps) app when it
   is installed (its charge read from the battery's own unit, and its range,
@@ -239,7 +249,7 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   place), each line cut with `…` to fit; nothing with no song. With the
   song's time (the head unit's, else the phone's player's), a row under
   the cover as a video player's:
-  a bar and `1:23 / 3:45`. In the band, left of the cluster's own gear,
+  a bar and `1:23 / 3:45`. In the continuous band, left of the cluster's own gear,
   the driving mode (`ECO PRO`, `SPORT`, `COMFORT`) when the driving experience
   switch's position names one (the FES settings of each mode are only noted).
   The log's notes have what the car sends for the driving mode and for the
@@ -350,6 +360,7 @@ the logs (`glprobe: …`).
 On iDrive 7, **Step 2** checks which parts of the right card the cluster
 can display. Park in P at 0 km/h with the full-screen map and instruments
 active. Keep Diagnostics open and scroll to the individual A–P buttons.
+Use **Continuous (previous)** for A–F. G–P run from either layout.
 Press an available letter or **Stop test** to restore the instruments.
 You can skip Step 1. Each selection expires after 60 seconds. Leaving Diagnostics,
 losing fresh Park or zero speed, or losing the full-screen panel ends

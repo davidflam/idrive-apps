@@ -1749,6 +1749,22 @@ static void full_panel_live(unsigned tw, unsigned th)
     ok("a reconnect after: made in the centre",
        rect(r.layer_op(), &x, &y, &w, &h) && x == 416 && y == 156 && w == 1088 && h == 408);
 
+    const auto before_switch = layers();
+    feed.set_full_live_rect(MapRect{0, 0, 1920, 646});
+    feed.set_full_live(true);
+    run();
+    ok("stepped dashboard: its live layer moves to 1920x646 without a new layer",
+       rect(last_set(), &x, &y, &w, &h) && x == 0 && y == 0 && w == 1920 && h == 646 &&
+           feed.whole_panel() && layers() == before_switch);
+    feed.set_full_live_rect(MapRect());
+    run();
+    ok("full dashboard selected again: its live layer moves to 1920x720",
+       rect(last_set(), &x, &y, &w, &h) && x == 0 && y == 0 && w == 1920 && h == 720);
+    feed.set_full_live(false);
+    run();
+    ok("stepped dashboard gone: the ordinary centred map is unchanged",
+       rect(last_set(), &x, &y, &w, &h) && x == 416 && y == 156 && w == 1088 && h == 408);
+
     /* without full_panel (cluster_target = map) live changes nothing */
     OldRenderer m;
     m.targets = "map:1088x480,panel:1920x720,hud:800x480";
@@ -1784,6 +1800,27 @@ static void full_panel_live(unsigned tw, unsigned th)
        feeds.cluster() && feeds.cluster()->target() == "panel" && feeds.full_live());
     feeds.set_full_live(false);
     ok("MapFeeds: and back", !feeds.full_live());
+
+    OldRenderer stepped_renderer;
+    stepped_renderer.targets = r.targets;
+    FeedConfig stepped_config = fc;
+    stepped_config.socket = stepped_renderer.path;
+    MapFeeds stepped(stepped_config, false, false, 10);
+    stepped.set_stream(true, false, Picture::Shown);
+    stepped.set_panel_layout(true);
+    stepped.set_full_live(true);
+    stepped.set_cluster(true);
+    for (int i = 0; i < 400 && stepped_renderer.layer_op().empty(); i++) {
+        now += 5;
+        stepped_renderer.poll();
+        stepped.poll(now);
+        stepped_renderer.poll();
+    }
+    ok("MapFeeds: stepped selected before a cold start creates the first layer at 1920x646",
+       stepped.panel_layout() == "stepped" &&
+           rect(stepped_renderer.layer_op(), &x, &y, &w, &h) && x == 0 && y == 0 && w == 1920 && h == 646);
+    stepped.set_panel_layout(false);
+    ok("MapFeeds: full remains the explicit compatible fallback", stepped.panel_layout() == "full");
 }
 
 /* The guarded G-P panel probe releases the normal cluster connection before
@@ -2290,6 +2327,13 @@ static void turn_card_full_panel()
     ok("turn card on the whole panel: compact at 150% grows upward, still clear of the y=624 instrument band",
        c && c->params.sy == 1.5f && c->params.py == kTurnCardLargeCompactH && scaled_top == 536 &&
            scaled_bottom == 608 && scaled_bottom < 624);
+    r.feed->set_full_live_rect(MapRect{0, 0, 1920, 646});
+    r.pump(300, &f);
+    c = card_layer(&r);
+    ok("stepped panel: the compact turn card remains above the separator",
+       c && c->params.visible && c->params.rect.x == 708 && c->params.rect.y == 560 &&
+           c->params.rect.y + c->params.rect.h < 646 && r.feed->card_drawn());
+    r.feed->set_full_live_rect(MapRect());
     r.feed->set_card(&large, kTurnCardLargeW, kTurnCardLargeH, TurnCardSetting::Top);
     r.pump(300, &f);
     c = card_layer(&r);
@@ -2413,6 +2457,13 @@ static void readouts_cover()
     r.pump(300, &g);
     ok("cover: the next frame black under it too",
        r.drawing("panel", masked_copy(g, 1088, 480, v), &with) && with);
+    r.feed->set_full_live_rect(MapRect{0, 0, 1920, 646});
+    r.pump(300, &g);
+    ok("stepped panel: remap both card covers and drop the band outside the map",
+       v.size() == 2 && v[0].x >= 112 && v[0].y >= 96 &&
+           r.drawing("panel", masked_copy(g, 1088, 480, v), &with) && with);
+    ok("stepped panel: the HUD still gets the original frame", r.feed->latest(&whole) && whole == g);
+    r.feed->set_full_live_rect(MapRect());
     r.feed->set_full_live(false);
     r.pump(500);
     ok("cover: the readouts gone, back in the centre, the newest frame whole with no new one",

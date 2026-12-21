@@ -503,16 +503,17 @@ function saveMapSettings(sock, ev, settings, what) {
     var m = pendingSave();
     Object.keys(settings).forEach(function (k) { m.settings[k] = settings[k]; });
     m.asked.push({ sock: sock, ev: ev, keys: Object.keys(settings), what: what });
-    /* The first non-default shared theme needs a profile file even when no
+    /* Shared dashboard preferences also need a profile file when no
      * driver has selected Own settings. */
-    if (profiles && settings.theme && settings.theme !== 'original' && !profilesKept(profiles)) {
+    if (profiles && !profilesKept(profiles) &&
+        (dashboardTheme(settings) !== 'original' || dashboardPanelLayout(settings) !== 'stepped')) {
         profiles.shared = mapSettingsNow();
     }
     /* the set in effect, while PROFILES_FILE keeps it, keeps them */
     if (profiles && profilesKept(profiles) && Object.keys(settings).length) {
         var e = Object.assign({}, profileEntry(profiles) || mapSettingsNow());
         Object.keys(settings).forEach(function (k) {
-            if (k === 'theme' && settings[k] === 'original') delete e[k];
+            if ((k === 'theme' && settings[k] === 'original') || (k === 'panel_layout' && settings[k] === 'stepped')) delete e[k];
             else e[k] = settings[k];
         });
         if (profiles.active) profiles.own[profiles.active] = e; else profiles.shared = e;
@@ -582,6 +583,7 @@ var PROFILE_ID = /^[A-Za-z0-9][A-Za-z0-9._:@+={}-]{0,127}$/;
 var MAX_OWN = 16;
 var MAP_DEFAULTS = { cluster: 1, hud: 0, hud_width_pct: 0, hud_offset_x: 0, hud_offset_y: 0, hud_keep_shown: 0 };
 var DASHBOARD_THEMES = ['original', 'classic', 'premium', 'minimal'];
+var PANEL_LAYOUTS = ['stepped', 'full'];
 var profiles = null;          /* PROFILES_FILE as read at the start, and changed since */
 var currentProfile;           /* the profile the app last told (null: none; undefined: not told since the start) */
 var restored = false;         /* MAP_STATE written from PROFILES_FILE at the start, not yet told to the app */
@@ -591,6 +593,7 @@ function profileIdOk(id) { return typeof id === 'string' && PROFILE_ID.test(id);
 function profileTag(id) { return id ? require('crypto').createHash('sha256').update(id).digest('hex').slice(0, 8) : 'none'; }
 function profilesInUse(p) { return Object.keys(p.own).length > 0; }
 function dashboardTheme(s) { return s && DASHBOARD_THEMES.indexOf(s.theme) >= 0 ? s.theme : 'original'; }
+function dashboardPanelLayout(s) { return s && PANEL_LAYOUTS.indexOf(s.panel_layout) >= 0 ? s.panel_layout : 'stepped'; }
 /* PROFILES_FILE keeps the set in effect: a profile has its own settings, or
  * the shared ones wait to be in MAP_STATE. */
 function profilesKept(p) { return profilesInUse(p) || !!p.shared; }
@@ -611,6 +614,10 @@ function profileSettings(o) {
         if (DASHBOARD_THEMES.indexOf(o.theme) < 0) return null;
         if (o.theme !== 'original') s.theme = o.theme;
     }
+    if ('panel_layout' in o) {
+        if (PANEL_LAYOUTS.indexOf(o.panel_layout) < 0) return null;
+        if (o.panel_layout !== 'stepped') s.panel_layout = o.panel_layout;
+    }
     return s;
 }
 /* The settings MAP_STATE holds and what waits to be written there, the
@@ -622,7 +629,8 @@ function mapSettingsNow() {
     return s;
 }
 function sameSettings(a, b) {
-    return MAP_KEYS.every(function (k) { return a[k] === b[k]; }) && dashboardTheme(a) === dashboardTheme(b);
+    return MAP_KEYS.every(function (k) { return a[k] === b[k]; }) && dashboardTheme(a) === dashboardTheme(b) &&
+        dashboardPanelLayout(a) === dashboardPanelLayout(b);
 }
 function sameMapSettings(a, b) { return MAP_KEYS.every(function (k) { return a[k] === b[k]; }); }
 function mapSettingsOnly(s) {
@@ -679,7 +687,8 @@ function loadProfiles() {
  * are MAP_STATE's alone from here on. Kept, and tried again, while
  * PROFILES_FILE cannot be written. */
 function dropShared() {
-    if (!profiles || profilesInUse(profiles) || !profiles.shared || dashboardTheme(profiles.shared) !== 'original') return;
+    if (!profiles || profilesInUse(profiles) || !profiles.shared || dashboardTheme(profiles.shared) !== 'original' ||
+        dashboardPanelLayout(profiles.shared) !== 'stepped') return;
     var shared = profiles.shared;
     profiles.shared = null;
     try { saveFile(PROFILES_FILE, profilesText(profiles)); } catch (e) {
@@ -749,7 +758,7 @@ function profileCmd(msg, sock) {
  * null. A write without "profile" (an app before it, or one while no
  * driver has own settings) is saved only while no driver has own settings:
  * the shared settings are then the only ones. */
-var MAP_CMDS = ['cluster', 'hud', 'hud-size', 'hud-pos', 'hud-keep-shown', 'theme'];
+var MAP_CMDS = ['cluster', 'hud', 'hud-size', 'hud-pos', 'hud-keep-shown', 'theme', 'panel-layout'];
 function ownSettings() { return !!profiles && profilesInUse(profiles); }
 function mapWriteRefusal(msg) {
     if (!('profile' in msg)) return ownSettings() ? 'drivers have their own map settings: update Maps on cluster' : null;
@@ -3403,6 +3412,14 @@ function handle(line, sock) {
             return;
         }
         saveMapSettings(sock, 'theme-reply', { theme: msg.theme }, 'the dashboard theme');
+        return;
+    }
+    if (msg.cmd === 'panel-layout') {
+        if (PANEL_LAYOUTS.indexOf(msg.panel_layout) < 0) {
+            reply(sock, { ev: 'panel-layout-reply', ok: false, reason: 'unknown panel layout' });
+            return;
+        }
+        saveMapSettings(sock, 'panel-layout-reply', { panel_layout: msg.panel_layout }, 'the panel bottom band');
         return;
     }
     /* CarPlay's cluster map view: not an operation on carplay either. */

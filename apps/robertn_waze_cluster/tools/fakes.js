@@ -155,6 +155,7 @@ class FakeRender extends LineServer {
         this.alwaysPacked = undefined;   /* 0 | 1 as the render runs; undefined: a tool that does not say */
         this.carplayCard = undefined;   /* 0 or 1 where the phone can draw the card */
         this.turnCardBlocked = null;   /* the cluster setting that keeps the card empty: 'off' or 'assisted_driving_view' */
+        this.panelLayout = undefined;
         this._showTimer = null;
     }
 
@@ -199,6 +200,7 @@ class FakeRender extends LineServer {
         if (this.turnCardSize !== null) s.turn_card_size_pct = this.turnCardSize || 100;
         if (this.carplayCard !== undefined) s.carplay_card = this.carplayCard;
         if (this.turnCardBlocked) s.turn_card_blocked = this.turnCardBlocked;
+        if (!this.native && this.panelLayout) s.panel_layout = this.panelLayout;
         /* perf null or unset: a tool before the map's performance techniques */
         if (this.perf) {
             Object.keys(this.perf).forEach((k) => { s[`perf_${k}`] = this.perf[k]; });
@@ -498,7 +500,7 @@ class FakePatch extends LineServer {
             return;
         }
         const MAP = { cluster: ['cluster'], hud: ['hud'], 'hud-size': ['hud_width_pct'], 'hud-pos': ['hud_offset_x', 'hud_offset_y'],
-            'hud-keep-shown': ['hud_keep_shown'], theme: ['theme'] };
+            'hud-keep-shown': ['hud_keep_shown'], theme: ['theme'], 'panel-layout': ['panel_layout'] };
         if (MAP[msg.cmd]) {
             if (!('profile' in msg) ? this._ownSettings() : this.current === undefined || msg.profile !== this.current ||
                     (msg.own === 1) !== !!(msg.profile && this.own[msg.profile])) {
@@ -507,7 +509,8 @@ class FakePatch extends LineServer {
                 return;
             }
             const v = msg.cmd === 'hud-pos' ? [msg.hud_x, msg.hud_y] :
-                [msg.cmd === 'hud-size' ? msg.hud_width_pct : msg.cmd === 'theme' ? msg.theme : msg.on];
+                [msg.cmd === 'hud-size' ? msg.hud_width_pct : msg.cmd === 'theme' ? msg.theme :
+                    msg.cmd === 'panel-layout' ? msg.panel_layout : msg.on];
             this.map = Object.assign({}, this.map);
             MAP[msg.cmd].forEach((k, i) => { this.map[k] = v[i]; });
             /* answered once saved, with the settings in effect */
