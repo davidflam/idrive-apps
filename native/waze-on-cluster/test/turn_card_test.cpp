@@ -424,10 +424,10 @@ static void large_test()
        card_line(card_font_road_large(), "Av. Paulista", 999, nullptr)[0].k == 1);
 
     TurnCardTheme theme;
-    ok("themes: the four dash names",
+    ok("themes: former names remain aliases for Minimal",
        turn_card_theme("original", &theme) && theme == TurnCardTheme::Original &&
-           turn_card_theme("classic", &theme) && theme == TurnCardTheme::Classic &&
-           turn_card_theme("premium", &theme) && theme == TurnCardTheme::Premium &&
+           turn_card_theme("classic", &theme) && theme == TurnCardTheme::Minimal &&
+           turn_card_theme("premium", &theme) && theme == TurnCardTheme::Minimal &&
            turn_card_theme("minimal", &theme) && theme == TurnCardTheme::Minimal &&
            !turn_card_theme("premium-bmw", &theme));
     std::vector<uint8_t> original, explicit_original, classic, premium, minimal, centre;
@@ -437,13 +437,46 @@ static void large_test()
     render_turn_card(m, &premium, true, true, 100, TurnCardTheme::Premium);
     render_turn_card(m, &minimal, true, true, 100, TurnCardTheme::Minimal);
     ok("themes: original remains byte-for-byte the default", original == explicit_original);
-    ok("themes: full-panel compact styles differ without changing geometry",
+    ok("themes: old full-panel names render the sole Minimal style",
        classic.size() == original.size() && premium.size() == original.size() && minimal.size() == original.size() &&
-           classic != original && premium != classic && minimal != premium);
+           classic != original && premium == classic && minimal == premium);
+    std::vector<uint8_t> original_top, minimal_top;
+    render_turn_card(m, &original_top, false, true, 100, TurnCardTheme::Original);
+    render_turn_card(m, &minimal_top, false, true, 100, TurnCardTheme::Minimal);
+    ok("themes: Minimal also treats the full-panel top card without changing geometry",
+       minimal_top.size() == original_top.size() && minimal_top != original_top);
     render_turn_card(m, &centre, true, false, 100, TurnCardTheme::Premium);
     render_turn_card(m, &small, true, false, 100, TurnCardTheme::Original);
     ok("themes: centre compact card remains unchanged", centre == small);
+    m.distance.clear();
+    m.road = "R. Miguel Abras";
+    m.arrival = "19:36";
+    m.remaining = "12 min";
+    std::vector<uint8_t> road_only_top, road_only_compact;
+    render_turn_card(m, &road_only_top, false, true, 100, TurnCardTheme::Minimal);
+    render_turn_card(m, &road_only_compact, true, true, 100, TurnCardTheme::Minimal);
+    unsigned top_line[4], empty_upper[4], compact_line[4];
+    white_box(road_only_top, kTurnCardLargeW, 87, 0, 370, 78, top_line);
+    white_box(road_only_top, kTurnCardLargeW, 81, 0, 370, 20, empty_upper);
+    white_box(road_only_compact, kTurnCardLargeW, 53, 0, 270, 48, compact_line);
+    ok("minimal top: a road without distance uses the middle line and leaves no blank row above it",
+       top_line[2] > 300 && top_line[1] >= 20 && top_line[3] <= 62 && empty_upper[2] == 0);
+    ok("minimal compact: a road without distance uses the width beside the arrow",
+       compact_line[0] < 60 && compact_line[2] > 180);
+    // With the larger font both names would be truncated to the same prefix.
+    m.road = "R. Miguel Abrax";
+    std::vector<uint8_t> last_letter;
+    render_turn_card(m, &last_letter, true, true, 100, TurnCardTheme::Minimal);
+    ok("minimal compact: the last letter fits alongside arrival and duration", last_letter != road_only_compact);
     m.road = u8"한국로";
+    render_turn_card(m, &last_letter, false, true, 100, TurnCardTheme::Minimal);
+    m.road = "???";
+    render_turn_card(m, &centre, false, true, 100, TurnCardTheme::Minimal);
+    ok("minimal top: a road without a distance still uses the Korean pack", last_letter != centre);
+    m.distance = "300 m";
+    m.road = u8"한국로";
+    m.arrival.clear();
+    m.remaining.clear();
     std::vector<uint8_t> korean;
     render_turn_card(m, &korean, false, true);
     unsigned light_n = 0;

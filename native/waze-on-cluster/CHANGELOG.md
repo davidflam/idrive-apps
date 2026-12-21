@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Improve the Minimalist turn cards on iDrive 7. Keep the arrow and
+arrival time legible over the map and centre a lone road name in
+the upper card. Both cards keep their previous footprint.
+
 Support the segmented iDrive 7 dashboard on the first live map update
 and save the bottom band with the driver's settings. Keep the normal
 map performance controls, cover and turn cards active. Older apps

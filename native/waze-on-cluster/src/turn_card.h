@@ -83,10 +83,13 @@ struct Maneuver {
     bool operator!=(const Maneuver &o) const { return !(*this == o); }
 };
 
-enum class TurnCardTheme { Original, Classic, Premium, Minimal };
+/* Classic and Premium remain accepted wire names for upgrades from older
+ * app profiles. They now select the sole full-panel treatment. */
+enum class TurnCardTheme { Original, Minimal, Classic = Minimal, Premium = Minimal };
 
-/* A dashboard theme by the name sent with the dash command. Unknown names
- * are refused, so callers can fall back to Original. */
+/* A dashboard theme by the name sent with the dash command. The former
+ * classic and premium names are compatibility aliases for Minimal. Unknown
+ * names are refused, so callers can fall back to Original. */
 bool turn_card_theme(const std::string &name, TurnCardTheme *out);
 
 /* The kind by its name on the control socket ("straight", "slight_left",

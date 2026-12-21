@@ -172,7 +172,11 @@ compact (all on one line); or none. It shows and hides with the map, on
 the map slot only (not while hosted, not on the HUD). When the map fills
 the whole panel, the upper card occupies 504x78 pixels at (708,176).
 **Below the arrow** puts the compact 504x48 card at (708,560), above the
-trip data. Both use the large fonts in `turn_card.h`. When the gauges
+trip data. Both use the large fonts in `turn_card.h`. The Minimalist
+overlay reserves space for arrival information only when available.
+A street name without a distance uses the middle of the upper card.
+The arrow and arrival time retain a shaded background at both ends.
+When the gauges
 return around the scaled map, both cards go back under the hood at the top.
 The app's **Turn
 card** sets where, kept in `turn_card_state_file`. Where the carplay

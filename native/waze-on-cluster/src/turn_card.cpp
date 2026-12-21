@@ -411,8 +411,8 @@ bool turn_card_theme(const std::string &name, TurnCardTheme *out)
         const char *name;
         TurnCardTheme theme;
     } themes[] = {{"original", TurnCardTheme::Original},
-                  {"classic", TurnCardTheme::Classic},
-                  {"premium", TurnCardTheme::Premium},
+                  {"classic", TurnCardTheme::Minimal},
+                  {"premium", TurnCardTheme::Minimal},
                   {"minimal", TurnCardTheme::Minimal}};
     for (const auto &t : themes)
         if (name == t.name) {
@@ -441,12 +441,12 @@ unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool co
      * large one */
     const float scale = large ? (float)kTurnCardLargeW / kTurnCardW : 1.0f;
     auto S = [scale](int v) { return (int)std::lround(v * scale); };
-    /* Themes are deliberately limited to the compact card over the whole
-     * panel. Its 504x48 geometry remains unchanged, preserving the phone's
-     * negotiated safe area and the y=624 instrument band. */
-    const bool themed = compact && large && theme != TurnCardTheme::Original;
+    /* The sole themed card is limited to the whole panel. Both its 504x78
+     * top and 504x48 compact geometries remain unchanged, preserving the
+     * phone's negotiated safe area and the y=624 instrument band. */
+    const bool themed = large && theme == TurnCardTheme::Minimal;
     /* the plate: dark, a little see-through, its corners rounded */
-    const float rad = themed && theme == TurnCardTheme::Premium ? 13 : S(compact ? 10 : 12);
+    const float rad = S(compact ? 10 : 12);
     for (int y = 0; y < (int)h; y++)
         for (int x = 0; x < (int)w; x++) {
             const float fx = x + 0.5f, fy = y + 0.5f;
@@ -454,19 +454,15 @@ unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool co
             const float cy = fy < rad ? rad : fy > h - rad ? h - rad : fy;
             const float d = std::sqrt((fx - cx) * (fx - cx) + (fy - cy) * (fy - cy));
             const float inside = edge(rad - d);
-            if (!themed || theme == TurnCardTheme::Classic) {
-                c.blend(x, y, themed ? 5 : 16, themed ? 9 : 20, themed ? 14 : 28,
-                        inside * (themed ? 0.98f : 0.88f));
-            } else if (theme == TurnCardTheme::Premium) {
-                const float t = x / (float)(w - 1);
-                c.blend(x, y, (uint8_t)(9 - 2 * t), (uint8_t)(48 - 26 * t), (uint8_t)(78 - 40 * t), inside * 0.97f);
-                if (inside > 0 && d > rad - 1.4f)
-                    c.blend(x, y, 91, 186, 224, inside * 0.45f);
-            } else {
+            if (themed) {
                 const float nx = std::fabs((x + 0.5f) - w / 2.0f) / (w / 2.0f);
-                const float fade = nx < 0.45f ? 0.94f : nx >= 1 ? 0 : 0.94f * (1 - nx) / 0.55f;
-                c.blend(x, y, 3, 11, 23, fade);
-            }
+                /* Keep the map visible while retaining enough contrast for
+                 * the arrow and the ETA at the two horizontal extremes. */
+                const float t = nx < 0.25f ? 0.0f : nx > 0.92f ? 1.0f : (nx - 0.25f) / 0.67f;
+                const float fade = 0.94f - 0.30f * t * t * (3.0f - 2.0f * t);
+                c.blend(x, y, 3, 11, 23, inside * fade);
+            } else
+                c.blend(x, y, 16, 20, 28, inside * 0.88f);
         }
     const CardFont &df = large ? card_font_distance_large() : card_font_distance();
     const CardFont &rf = large ? card_font_road_large() : card_font_road();
@@ -494,32 +490,54 @@ unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool co
         for (int y = y0; y < y1; y++)
             c.blend(x, y, 96, 102, 112, 1);
     };
+    // Use the larger type only when it preserves the complete name.
+    // The road font also loads script packs that the distance font lacks.
+    const bool road_only = themed && m.distance.empty() && !m.road.empty();
+    auto road_line = [&](int room) {
+        if (road_only) {
+            bool covered = true;
+            for (uint32_t cp : utf8_points(m.road))
+                if (!card_glyph(df, cp)) {
+                    covered = false;
+                    break;
+                }
+            if (covered) {
+                int width = 0;
+                auto bold = card_line(df, m.road, 999, &width);
+                if (width <= room)
+                    return bold;
+            }
+        }
+        return card_line(rf, m.road, room, nullptr);
+    };
     if (compact) {
         /* one line: the arrow smaller, then the distance in bold and the
          * road after it, on one baseline */
-        if (themed && theme != TurnCardTheme::Classic)
-            draw_icon(&c, m, S(6), S(3), S(28), theme == TurnCardTheme::Premium ? 185 : 76,
-                      theme == TurnCardTheme::Premium ? 244 : 213, 255, 72, 115, 136);
+        if (themed)
+            draw_icon(&c, m, S(6), S(3), S(28), 76, 213, 255, 72, 115, 136);
         else
             draw_icon(&c, m, S(6), S(3), S(28));
-        const int tx = S(42), base = S(25);
+        const int tx = themed ? S(38) : S(42), base = S(25);
         int dw = 0, rw = 0;
         card_line(df, m.distance, 999, &dw);
         card_line(rf, m.road, 999, &rw);
         /* the time left only where the distance and some of the road (60 px,
          * or the whole of a shorter one) still fit */
         int seg_x = text_end - arrival_w - (left.empty() ? 0 : S(8) + left_w);
-        if (!left.empty() && tx + dw + gap + (rw < S(60) ? rw : S(60)) > seg_x - 2 * gap) {
+        const int divider_space = themed ? gap + S(4) : 2 * gap;
+        const int road_start = tx + dw + (road_only ? 0 : gap);
+        if (!left.empty() && road_start + (rw < S(60) ? rw : S(60)) > seg_x - divider_space) {
             left.clear();
             seg_x = text_end - arrival_w;
         }
-        const int room_end = arrival.empty() ? text_end : seg_x - 2 * gap;
+        const int room_end = arrival.empty() ? text_end : seg_x - divider_space;
         const std::vector<CardRun> dist = card_line(df, m.distance, room_end - tx, &dw);
         draw_line(&c, dist, tx, base, 255, 255, 255);
         const int rx = dist.empty() ? tx : tx + dw + gap;
         if (arrival.empty() || room_end - rx >= S(16)) {   /* room for a letter and the ellipsis */
-            const std::vector<CardRun> road = card_line(rf, m.road, room_end - rx, nullptr);
-            draw_line(&c, road, rx, base, 200, 208, 220);
+            const auto road = road_line(room_end - rx);
+            draw_line(&c, road, rx, base, road_only ? 255 : 200, road_only ? 255 : 208,
+                      road_only ? 255 : 220);
         }
         if (!arrival.empty()) {
             divider(seg_x - gap, S(7), S(28));
@@ -529,18 +547,22 @@ unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool co
         }
         return w;
     }
-    draw_icon(&c, m, S(6), S(4), S(48));
+    if (themed)
+        draw_icon(&c, m, S(6), S(4), S(48), 76, 213, 255, 72, 115, 136);
+    else
+        draw_icon(&c, m, S(6), S(4), S(48));
     /* the text right of the arrow: the distance in bold on top, the road
      * below; the distance alone in the middle */
-    const int tx = S(62);
+    const int tx = themed ? S(58) : S(62);
     const int seg_w = arrival_w > left_w ? arrival_w : left_w;
     const int div_x = text_end - seg_w - S(12), room_end = arrival.empty() ? text_end : div_x - gap;
-    const std::vector<CardRun> road = card_line(rf, m.road, room_end - tx, nullptr);
-    const int base = road.empty() ? S(37) : S(27);
+    const auto road = road_line(room_end - tx);
+    const int base = road.empty() || road_only ? S(37) : S(27);
     const std::vector<CardRun> dist = card_line(df, m.distance, room_end - tx, nullptr);
     draw_line(&c, dist, tx, base, 255, 255, 255);
     if (!road.empty())
-        draw_line(&c, road, tx, S(48), 200, 208, 220);
+        draw_line(&c, road, tx, road_only ? base : S(48), road_only ? 255 : 200, road_only ? 255 : 208,
+                  road_only ? 255 : 220);
     if (!arrival.empty()) {
         divider(div_x, S(10), (int)h - S(10));
         draw_line(&c, arrival, text_end - arrival_w, left.empty() ? S(37) : S(27), 255, 255, 255);
