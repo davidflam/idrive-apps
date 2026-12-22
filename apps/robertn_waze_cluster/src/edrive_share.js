@@ -2,9 +2,9 @@
 // Copyright (C) 2026 Robert Nisipeanu
 /**
  * What the eDrive app (idrive7-apps' apps/edrive) shares with other apps:
- * the range, for the readouts (vehicle_data.js reading('range')), the
- * high-voltage battery's charge for a car that does not send it, and the
- * battery's power, which only teaches power_fit.js the needle's scale.
+ * the battery's power, which only teaches power_fit.js the needle's scale,
+ * and the high-voltage battery's charge for a car that does not send it. The
+ * range is only for the log, beside this app's own (range_estimate.js).
  *
  * eDrive reads the charge from the battery's own unit (on an iX3, UDS E5CE)
  * and estimates the range from how the car is driven. It shares them in a
@@ -16,9 +16,10 @@
  * shown or it is asked, every 5 s. Asked for the power too, it reads the
  * battery's current as fast as the unit answers: never asked here.
  *
- * So every EVERY_MS, while ask (the map on the whole cluster), the charge is
- * asked for during ASK_FOR_MS and SHARED read once at READ_AT_MS. While
- * learn, and until something was read, SHARED is read every LEARN_MS.
+ * So every EVERY_MS, while ask (the map on the whole cluster, in a car that
+ * does not send its charge), the charge is asked for during ASK_FOR_MS and
+ * SHARED read once at READ_AT_MS. While learn, and while ask until something
+ * was read, SHARED is read every LEARN_MS. With neither, nothing is touched.
  * A value is used for FRESH_MS, over a read that has none. Nothing here
  * throws.
  */
@@ -68,6 +69,9 @@ class EdriveShare {
 
     /* Each tick: ask while ask; learn: the power is wanted for its samples. */
     poll(ask, learn) {
+        if (!ask && !learn) {
+            return;
+        }
         const now = this._now();
         if (this._roundAt === null || now - this._roundAt >= EVERY_MS || now < this._roundAt) {
             if (this._roundAt === null || now < this._roundAt) this._askedAt = this._readAt = -Infinity;
@@ -79,7 +83,7 @@ class EdriveShare {
             this._askedAt = now;
             this._ask(now);
         }
-        const due = into >= READ_AT_MS && !this._roundRead;
+        const due = ask && into >= READ_AT_MS && !this._roundRead;
         if (due || ((learn || !this._any) && now - this._readAt >= LEARN_MS)) {
             if (due) this._roundRead = true;
             this._readAt = now;

@@ -17,10 +17,11 @@
  *   temperature  de.bmw.infrastructure.EnvironmentalInformation
  *                ExteriorTemperature.temperatureExterior: C = raw x 0.5 - 40,
  *                255 no value
- *   range        the eDrive app's range (edrive_share.js), while it shares
- *                one (it is open); else de.bmw.infotainment.KombiIF
- *                (instance 1) statusRangeTankStatus.range: km, 0-4094 (4095
- *                no value), the car's own
+ *   range        worked out from the battery's charge and what the car
+ *                used lately (range_estimate.js); for a car that does not
+ *                send its charge de.bmw.infotainment.KombiIF (instance 1)
+ *                statusRangeTankStatus.range: km, 0-4094 (4095 no value),
+ *                the car's own
  *   battery      the high-voltage battery's charge, 0-100 %: Vehicle2
  *                highVoltageStorageInfoToExternal, the energy in it
  *                (energyDischargeHighVoltageStoragePresentDynamic) as a
@@ -101,6 +102,7 @@
 const EventEmitter = require('events');
 const { AccTrace } = require('./acc_trace.js');
 const { PowerFit } = require('./power_fit.js');
+const { RangeEstimate } = require('./range_estimate.js');
 
 const SPEED_READ_MS = 2000;
 const SPEED_FRESH_MS = 3000;
@@ -986,8 +988,9 @@ class VehicleData extends EventEmitter {
         this._someip = o.someip;
         this._log = o.log || { info() {}, warn() {} };
         this._note = typeof o.note === 'function' ? o.note : null;
-        this._edrive = o.edrive || null;   /* EdriveShare: the range, samples of the power */
+        this._edrive = o.edrive || null;   /* EdriveShare: samples of the power */
         this._fit = o.powerFit || new PowerFit();
+        this._range = o.rangeEstimate || new RangeEstimate();
         this._trip = new TripEnergy();      /* this drive's distance and energy recovered */
         this._batteryTrip = new BatteryTrip();   /* its average consumption */
         this._fullKwh = null;
@@ -1104,7 +1107,7 @@ class VehicleData extends EventEmitter {
             return kw === null ? null : { value: kw, at: p.at };
         }
         if (name === 'range') {
-            return (this._edrive && this._edrive.range()) || this._readings.range || null;
+            return this._range.reading() || this._readings.range || null;
         }
         if (name === 'driveMode') {
             const r = this._readings;
@@ -1173,7 +1176,7 @@ class VehicleData extends EventEmitter {
         const now = this._now();
         if (this._edrive) {
             try {
-                this._edrive.poll(!!ask && this._running, !!ask && this._running && !this._fit.settled);
+                this._edrive.poll(!!ask && this._running && !this._readings.battery, !!ask && this._running && !this._fit.settled);
                 this._fit.sample(this._edrive.sample());
             } catch (e) {
                 /* never thrown out */
@@ -1188,6 +1191,8 @@ class VehicleData extends EventEmitter {
         const kmh = this.fresh('speed', SPEED_FRESH_MS) ? sp.value : null, battery = this._readings.battery;
         this._trip.add(kw ? kw.value : null, kmh, now);
         this._batteryTrip.add(battery ? battery.value : null, this._fullKwh, this._trip.driven, kmh);
+        this._range.add(battery ? battery.value : null, this._fullKwh, this._batteryTrip.used, this._batteryTrip.km,
+            stageOf((this.reading('gear') || {}).value) === 'P', now);
         this._noteEnergy(ask);
     }
 
@@ -1200,7 +1205,7 @@ class VehicleData extends EventEmitter {
         const f = (r, d) => (r ? r.value.toFixed(d) : '--'), t = this._batteryTrip, e = this._edrive;
         try {
             this._note(`vehicle: battery ${f(this._readings.battery, 2)} % (eDrive ${f(e && e.soc(), 1)}), used ${t.used.toFixed(2)} % in ` +
-                `${t.km.toFixed(1)} km: ${f(this.reading('consumption'), 1)} kWh/100km; range eDrive ${f(e && e.range(), 0)}, car ${f(this._readings.range, 0)} km; needle ${this._fit}`);
+                `${t.km.toFixed(1)} km: ${f(this.reading('consumption'), 1)} kWh/100km; range ${f(this.reading('range'), 0)} km (eDrive ${f(e && e.range(), 0)}, car ${f(this._readings.range, 0)}); needle ${this._fit}`);
         } catch (err) {
             /* a note is never worth an error */
         }

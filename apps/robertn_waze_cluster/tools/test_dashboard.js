@@ -330,6 +330,61 @@ test('consumption: what the battery lost since the start over the distance; a ca
     assert.strictEqual(bc.reading('consumption').value, 12.3);
 });
 
+test('range: the charge over what the car used lately, kept for the next start; the car\'s own without a charge', () => {
+    const { RangeEstimate, SHOW_MS, SAVE_MS } = require('../src/range_estimate.js');
+    const files = {};
+    const io = { readFileSync(f) { if (!(f in files)) throw new Error('ENOENT'); return files[f]; },
+        writeFileSync(f, t) { files[f] = t; }, renameSync(a, b) { files[b] = files[a]; delete files[a]; } };
+    const make = () => new RangeEstimate({ fs: io, file: 'range' });
+    const e = make();
+    assert.strictEqual(e.reading(), null);
+    let now = 1000, used = 0, km = 0;
+    e.add(null, null, 0, 0, false, now);
+    assert.strictEqual(e.reading(), null, 'no charge: none');
+    e.add(100, 74, used, km, true, now);
+    assert.strictEqual(e.reading().value, 411, '74 kWh at 18 kWh/100 km to start with');
+    /* 300 km at 14.8 kWh/100 km: 0.2 % a km */
+    const drive = (n, rate) => { for (let i = 0; i < n * 10; i++) { km += 0.1; used += rate / 10; now += 6000; e.add(100 - used, 74, used, km, false, now); } };
+    drive(100, 0.2);
+    assert.ok(e.reading().value > 80 / 0.243 && e.reading().value < 80 / 0.2, 'one drive does not settle it');
+    drive(200, 0.2);
+    assert.ok(Math.abs(e.reading().value - 200) <= 4, String(e.reading().value));
+    /* thirstier: follows within some tens of km */
+    drive(50, 0.3);
+    const v = e.reading().value;
+    assert.ok(v > 25 / 0.3 && v < 25 / 0.22, String(v));
+    /* parked with the climate on, and on a cable: only the charge counts */
+    const rate = e.kwh100;
+    for (let i = 0; i < 100; i++) { used += 0.05; now += 6000; e.add(25, 74, used, km, true, now); }
+    assert.strictEqual(e.kwh100, rate);
+    /* one hard acceleration between two updates: the number stays */
+    const shown = e.reading().value;
+    e.add(24.5, 74, used + 0.5, km, false, now + SHOW_MS - 7000);
+    assert.strictEqual(e.reading().value, shown);
+    assert.ok(now > SAVE_MS && files.range);
+    const next = make();
+    next.add(25, 74, 0, 0, true, 0);
+    assert.ok(Math.abs(next.reading().value - shown) <= 6, `${next.reading().value} ${shown}`);
+    files.range = '{"used":5,"km":-1}';
+    const bad = make();
+    bad.add(100, 74, 0, 0, true, 0);
+    assert.strictEqual(bad.reading().value, 411, 'not plausible: from the start again');
+    /* downhill all the way: bounded */
+    const down = new RangeEstimate();
+    down.add(50, 74, 0, 0, false, 0);
+    for (let i = 1; i <= 100; i++) down.add(50, 74, -0.1 * i, i, false, i * SHOW_MS);
+    assert.strictEqual(down.reading().value, 463, '8 kWh/100 km at least');
+    /* VehicleData: from the car's charge, before the car's own range */
+    const car = new vd.VehicleData({ someip: fakeSomeip({}), now: () => 5000 });
+    car._readings.range = { value: 229, at: 1 };
+    car.poll(true);
+    assert.strictEqual(car.reading('range').value, 229);
+    car._put(vd.SIGNALS.find((s) => s.reading === 'battery'),
+        { energyDischargeHighVoltageStoragePresentDynamic: 6235, energyDischargeHighVoltageStorageMaximalDynamic: 12470 });
+    car.poll(true);
+    assert.strictEqual(car.reading('range').value, 206);
+});
+
 test('power: the needle\'s scale learned from eDrive\'s power, the car\'s own draw left out, kept for the next start', () => {
     const { PowerFit, SETTLE_MS } = require('../src/power_fit.js');
     const files = {};
@@ -365,6 +420,10 @@ test('power: the needle\'s scale learned from eDrive\'s power, the car\'s own dr
     /* the next start: from the file, with no eDrive */
     const next = new PowerFit({ fs: io, file: 'fit' });
     assert.ok(Math.abs(next.kw(50) - 90) < 3, next.toString());
+    assert.ok(!next.settled, 'still learning');
+    files.fit = '{"a":1.8,"b":1.1,"n":150}';
+    const done = new PowerFit({ fs: io, file: 'fit' });
+    assert.ok(done.settled && done.kw(50) === 90, 'learned at an earlier start: eDrive not read again');
     files.fit = '{"a":900,"b":1}';
     assert.strictEqual(new PowerFit({ fs: io, file: 'fit' }).kw(50), null, 'not plausible: not used');
     files.fit = '{';
@@ -1736,8 +1795,11 @@ test('eDrive: asked and read seldom, more often only while the scale is learned;
         return { reads, asks: asks.length };
     };
     assert.deepStrictEqual(run(true, false, 10 * EVERY_MS), { reads: 11, asks: 30 }, 'five minutes: once a round, and the first');
-    assert.deepStrictEqual(run(false, false, 10 * EVERY_MS), { reads: 11, asks: 0 }, 'off the panel: not asked');
-    const learning = run(true, true, 10 * EVERY_MS);
+    const learning = run(false, true, 10 * EVERY_MS);
+    assert.strictEqual(learning.asks, 0, 'learning asks nothing');
+    const idle = new EdriveShare({ fs: { readFileSync() { throw new Error('read'); }, writeFileSync() { throw new Error('written'); } },
+        log: { info(m) { assert.fail(m); }, warn(m) { assert.fail(m); } } });
+    idle.poll(false, false);
     assert.ok(learning.reads >= 150 && learning.reads <= 160, String(learning.reads));
 });
 
@@ -2109,7 +2171,7 @@ test('eDrive: other askers kept, its range and charge used while fresh', () => {
     const e = new EdriveShare({ now: () => now, shared, wanted, log: { info: (m) => infos.push(m), warn: (m) => infos.push(m) } });
     const ask = () => { now += EVERY_MS; e.poll(true, true); return JSON.parse(fs.readFileSync(wanted, 'utf8')); };
     const share = (o) => { now += 2000; fs.writeFileSync(shared, typeof o === 'string' ? o : JSON.stringify(Object.assign({ t: now }, o))); e.poll(true, true); };
-    e.poll(false);
+    e.poll(false, true);
     assert.ok(!fs.existsSync(wanted), 'not asked off the panel');
     assert.strictEqual(e.soc(), null);
     assert.ok(infos.some((m) => /nothing shared by eDrive/.test(m)), 'no eDrive: said once');
@@ -2140,7 +2202,7 @@ test('eDrive: other askers kept, its range and charge used while fresh', () => {
     now += FRESH_MS;
     assert.ok(e.soc() === null && e.range() === null, 'stale: none');
     fs.rmSync(dir, { recursive: true, force: true });
-    /* VehicleData: the car's charge first, eDrive's range first */
+    /* VehicleData: the car's charge first; never eDrive's range */
     const v = new vd.VehicleData({ someip: fakeSomeip({}), edrive: { poll() {}, sample: () => null, soc: () => ({ value: 87, at: 1 }), range: () => null } });
     v._readings.range = { value: 229, at: 1 };
     assert.strictEqual(v.reading('battery').value, 87, 'a car that sends none: from eDrive');
@@ -2149,7 +2211,7 @@ test('eDrive: other askers kept, its range and charge used while fresh', () => {
     assert.strictEqual(v.reading('range').value, 229, "the car's range while eDrive has none");
     const v2 = new vd.VehicleData({ someip: fakeSomeip({}), edrive: { poll() {}, sample: () => null, soc: () => null, range: () => ({ value: 310, at: 1 }) } });
     v2._readings.range = { value: 229, at: 1 };
-    assert.strictEqual(v2.reading('range').value, 310, "eDrive's range first");
+    assert.strictEqual(v2.reading('range').value, 229, "a car that does not send its charge: its own range");
     assert.strictEqual(v2.reading('battery'), null);
     /* the power: with the learned scale first, else the needle's estimate */
     assert.strictEqual(powerText({ value: 40 }, { value: -23.4 }), '-23 kW');

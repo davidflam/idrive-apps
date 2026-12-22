@@ -171,7 +171,7 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   shows the battery icon, charge percentage, estimated range and, in P,
   the odometer. With a CarPlay or Android Auto route that says its length,
   the charge expected **on arrival** takes the odometer's place in any
-  gear: the charge less the route's share of the car's estimated range,
+  gear: the charge less the route's share of the estimated range,
   amber below 20% and red below 10%. Its middle is empty unless the turn card is there. The map remains visible through
   both fades, with extra shading behind the lower instruments and music.
   A **Continuous** band saved by an older version is ignored. With a map
@@ -201,17 +201,21 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   up from 40 to 41 at 40.5 km/h and back down below 40.4 km/h. The same
   rule applies at other speeds except at zero, where normal rounding applies.
   Missing or stale speed clears the number and releases the full-screen map.
-  The other readouts keep their 500 ms interval. Every 30 seconds the app asks
-  eDrive for the charge its range needs and reads the range once; while it
-  learns the needle's scale it reads eDrive's file every 2 seconds. It never
-  asks for the power, which makes eDrive read the battery at full speed. A separate 300 ms timer on the same
+  The other readouts keep their 500 ms interval. eDrive is only read,
+  every 2 seconds and asked for nothing, until the needle's scale is learned
+  (150 samples, some minutes of driving with it open); then no more, also
+  after a restart. A separate 300 ms timer on the same
   event loop confirms the dashboard only after a new successful update
   within the last 500 ms, with fresh speed and all required layers shown.
   If the app stalls, the service still restores the gauges after 2.5 s.
-  The [eDrive](https://github.com/cauliflowermossgrape/idrive7-apps)
-  app, once opened, supplies the estimated range; without it the panel uses
-  the car's own. The battery charge comes from the car (the energy left as a
-  share of the most), from eDrive in a car that does not send it, else
+  The estimated range is the battery's charge over what the car used a km
+  lately: the last kilometres count most (about 100), with the climate and
+  the standing in traffic, not what is used in P. It starts from 18 kWh/100
+  km, is renewed every 30 seconds and what was learned is kept for later
+  drives. In a car that does not send its charge it is the car's own.
+  The battery charge comes from the car (the energy left as a
+  share of the most), from the
+  [eDrive](https://github.com/cauliflowermossgrape/idrive7-apps) app in a car that does not send it, else
   `-- %`. The battery icon
   indicates the charge level. Icon and percentage turn amber below 20%
   and red below 10%. Average consumption
@@ -527,7 +531,8 @@ Enter starts or stops a fake CarPlay stream.
 | `src/waze_cluster_control.js` | the render and patch socket clients and the status logic |
 | `src/logs_control.js` | the logs socket client |
 | `src/profile_sync.js` | the driver profile in use and its own map settings |
-| `src/edrive_share.js` | the range, and the battery's charge and power, as the eDrive app shares them, read seldom (`/tmp/mgu-edrive.json`, asked for in `/tmp/mgu-edrive-wanted.json`) |
+| `src/edrive_share.js` | the battery's power as the eDrive app shares it, while the needle's scale is learned, and its charge for a car that does not send it (`/tmp/mgu-edrive.json`, asked for in `/tmp/mgu-edrive-wanted.json`) |
+| `src/range_estimate.js` | the range from the battery's charge and what the car used lately |
 | `src/power_fit.js` | the traction's power in kW from the eDRIVE needle, its scale learned from eDrive's power |
 | `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption, and the song playing (HmiMediaState, and the phone's MediaPlayer for its title), over SOME/IP; the odometer; this drive's average consumption from eDrive's power |
 | `src/dashboard.js`, `src/dash_font.js`, `src/dash_font_inter.js` | the readouts over the map on the whole cluster, and their fonts: Inter Display (the song's Hebrew letters from Noto Sans Hebrew, written right to left), drawn ahead of time by `tools/make_dash_font.py` (OFL 1.1, `package/LICENSE-OFL-1.1.txt`) |

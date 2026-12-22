@@ -91,6 +91,7 @@ const { ProfileSync, sessionReader } = require('./profile_sync.js');
 const { VehicleData } = require('./vehicle_data.js');
 const { EdriveShare } = require('./edrive_share.js');
 const { PowerFit } = require('./power_fit.js');
+const { RangeEstimate } = require('./range_estimate.js');
 const { Dashboard, decimalMark } = require('./dashboard.js');
 const { VERSIONS, FEATURES } = require('./glprobe.js');
 
@@ -245,7 +246,8 @@ class WazeClusterApp extends OnlineApp {
             vehicle: new VehicleData({ someip: someipBuilders, log: logger, note: (line) => this._control.sendNote(line),
                 sendAcc: ACC_TRACE ? (text) => this._control.sendAcc(text) : null,
                 edrive: new EdriveShare({ log: logger }),
-                powerFit: new PowerFit({ log: logger, file: DATA_DIR && path.join(DATA_DIR, 'power_fit.json') }) }) });
+                powerFit: new PowerFit({ log: logger, file: DATA_DIR && path.join(DATA_DIR, 'power_fit.json') }),
+                rangeEstimate: new RangeEstimate({ log: logger, file: DATA_DIR && path.join(DATA_DIR, 'range.json') }) }) });
         this._dashboardStarted = false;
         this._control.on('refused', () => this._profiles.load());
         this._control.patch.on('connect', () => this._profiles.load());

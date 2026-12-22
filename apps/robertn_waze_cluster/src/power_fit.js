@@ -16,7 +16,8 @@
  *
  * A sample counts only where the needle held still around it, since eDrive
  * works on its own clock and a reading of the battery comes late. a and b
- * are kept in options.file across starts, so eDrive is needed only once.
+ * are kept in options.file across starts, with how many samples they are from: from LEARNED on
+ * eDrive is not read again.
  * Nothing here throws.
  */
 'use strict';
@@ -32,7 +33,7 @@ const P_START = 4, P_MAX = 50, FORGET = 0.995;
 /* samples before the fit is used: driving, and recuperating, at MIN_SHARE
  * of the needle or more */
 const MIN_SHARE = 5, MIN_DRIVE = 10, MIN_REGEN = 5;
-/* then: read seldom */
+/* then eDrive is read no more, nor at the next starts */
 const LEARNED = 150;
 const A_MIN = 0.1, A_MAX = 6, KW_MAX = 500;
 const SAVE_MS = 300000;
@@ -61,7 +62,7 @@ class PowerFit {
         this._drive = 0;
         this._regen = 0;
         this.err = null;
-        this._kept = null;      /* { a, b } of an earlier start, until these are learned */
+        this._kept = null;      /* { a, b, n } as last saved, now or at an earlier start */
     }
 
     /* The needle, as it came at t. */
@@ -100,7 +101,8 @@ class PowerFit {
         const x = this._still(s.t, s.fast ? FAST : READ);
         if (x === null) return;
         this._learn(Math.max(0, x), Math.max(0, -x), s.kw);
-        if (this.learned && now - this._savedAt >= SAVE_MS) this._save(now);
+        const better = this.learned && (!this._kept || this.n >= this._kept.n);
+        if (better && (now - this._savedAt >= SAVE_MS || (this.n >= LEARNED && !(this._kept && this._kept.n >= LEARNED)))) this._save(now);
     }
 
     _learn(d, r, kw) {
@@ -127,14 +129,15 @@ class PowerFit {
         return this._drive >= MIN_DRIVE && this._regen >= MIN_REGEN && plausible(this._theta[0], this._theta[1]);
     }
 
-    /* Learned well enough for eDrive to be read seldom. */
+    /* Learned well enough, now or at an earlier start: no more samples
+     * needed. */
     get settled() {
-        return this.learned && this.n >= LEARNED;
+        return (this.learned && this.n >= LEARNED) || (!!this._kept && this._kept.n >= LEARNED);
     }
 
     /* { a, b } in use, or null. */
     get scale() {
-        return this.learned ? { a: this._theta[0], b: this._theta[1] } : this._kept;
+        return this.learned && !(this._kept && this._kept.n > this.n) ? { a: this._theta[0], b: this._theta[1] } : this._kept;
     }
 
     /* The traction's kW for the needle's signed share, or null before a and
@@ -154,7 +157,7 @@ class PowerFit {
         if (!this._file) return;
         try {
             const k = JSON.parse(this._fs.readFileSync(this._file, 'utf8'));
-            if (k && plausible(k.a, k.b)) this._kept = { a: k.a, b: k.b };
+            if (k && plausible(k.a, k.b)) this._kept = { a: k.a, b: k.b, n: isNum(k.n) ? k.n : 0 };
         } catch (e) {
             /* none yet */
         }
@@ -162,10 +165,12 @@ class PowerFit {
 
     _save(now) {
         this._savedAt = now;
+        const s = { a: this._theta[0], b: this._theta[1] };
+        this._kept = { a: s.a, b: s.b, n: this.n };
         if (!this._file) return;
         try {
-            const s = this.scale, tmp = this._file + '.tmp';
-            this._fs.writeFileSync(tmp, JSON.stringify({ a: +s.a.toFixed(3), b: +s.b.toFixed(3) }));
+            const tmp = this._file + '.tmp';
+            this._fs.writeFileSync(tmp, JSON.stringify({ a: +s.a.toFixed(3), b: +s.b.toFixed(3), n: this.n }));
             this._fs.renameSync(tmp, this._file);
         } catch (e) {
             if (!this._warned) this._log.warn(`power: the needle's scale not kept: ${e && e.message}`);
