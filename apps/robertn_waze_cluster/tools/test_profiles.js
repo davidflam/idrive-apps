@@ -26,6 +26,7 @@
  *
  *   node tools/test_profiles.js
  */
+const { sleep, until, passing } = require('./fake_time.js');
 const assert = require('assert');
 const fs = require('fs');
 const { ProfileSync, sessionReader, IFACE, INSTANCE, FIELD } = require('../src/profile_sync.js');
@@ -36,18 +37,6 @@ const RSOCK = `/tmp/woc-sr-${process.pid}.sock`;
 const PSOCK = `/tmp/woc-sp-${process.pid}.sock`;
 const POLL = 30;
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-function until(what, check, ms) {
-    const deadline = Date.now() + (ms || 2000);
-    return new Promise((resolve, reject) => {
-        const poll = () => {
-            if (check()) resolve();
-            else if (Date.now() > deadline) reject(new Error(`timed out waiting for ${what}`));
-            else setTimeout(poll, 10);
-        };
-        poll();
-    });
-}
 /* keep left out: a patchd before hud_keep_shown */
 const settings = (cluster, hud, pct, x, y, keep) => Object.assign({ cluster, hud, hud_width_pct: pct, hud_offset_x: x, hud_offset_y: y },
     keep === undefined ? {} : { hud_keep_shown: keep });
@@ -217,16 +206,16 @@ async function main() {
         for (const opts of [{ buildHangs: 2 }, { initHangs: 2 }, { initFails: 2 }]) {
             const b = builders(() => 'driverA', opts);
             const read = sessionReader(b, quiet(), { readMs: 40, retryMs: 200, retryMaxMs: 2000 });
-            await assert.rejects(read(), JSON.stringify(opts));
-            await assert.rejects(read(), /set up again later/, 'not set up again before the backoff');
+            await assert.rejects(passing(read()), JSON.stringify(opts));
+            await assert.rejects(passing(read()), /set up again later/, 'not set up again before the backoff');
             assert.strictEqual(b.built.length, 1);
             await sleep(260);
-            await assert.rejects(read(), JSON.stringify(opts));
+            await assert.rejects(passing(read()), JSON.stringify(opts));
             assert.strictEqual(b.built.length, 2);
             await sleep(100);
-            await assert.rejects(read(), /set up again later/, 'the backoff doubled');
+            await assert.rejects(passing(read()), /set up again later/, 'the backoff doubled');
             await sleep(360);
-            assert.strictEqual(await read(), 'driverA', `${JSON.stringify(opts)}: set up at the third try`);
+            assert.strictEqual(await passing(read()), 'driverA', `${JSON.stringify(opts)}: set up at the third try`);
             assert.strictEqual(b.built.length, 3);
         }
     });

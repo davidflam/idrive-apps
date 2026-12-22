@@ -53,6 +53,7 @@
  * logs service runs, Save logs sending one save and the list, the address
  * and the status following the service, its errors, and closing.
  */
+const { sleep, until } = require('./fake_time.js');
 const assert = require('assert');
 const fs = require('fs');
 const { WazeClusterControl, SIZE, HUD_SIZE_STEPS } = require('../src/waze_cluster_control.js');
@@ -66,26 +67,6 @@ const PSOCK = `/tmp/woc-p-${process.pid}.sock`;
 const PENDING = `/tmp/woc-pending-${process.pid}.json`;
 const LSOCK = `/tmp/woc-l-${process.pid}.sock`;
 
-function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/* Resolves once check() holds, polling every 10 ms. */
-function until(what, check) {
-    const deadline = Date.now() + 1000;
-    return new Promise((resolve, reject) => {
-        const poll = () => {
-            if (check()) {
-                resolve();
-            } else if (Date.now() > deadline) {
-                reject(new Error(`timed out waiting for ${what}`));
-            } else {
-                setTimeout(poll, 10);
-            }
-        };
-        poll();
-    });
-}
 
 function control() {
     return new WazeClusterControl({ renderPath: RSOCK, patchPath: PSOCK, pendingPath: PENDING, retryMs: 100, zoomSettleMs: 30 });

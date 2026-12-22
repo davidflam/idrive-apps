@@ -40,6 +40,7 @@
 
 const assert = require('assert');
 const { spawn } = require('child_process');
+const { mock } = require('node:test');
 const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
@@ -54,7 +55,31 @@ function ok(name, cond) {
     console.log((cond ? 'ok   ' : 'FAIL ') + name);
     if (!cond) failures++;
 }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/* Virtual time, here (Node's mock timers) and in the service (host_service
+ * --stdin-clock), STEP ms at a time: what is under way on the sockets ends
+ * before the clocks move on. */
+const STEP = 5, TURNS = 6;
+const realImmediate = setImmediate;
+mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
+let service = null;
+async function settle() {
+    for (let i = 0; i < TURNS; i++) await new Promise((r) => realImmediate(r));
+}
+async function sleep(ms) {
+    await settle();
+    for (let t = 0; t < ms; t += STEP) {
+        mock.timers.tick(STEP);
+        await settle();
+        if (service) {
+            const p = service;
+            await new Promise((resolve) => {
+                p.ticked = resolve;
+                p.stdin.write('tick ' + STEP + '\n');
+            });
+            await settle();
+        }
+    }
+}
 async function until(cond, ms) {
     for (let t = 0; t < ms; t += 20) {
         if (cond()) return true;
@@ -69,8 +94,17 @@ const GAUGE = 'scene 0x010004f8\nnode gauge -\nnode needle_pivot gauge\nmesh nee
     'mesh quad - u_color\n';
 
 function startService() {
-    const p = spawn(bin, [sock, scenes], { stdio: ['pipe', 'pipe', 'ignore'] });
-    return new Promise((resolve) => p.stdout.once('data', () => resolve(p)));
+    const p = spawn(bin, [sock, scenes, '--stdin-clock'], { stdio: ['pipe', 'pipe', 'ignore'] });
+    /* gone, wherever the test is: no tick is waited for any more */
+    p.once('exit', () => { if (service === p) service = null; if (p.ticked) p.ticked(); });
+    return new Promise((resolve) => p.stdout.on('data', (out) => {
+        if (String(out).indexOf('ready') >= 0) {
+            service = p;
+            resolve(p);
+        } else if (p.ticked) {
+            p.ticked();
+        }
+    }));
 }
 
 function track(c) {
@@ -192,6 +226,7 @@ async function main() {
     ok('look: so does blend none', kept(toNone).blend === 'none' && kept(toNone).blend_src === undefined &&
         kept(toNone).blend_dst === undefined);
 
+    service = null;
     svc.kill();
     await new Promise((r) => svc.once('exit', r));
     ok('the service gone: both clients notice', await until(() => eo.gone === 1 && ew.gone === 1, 1000));

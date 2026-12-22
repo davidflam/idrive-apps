@@ -4,6 +4,7 @@
 // Exercise the shipped app against an SDK built from its RHMI description
 // and real socket clients connected to the render, patch and log fakes.
 // Run with node tools/test_page.js.
+const { sleep, until } = require('./fake_time.js');
 const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
@@ -35,25 +36,6 @@ net.connect = (p, ...rest) => realConnect.call(net, SOCKETS[p] || p, ...rest);
 const realRead = fs.readFileSync;
 fs.readFileSync = (p, ...rest) => realRead.call(fs, p === PENDING_PATH ? PENDING : p, ...rest);
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-/* Past the app's press debounce (PRESS_DEDUPE_MS, by Date.now()): the clock is
- * put forward instead of waited out. Timers do not move, so a check that nothing
- * more is sent still sleeps. */
-const realNow = Date.now;
-let clockAhead = 0;
-Date.now = () => realNow() + clockAhead;
-const pastDebounce = () => { clockAhead += 450; return sleep(30); };
-function until(what, check) {
-    const deadline = Date.now() + 2000;
-    return new Promise((resolve, reject) => {
-        const poll = () => {
-            if (check()) resolve();
-            else if (Date.now() > deadline) reject(new Error(`timed out waiting for ${what}`));
-            else setTimeout(poll, 10);
-        };
-        poll();
-    });
-}
 
 /* ---- fake HMI, from the shipped uiDescription ----------------------------- */
 
@@ -547,7 +529,7 @@ async function main() {
         expectPreview(MAIN.wocAaZoom, HINTS.aaStatus);
         card.emit('focus', { value: true });
         expectPreview(MAIN.wocAaCard, HINTS.aaStatus);
-        await pastDebounce();
+        await sleep(450);
         zoom.turn(1);
         await until('a greyed slider turned: back where it was', () => zoom.cells['0:Value'] === 0);
         await sleep(600);
@@ -596,7 +578,7 @@ async function main() {
             assert.strictEqual(card.shown(), 'Turn card: Off', 'at once');
             await until('off', () => render.turnCard === 'off' && card.shown() === 'Turn card: Off' && show.enabled === false);
             assert(!size.visible && !size.enabled);
-            await pastDebounce();
+            await sleep(450);
             byName.wocTurnCardShow.emit('focus', { value: true });
             assert.strictEqual(preview['0:Description'], HINTS.example);
             card.emit('focus', { row: 1 });
@@ -609,10 +591,10 @@ async function main() {
             // The example's 10-second clear would otherwise reach an unrelated settings test.
             clearTimeout(OnlineApp.instance._control._turnCardExample);
             assert.deepStrictEqual(render.maneuvers[0], { cmd: 'maneuver', kind: 'left', distance: '200 m', road: 'Example street' }, 'the example manoeuvre');
-            await pastDebounce();
+            await sleep(450);
             card.pick(2);
             await until('at the top again', () => render.turnCard === 'top' && card.shown() === 'Turn card: At the top' && show.enabled === true);
-            await pastDebounce();
+            await sleep(450);
             card.pick(2);
             await sleep(100);
             assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'turn_card').map((m) => m.mode), ['off', 'bottom', 'top'],
@@ -622,7 +604,7 @@ async function main() {
             render.announce(render.state, render.reason);
             await until('none: a dash, greyed', () => card.shown() === 'Turn card: \u2014' && card.enabled === false && show.enabled === false);
             assert.deepStrictEqual(items(card), ['\u2014', 'Below the arrow', 'At the top']);
-            await pastDebounce();
+            await sleep(450);
             card.pick(1);
             await until('a greyed value list picked: back where it was', () => card.cells.SelectedItem === 0);
             await sleep(100);
@@ -659,7 +641,7 @@ async function main() {
             await until('the iPhone returns', () => phone.visible && !card.visible && !show.visible);
             assert.strictEqual(phone.shown(), 'Turn card: From map app (CarPlay)');
             expectPreview(MAIN.wocTurnCardCp.choices[3]);
-            await pastDebounce();
+            await sleep(450);
             phone.pick(1);
             await until('the overlay takes over', () => render.carplayCard === 0 && render.turnCard === 'bottom' && show.visible && show.enabled);
             assert.deepStrictEqual(fs.readdirSync(images).filter((n) => n.startsWith('preview-')).sort(), [...bundled].sort());
@@ -699,7 +681,7 @@ async function main() {
         assert.deepStrictEqual(render.received, [{ cmd: 'guide', hide: 0 }], 'one guide command');
         assert.ok(render.accRecords.some((r) => r.source === 'speed' && r.v === 1),
             'the iDrive 7 dashboard streams ACC diagnostics independently of settings');
-        await pastDebounce();
+        await sleep(450);
         guide.press();
         await until('ticked again', () => render.hide === 1 && guide.selected === true);
         assert.deepStrictEqual(render.received[1], { cmd: 'guide', hide: 1 });
@@ -710,7 +692,7 @@ async function main() {
         render.announce(render.state, render.reason);
         await until('unavailable', () => guide.enabled === false && guide.selected === false &&
             guide.text === "Hide BMW's turn box");
-        await pastDebounce();
+        await sleep(450);
         guide.press();
         await sleep(100);
         assert.deepStrictEqual(render.received, [], 'no command while unavailable');
@@ -742,7 +724,7 @@ async function main() {
         showOn.pick(3);
         await until('Off, saved without a profile', () => render.cluster === 0 && patch.map.cluster === 0 &&
             JSON.stringify(mapWrites().slice(-1)) === JSON.stringify([{ cmd: 'cluster', on: 0 }]));
-        await pastDebounce();
+        await sleep(450);
         showOn.pick(0);
         await until('the cluster again', () => render.cluster === 1 && patch.map.cluster === 1 && showOn.shown() === 'Show on: Cluster');
         console.log('ok   no driver with own settings: Show on acts with no driver profile read, its writes name none');
@@ -759,7 +741,7 @@ async function main() {
         assert.strictEqual(patch.count('profile'), 0, 'an empty value tells patchd nothing');
         const writesBefore = mapWrites().length;
         render.received.length = 0;
-        await pastDebounce();
+        await sleep(450);
         showOn.pick(1);
         await until('a greyed value list picked: back where it was', () => showOn.shown() === 'Show on: Cluster');
         own.press();
@@ -812,14 +794,14 @@ async function main() {
         await until('kept shown', () => render.hudKeep === 1 && keep.selected === true);
         assert.deepStrictEqual(render.received, [{ cmd: 'hud', hud_keep_shown: '1' }], 'one command to the render');
         await until('saved', () => patch.received.some((m) => m.cmd === 'hud-keep-shown' && m.on === 1) && patch.map.hud_keep_shown === 1);
-        await pastDebounce();
+        await sleep(450);
         keep.press();
         await until('gives way again', () => render.hudKeep === 0 && keep.selected === false && patch.map.hud_keep_shown === 0);
         render.hudKeep = null;   /* a render without the setting */
         render.announce(render.state, render.reason);
         await until('a render without it: greyed, unticked', () => keep.enabled === false && keep.selected === false);
         render.received.length = 0;
-        await pastDebounce();
+        await sleep(450);
         keep.press();
         await until('a greyed checkbox pressed: unticked again', () => keep.selected === false);
         await sleep(100);
@@ -827,7 +809,7 @@ async function main() {
         render.hudKeep = 0;
         render.announce(render.state, render.reason);
         await until('enabled again', () => keep.enabled === true);
-        await pastDebounce();
+        await sleep(450);
         showOn.pick(2);
         await until('both', () => render.cluster === 1 && showOn.shown() === 'Show on: Cluster and HUD (experimental)' &&
             byName.wocGuide.enabled === true);
@@ -844,7 +826,7 @@ async function main() {
         showOn.pick(2);
         await sleep(100);
         assert.deepStrictEqual(render.received, [], 'the choice it has: nothing sent');
-        await pastDebounce();
+        await sleep(450);
         showOn.pick(0);
         await until('the cluster again', () => render.hud === 0 && showOn.shown() === 'Show on: Cluster' && byName.wocHud.text === 'HUD map: Off');
         render.received.length = 0;
@@ -855,7 +837,7 @@ async function main() {
             byName.wocHudCentre.enabled === false && showOn.enabled === true;
         const saves = () => patch.received.filter((m) => /^(cluster|hud)$/.test(m.cmd)).length;
         let saved = saves();
-        await pastDebounce();
+        await sleep(450);
         showOn.pick(3);
         await until('off from the cluster', () => render.cluster === 0 && render.hud === 0 && offShown());
         assert.deepStrictEqual(render.received, [{ cmd: 'cluster', on: '0' }], 'only the cluster off');
@@ -866,18 +848,18 @@ async function main() {
         byName.wocHudLeft.emit('action');
         await sleep(100);
         assert.deepStrictEqual(render.received, [], 'greyed while off: nothing sent');
-        await pastDebounce();
+        await sleep(450);
         showOn.pick(2);
         await until('both from off', () => render.cluster === 1 && render.hud === 1 &&
             showOn.shown() === 'Show on: Cluster and HUD (experimental)' && hudRows().every((e) => e === true) && byName.wocGuide.enabled === true);
         render.received.length = 0;
         saved = saves();
-        await pastDebounce();
+        await sleep(450);
         showOn.pick(3);
         await until('off from both', () => render.cluster === 0 && render.hud === 0 && offShown());
         assert.deepStrictEqual(render.received, [{ cmd: 'cluster', on: '0' }, { cmd: 'hud', on: '0' }], 'both off');
         await until('off from both saved', () => saves() === saved + 2);
-        await pastDebounce();
+        await sleep(450);
         showOn.pick(0);
         await until('the cluster from off', () => render.cluster === 1 && render.hud === 0 && showOn.shown() === 'Show on: Cluster' &&
             byName.wocGuide.enabled === true && /^Cluster map: Showing/.test(byName.wocMap.text));
@@ -887,7 +869,7 @@ async function main() {
         render.announce(render.state, render.reason);
         await until('neither', () => showOn.shown() === 'Show on: Off' && showOn.enabled === true &&
             showOn.cells['1:ItemText'] === 'HUD (experimental)');
-        await pastDebounce();
+        await sleep(450);
         showOn.pick(0);
         await until('the cluster', () => render.cluster === 1 && showOn.shown() === 'Show on: Cluster');
         render.received.length = 0;
@@ -899,7 +881,7 @@ async function main() {
         /* ---- own settings per driver profile ---- */
         sessionUser = 'a1b2c3d4-0000-4000-8000-000000000001';
         await until('driver A: enabled, unticked', () => sync.profile === sessionUser && own.enabled === true && own.selected === false);
-        await pastDebounce();
+        await sleep(450);
         own.ticks.length = 0;
         own.press();
         await until('ticked', () => patch.received.some((m) => m.cmd === 'profile-own' && m.id === sessionUser && m.on === 1) &&
@@ -924,7 +906,7 @@ async function main() {
         patch.active = null;
         patch.map = patch.shared;
         const toldBefore = patch.count('profile');
-        await pastDebounce();
+        await sleep(450);
         showOn.pick(3);
         await until('refused: the render back to the stored settings, A told again and its own on the render', () =>
             patch.count('profile') > toldBefore && patch.current === sessionUser && render.hud === 1 && render.cluster === 0 &&
@@ -935,7 +917,7 @@ async function main() {
         assert.strictEqual(JSON.stringify(patch.shared), shared, 'the shared settings unchanged');
         console.log('ok   a page write patchd refuses (another driver profile in effect): nothing saved, the render back to the ' +
             'stored settings, the profile told again');
-        await pastDebounce();
+        await sleep(450);
         own.press();
         await until('unticked: the shared settings back', () => own.selected === false && own.enabled === true && render.cluster === 1 &&
             render.hud === 0 && showOn.shown() === 'Show on: Cluster');
@@ -1031,12 +1013,12 @@ async function main() {
             byName.wocRestartStatus.visible === true && status.text === 'Status: Patched after restart' && byName.wocRestart.enabled === true);
         console.log('ok   a failed restart: its reason on the restart\'s own line, CarPlay\'s line unchanged, the button back');
         patch.rebootFails = null;
-        await pastDebounce();
+        await sleep(450);
         byName.wocRestart.emit('action');
         await until('rebooted once more', () => patch.reboots === 2);
         await until('restarting on screen', () => byName.wocRestartStatus.text === 'Restart: In progress' && byName.wocRestart.enabled === false &&
             status.text === 'Status: Patched after restart');
-        await pastDebounce();
+        await sleep(450);
         byName.wocRestart.emit('action');
         await sleep(100);
         assert.strictEqual(patch.count('reboot'), 2, 'a greyed button pressed sends nothing');
@@ -1100,10 +1082,10 @@ async function main() {
         patch.setCarplayView({ same_view: 0, dropped: true });
         await until('turned off by the tool: unticked, its line', () => same.selected === false && sameOff.visible === true &&
             sameOff.text === 'Turned off: CarPlay kept disconnecting' && same.text === 'Same Apple Maps view on both screens (from next connection)');
-        await pastDebounce();
+        await sleep(450);
         same.press();
         await until('ticked again: the line gone', () => patch.carplayView.dropped === false && same.selected === true && sameOff.visible === false);
-        await pastDebounce();
+        await sleep(450);
         same.press();
         await until('unticked', () => patch.carplayView.same_view === 0 && same.selected === false);
         patch.setCarplayView({ supported: false, hooks_why: 'x' });
@@ -1291,7 +1273,7 @@ async function main() {
             byName.wocGlprobeResult.enabled === false && byName.wocGlprobe.text === 'Test what RAMSES accepts');
         panelButtons.H.emit('action');
         await until('an unavailable panel test is refused', () => panelTest.mode === 'off');
-        await pastDebounce();
+        await sleep(450);
         panelTest.sceneAvailable = true;
         await until('an older scene service offers only G through K', () =>
             ['G', 'H', 'I', 'J', 'K'].every((mode) => panelButtons[mode].enabled === true) &&
@@ -1317,11 +1299,11 @@ async function main() {
         OnlineApp.instance._renderDiag();
         assert(Object.values(panelButtons).every((button) => button.enabled === false), 'unsafe conditions disable every start button');
         assert.strictEqual(byName.wocPanelTestStop.enabled, true, 'an active test remains stoppable when starts are unavailable');
-        await pastDebounce();
+        await sleep(450);
         byName.wocPanelTestStop.emit('action');
         await until('Stop test stops even when starting is unavailable', () => panelTest.mode === 'off' &&
             byName.wocPanelTestStop.enabled === false);
-        await pastDebounce();
+        await sleep(450);
         panelTest.sceneAvailable = true;
         panelButtons.G.emit('action');
         await until('test G selected', () => panelTest.mode === 'G');
@@ -1344,7 +1326,7 @@ async function main() {
         byName.wocGlprobe.emit('action');
         await until('failed', () => byName.wocGlprobeResult.text === 'Last result: Failed, exit 3' && byName.wocGlprobe.enabled === true);
         render.glprobeFail = null;
-        await pastDebounce();
+        await sleep(450);
         byName.wocGlprobe.emit('action');
         await until('done', () => /^Last result: \d\d:\d\d · 23 of 27 accepted$/.test(byName.wocGlprobeResult.text) &&
             byName.wocGlprobeResult.enabled === true);
@@ -1360,12 +1342,12 @@ async function main() {
         resultState.emit('visible', { visible: true });
         await until('leaving Diagnostics stops the panel test', () => panelTest.mode === 'off');
         render.glprobeHold = true;
-        await pastDebounce();
+        await sleep(450);
         panelButtons.H.emit('action');
         assert.strictEqual(panelTest.mode, 'off', 'late actions cannot reactivate a test off the Diagnostics page');
         byName.wocGlprobe.emit('action');
         await until('testing: the button greyed', () => byName.wocGlprobeResult.text === 'Last result: Testing…' && byName.wocGlprobe.enabled === false);
-        await pastDebounce();
+        await sleep(450);
         byName.wocGlprobe.emit('action');
         await sleep(100);
         assert.strictEqual(render.received.filter((m) => m.cmd === 'glprobe').length, 3, 'no second test while one runs');
@@ -1393,9 +1375,14 @@ async function main() {
         await until('gpu offered, off', () => byName.wocPerfGpu.enabled === true && byName.wocPerfGpu.selected === false &&
             byName.wocPerfGpu.text === 'Reduce on the GPU (experimental)' &&
             byName.wocPerfGpuHint.text === 'Reduces the map on the GPU, not the processor; turns itself off if it fails');
-        await pastDebounce();
+        await sleep(450);
         byName.wocPerfGpu.emit('action');
         await until('gpu on', () => byName.wocPerfGpu.selected === true);
+        /* the HMI may send one press twice: within 400 ms nothing, after it a press */
+        await sleep(300);
+        byName.wocPerfGpu.emit('action');
+        await sleep(50);
+        assert.strictEqual(render.received.filter((m) => m.cmd === 'perf' && m.gpu).length, 1, 'a press sent twice counts once');
         assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'perf' && m.gpu), [{ cmd: 'perf', gpu: '1' }]);
         /* the service turns it off itself: the box unticked, the hint says why */
         render.perf.gpu = 0;
@@ -1411,7 +1398,7 @@ async function main() {
         assert.strictEqual(byName.wocPerfScaleHint.text, '1x sharp · 1.25x · 1.5x · 2x lighter and smoother; press to change');
         const scales = [];
         for (const want of ['1.25x', '1.5x', '2x', '1x']) {
-            await pastDebounce();
+            await sleep(450);
             byName.wocPerfScale.emit('action');
             await until(`resolution ${want}`, () => byName.wocPerfScale.text === `Fixed resolution: ${want}`);
             scales.push(render.perf.scale);
@@ -1432,14 +1419,14 @@ async function main() {
         await until('manual fps', () => byName.wocPerfProfile.enabled && byName.wocPerfProfile.text === 'Profile: 30 fps' &&
             byName.wocPerfProfileHint.text === '20 fps · 24 fps · 25 fps · 30 fps; press to change');
         for (const rate of [20, 24, 25, 30, 20]) {
-            await pastDebounce();
+            await sleep(450);
             byName.wocPerfProfile.emit('action');
             await until('manual rate', () => byName.wocPerfProfile.text === `Profile: ${rate} fps`);
             assert.strictEqual(render.perf.profile, 1);
         }
         for (const size of ['1.1x · 1744×648', '1.25x · 1536×576', '1.5x · 1280×480',
             '1.75x · 1096×408', '2x · 960×360', '1x · 1920×720', '1.1x · 1744×648', '1.25x · 1536×576']) {
-            await pastDebounce();
+            await sleep(450);
             byName.wocPerfScale.emit('action');
             await until(size, () => byName.wocPerfScale.text === `Fixed resolution: ${size}`);
             assert.strictEqual(render.perf.fixed_fps, 20);
@@ -1450,7 +1437,7 @@ async function main() {
             byName.wocPerfScaleHint.text === 'Only with adaptive resolution off' &&
             byName.wocPerfProfileHint.text === 'Quality · Balanced · Performance; press to change');
         for (const want of ['Performance', 'Quality', 'Balanced']) {
-            await pastDebounce();
+            await sleep(450);
             byName.wocPerfProfile.emit('action');
             await until(want, () => byName.wocPerfProfile.text.includes(want));
         }

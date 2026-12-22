@@ -50,7 +50,9 @@ static bool fake_ready(RgbChannel *job)
     return sent;
 }
 
-// The test binary doubles as a worker that corrupts its third result.
+// The test binary doubles as a worker that corrupts its third result, or
+// hangs on it (CRS_FAKE_RGB_HANG). Not by the job's size: the cost model
+// picks that by the time the CPU took.
 static int fake_worker()
 {
     const char *home = std::getenv("HOME"), *cache = std::getenv("XDG_CACHE_HOME");
@@ -65,7 +67,7 @@ static int fake_worker()
         return 1;
     char c;
     for (unsigned i = 0; recv(1, &c, 1, 0) == 1 && c == 'P'; ++i) {
-        if (job->count == 1 || (i == 2 && job->count == 8192)) {
+        if (job->count == 1 || (i == 2 && std::getenv("CRS_FAKE_RGB_HANG"))) {
             sleep(3);
             return 1;
         }
@@ -129,7 +131,7 @@ static std::string counted_worker(std::string *folder)
     FILE *file = std::fopen(script.c_str(), "w");
     assert(file);
     std::fprintf(file, "#!/bin/sh\nprintf x >> '%s/starts'\n", folder->c_str());
-    std::fprintf(file, "export CRS_FAKE_RGB_WORKER=1\nexec '%s'\n", self);
+    std::fprintf(file, "export CRS_FAKE_RGB_WORKER=1 CRS_FAKE_RGB_HANG=1\nexec '%s'\n", self);
     assert(std::fclose(file) == 0 && chmod(script.c_str(), 0700) == 0);
     return script;
 }

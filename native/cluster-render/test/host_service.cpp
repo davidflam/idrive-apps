@@ -10,12 +10,18 @@
  *   steal <target>   the stock HMI maps its content over the target's slot
  *   free <target>    the slot is free again
  *   down / up        the display service goes away / comes back
- *   budget           prints the upload cap */
+ *   budget           prints the upload cap
+ *   tick <ms>        with --stdin-clock: moves the clock on, prints "ticked"
+ *
+ * With --stdin-clock last its clock stands still but for tick: a test then
+ * waits for nothing, and a busy machine moves no deadline. */
 #include <poll.h>
 #include <signal.h>
 #include <unistd.h>
 
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <sstream>
 #include <string>
 
@@ -28,8 +34,11 @@ using namespace crs;
 
 int main(int argc, char **argv)
 {
+    const bool stdin_clock = argc > 2 && !std::strcmp(argv[argc - 1], "--stdin-clock");
+    if (stdin_clock)
+        --argc;
     if (argc != 2 && argc != 3) {
-        std::fprintf(stderr, "usage: host_service SOCKET [SCENE_ROOT]\n");
+        std::fprintf(stderr, "usage: host_service SOCKET [SCENE_ROOT] [--stdin-clock]\n");
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -60,11 +69,24 @@ int main(int argc, char **argv)
     std::printf("ready\n");
     std::fflush(stdout);
     std::string line;
+    int64_t still = cld::now_ms();
+    /* One millisecond on, then all that waits on the sockets, answers to
+     * answers too, before the next. */
+    const auto step = [&]() {
+        ++still;
+        for (int pass = 0, ready = 1; ready > 0 && pass < 64; ++pass) {
+            std::vector<pollfd> fds{{-1, 0, 0}};
+            const size_t first = svc.poll_fds(&fds);
+            ready = poll(fds.data(), fds.size(), 0);
+            port.tick(still);
+            svc.after_poll(fds, first, still);
+        }
+    };
     for (;;) {
         std::vector<pollfd> fds{{0, POLLIN, 0}};
         const size_t first = svc.poll_fds(&fds);
-        poll(fds.data(), fds.size(), svc.timeout_ms(cld::now_ms()));
-        const int64_t now = cld::now_ms();
+        poll(fds.data(), fds.size(), stdin_clock ? -1 : svc.timeout_ms(cld::now_ms()));
+        const int64_t now = stdin_clock ? still : cld::now_ms();
         port.tick(now);
         if (fds[0].revents & (POLLIN | POLLHUP)) {
             char buf[256];
@@ -72,12 +94,19 @@ int main(int argc, char **argv)
             if (n <= 0)
                 break;
             line.append(buf, (size_t)n);
+            bool ticked = false;
             size_t nl;
             while ((nl = line.find('\n')) != std::string::npos) {
                 std::istringstream in(line.substr(0, nl));
                 line.erase(0, nl + 1);
                 std::string cmd, target;
                 in >> cmd >> target;
+                if (cmd == "tick" && stdin_clock) {
+                    for (int ms = std::atoi(target.c_str()); ms > 0; --ms)
+                        step();
+                    std::printf("ticked\n");
+                    ticked = true;
+                }
                 const int t = svc.slots().index(target);
                 if (cmd == "steal" && t >= 0)
                     port.steal(svc.slots().targets()[t]);
@@ -89,6 +118,8 @@ int main(int argc, char **argv)
                     std::printf("budget %llu\n", (unsigned long long)(svc.compositor().governor().cap() / 1024));
                 std::fflush(stdout);
             }
+            if (ticked)
+                continue;   /* the poll before it is out of date */
         }
         svc.after_poll(fds, first, now);
     }

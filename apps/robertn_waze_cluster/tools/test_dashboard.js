@@ -20,6 +20,7 @@
  * on the host, fake display), the real font and text layers drawn on the
  * panel and shown, the heartbeat going.
  */
+const { sleep, until, follow } = require('./fake_time.js');
 const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
@@ -33,21 +34,6 @@ const { FakeRender, FakePatch } = require('./fakes.js');
 
 const RSOCK = `/tmp/woc-dr-${process.pid}.sock`;
 const PSOCK = `/tmp/woc-dp-${process.pid}.sock`;
-
-function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-function until(what, check, ms) {
-    const deadline = Date.now() + (ms || 1500);
-    return new Promise((resolve, reject) => {
-        const poll = () => {
-            if (check()) resolve();
-            else if (Date.now() > deadline) reject(new Error(`timed out waiting for ${what}`));
-            else setTimeout(poll, 10);
-        };
-        poll();
-    });
-}
 
 const tests = [];
 function test(name, fn) {
@@ -796,12 +782,12 @@ test('CoverArt: the head unit\'s covers only, read and made a rounded square; re
     c.want(COVER_DIR + 'a.jpg', 'song 1');
     now += CHECK_MS;
     c.want(COVER_DIR + 'a.jpg', 'song 1');
-    await new Promise((r) => setTimeout(r, 20));
+    await sleep(20);
     assert.strictEqual(reads, 1, 'unchanged: not read again');
     const v1 = c.current().version;
     c.want(COVER_DIR + 'a.jpg', 'song 2');
     assert.strictEqual(c.current(), null, 'another song: none until read');
-    await new Promise((r) => setTimeout(r, 20));
+    await sleep(20);
     assert.ok(c.current() === null && reads === 1, 'the previous song\'s file, not written again: not shown yet');
     now += STALE_MS;
     c.want(COVER_DIR + 'a.jpg', 'song 2');
@@ -821,7 +807,7 @@ test('CoverArt: the head unit\'s covers only, read and made a rounded square; re
     await until('noted', () => notes.some((l) => /missing\.jpg unreadable \(ENOENT\)/.test(l)));
     now += CHECK_MS;
     c.want(COVER_DIR + 'missing.jpg', 'song 3');
-    await new Promise((r) => setTimeout(r, 20));
+    await sleep(20);
     assert.strictEqual(notes.filter((l) => /missing/.test(l)).length, 1, 'noted once');
     files[COVER_DIR + 'bad.jpg'] = Buffer.from('bad');
     c.want(COVER_DIR + 'bad.jpg', 'song 4');
@@ -942,64 +928,64 @@ test('VehicleData: each start its own: stopped, its subscriptions undone and lat
     /* a read goes, a notification comes, then the read answers older: the notification's kept */
     send(50);
     field.reads.shift()(kmh(40));
-    await new Promise((r) => setTimeout(r, 5));
+    await sleep(5);
     assert.strictEqual(Math.round(v.reading('speed').value), 50, 'the read older than the notification dropped');
     /* the poll: one read at a time, a hung one let go after READ_STALE_MS */
     const poll = t.intervals.find((h) => h.ms === vd.SPEED_READ_MS);
     poll.fn();
     poll.fn();
     poll.fn();
-    await new Promise((r) => setTimeout(r, 5));
+    await sleep(5);
     assert.strictEqual(field.reads.length, 1, 'one read at a time');
     now += vd.READ_STALE_MS;
     poll.fn();
-    await new Promise((r) => setTimeout(r, 5));
+    await sleep(5);
     assert.strictEqual(field.reads.length, 2, 'a read unanswered that long no longer holds the next');
     /* the newer read answers first, then the hung one: the hung one's is older, dropped */
     field.reads.pop()(kmh(61));
-    await new Promise((r) => setTimeout(r, 5));
+    await sleep(5);
     assert.strictEqual(Math.round(v.reading('speed').value), 61);
     field.reads.shift()(kmh(60));
-    await new Promise((r) => setTimeout(r, 5));
+    await sleep(5);
     assert.strictEqual(Math.round(v.reading('speed').value), 61, 'the hung read\'s late answer, older than the newer read\'s, dropped');
     poll.fn();
     await until('speed read', () => field.reads.length === 1);
     now += 3001;
     field.reads.shift()(kmh(90));
-    await new Promise((r) => setTimeout(r, 5));
+    await sleep(5);
     assert.ok(!v.fresh('speed', 3000), 'a slow reply cannot refresh an expired speed');
     /* stopped: undone, nothing after it counts */
     v.stop();
-    await new Promise((r) => setTimeout(r, 5));
+    await sleep(5);
     assert.deepStrictEqual(field.unsubscribed, [1], 'its subscription undone');
     assert.ok(t.intervals.length === 0 && t.timeouts.length === 0, 'no timer left');
     /* started again: one subscription, a late answer of the old one dropped */
     poll.fn();
-    await new Promise((r) => setTimeout(r, 5));
+    await sleep(5);
     assert.strictEqual(field.reads.length, 0, 'the old poll reads nothing');
     v.start();
     await until('subscribed again', () => Object.keys(field.subs).length === 1 && field.reads.length === 1);
     field.reads.shift()(kmh(70));
-    await new Promise((r) => setTimeout(r, 5));
+    await sleep(5);
     assert.strictEqual(Math.round(v.reading('speed').value), 70);
     for (let i = 0; i < 5; i++) {
         v.stop();
         v.start();
     }
-    await new Promise((r) => setTimeout(r, 10));
+    await sleep(10);
     assert.strictEqual(Object.keys(field.subs).length, 1, 'started and stopped five times: one subscription');
     assert.strictEqual(t.intervals.filter((h) => h.ms === vd.SPEED_READ_MS).length, 1, 'one poll');
     /* stopped while the service is still coming: nothing subscribed when it comes */
     v.stop();
-    await new Promise((r) => setTimeout(r, 5));
+    await sleep(5);
     let open;
     proxyGate = { p: new Promise((r) => { open = r; }) };
     v._proxies = {};
     v.start();
-    await new Promise((r) => setTimeout(r, 5));
+    await sleep(5);
     v.stop();
     open();
-    await new Promise((r) => setTimeout(r, 10));
+    await sleep(10);
     assert.strictEqual(Object.keys(field.subs).length, 0, 'the late service: no subscription left');
     assert.ok(t.intervals.length === 0, 'and no poll');
 });
@@ -2385,8 +2371,9 @@ async function withHostService(bin) {
     const { spawn } = require('child_process');
     const crSock = `/tmp/woc-crs-${process.pid}.sock`;
     const scenes = fs.mkdtempSync('/tmp/woc-crs-scenes-');
-    const p = spawn(bin, [crSock, scenes], { stdio: ['pipe', 'pipe', 'ignore'] });
+    const p = spawn(bin, [crSock, scenes, '--stdin-clock'], { stdio: ['pipe', 'pipe', 'ignore'] });
     await new Promise((resolve) => p.stdout.once('data', resolve));
+    follow(p);
     const render = new FakeRender(RSOCK);
     render.panelLayout = 'full';
     const patch = new FakePatch(PSOCK);

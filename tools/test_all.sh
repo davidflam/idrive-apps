@@ -20,8 +20,7 @@
 # native/waze-on-cluster/build/installer-tests.result.
 #
 # cluster-render and waze-on-cluster share one pool of as many jobs as CPUs,
-# and the app's tests run alongside. cluster-render's test-quiet, which
-# needs an idle CPU, runs alone after them. The installer tests run
+# and the app's tests run alongside. The installer tests run
 # longest first, two more at once than the CPUs (most of their time is the
 # timeouts they wait out). Exit 0 only when every test passed, a kept
 # failure included.
@@ -65,21 +64,21 @@ SHELL := /bin/bash
 .PHONY: native cluster-render waze-on-cluster
 native: cluster-render waze-on-cluster
 cluster-render:
-	+@s=\$\$SECONDS; \$(MAKE) -C "$CR" test-pool > "$LOGS/\$@.log" 2>&1; echo "\$\$? \$\$((SECONDS - s))" > "$LOGS/\$@.end"
+	+@s=\$\$SECONDS; \$(MAKE) -C "$CR" test > "$LOGS/\$@.log" 2>&1; echo "\$\$? \$\$((SECONDS - s))" > "$LOGS/\$@.end"
 waze-on-cluster:
 	+@s=\$\$SECONDS; { \$(MAKE) -C "$WOC" test-bin && \$(MAKE) -C "$WOC" -k --output-sync=target $CPP_RUNS test-daemon; } > "$LOGS/\$@.log" 2>&1; echo "\$\$? \$\$((SECONDS - s))" > "$LOGS/\$@.end"
 EOF
 make -j"$JOBS" --no-print-directory -f "$LOGS/native.mk" native
-for p in "${APP_PIDS[@]}"; do wait "$p"; done
-q=$(date +%s)
-make -C "$CR" test-quiet > "$LOGS/cluster-render-quiet.log" 2>&1
-echo "$? $(( $(date +%s) - q ))" > "$LOGS/cluster-render-quiet.end"
-for n in cluster-render cluster-render-quiet waze-on-cluster; do
+for n in cluster-render waze-on-cluster; do
     rc=; s=?
     [ -f "$LOGS/$n.end" ] && read -r rc s < "$LOGS/$n.end"
     if [ "$rc" = 0 ]; then r=ok; else r=FAILED; FAILED+=("$n"); fi
     echo "$n: $r, $(oks "$LOGS/$n.log") ok, $s s"
 done
+
+# the dashboard again, on cluster-render's own service, now built; before the
+# installer tests, whose daemons keep short deadlines in real time
+(cd "$APP" && node tools/test_dashboard.js "$CR/build/host/host_service" > "$LOGS/app_test_dashboard_service.log" 2>&1; echo $? > "$LOGS/app_test_dashboard_service.rc")
 
 # ---- the installer tests ----
 INSTALLER_SKIP='^(apps/|docs/|release/|\.github/|native/cluster-render/|native/waze-on-cluster/(src|test|fonts|abi)/)|\.md$'
