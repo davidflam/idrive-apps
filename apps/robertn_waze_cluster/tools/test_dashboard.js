@@ -25,7 +25,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { panelWords, arrivalCharge, WORDS, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP, TRIP_LABEL, TOTAL, TOTAL_WORD_GAP, BELT_X, NERD_LEFT, CHARGE_ICON,
+const { panelWords, arrivalCharge, WORDS, amountText, tyreText, TYRES, TYRE_CAR, TYRE_WARN, turnNearM, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP, TRIP_LABEL, TOTAL, TOTAL_WORD_GAP, BELT_X, NERD_LEFT, CHARGE_ICON,
     PEAK_HOLD_MS, PEAK_FADE_MS, nerdText, NERD_W, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, LABEL, MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_BAR, SONG_POS, SONG_TOTAL, songTime, SONG_RIGHT, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, COVER, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, powerLevel, chargeColor, AMBER, RED, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
@@ -576,6 +576,19 @@ test('stepped band: the trip under the gear, the odometer after the range, the c
     d.stop();
 });
 
+test('a turn stands out from some 12 seconds away', () => {
+    assert.deepStrictEqual([0, 40, 60, 80, 110, 180].map(turnNearM), [150, 150, 200, 275, 375, 500]);
+    assert.deepStrictEqual([undefined, null, NaN].map(turnNearM), [300, 300, 300]);
+});
+
+test('the speed limit is noted, never shown, until its coding is known', () => {
+    const vd = require('../src/vehicle_data.js');
+    const s = vd.SIGNALS.find((x) => x.field === 'displaySpeedLimitAndNoPassingRestriction');
+    assert.ok(s && !s.traceOnly && s.noteMs >= 1000 && s.iface === vd.TRAFFIC_SIGNS);
+    assert.strictEqual(s.decode({ value: 80 }), null);
+    assert.deepStrictEqual(Object.keys(s.shape({ cRCx: 1, aliveCounter: 2, limit: 80 })), ['limit']);
+});
+
 test('the charge on arrival: the route\'s share of the range, rounded down, steady', () => {
     const f = (soc, km, m, prev) => arrivalCharge(soc === null ? null : { value: soc }, km === null ? null : { value: km }, m, prev);
     assert.strictEqual(f(68, 287, 57400, null), 54);
@@ -602,7 +615,7 @@ test('stepped band: with a route, the charge on arrival in the odometer\'s place
     rs.route_m = 57400;
     r.step(500);
     assert.ok(number().visible && word().visible);
-    assert.deepStrictEqual([number().text, word().text, number().color], ['54 %', 'na chegada', [1, 1, 1, 1]]);
+    assert.deepStrictEqual([number().text, word().text, number().color], ['54 %', 'chegada', [1, 1, 1, 1]]);
     vehicle.r.gear = { value: 'P' };
     r.step(500);
     assert.strictEqual(number().text, '54 %', 'parked with a route: still it');
@@ -657,7 +670,8 @@ test('stepped panel: the recovered energy; the tyres in its place as they first 
     const wheel = (p, low) => ({ p, low: low || 0 });
     vehicle.r.tyres = { value: { unit: 'bar', wheels: [wheel(2.7), wheel(2.7), wheel(2.9), wheel(2.9)] } };
     r.step(500);
-    assert.ok(all(back(), false) && all(tyres(), true), 'the first pressures');
+    const warn = () => r.cr.layers[e.warn].visible;
+    assert.ok(all(back(), true) && all(tyres(), true) && !warn(), 'the first pressures, under the energy');
     assert.deepStrictEqual(e.tyres.map((t) => r.at(t).text), ['2,7', '2,7', '2,9', '2,9']);
     r.step(TYRE_INTRO_MS - 1);
     assert.ok(all(tyres(), true));
@@ -665,14 +679,15 @@ test('stepped panel: the recovered energy; the tyres in its place as they first 
     assert.ok(all(back(), true) && all(tyres(), false), 'then the energy again');
     vehicle.r.tyres = { value: { unit: 'bar', wheels: [wheel(2.7), wheel(2.5, 1), wheel(2.9), wheel(2.2, 2)] } };
     r.step(500);
-    assert.ok(all(tyres(), true));
+    assert.ok(all(tyres(), true) && warn());
+    assert.deepStrictEqual(r.cr.layers[e.warn].uniforms.u_red, [1], 'the sign as the worst tyre');
     assert.deepStrictEqual(e.tyres.map((t) => r.at(t).color), [[1, 1, 1, 1], AMBER, [1, 1, 1, 1], RED]);
     assert.deepStrictEqual(r.cr.layers[e.car].uniforms.u_low, [0, 1, 0, 2]);
     r.step(60000);
     assert.ok(all(tyres(), true), 'as long as one is low');
     vehicle.r.tyres = null;
     r.step(500);
-    assert.ok(all(back(), true) && all(tyres(), false));
+    assert.ok(all(back(), true) && all(tyres(), false) && !warn());
     assert.ok(d.live, 'none of them needed for the panel');
     assert.ok(e.tyres.concat(e.number, e.word).every((t) => !d._required.includes(t.ref)));
     d.stop();
@@ -839,14 +854,14 @@ test('the Minimalist layout stays inside the panel and keeps the map corridor op
     assert.ok(['battery', 'range', 'date', 'clock', 'temperature'].every((key) => at(key).y >= BAND.y));
     const car = [CHARGE_ICON, at('battery'), at('range'), TOTAL];
     assert.ok(car.every((r, i) => !i || car[i - 1].x + car[i - 1].w <= r.x), 'charge, range and odometer side by side');
-    const energy = ['consumption', 'consumptionUnit'].map(at).concat(TRIP, TRIP_LABEL, RECOVERED, RECOVERED_LABEL, TYRES, TYRE_CAR);
+    const energy = ['consumption', 'consumptionUnit'].map(at).concat(TRIP, TRIP_LABEL, RECOVERED, RECOVERED_LABEL, TYRES, TYRE_CAR, TYRE_WARN);
     /* under the gear, over the band, clear of the arc and its 14 px fill */
     energy.forEach((r) => {
         assert.ok(r.y >= at('stage').y + at('stage').h && r.y + r.h <= 646, JSON.stringify(r));
         assert.ok(r.x >= 1920 - SIDE_W && r.x + r.w <= 1920 - 160, JSON.stringify(r));
     });
     const apart = (a, b) => a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
-    [energy.slice(0, 6), energy.slice(0, 4).concat(TYRES, TYRE_CAR)].forEach((set) =>
+    [energy].forEach((set) =>
         set.forEach((a, i) => set.slice(i + 1).forEach((b) => assert.ok(apart(a, b), JSON.stringify([a, b])))));
     assert.ok(at('clock').x >= 1457 && at('clock').x + at('clock').w < at('temperature').x,
         'date and time clear the native gear and temperature');
@@ -1754,7 +1769,7 @@ test('stepped instruments: readings fit, music has room and missing charge never
         assert.ok(cr.layers[d._song.bar].visible && d._layout.song.bar.x + d._layout.song.bar.w <= 550);
         assert.strictEqual(d._layout.song.room, 308);
         assert.strictEqual(cr.layers[d._song.title.ref].h, 37);
-        assert.strictEqual(cr.layers[d._song.artist.ref].h, 30);
+        assert.strictEqual(cr.layers[d._song.artist.ref].h, 33);
         const icon = cr.layers[d._bars.range].fs;
         assert.ok(icon.includes('step(u_level,0.195)') && icon.includes('step(u_level,0.095)'), 'the icon at the limits of the number');
         vehicle.r.battery.value = 15;
@@ -2266,7 +2281,7 @@ test('dashboard: the enlarged song row stays in the left fade and never holds th
     assert.ok(layers.every((layer) => layer.x >= 0 && layer.x + layer.w <= SIDE_W && layer.y + layer.h <= 646));
     assert.deepStrictEqual([layers[1].x, layers[1].y, layers[1].w, layers[1].h], [80, 498, 64, 64]);
     assert.deepStrictEqual([layers[3].x, layers[3].y, layers[3].w, layers[3].h], [156, 498, 308, 37]);
-    assert.deepStrictEqual([layers[2].x, layers[2].y, layers[2].w, layers[2].h], [156, 536, 308, 30]);
+    assert.deepStrictEqual([layers[2].x, layers[2].y, layers[2].w, layers[2].h], [156, 536, 308, 33]);
     assert.deepStrictEqual([layers[4].x, layers[4].y, layers[4].w, layers[4].h], [74, 574, 396, 14]);
     assert.ok(layers.every((layer) => layer.visible === false), 'no song: none');
     vehicle.r.song = { value: 'We Can’t Stop\nBoyce Avenue, Bea Miller' };
@@ -2535,7 +2550,7 @@ test('songLayout: the artist above, the title below, each cut to the room; one l
     assert.strictEqual(songLayout(null), null);
     assert.strictEqual(songLayout({ value: 3 }), null);
     assert.deepStrictEqual([SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y], [498, 536, 512]);
-    assert.deepStrictEqual([SONG_TEXT_H, SONG_ARTIST_H], [37, 30]);
+    assert.deepStrictEqual([SONG_TEXT_H, SONG_ARTIST_H], [37, 33]);
     assert.ok(SONG_BOTTOM_Y >= SONG_TOP_Y + SONG_TEXT_H, 'the lines apart');
     assert.ok(SONG_TITLE_X + SONG_ROOM === SONG_RIGHT && SONG_RIGHT <= SIDE_W - 16, 'the lines inside the fade');
     assert.ok(SONG_COVER_R > 0 && SONG_COVER_R <= SONG_COVER / 4);
@@ -2553,7 +2568,7 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, 9 + ITEMS.length + 11 + 4 + 3 + 7,
+        assert.strictEqual(refs.length, 9 + ITEMS.length + 11 + 4 + 3 + 8,
             'the fades, band pieces, charge, every readout, song and its times, trip, odometer and charge on arrival, stats, weekday, cruise control, recovered energy and tyres');
         const songRefs = [d._song.note.ref, d._song.cover, d._song.artist.ref, d._song.title.ref, d._song.bar];
         const readoutRefs = d._required;

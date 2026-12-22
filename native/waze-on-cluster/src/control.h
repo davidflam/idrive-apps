@@ -13,6 +13,8 @@
  *                  The app sends "theme":"minimal" for both full-panel turn cards.
  *                  Legacy classic and premium requests use the same appearance.
  *                  Missing or unknown values keep the stock card for older apps.
+ *                  "turn_near_m":50-2000: from how many metres a turn stands out on the
+ *                  card (turn_card.h TurnNear); 325 without it.
  *                  Optional "stats":"..." carries an app timing summary. At most once per 10 s,
  *                  the tool logs it safely with the largest receive interval since the previous
  *                  report. It is diagnostic and never changes the 2.5 s fail-safe.

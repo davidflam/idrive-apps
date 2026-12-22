@@ -41,15 +41,12 @@ function minimalFs(right, x, height, stepped) {
     // Keep the map visible even at the outer edge. The faster first ramp
     // supports the song and the slower ramp continues behind the gauges.
     const fade = stepped
-        ? '0.72*smoothstep(0.0,160.0,e)+0.22*smoothstep(0.0,550.0,e)'
+        ? '0.93*smoothstep(0.0,near,e)+0.03*smoothstep(0.0,400.0,e)'
         : '0.92*smoothstep(0.0,235.0,e)+0.08*smoothstep(235.0,550.0,e)';
     const edge = right ? 'p.x' : `${SIDE_W}.0-p.x`;
-    // A soft shoulder under the range and song reduces interference
-    // from road labels. Keep it mirrored and clear of the map centre.
-    const contrast = stepped ? `
- float support=smoothstep(275.0,350.0,p.y)*(1.0-smoothstep(565.0,646.0,p.y));
- float weight=smoothstep(0.0,110.0,e)*(1.0-smoothstep(180.0,440.0,e));
- alpha=mix(alpha,0.95,0.46*support*weight);` : '';
+    // Towards the bottom the texts reach nearer the map's middle: the fade
+    // is as dark there within fewer pixels, also over a light map.
+    const reach = stepped ? '\n float near=mix(170.0,56.0,smoothstep(60.0,430.0,p.y));' : '';
     // The arc is 268 px in radius and 458 px long: a thin line, its filled
     // part 14 px thick so that it reads at a glance. From the tick at zero
     // driving fills it upwards and recuperating downwards. A tick marks zero; the
@@ -81,8 +78,8 @@ function minimalFs(right, x, height, stepped) {
 
     return `${PRECISION}varying vec2 v_uv;${uniform}
 ${sideMain(right, x, 0, SIDE_W, height)}
- vec2 p=v_uv*vec2(${SIDE_W}.0,${height}.0);float e=${edge};
- float alpha=${fade};${contrast}
+ vec2 p=v_uv*vec2(${SIDE_W}.0,${height}.0);float e=${edge};${reach}
+ float alpha=${fade};
  vec3 rgb=mix(vec3(0.008,0.032,0.065),vec3(0.0),smoothstep(110.0,520.0,p.y));
  rgb+=vec3(0.015,0.055,0.105)*(1.0-smoothstep(0.0,330.0,e));${power}
  ${blackCore}gl_FragColor=vec4(rgb,alpha);

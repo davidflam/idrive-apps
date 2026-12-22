@@ -16,6 +16,7 @@
  * choice over CarPlay's map and off over Android Auto's, the app's choice
  * kept across a restart and over either map, other values refused or read
  * as off. */
+#include <cmath>
 #include <unistd.h>
 
 #include <cstdio>
@@ -448,9 +449,26 @@ static void large_test()
     ok("themes: centre compact card remains unchanged", centre == small);
     {
         for (const char *t : {"0 m", "250 m", "300 m", "0,3 km", "0.2 km", "1000 ft", "0.2 mi", "300 yd", "50\xc2\xa0m"})
-            ok("near: within about 300 m", turn_card_near(t));
-        for (const char *t : {"", "m", "250", "350 m", "0,4 km", "1,2 km", "3 km", "0.3 mi", "1100 ft", "250 metros", "1.2.3 m"})
-            ok("near: farther, or no distance it knows", !turn_card_near(t));
+            ok("near: a distance in metres", turn_card_metres(t) >= 0 && turn_card_metres(t) <= TurnNear::kDefaultM);
+        for (const char *t : {"", "m", "250", "250 metros", "1.2.3 m"})
+            ok("near: no distance it knows", turn_card_metres(t) < 0);
+        ok("near: 1,2 km is 1200 m", std::fabs(turn_card_metres("1,2 km") - 1200) < 0.01);
+        {
+            TurnNear n;
+            Maneuver a = m;
+            a.kind = Maneuver::Right;
+            a.road = "R. A";
+            auto at = [&](const char *d, unsigned near_m) { a.distance = d; return n.update(a, near_m); };
+            ok("near: by the distance the app sets", !at("400 m", 375) && at("350 m", 375));
+            ok("near: braking for the turn keeps it", at("300 m", 150) && at("200 m", 150));
+            ok("near: no distance at the turn keeps it", at("", 150));
+            ok("near: the same turn far again", !at("350 m", 150));
+            ok("near: a faster car reaches it from farther", at("350 m", 375));
+            a.road = "R. B";
+            ok("near: another turn starts afresh", !at("600 m", 375));
+            a.kind = Maneuver::Straight;
+            ok("near: never straight on", !at("50 m", 375));
+        }
         Maneuver t = m;
         t.kind = Maneuver::Left;
         t.road = "Rua Augusta";
@@ -461,19 +479,12 @@ static void large_test()
             const size_t tile = ((size_t)(h - 8) * kTurnCardLargeW + (compact ? 10 : 14)) * 4, rim = (kTurnCardLargeW + 300) * 4;
             auto bright = [](const std::vector<uint8_t> &px, size_t at) { return px[at] == 76 && px[at + 1] == 213 && px[at + 2] == 255; };
             std::vector<uint8_t> px;
-            t.distance = "250 m";
-            render_turn_card(t, &px, compact, true, 100, TurnCardTheme::Minimal);
+            render_turn_card(t, &px, compact, true, 100, TurnCardTheme::Minimal, true);
             ok("near: the arrow on a bright tile, the plate outlined", bright(px, tile) && bright(px, rim));
-            t.distance = "1,2 km";
             render_turn_card(t, &px, compact, true, 100, TurnCardTheme::Minimal);
             ok("near: not from afar", !bright(px, tile) && !bright(px, rim));
-            t.distance = "250 m";
-            t.kind = Maneuver::Straight;
-            render_turn_card(t, &px, compact, true, 100, TurnCardTheme::Minimal);
-            ok("near: not for straight on", !bright(px, tile) && !bright(px, rim));
-            t.kind = Maneuver::Left;
             std::vector<uint8_t> near_original;
-            render_turn_card(t, &near_original, compact, true, 100, TurnCardTheme::Original);
+            render_turn_card(t, &near_original, compact, true, 100, TurnCardTheme::Original, true);
             ok("near: the original card stays as it was", !bright(near_original, tile) && !bright(near_original, rim));
         }
     }

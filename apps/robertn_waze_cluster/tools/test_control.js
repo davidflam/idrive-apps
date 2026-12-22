@@ -97,10 +97,12 @@ test('the segmented bottom band goes with every normal live dashboard, whatever 
     c.render.send = (m) => messages.push(m);
     ['panelLayout', 'setPanelLayout', 'theme', 'setTheme'].forEach((k) => assert.strictEqual(typeof c[k], 'undefined'));
     c.sendDash(true, '1,2,3,4', undefined, 'original');
+    c.sendDash(true, '', undefined, 'original', undefined, 275);
     c.sendDash(true, '', undefined, 'original', 'O');
     c.sendDash(false, '', undefined, 'original');
     assert.deepStrictEqual(messages, [
         { cmd: 'dash', live: '1', cover: '1,2,3,4', panel_layout: 'stepped' },
+        { cmd: 'dash', live: '1', panel_layout: 'stepped', turn_near_m: '275' },
         { cmd: 'dash', live: '1', panel_probe: 'O' },
         { cmd: 'dash', live: '0' }
     ]);

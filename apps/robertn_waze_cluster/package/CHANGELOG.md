@@ -6,9 +6,17 @@ The full-screen iDrive 7 map is easier to read at a glance. Its small words
 are lighter, the trip's distance and consumption larger, and the charge
 expected on arrival nearly as large as the charge now. The filled part of the power
 arc is twice as thick, and driving now fills it upwards and recuperating
-downwards. The energy recovered shows only in P. A turn within
-about 300 m stands out on the turn card: the arrow on a bright tile, the
-distance in its colour and the card outlined.
+downwards. The energy recovered shows only in P. A turn about 12 seconds
+away (150 to 500 m, by the speed) stands out on the turn card: the arrow on
+a bright tile, the distance in its colour and the card outlined.
+
+The sides are darker behind the readouts, so street names and a light map no
+longer show through them. The gear is smaller and the trip clear of the arc.
+A low tyre shows a warning sign and larger pressures, and a low charge
+colours the range too. The song's artist and times are larger.
+
+The app also records, without showing it, the speed limit the car sends, to
+learn how it is coded.
 
 **Map performance** now has only the map's frame rate and the statistics.
 The map is always sent in its native resolution: the fixed and adaptive

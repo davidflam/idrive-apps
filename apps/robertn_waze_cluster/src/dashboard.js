@@ -71,10 +71,10 @@ const BAND_IN = 72;
  * 2026-12-11, with the texts at y 668: the P's foot about 4 px higher than
  * the digits', its top about 8 px higher, the P about 32 px high). */
 const BAND_TEXT_H = 38, BAND_TEXT_Y = 664;
-/* The date column starts 13 px after the cluster's own gear. Keep
+/* The date starts 13 px after the cluster's own gear. Keep
  * the time on the same baseline as the temperature with either band. */
-const WEEKDAY = { x: 1458, y: 652, w: 146, h: 29 };
-const DATE = { x: WEEKDAY.x, y: 682, w: WEEKDAY.w, h: 27 };
+const WEEKDAY = { x: 1457, y: 651, w: 149, h: 31 };
+const DATE = { x: 1458, y: 682, w: 146, h: 27 };
 /* 00:00 needs 102.37 px in Inter Small. Keep the right edge at 1710. */
 const CLOCK = { x: 1606, y: BAND_TEXT_Y, w: 104, h: 37 };
 const TEMPERATURE = { x: 1920 - BAND_IN - 124, y: BAND_TEXT_Y, w: 124, h: BAND_TEXT_H };
@@ -83,15 +83,15 @@ const CONS_UNIT = 'kWh/100km';
  * (tools/make_dash_font.py) */
 const footOf = (y, h) => y + (h + 0.74 * h) / 2;
 const SONG = { x: 80, y: 498 };
-const SONG_COVER = 64, SONG_COVER_R = 10, SONG_TEXT_H = 37, SONG_ARTIST_H = 30;
+const SONG_COVER = 64, SONG_COVER_R = 10, SONG_TEXT_H = 37, SONG_ARTIST_H = 33;
 const SONG_NOTE = '\u266a', SONG_NOTE_H = 40;
 const SONG_TOP_Y = SONG.y, SONG_BOTTOM_Y = SONG.y + 38, SONG_ONE_Y = SONG.y + 14;
 const SONG_TITLE_X = SONG.x + SONG_COVER + 12, SONG_RIGHT = 464;
 const SONG_ROOM = SONG_RIGHT - SONG_TITLE_X;
-const SONG_DIM = [1, 1, 1, 0.6];
+const SONG_DIM = [1, 1, 1, 0.78];
 const SONG_BAR = rect(SONG.x - 6, SONG.y + 76, SONG_RIGHT - SONG.x + 12, 14);
 /* Under the bar's ends: the time played and the song's length. */
-const SONG_POS = rect(SONG.x, 588, 130, 26), SONG_TOTAL = rect(SONG_RIGHT - 130, 588, 130, 26);
+const SONG_POS = rect(SONG.x, 588, 130, 33), SONG_TOTAL = rect(SONG_RIGHT - 130, 588, 130, 33);
 const MUSIC = { x: SONG.x, y: SONG.y, titleX: SONG_TITLE_X, room: SONG_ROOM,
     title: SONG_TOP_Y, artist: SONG_BOTTOM_Y, one: SONG_ONE_Y, h: SONG_TEXT_H, artistH: SONG_ARTIST_H, bar: SONG_BAR };
 /* The odometer in the band's middle: "ODO", small and dim, then the km
@@ -482,19 +482,27 @@ const glsl3 = (c) => `vec3(${c.slice(0, 3).map((x) => x.toFixed(2)).join(',')})`
  * odometer, or with a route the charge expected on arrival. The
  * band's middle stays free for the turn card (the map service's "band"). */
 const CHARGE_ICON = rect(82, 667, 54, 28);
-const TRIP = rect(1370, 469, 182, 40), TRIP_LABEL = rect(1564, 478, 144, 31);
-const CONS = rect(1370, 517, 182, 40), CONS_LABEL = rect(1564, 530, 160, 26);
-const RECOVERED = rect(1370, 565, 182, 40), RECOVERED_LABEL = rect(1564, 574, 144, 31);
+const TRIP = rect(1392, 404, 182, 40), TRIP_LABEL = rect(1586, 411, 150, 33);
+const CONS = rect(1392, 452, 182, 40), CONS_LABEL = rect(1586, 461, 166, 30);
+const RECOVERED = rect(1392, 500, 182, 40), RECOVERED_LABEL = rect(1586, 507, 150, 33);
 /* the odometer after the range, smaller to end clear of the belt warning */
-const TOTAL = rect(392, 669, 130, 28), TOTAL_WORD_GAP = 8, BELT_X = 588;
+const TOTAL = rect(392, 666, 150, 33), TOTAL_WORD_GAP = 8, BELT_X = 588;
 /* the charge expected on arrival, nearly as large as the charge now */
-const ARRIVAL = rect(398, 665, 100, 34), ARRIVAL_WORD_Y = 671, ARRIVAL_WORD_H = 26;
+const ARRIVAL = rect(398, 665, 100, 34), ARRIVAL_WORD_Y = 667, ARRIVAL_WORD_H = 33;
 /* the performance statistics, between the song and the band */
-const NERD_LEFT = rect(74, 614, 440, 30);
-/* the tyres, in the recovered energy's place: the car from above, a
- * pressure beside each wheel */
-const TYRE_CAR = rect(1598, 563, 44, 72);
-const TYRES = [rect(1494, 563, 98, 34), rect(1648, 563, 98, 34), rect(1494, 601, 98, 34), rect(1648, 601, 98, 34)];
+const NERD_LEFT = rect(74, 621, 440, 25);
+/* the tyres, under the trip and below the arc's end: the car from above, a
+ * pressure beside each wheel and, while one is low, a warning sign */
+const TYRE_CAR = rect(1594, 552, 52, 86);
+const TYRES = [rect(1508, 551, 78, 42), rect(1654, 551, 98, 42), rect(1508, 597, 78, 42), rect(1654, 597, 98, 42)];
+const TYRE_WARN = rect(1450, 570, 56, 50);
+/* a triangle with round corners and a "!", amber, or red with u_red 1 */
+const TYRE_WARN_FS = 'precision mediump float;varying vec2 v_uv;uniform float u_red;' +
+    'float seg(vec2 p,vec2 a,vec2 b){vec2 d=b-a;return length(p-a-d*clamp(dot(p-a,d)/dot(d,d),0.0,1.0));}' +
+    'void main(){vec2 p=v_uv*vec2(56.0,50.0);vec2 a=vec2(28.0,6.0),b=vec2(51.0,44.0),c=vec2(5.0,44.0);' +
+    'float d=min(seg(p,a,b),min(seg(p,b,c),seg(p,c,a)))-2.5;' +
+    'd=min(d,seg(p,vec2(28.0,20.0),vec2(28.0,30.0))-2.5);d=min(d,length(p-vec2(28.0,37.5))-2.7);' +
+    `gl_FragColor=vec4(mix(${glsl3(AMBER)},${glsl3(RED)},u_red),clamp(0.5-d,0.0,1.0));}`;
 /* Shown this long when the first pressures come, then only while one is low. */
 const TYRE_INTRO_MS = 10000;
 const TYRE_CAR_FS = 'precision mediump float;varying vec2 v_uv;uniform vec4 u_low;' +
@@ -510,18 +518,18 @@ const TYRE_CAR_FS = 'precision mediump float;varying vec2 v_uv;uniform vec4 u_lo
 
 /* The panel's words, as the weekday: English where a language has none. */
 const WORDS = {
-    pt: ['viagem', 'odo', 'recuperados', 'na chegada'],
-    en: ['trip', 'odo', 'recovered', 'on arrival'],
-    de: ['Fahrt', 'odo', 'rekuperiert', 'am Ziel'],
-    es: ['viaje', 'odo', 'recuperados', 'al llegar'],
-    fr: ['trajet', 'odo', 'récupérés', 'à l’arrivée'],
-    it: ['viaggio', 'odo', 'recuperati', 'all’arrivo']
+    pt: ['viagem', 'odo', 'recuperados', 'chegada'],
+    en: ['trip', 'odo', 'recovered', 'arrival'],
+    de: ['Fahrt', 'odo', 'rekuperiert', 'Ziel'],
+    es: ['viaje', 'odo', 'recuperados', 'llegada'],
+    fr: ['trajet', 'odo', 'récupérés', 'arrivée'],
+    it: ['viaggio', 'odo', 'recuperati', 'arrivo']
 };
 function panelWords(lang) {
     return WORDS[String(lang).split('-')[0]] || WORDS.en;
 }
 
-/* "24,6 km" or "1,8 kWh": one decimal, whole from 1000 on; '' with none. */
+/* "24,6 km" or "1,8 kWh": one decimal, whole from 100 on; '' with none. */
 /* The charge on reaching the destination, %: the car's own range says how
  * far the charge goes, so the route takes its share of it. Rounded down, and
  * 0 for a route longer than the range; previous stands until the value is a
@@ -539,14 +547,21 @@ function amountText(r, unit, mark) {
     if (!r || typeof r.value !== 'number' || !isFinite(r.value) || r.value < 0) {
         return '';
     }
-    const t = r.value >= 999.95 ? String(Math.round(r.value)) : r.value.toFixed(1);
+    const t = r.value >= 99.95 ? String(Math.round(r.value)) : r.value.toFixed(1);
     return t.replace('.', mark === ',' ? ',' : '.') + ' ' + unit;
+}
+
+function turnNearM(kmh) {
+    if (typeof kmh !== 'number' || !isFinite(kmh)) return 300;
+    return Math.min(TURN_NEAR_MAX_M, Math.max(TURN_NEAR_MIN_M, Math.round(kmh / 3.6 * TURN_NEAR_S / 25) * 25));
 }
 
 /* One tyre's pressure ({ p, low }) in the car's unit: "2,7" bar, "39" psi. */
 function tyreText(w, unit, mark) {
     return w.p === null ? '--' : unit === 'bar' ? w.p.toFixed(1).replace('.', mark === ',' ? ',' : '.') : String(Math.round(w.p));
 }
+
+const TURN_NEAR_S = 12, TURN_NEAR_MIN_M = 150, TURN_NEAR_MAX_M = 500;
 
 function instruments(stepped) {
     const items = [
@@ -557,7 +572,8 @@ function instruments(stepped) {
             color: (v, shown) => (shown ? Math.round(shown.kw) < 0 : powerRegen(v.reading('power'), v.reading('powerKw'))) ? REGEN : WHITE },
         { key: 'powerUnit', font: 'small', rect: stepped ? rect(1580, 272, 80, 32) : rect(1535, 277, 80, 30),
             text: (v, shown) => shown.kw === null ? ' ' : 'kW', color: () => LABEL },
-        { key: 'range', font: 'small', align: 'left', rect: rect(256, 663, 126, 36), text: (v) => rangeText(v.reading('range')) },
+        { key: 'range', font: 'small', align: 'left', rect: rect(256, 663, 126, 36), text: (v) => rangeText(v.reading('range')),
+            color: (v) => chargeColor(v.reading('battery')) },
         { key: 'battery', font: 'small', align: 'left', rect: rect(148, 663, 102, 36), text: (v) => batteryText(v.reading('battery')),
             color: (v) => chargeColor(v.reading('battery')) },
         { key: 'consumption', font: 'small', align: 'right', rect: stepped ? CONS : rect(382, 663, 76, 36),
@@ -568,7 +584,7 @@ function instruments(stepped) {
         { key: 'clock', font: 'small', align: 'right', rect: CLOCK, text: (v, shown) => shown.clock.time },
         { key: 'temperature', font: 'small', align: 'right', rect: TEMPERATURE, text: (v) => temperatureText(v.reading('temperature')) },
         // Under the power, or beside the iX3 mask in the parked tests.
-        { key: 'stage', font: 'small', rect: stepped ? rect(1560, 352, 120, 96)
+        { key: 'stage', font: 'small', rect: stepped ? rect(1560, 316, 120, 72)
             : rect(IX3_MASK.x + IX3_MASK.w + 36, IX3_MASK.y + (IX3_MASK.h - 68) / 2, 96, 68),
             text: (v) => stageOf(v.reading('gear')) || '-',
             color: (v) => STAGE_COLORS[stageOf(v.reading('gear'))] || WHITE }
@@ -584,7 +600,7 @@ const BATTERY_FS = 'precision mediump float;varying vec2 v_uv;uniform float u_le
     'float tip=step(49.0,p.x)*step(q.y,6.0);float fill=step(d,-3.0)*step(p.x,4.0+40.0*u_level);' +
     `float low=step(0.0,u_level)*step(u_level,${(CHARGE_LOW - 0.005).toFixed(3)});` +
     `vec3 warn=mix(${glsl3(AMBER)},${glsl3(RED)},step(u_level,${(CHARGE_VERY_LOW - 0.005).toFixed(3)}));` +
-    'gl_FragColor=vec4(mix(mix(vec3(0.78),vec3(0.3,0.78,1.0),fill),warn,low),max(fill,max(tip,outline)));}';
+    'gl_FragColor=vec4(mix(mix(vec3(0.78),vec3(0.92),fill),warn,low),max(fill,max(tip,outline)));}';
 
 // Drives use the stepped layout; only the parked tests take the other.
 function panelLayout(stepped = true) {
@@ -654,7 +670,7 @@ class Dashboard {
         this._odo = null;       /* the odometer's layers: { label, number, value, x, shown } */
         this._nerd = null;      /* stats for nerds in its place, or under the song: { text, value, shown } */
         this._way = null;       /* the trip and the odometer: { trip, total, key } */
-        this._energy = null;    /* the recovered energy and, in its place, the tyres */
+        this._energy = null;    /* the recovered energy and the tyres */
         this._tyresAt = null;   /* when the first pressures were shown */
         this._peaks = null;     /* the arc's recent peaks: { drive, regen: { kw, at }, key } */
         this._colors = {};      /* item key -> its colour as last set */
@@ -918,7 +934,7 @@ class Dashboard {
         if (live || this.live) {
             try {
                 const accepted = this._control.sendDash(live, live ? COVER_TEXT : '',
-                    live ? this._stats.heartbeat(this._now()) : undefined, this.theme());
+                    live ? this._stats.heartbeat(this._now()) : undefined, this.theme(), undefined, live ? this._turnNear() : undefined);
                 if (accepted === false) sent = false;
                 else if (live) this._heartbeatAt = this._now();
             } catch (e) {
@@ -933,6 +949,13 @@ class Dashboard {
         this.live = live;
         this._why = why;
         return sent;
+    }
+
+    /* From how far a turn stands out on the turn card, in metres: some 12
+     * seconds at the speed now, in steps of 25. */
+    _turnNear() {
+        const r = this._vehicle.reading('speed');
+        return turnNearM(r && r.value);
     }
 
     /* The song's pill: its text and width from the reading now, shown
@@ -1134,8 +1157,8 @@ class Dashboard {
         });
     }
 
-    /* In P the energy recovered this trip; the tyres in its place when their
-     * first pressures come and while one is low. In P only: under way the block
+    /* In P the energy recovered this trip; under it the tyres when their first
+     * pressures come and while one is low, then with a warning. In P only: under way the block
      * keeps what is read at a glance. Never throws. */
     _writeEnergy(shown) {
         const e = this._energy;
@@ -1148,8 +1171,9 @@ class Dashboard {
             if (tyres && this._shown && this._tyresAt === null) this._tyresAt = now;
             const tyresOn = !!this._shown && !!tyres &&
                 (tyres.wheels.some((w) => w.low > 0) || (this._tyresAt !== null && now - this._tyresAt < TYRE_INTRO_MS));
+            const worst = tyresOn ? Math.max(...tyres.wheels.map((w) => w.low)) : 0;
             const back = amountText(this._vehicle.reading('recovered'), 'kWh', shown.decimal);
-            const backOn = !!this._shown && !tyresOn && !!back && stageOf(this._vehicle.reading('gear')) === 'P';
+            const backOn = !!this._shown && !!back && stageOf(this._vehicle.reading('gear')) === 'P';
             if (backOn) {
                 const word = panelWords(shown.language)[2];
                 if (back !== e.back) {
@@ -1170,6 +1194,7 @@ class Dashboard {
                         e.tyres[i].color(w.low > 1 ? RED : w.low ? AMBER : WHITE);
                     });
                     this._cr.uniform(e.car, 'u_low', tyres.wheels.map((w) => w.low));
+                    if (worst) this._cr.uniform(e.warn, 'u_red', [worst > 1 ? 1 : 0]);
                 }
             }
             if (backOn !== e.backOn) {
@@ -1179,6 +1204,10 @@ class Dashboard {
             if (tyresOn !== e.tyresOn) {
                 e.tyresOn = tyresOn;
                 e.tyres.map((t) => t.ref).concat(e.car).forEach((ref) => this._cr.set(ref, { visible: tyresOn }));
+            }
+            if (!!worst !== e.warnOn) {
+                e.warnOn = !!worst;
+                this._cr.set(e.warn, { visible: e.warnOn });
             }
         } catch (err) {
             /* never worth the readouts */
@@ -1578,7 +1607,8 @@ class Dashboard {
                     Object.assign({ align: 'left', maxGlyphs: 16, color: LABEL }, over, RECOVERED_LABEL)),
                 tyres: TYRES.map((r, i) => small(r, i % 2 ? 'left' : 'right', WHITE)),
                 car: cr.effect(Object.assign({ fs: TYRE_CAR_FS }, over, TYRE_CAR)),
-                back: null, said: null, key: null, backOn: false, tyresOn: false
+                warn: cr.effect(Object.assign({ fs: TYRE_WARN_FS }, over, TYRE_WARN)),
+                back: null, said: null, key: null, backOn: false, tyresOn: false, warnOn: false
             };
             cr.uniform(this._energy.car, 'u_low', [0, 0, 0, 0]);
         } catch (e) {
@@ -1651,7 +1681,7 @@ class Dashboard {
     }
 }
 
-module.exports = { panelWords, WORDS, arrivalCharge, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP, TRIP_LABEL, CONS, CONS_LABEL, ARRIVAL, TOTAL, TOTAL_WORD_GAP, BELT_X, NERD_LEFT, CHARGE_ICON,
+module.exports = { panelWords, WORDS, arrivalCharge, amountText, tyreText, TYRES, TYRE_CAR, TYRE_WARN, turnNearM, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP, TRIP_LABEL, CONS, CONS_LABEL, ARRIVAL, TOTAL, TOTAL_WORD_GAP, BELT_X, NERD_LEFT, CHARGE_ICON,
     PEAK_HOLD_MS, PEAK_FADE_MS, nerdText, NERD_W, NERD_Y, NERD_H, songVisual, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, MODE, MODE_COLORS, modeText, odometerText, ODO_MID, ODO_GAP, ODO_LABEL, ODO_LABEL_H, ODO_LABEL_Y,
     SONG_BAR, SONG_POS, SONG_TOTAL, songTime, SONG_RIGHT, songBarFs, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R,
     SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth,

@@ -72,8 +72,8 @@ test('Minimalist contrast stays mirrored at the panel edges and out of the navig
     assert.deepStrictEqual([left.x, left.w, rightFade.x, rightFade.w], [0, SIDE_W, PANEL.w - SIDE_W, SIDE_W]);
     assert.strictEqual(left.x + left.w, PANEL.w - rightFade.x, 'equal mirrored widths');
     for (const fade of [left, rightFade]) {
-        assert.match(fade.fs, /float support=smoothstep\(275\.0,350\.0,p\.y\)/);
-        assert.match(fade.fs, /float weight=smoothstep\(0\.0,110\.0,e\)/);
+        assert.match(fade.fs, /float near=mix\(170\.0,56\.0,smoothstep\(60\.0,430\.0,p\.y\)\);/);
+        assert.match(fade.fs, /float alpha=0\.93\*smoothstep\(0\.0,near,e\)\+0\.03\*smoothstep\(0\.0,400\.0,e\);/);
     }
 });
 

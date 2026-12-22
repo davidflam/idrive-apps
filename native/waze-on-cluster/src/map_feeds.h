@@ -118,6 +118,8 @@ public:
     /* The card's size, 75-150 (%), around its top or bottom edge. */
     void set_turn_card_size(unsigned pct);
     void set_maneuver(const Maneuver &m);
+    /* From how many metres a turn stands out on the card (TurnNear). */
+    void set_turn_near(unsigned metres);
     const Maneuver &maneuver() const { return maneuver_; }
 
     /* For poll(): each feed's renderer socket and scale-worker wakeup fd, appended. */
@@ -203,6 +205,9 @@ private:
     TurnCardSetting::Mode card_sent_mode_ = TurnCardSetting::Off;
     bool card_sent_large_ = false;
     unsigned card_size_pct_ = 100;
+    unsigned turn_near_m_ = TurnNear::kDefaultM;
+    TurnNear turn_near_;
+    bool card_near_ = false;
     Maneuver maneuver_;
     std::vector<uint8_t> card_;
 };

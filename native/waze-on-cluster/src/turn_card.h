@@ -14,8 +14,8 @@
  * distance and road side by side on one line, the segment at its end. The arrows are drawn as BMW's own are: a heavy white way to go, the roads not
  * taken grey, a right-hand kind the mirror of its left-hand one. The text
  * is antialiased Roboto (card_font.h), accents and all; a line that does
- * not fit ends in an ellipsis. On the full panel's card a turn within about
- * 300 m stands out: its arrow dark on a bright tile, the distance in the
+ * not fit ends in an ellipsis. On the full panel's card a near turn
+ * (TurnNear) stands out: its arrow dark on a bright tile, the distance in the
  * tile's colour and the plate outlined in it. */
 #ifndef WOC_TURN_CARD_H
 #define WOC_TURN_CARD_H
@@ -98,9 +98,25 @@ bool turn_card_theme(const std::string &name, TurnCardTheme *out);
  * false for another name. */
 bool maneuver_kind(const std::string &name, Maneuver::Kind *out);
 
-/* Whether a distance as shown ("250 m", "0,3 km", "900 ft") is within about
- * 300 m; false for one that names no unit it knows. */
-bool turn_card_near(const std::string &distance);
+/* A distance as shown ("250 m", "0,3 km", "900 ft") in metres; -1 for one
+ * that names no unit it knows. */
+double turn_card_metres(const std::string &distance);
+
+/* Whether the turn shown is near enough to stand out: within near_m, which
+ * the app sets by the car's speed (the dash command's turn_near_m). Once near
+ * it stays so, though the car brakes for it and near_m shrinks, until
+ * another manoeuvre comes or the distance grows by more than 100 m. */
+class TurnNear {
+public:
+    static const unsigned kDefaultM = 325;   /* an app that says none: 0.2 mi and 1000 ft too */
+    bool update(const Maneuver &m, unsigned near_m);
+
+private:
+    Maneuver::Kind kind_ = Maneuver::None;
+    std::string road_;
+    bool near_ = false;
+    double least_ = 0;
+};
 
 /* The card's size: kTurnCardW x kTurnCardH, compact kTurnCardCompactH
  * high; large, the kTurnCardLarge ones. Above 125%, the centre-map card's
@@ -110,9 +126,10 @@ void turn_card_size(bool compact, bool large, unsigned size_pct, unsigned *w, un
 
 /* The card for m as w * h * 4 bytes of RGBA (turn_card_size); compact, all
  * on one line; large, drawn with the 1.4-times fonts and geometry. Returns
- * its actual texture width. */
+ * its actual texture width. near: the turn stands out, on the themed large
+ * card only. */
 unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compact = false, bool large = false,
-                          unsigned size_pct = 100, TurnCardTheme theme = TurnCardTheme::Original);
+                          unsigned size_pct = 100, TurnCardTheme theme = TurnCardTheme::Original, bool near = false);
 
 }  // namespace woc
 

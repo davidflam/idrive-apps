@@ -177,7 +177,8 @@ trip data. Both use the large fonts in `turn_card.h`. The Minimalist
 overlay reserves space for the time left only when available.
 A street name without a distance uses the middle of the upper card.
 The arrow and the time left retain a shaded background at both ends.
-Within about 300 m of a turn the arrow is dark on a bright tile, the
+Near a turn (`turn_near_m` in the app's `dash` command, some 12 seconds at
+the speed now; 325 m without it) the arrow is dark on a bright tile, the
 distance takes the tile's colour and the card is outlined; going straight
 on does not change it.
 **In the bottom band** puts

@@ -146,7 +146,8 @@
         "1"
       ],
       "attributes": {
-        "displayDriverAssistanceLongitudinal": "s"
+        "displayDriverAssistanceLongitudinal": "s",
+        "displaySpeedLimitAndNoPassingRestriction": "s"
       }
     },
     "de.bmw.infotainment.vehicle.CDS": "*",

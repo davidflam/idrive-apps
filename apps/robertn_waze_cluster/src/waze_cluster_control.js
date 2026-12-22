@@ -634,7 +634,7 @@ class WazeClusterControl extends EventEmitter {
     /* The readouts over the map on screen or gone (the render's "dash"),
      * with what of the panel they hide whole ("x,y,w,h;...", dashboard.js
      * COVER) while on screen. */
-    sendDash(live, cover, stats, theme, panelProbe) {
+    sendDash(live, cover, stats, theme, panelProbe, turnNearM) {
         const m = { cmd: 'dash', live: live ? '1' : '0' };
         if (live && panelProbe)
             m.panel_probe = panelProbe;
@@ -647,6 +647,9 @@ class WazeClusterControl extends EventEmitter {
         // The map ends above the cluster's own gear, mode and belt light.
         if (live && !panelProbe)
             m.panel_layout = 'stepped';
+        // How near a turn stands out on the turn card, by the speed now.
+        if (live && turnNearM)
+            m.turn_near_m = String(turnNearM);
         return this.render.send(m);
     }
 

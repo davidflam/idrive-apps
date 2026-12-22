@@ -423,7 +423,7 @@ bool turn_card_theme(const std::string &name, TurnCardTheme *out)
     return false;
 }
 
-bool turn_card_near(const std::string &distance)
+double turn_card_metres(const std::string &distance)
 {
     double v = 0, scale = 1;
     size_t i = 0;
@@ -441,14 +441,37 @@ bool turn_card_near(const std::string &distance)
             break;
     }
     if (!digit)
-        return false;
+        return -1;
     /* a plain or a no-break space before the unit, or none */
     while (i < distance.size() && (distance[i] == ' ' || distance[i] == '\xc2' || distance[i] == '\xa0'))
         i++;
     const std::string unit = distance.substr(i);
     const double m = unit == "m" ? 1 : unit == "km" ? 1000 : unit == "ft" ? 0.3048 : unit == "yd" ? 0.9144
                      : unit == "mi" ? 1609.344 : 0;
-    return m > 0 && v / scale * m <= 325;   /* 0.2 mi and 1000 ft too */
+    return m > 0 ? v / scale * m : -1;
+}
+
+bool TurnNear::update(const Maneuver &m, unsigned near_m)
+{
+    if (m.kind != kind_ || m.road != road_) {
+        kind_ = m.kind;
+        road_ = m.road;
+        near_ = false;
+    }
+    /* straight on asks nothing of the driver */
+    if (kind_ == Maneuver::None || kind_ == Maneuver::Straight)
+        return near_ = false;
+    const double d = turn_card_metres(m.distance);
+    if (d < 0)
+        return near_;
+    if (near_ && d > least_ + 100)
+        near_ = false;
+    if (!near_ && d <= near_m) {
+        near_ = true;
+        least_ = d;
+    }
+    least_ = std::min(least_, d);
+    return near_;
 }
 
 void turn_card_size(bool compact, bool large, unsigned size_pct, unsigned *w, unsigned *h)
@@ -458,7 +481,7 @@ void turn_card_size(bool compact, bool large, unsigned size_pct, unsigned *w, un
 }
 
 unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool compact, bool large, unsigned size_pct,
-                          TurnCardTheme theme)
+                          TurnCardTheme theme, bool near)
 {
     unsigned w, h;
     turn_card_size(compact, large, size_pct, &w, &h);
@@ -474,8 +497,7 @@ unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool co
      * top and 504x48 compact geometries remain unchanged, preserving the
      * phone's negotiated safe area and the y=624 instrument band. */
     const bool themed = large && theme == TurnCardTheme::Minimal;
-    /* A turn close by. Straight on asks nothing of the driver. */
-    const bool near = themed && m.kind != Maneuver::Straight && turn_card_near(m.distance);
+    near = near && themed;
     /* the plate: dark, a little see-through, its corners rounded */
     const float rad = S(compact ? 10 : 12);
     for (int y = 0; y < (int)h; y++)

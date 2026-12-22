@@ -166,13 +166,13 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   the right with the current gear below it: P red, R orange, N white,
   D green, B blue.
   Under the gear is this trip, since the head unit started: the distance
-  driven, the average consumption and, in P, the energy recovered while
+  driven (whole from 100 km), the average consumption and, in P, the energy recovered while
   driving (in green, once the power's scale is learned). The left end of the bottom band
   shows the battery icon, charge percentage, estimated range and, in P,
   the odometer. With a CarPlay or Android Auto route that says its length,
   the charge expected **on arrival** takes the odometer's place in any
   gear: the charge less the route's share of the estimated range,
-  amber below 20% and red below 10%, nearly as large as the charge now. Its middle is empty unless the turn card is there. The map remains visible through
+  amber below 20% and red below 10%, nearly as large as the charge now. A low charge colours the range too. Its middle is empty unless the turn card is there. The map remains visible through
   both fades, with extra shading behind the lower instruments and music.
   A **Continuous** band saved by an older version is ignored. With a map
   service too old to leave the gear visible, the map stays in the centre
@@ -225,9 +225,9 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   on, appear under the song. The weekday, date, time and outside
   temperature appear at the right.
 
-  The four tyre pressures, in the car's unit, appear in the
-  recovered energy's place, in any gear, for 10 seconds when the car first sends them, and for as
-  long as one is low: amber under 93% of the pressure the car asks for, red
+  The four tyre pressures, in the car's unit, appear under
+  the trip, in any gear, for 10 seconds when the car first sends them, and for as
+  long as one is low, then with a warning sign: amber under 93% of the pressure the car asks for, red
   under 85%. This reads the car's tyre monitor as the Redline app does, and
   shows the right pressures on an iX3. With no pressures, nothing appears.
 

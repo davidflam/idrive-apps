@@ -689,6 +689,7 @@ const XAD_SPEED = 'de.bmw.dass.driverassistanceapplications.StatusDisplayXADAndS
 const TRAFFIC_SIGNS = 'de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl';
 /* what the driver assistance sends: noted on each change, at most this often */
 const ASSIST_NOTE_MS = 5000;
+const LIMIT_NOTE_MS = 2000;
 /* the cruise control's candidates: each change, at most once a second */
 const ACC_NOTE_MS = 1000;
 /* the car's total distance (the odometer), both in the iX3's interfaces
@@ -953,6 +954,11 @@ const SIGNALS = [
         decode: () => null, traceOnly: true, logFirst: true, noteMs: ASSIST_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: XAD_SPEED, instance: '1', field: 'statusDisplaySpeed', reading: 'assistSpeed',
         decode: () => null, traceOnly: true, logFirst: true, noteMs: ACC_NOTE_MS, noteLen: 600, shape: shapeOf },
+    /* the speed limit the car's own cluster shows, as the camera and the
+     * navigation have it: noted only, to learn how it is coded. Never shown
+     * until that is confirmed on the road. */
+    { iface: TRAFFIC_SIGNS, instance: '1', field: 'displaySpeedLimitAndNoPassingRestriction', reading: 'speedLimit',
+        decode: () => null, logFirst: true, noteMs: LIMIT_NOTE_MS, noteLen: 1000, shape: accShape },
     /* what the cluster shows of the longitudinal assistance (the set speed,
      * maybe): noted only, to find the cruise control's set speed */
     { iface: TRAFFIC_SIGNS, instance: '1', field: 'displayDriverAssistanceLongitudinal', reading: 'assistLongitudinal',

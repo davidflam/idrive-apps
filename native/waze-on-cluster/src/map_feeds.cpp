@@ -276,6 +276,17 @@ void MapFeeds::set_maneuver(const Maneuver &m)
     if (m == maneuver_)
         return;
     maneuver_ = m;
+    card_near_ = turn_near_.update(m, turn_near_m_);
+    send_card();
+}
+
+void MapFeeds::set_turn_near(unsigned metres)
+{
+    turn_near_m_ = metres;
+    const bool near = turn_near_.update(maneuver_, metres);
+    if (near == card_near_)
+        return;
+    card_near_ = near;
     send_card();
 }
 
@@ -311,7 +322,7 @@ void MapFeeds::send_card()
     const unsigned pct = mode == TurnCardSetting::Band && large ? 100 : card_size_pct_;
     unsigned w, h;
     turn_card_size(compact, large, pct, &w, &h);
-    render_turn_card(maneuver_, &card_, compact, large, pct, card_theme_);
+    render_turn_card(maneuver_, &card_, compact, large, pct, card_theme_, card_near_);
     cluster_->set_card(&card_, w, h, mode, pct);
 }
 

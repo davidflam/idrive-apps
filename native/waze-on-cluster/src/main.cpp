@@ -307,6 +307,9 @@ public:
             if (tv != msg.end() && !turn_card_theme(tv->second, &theme))
                 log_warn("dash: unknown theme %s; using original", tv->second.c_str());
             feeds_->set_turn_card_theme(theme);
+            auto near = msg.find("turn_near_m");
+            const long near_m = near != msg.end() ? std::strtol(near->second.c_str(), nullptr, 10) : 0;
+            feeds_->set_turn_near(near_m >= 50 && near_m <= 2000 ? (unsigned)near_m : TurnNear::kDefaultM);
             if (live) {
                 dash_stats_.live(now);
                 dash_at_ = now;
