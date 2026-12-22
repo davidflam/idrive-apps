@@ -303,12 +303,26 @@ test('consumption: this drive\'s average from eDrive\'s power over the distance,
     const v = new vd.VehicleData({ someip: fakeSomeip({}), now: () => clock,
         edrive: { poll() {}, soc: () => null, range: () => null, power: () => ({ value: 18, at: clock }) } });
     v._readings.consumption = { value: 12.3, at: 0 };
-    assert.strictEqual(v.reading('consumption').value, 12.3, "the BC's until this drive has 0.5 km");
+    assert.strictEqual(v.reading('consumption'), null, "none until this drive has 0.5 km, not the BC's");
     for (let i = 0; i <= 120; i++, clock += 500) {
         v._put(vd.SIGNALS.find((s) => s.reading === 'speed'), { speedVehicleCentreOfGravity: 36 * 64 });
         v.poll(true);
     }
     assert.strictEqual(v.reading('consumption').value, 50, "this drive's from eDrive");
+    /* without eDrive's power: the BC's, from 0.5 km on too */
+    clock = 0;
+    const bc = new vd.VehicleData({ someip: fakeSomeip({}), now: () => clock });
+    bc._readings.consumption = { value: 12.3, at: 0 };
+    const drive = (steps) => {
+        for (let i = 0; i < steps; i++, clock += 500) {
+            bc._put(vd.SIGNALS.find((s) => s.reading === 'speed'), { speedVehicleCentreOfGravity: 36 * 64 });
+            bc.poll(true);
+        }
+    };
+    drive(100);
+    assert.strictEqual(bc.reading('consumption'), null);
+    drive(2);
+    assert.strictEqual(bc.reading('consumption').value, 12.3);
 });
 
 test('trip: the distance needs only the speed; the recovered energy only while moving, none without a power reading', () => {

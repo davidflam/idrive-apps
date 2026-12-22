@@ -208,7 +208,7 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   for missing charge. The battery icon
   indicates the charge level. Icon and percentage turn amber below 20%
   and red below 10%. Average consumption
-  comes from eDrive or the trip computer. The performance statistics, when
+  comes from eDrive or the trip computer, `--` for a drive's first 500 m. The performance statistics, when
   on, appear under the song. The weekday, date, time and outside
   temperature appear at the right.
 

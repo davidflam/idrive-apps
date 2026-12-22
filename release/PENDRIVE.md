@@ -19,7 +19,9 @@ copie os dois arquivos para `release/out/`, pois essa pasta é ignorada pelo Git
 
 As linhas são alternativas para uma mesma atualização. A receita incrementa
 o último número de cada componente recompilado e copia os demais pacotes
-byte a byte. Se houver dúvida sobre dependências nativas, use `completo`.
+byte a byte. Se o branch já trouxe uma versão oficial maior que a do ZIP
+(por exemplo, 0.20.0 depois de 0.19.210), a contagem segue dela (0.20.1),
+para a Store não oferecer a oficial no lugar. Se houver dúvida sobre dependências nativas, use `completo`.
 Se o carro já tiver uma versão superior, localize primeiro o ZIP correspondente.
 
 O número de partida vem do catálogo do pen-drive. Por exemplo, o manifesto do

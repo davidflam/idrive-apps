@@ -39,8 +39,18 @@ versions = {c['id']: c['version'] for c in old['components']}
 assert old['schema'] == 2 and len(old['components']) == 3
 assert set(versions) == {'robertn_waze_cluster', 'waze-on-cluster', 'cluster-render'}
 assert versions['robertn_waze_cluster'] == sys.argv[2]
+# An official release merged since then may be ahead of the last ZIP: the
+# Store offers the higher version, so count from there.
+number = lambda v: tuple(map(int, v.split('.')))
+tree = {i: json.loads(Path(p).read_text())['version'] for i, p in {
+    'robertn_waze_cluster': 'apps/robertn_waze_cluster/package/package.json',
+    'waze-on-cluster': 'native/waze-on-cluster/component.json',
+    'cluster-render': 'native/cluster-render/component.json'}.items()}
+for key in versions:
+    if key not in sys.argv[3:] and number(tree[key]) > number(versions[key]):
+        sys.exit(f'{key} {versions[key]} ficou atrás da versão oficial {tree[key]}. Use o escopo completo.')
 for key in sys.argv[3:]:
-    series, patch = versions[key].rsplit('.', 1)
+    series, patch = max(versions[key], tree[key], key=number).rsplit('.', 1)
     versions[key] = series + '.' + str(int(patch) + 1)
 target = Path(sys.argv[1]).with_name('pendrive-' + versions['robertn_waze_cluster'] + '-mapa-cluster-inteiro-teste.zip')
 if any(Path(str(target) + suffix).exists() for suffix in ('', '.sha256', '.commit')):

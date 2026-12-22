@@ -46,7 +46,8 @@
  *   consumption  this drive's average, kWh/100 km: the battery's power as
  *                the eDrive app shares it (reading('powerKw')) over the
  *                distance, both summed each poll() while fresh (TripEnergy),
- *                from TRIP_MIN_KM on; else
+ *                from TRIP_MIN_KM on, none before: the board computer's
+ *                is another trip's. Without eDrive's power, from there on
  *                de.bmw.infotainment.KombiIF (instance 1)
  *                statusBordcomputerAverage.consumptionAverage1BC1: the
  *                board computer's average consumption of the trip (the
@@ -1017,7 +1018,8 @@ class VehicleData extends EventEmitter {
         }
         if (name === 'consumption') {
             const avg = this._trip.average();
-            return avg !== null ? { value: avg, at: this._now() } : this._readings.consumption || null;
+            if (avg !== null) return { value: avg, at: this._now() };
+            return this._trip.back === null && this._trip.driven >= TRIP_MIN_KM ? this._readings.consumption || null : null;
         }
         if (name === 'tripKm') {
             return { value: this._trip.driven, at: this._now() };
