@@ -78,7 +78,6 @@ const CONS_UNIT = 'kWh/100km';
 /* the digits' foot: centred in the line, CAP_SHARE (0.74) of it high
  * (tools/make_dash_font.py) */
 const footOf = (y, h) => y + (h + 0.74 * h) / 2;
-const POWER_BAR_MIN = -50, POWER_BAR_MAX = 100;
 const SONG = { x: 80, y: 498 };
 const SONG_COVER = 64, SONG_COVER_R = 10, SONG_TEXT_H = 37, SONG_ARTIST_H = 30;
 const SONG_NOTE = '\u266a', SONG_NOTE_H = 40;
@@ -276,18 +275,32 @@ const rangeBarFs = (w, h) => stripHead(w, h) +
     'float filled=u_level<0.0?0.0:clamp(e-u+0.5,0.0,1.0);' +
     'c=mix(c,vec4(blue(clamp(u/max(e,1.0),0.0,1.0)),1.0),filled);' + stripTail;
 // Power arc, with zero a third of the way along and -1 for missing data.
+// Each side ends at the iX3's peak on a logarithmic scale: about as much
+// detail as before in normal driving, and room left for a hard acceleration.
+const ARC_ZERO = 1 / 3, ARC_DRIVE_KNEE = 40, ARC_REGEN_KNEE = 20;
 function powerLevel(k) {
     if (typeof k !== 'number' || !isFinite(k)) {
         return -1;
     }
-    const c = Math.min(POWER_BAR_MAX, Math.max(POWER_BAR_MIN, k));
-    return Math.round((c - POWER_BAR_MIN) / (POWER_BAR_MAX - POWER_BAR_MIN) * 1000) / 1000;
+    const share = (kw, peak, knee) => Math.log(1 + Math.min(kw, peak) / knee) / Math.log(1 + peak / knee);
+    const level = k < 0 ? ARC_ZERO * (1 - share(-k, POWER_REGEN_KW, ARC_REGEN_KNEE))
+        : ARC_ZERO + (1 - ARC_ZERO) * share(k, POWER_DRIVE_KW, ARC_DRIVE_KNEE);
+    return Math.round(level * 1000) / 1000;
 }
 
 /* How far the range's bar is filled: the battery's charge, 0-1; -1 with
  * none. */
 function rangeLevel(r) {
     return r && typeof r.value === 'number' && r.value >= 0 && r.value <= 100 ? Math.round(r.value) / 100 : -1;
+}
+
+/* The charge below 20 % in amber and below 10 % in red, its icon
+ * (BATTERY_FS) and number alike; white from 20 % up and with none. */
+const CHARGE_LOW = 0.2, CHARGE_VERY_LOW = 0.1;
+const AMBER = [1, 0.72, 0.2, 1], RED = STAGE_COLORS.P;
+function chargeColor(r) {
+    const level = rangeLevel(r);
+    return level < 0 || level >= CHARGE_LOW ? WHITE : level < CHARGE_VERY_LOW ? RED : AMBER;
 }
 
 /* Test P's full band: faint at its top, black from a third of the way down, as the
@@ -459,7 +472,8 @@ function instruments(stepped) {
         { key: 'powerUnit', font: 'small', rect: stepped ? rect(1580, 272, 80, 32) : rect(1535, 277, 80, 30),
             text: (v, shown) => shown.kw === null ? ' ' : 'kW', color: () => LABEL },
         { key: 'range', font: 'small', align: 'left', rect: rect(256, 663, 126, 36), text: (v) => rangeText(v.reading('range')) },
-        { key: 'battery', font: 'small', align: 'left', rect: rect(148, 663, 102, 36), text: (v) => batteryText(v.reading('battery')) },
+        { key: 'battery', font: 'small', align: 'left', rect: rect(148, 663, 102, 36), text: (v) => batteryText(v.reading('battery')),
+            color: (v) => chargeColor(v.reading('battery')) },
         { key: 'consumption', font: 'small', align: 'right', rect: rect(382, 663, 76, 36),
             text: (v, d) => consumptionText(v.reading('consumption'), d.decimal) },
         { key: 'consumptionUnit', font: 'small', align: 'left', rect: rect(466, 675, 118, 21),
@@ -477,11 +491,15 @@ function instruments(stepped) {
 }
 
 const ITEMS = instruments(true);
+const glsl3 = (c) => `vec3(${c.slice(0, 3).map((x) => x.toFixed(2)).join(',')})`;
+// Half a percent below each limit: u_level holds whole percents.
 const BATTERY_FS = 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
     'void main(){vec2 p=v_uv*vec2(54.0,28.0);vec2 q=abs(p-vec2(24.0,14.0));' +
     'float d=max(q.x-23.0,q.y-13.0);float outline=1.0-smoothstep(0.6,1.6,abs(d));' +
     'float tip=step(49.0,p.x)*step(q.y,6.0);float fill=step(d,-3.0)*step(p.x,4.0+40.0*u_level);' +
-    'gl_FragColor=vec4(mix(vec3(0.78),vec3(0.3,0.78,1.0),fill),max(fill,max(tip,outline)));}';
+    `float low=step(0.0,u_level)*step(u_level,${(CHARGE_LOW - 0.005).toFixed(3)});` +
+    `vec3 warn=mix(${glsl3(AMBER)},${glsl3(RED)},step(u_level,${(CHARGE_VERY_LOW - 0.005).toFixed(3)}));` +
+    'gl_FragColor=vec4(mix(mix(vec3(0.78),vec3(0.3,0.78,1.0),fill),warn,low),max(fill,max(tip,outline)));}';
 
 // Drives use the stepped layout; only the parked tests take the other.
 function panelLayout(stepped = true) {
@@ -1373,6 +1391,6 @@ module.exports = { nerdText, NERD_W, NERD_Y, NERD_H, songVisual, accShown, ACC_X
     SONG_BAR, SONG_RIGHT, songBarFs, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R,
     SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth,
     Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BEZEL, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, rangeBarFs,
-    powerLevel, BIG_CHARS,
+    powerLevel, chargeColor, AMBER, RED, BIG_CHARS,
     speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark,
     POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN, LABEL };

@@ -173,8 +173,9 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   Power comes from eDrive when available. Otherwise the app estimates
   it from the eDRIVE needle and the iX3's peak power (210 kW driving,
   134 kW recuperating). The estimate may be off in other vehicles.
-  Negative values appear in green. The arc spans −50 to 100 kW, with
-  the indicator held at the nearer end outside that range. While visible,
+  Negative values appear in green. The arc spans −134 to 210 kW, zero a
+  third of the way along. Its scale is logarithmic: small values keep
+  their detail and the peaks still fit. While visible,
   the app checks power every 100 ms. The number and arc use a weighted
   average of the last three display samples (1:2:1). When power changes
   direction the display passes through zero. The renderer interpolates
@@ -195,7 +196,8 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   app supplies the high-voltage battery charge and estimated range.
   Without that data the panel uses the car's range and displays `-- %`
   for missing charge. The battery icon in the bottom band
-  indicates the charge level. Average consumption
+  indicates the charge level. Icon and percentage turn amber below 20%
+  and red below 10%. Average consumption
   comes from eDrive or the trip computer. The centre shows the odometer
   or performance statistics. The weekday, date, time and outside
   temperature appear at the right.

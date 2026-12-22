@@ -7,6 +7,9 @@ Song titles and artists are larger, with more contrast behind the
 estimated range. The top and bottom turn cards make more room for
 the street name.
 Draw the power arc on graphics chips that calculate at reduced precision.
+The arc now reaches the iX3's peaks, 210 kW driving and 134 kW
+recuperating, and keeps its detail in normal driving. The battery icon
+and percentage turn amber below 20% and red below 10%.
 
 The full-screen iDrive 7 map leaves the cluster's own gear, driving mode
 and belt warning visible at the bottom. Battery charge and range appear

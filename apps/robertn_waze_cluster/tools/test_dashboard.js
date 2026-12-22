@@ -24,7 +24,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { nerdText, NERD_W, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, LABEL, MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_BAR, SONG_RIGHT, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, COVER, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, powerLevel, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { nerdText, NERD_W, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, LABEL, MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_BAR, SONG_RIGHT, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, COVER, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, powerLevel, chargeColor, AMBER, RED, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -64,13 +64,23 @@ test('charge level accepts only percentages from zero through one hundred', () =
     assert.strictEqual(rangeLevel({ value: '87' }), -1);
 });
 
-test('power level keeps the eDrive scale from minus fifty through one hundred kW', () => {
+test('the charge turns amber below 20 % and red below 10 %, number and icon at the same percent', () => {
+    const at = (value) => chargeColor({ value });
+    [100, 20, 19.5].forEach((v) => assert.deepStrictEqual(at(v), [1, 1, 1, 1], String(v)));
+    [19.4, 19, 10, 9.5].forEach((v) => assert.strictEqual(at(v), AMBER, String(v)));
+    [9.4, 9, 0].forEach((v) => assert.strictEqual(at(v), RED, String(v)));
+    [null, { value: 140 }].forEach((r) => assert.deepStrictEqual(chargeColor(r), [1, 1, 1, 1], 'no charge, no warning'));
+});
+
+test('the power arc reaches the peaks of the car and keeps its detail in normal driving', () => {
     assert.strictEqual(powerLevel(0), 0.333);
-    assert.strictEqual(powerLevel(-50), 0);
-    assert.strictEqual(powerLevel(-90), 0, 'clamped');
-    assert.strictEqual(powerLevel(100), 1);
-    assert.strictEqual(powerLevel(210), 1, 'clamped');
-    assert.strictEqual(powerLevel(25), 0.5);
+    assert.strictEqual(powerLevel(-POWER_REGEN_KW), 0);
+    assert.strictEqual(powerLevel(-200), 0, 'clamped');
+    assert.strictEqual(powerLevel(POWER_DRIVE_KW), 1);
+    assert.strictEqual(powerLevel(300), 1, 'clamped');
+    for (let kw = -POWER_REGEN_KW; kw < POWER_DRIVE_KW; kw++) assert.ok(powerLevel(kw + 1) > powerLevel(kw), String(kw));
+    for (const kw of [10, 25, 35]) assert.ok(Math.abs(powerLevel(kw) - (kw + 50) / 150) < 0.03, `${kw} kW near where it was`);
+    assert.ok(powerLevel(100) < 0.8, 'room above 100 kW');
     assert.strictEqual(powerLevel(null), -1);
 });
 
@@ -1332,8 +1342,14 @@ test('stepped instruments: readings fit, music has room and missing charge never
         assert.strictEqual(d._layout.song.room, 308);
         assert.strictEqual(cr.layers[d._song.title.ref].h, 37);
         assert.strictEqual(cr.layers[d._song.artist.ref].h, 30);
+        const icon = cr.layers[d._bars.range].fs;
+        assert.ok(icon.includes('step(u_level,0.195)') && icon.includes('step(u_level,0.095)'), 'the icon at the limits of the number');
+        vehicle.r.battery.value = 15;
+        d.tick();
+        assert.deepStrictEqual(cr.layers[d._texts.battery.ref].color, AMBER);
         vehicle.r.battery.value = 0;
         d.tick();
+        assert.deepStrictEqual(cr.layers[d._texts.battery.ref].color, RED);
         assert.strictEqual(cr.layers[d._texts.battery.ref].text, '0 %');
         assert.deepStrictEqual(cr.layers[d._bars.range].uniforms.u_level, [0]);
         delete vehicle.r.battery;
@@ -2213,7 +2229,7 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         assert.deepStrictEqual(pbar.uniforms.u_level, [-1], 'the power bar empty with no power');
         vehicle.r.powerKw = { value: -25 };
         d.tick();
-        assert.deepStrictEqual(pbar.uniforms.u_level, [0.167], 'recuperating 25 kW: left of 0');
+        assert.deepStrictEqual(pbar.uniforms.u_level, [powerLevel(-25)], 'recuperating 25 kW: left of 0');
         delete vehicle.r.powerKw;
         d.tick();
         assert.deepStrictEqual(['speed', 'speedUnit', 'temperature', 'range', 'battery'].map((k) => byKey(k).text),
