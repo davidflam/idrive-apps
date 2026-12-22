@@ -2,9 +2,9 @@
 // Copyright (C) 2026 Robert Nisipeanu
 /**
  * Minimalist instruments for the 1920x720 full-panel map. Speed, ACC
- * and music sit on the left, the trip and the odometer under them in the band,
- * clear of the belt warning. Power, the gear, battery, range, consumption and
- * recovered energy sit on the right; the tyres take the last one's place as
+ * and music sit on the left, the battery, range and odometer under them in the
+ * band, clear of the belt warning. Power, the gear and this trip's distance,
+ * consumption and recovered energy sit on the right; the tyres take the last one's place as
  * their first pressures come and while one is low. The band's middle is free
  * for the turn card.
  * The segmented band leaves the cluster's own gear and mode visible: covering
@@ -465,14 +465,17 @@ const SPEED_ITEM = { key: 'speed', font: 'big', rect: rect(102, 179, 356, 178),
 
 const glsl3 = (c) => `vec3(${c.slice(0, 3).map((x) => x.toFixed(2)).join(',')})`;
 
-/* On the stepped panel each side has a subject: the way covered on the left
- * (the speed, the trip and the odometer), energy on the right, the charge,
- * range and average under the power and the gear, inside the arc. The band's
- * middle stays free for the turn card (the map service's "band"). */
-const CHARGE_ICON = rect(82, 667, 54, 28), ENERGY_ICON = rect(1440, 471, 54, 28);
+/* On the stepped panel the block under the gear, inside the arc, is this
+ * trip's: the distance, the average consumption and the energy recovered.
+ * The band's left is the car's: the charge, the range and the odometer. The
+ * band's middle stays free for the turn card (the map service's "band"). */
+const CHARGE_ICON = rect(82, 667, 54, 28);
+const TRIP = rect(1390, 467, 190, 36), TRIP_LABEL = rect(1592, 475, 112, 26);
 const RECOVERED = rect(1390, 547, 190, 36), RECOVERED_LABEL = rect(1592, 555, 112, 26);
-/* the trip and the odometer: from TRIP_X, each number and its word */
-const TRIP_X = 82, TRIP_RIGHT = 588, TRIP_WORD_GAP = 10, TRIP_GAP = 22;
+/* the odometer after the range, smaller to end clear of the belt warning */
+const TOTAL = rect(392, 669, 130, 28), TOTAL_WORD_GAP = 8, BELT_X = 588;
+/* the performance statistics, between the song and the band */
+const NERD_LEFT = rect(74, 606, 440, 30);
 /* the tyres, in the recovered energy's place: the car from above, a
  * pressure beside each wheel */
 const TYRE_CAR = rect(1598, 563, 44, 72);
@@ -526,8 +529,8 @@ function instruments(stepped) {
             color: (v, shown) => (shown ? Math.round(shown.kw) < 0 : powerRegen(v.reading('power'), v.reading('powerKw'))) ? REGEN : WHITE },
         { key: 'powerUnit', font: 'small', rect: stepped ? rect(1580, 272, 80, 32) : rect(1535, 277, 80, 30),
             text: (v, shown) => shown.kw === null ? ' ' : 'kW', color: () => LABEL },
-        { key: 'range', font: 'small', align: 'left', rect: stepped ? rect(1610, 467, 126, 36) : rect(256, 663, 126, 36), text: (v) => rangeText(v.reading('range')) },
-        { key: 'battery', font: 'small', align: 'left', rect: stepped ? rect(1502, 467, 102, 36) : rect(148, 663, 102, 36), text: (v) => batteryText(v.reading('battery')),
+        { key: 'range', font: 'small', align: 'left', rect: rect(256, 663, 126, 36), text: (v) => rangeText(v.reading('range')) },
+        { key: 'battery', font: 'small', align: 'left', rect: rect(148, 663, 102, 36), text: (v) => batteryText(v.reading('battery')),
             color: (v) => chargeColor(v.reading('battery')) },
         { key: 'consumption', font: 'small', align: 'right', rect: stepped ? rect(1504, 507, 76, 36) : rect(382, 663, 76, 36),
             text: (v, d) => consumptionText(v.reading('consumption'), d.decimal) },
@@ -621,8 +624,8 @@ class Dashboard {
         this._song = null;      /* the song's layers: { note, title, artist, cover, bar }, its layout as last set, shown */
         this._acc = null;       /* the cruise control's layers: { icon, speed, unit, key, shown } */
         this._odo = null;       /* the odometer's layers: { label, number, value, x, shown } */
-        this._nerd = null;      /* stats for nerds in its place: { text, value, shown } */
-        this._way = null;       /* the trip and the odometer in the band: { trip, total, key, on } */
+        this._nerd = null;      /* stats for nerds in its place, or under the song: { text, value, shown } */
+        this._way = null;       /* the trip and the odometer: { trip, total, key } */
         this._energy = null;    /* the recovered energy and, in its place, the tyres */
         this._tyresAt = null;   /* when the first pressures were shown */
         this._peaks = null;     /* the arc's recent peaks: { drive, regen: { kw, at }, key } */
@@ -1025,7 +1028,7 @@ class Dashboard {
                 }
             }
             if (this._way) {
-                this._writeWay(!!nerd, mark);
+                this._writeWay(mark);
                 return;
             }
             /* the odometer, or none while the stats take its place */
@@ -1055,28 +1058,27 @@ class Dashboard {
         }
     }
 
-    /* The trip and the odometer from the band's left, each number with its
-     * word after it; none while the stats take their place. */
-    _writeWay(nerd, mark) {
+    /* The distance driven this trip, under the gear, and the odometer in the
+     * band, each with its word. */
+    _writeWay(mark) {
         const w = this._way, v = this._vehicle;
         const words = panelWords(this._language());
-        const texts = nerd ? ['', ''] : [amountText(v.reading('tripKm'), 'km', mark), odometerText(v.reading('odometer'), mark)];
+        const texts = [amountText(v.reading('tripKm'), 'km', mark), odometerText(v.reading('odometer'), mark)];
         const key = texts.concat(words).join('|');
         if (key !== w.key) {
             w.key = key;
-            let x = TRIP_X;
             [w.trip, w.total].forEach((p, i) => {
                 if (!texts[i]) return;
                 p.number.set(texts[i]);
                 p.word.set(words[i]);
-                const place = (ref, text, font, h) => {
-                    const width = Math.ceil(font.measure(text, h, 0).width);
-                    this._cr.set(ref, { x: x, w: width });
-                    return width;
-                };
-                x += place(p.number.ref, texts[i], this._fonts.small, BAND_TEXT_H) + TRIP_WORD_GAP;
-                x += place(p.word.ref, words[i], w.font, ODO_LABEL_H) + TRIP_GAP;
             });
+            /* the odometer's word follows its number */
+            const place = (ref, text, x) => {
+                const width = Math.ceil(w.font.measure(text, TOTAL.h, 0).width);
+                this._cr.set(ref, { x: x, w: width });
+                return x + width;
+            };
+            if (texts[1]) place(w.total.word.ref, words[1], place(w.total.number.ref, texts[1], TOTAL.x) + TOTAL_WORD_GAP);
         }
         [w.trip, w.total].forEach((p, i) => {
             const on = !!this._shown && !!texts[i];
@@ -1411,7 +1413,7 @@ class Dashboard {
         }
         let range = null;
         if (chargeBar) range = effect(chargeBar, rangeBarFs(chargeBar.w, chargeBar.h), 1);
-        else if (left) range = effect(stepped ? ENERGY_ICON : CHARGE_ICON, BATTERY_FS, 1);
+        else if (left) range = effect(CHARGE_ICON, BATTERY_FS, 1);
         this._bars = { range, power: required[1] };
         this._levels = {};
         this._lastPowerKw = undefined;
@@ -1478,13 +1480,12 @@ class Dashboard {
                     maxGlyphs: 10, color: WHITE, visible: false }, MODE)), shown: false, value: null };
             }
             if (stepped) {
-                const number = () => this._makeText(cr, this._fonts.small, refs.small, { target: 'panel', klass: 'overlay', z: 1, align: 'left',
-                    maxGlyphs: 16, color: WHITE, visible: false, x: TRIP_X, y: BAND_TEXT_Y, w: 200, h: BAND_TEXT_H });
-                const word = () => this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: 'left',
-                    maxGlyphs: 16, color: LABEL, visible: false, x: TRIP_X, y: ODO_LABEL_Y, w: 90, h: ODO_LABEL_H });
-                this._way = { font: font, key: null, trip: { number: number(), word: word(), shown: false },
-                    total: { number: number(), word: word(), shown: false } };
-                this._way.total.number.color(ODO_COLOR);
+                const over = { target: 'panel', klass: 'overlay', z: 1, visible: false, maxGlyphs: 16 };
+                const text = (r, color, align) => this._makeText(cr, font, ref, Object.assign({ align: align || 'left', color }, over, r));
+                this._way = { font: font, key: null,
+                    trip: { number: this._makeText(cr, this._fonts.small, refs.small, Object.assign({ align: 'right', color: WHITE }, over, TRIP)),
+                        word: text(TRIP_LABEL, LABEL), shown: false },
+                    total: { number: text(TOTAL, ODO_COLOR), word: text(TOTAL, LABEL), shown: false } };
             } else if (centre) {
                 const label = this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: 'left', maxGlyphs: 4,
                     color: LABEL, visible: false, x: ODO_MID - ODO_W / 2, y: ODO_LABEL_Y, w: 60, h: ODO_LABEL_H });
@@ -1496,7 +1497,7 @@ class Dashboard {
             }
             if (centre) {
                 this._nerd = { text: this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: stepped ? 'left' : 'center',
-                    maxGlyphs: 32, color: ODO_COLOR, visible: false, x: stepped ? TRIP_X : ODO_MID - NERD_W / 2, y: NERD_Y, w: NERD_W, h: NERD_H }),
+                    maxGlyphs: 32, color: ODO_COLOR, visible: false, x: stepped ? NERD_LEFT.x : ODO_MID - NERD_W / 2, y: stepped ? NERD_LEFT.y : NERD_Y, w: NERD_W, h: NERD_H }),
                     value: null, shown: false };
             }
             const day = fullBand ? WEEKDAY : Object.assign({}, WEEKDAY, { x: RIGHT_STRIP.x });
@@ -1598,7 +1599,7 @@ class Dashboard {
     }
 }
 
-module.exports = { panelWords, WORDS, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP_X, TRIP_RIGHT, TRIP_WORD_GAP, TRIP_GAP, ENERGY_ICON,
+module.exports = { panelWords, WORDS, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP, TRIP_LABEL, TOTAL, TOTAL_WORD_GAP, BELT_X, NERD_LEFT, CHARGE_ICON,
     PEAK_HOLD_MS, PEAK_FADE_MS, nerdText, NERD_W, NERD_Y, NERD_H, songVisual, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, MODE, MODE_COLORS, modeText, odometerText, ODO_MID, ODO_GAP, ODO_LABEL, ODO_LABEL_H, ODO_LABEL_Y,
     SONG_BAR, SONG_RIGHT, songBarFs, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R,
     SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth,

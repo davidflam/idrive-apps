@@ -25,7 +25,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { panelWords, WORDS, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP_X, TRIP_RIGHT, TRIP_WORD_GAP, TRIP_GAP, ENERGY_ICON,
+const { panelWords, WORDS, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP, TRIP_LABEL, TOTAL, TOTAL_WORD_GAP, BELT_X, NERD_LEFT, CHARGE_ICON,
     PEAK_HOLD_MS, PEAK_FADE_MS, nerdText, NERD_W, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, LABEL, MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_BAR, SONG_RIGHT, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, COVER, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, powerLevel, chargeColor, AMBER, RED, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
@@ -382,7 +382,7 @@ function steppedRig(over) {
         step(ms) { now += ms; d.tick(); } };
 }
 
-test('stepped band: the trip and the odometer on the left with their words, the centre free, the stats in their place', () => {
+test('stepped band: the trip under the gear, the odometer after the range, the centre free, the stats above the band', () => {
     const r = steppedRig(), { d, vehicle } = r, w = d._way;
     assert.ok(d.live);
     vehicle.r.tripKm = { value: 24.64 };
@@ -397,12 +397,11 @@ test('stepped band: the trip and the odometer on the left with their words, the 
     for (const lang of Object.keys(WORDS)) {
         r.language(lang);
         r.step(500);
-        const ls = shown(), fonts = [d._fonts.small, w.font, d._fonts.small, w.font];
+        const ls = shown(), fonts = [d._fonts.small, w.font, w.font, w.font];
         ls.forEach((l, i) => {
-            const end = l.x + fonts[i].measure(l.text, l.h, 0).width;
-            assert.ok(l.x >= TRIP_X && end <= (i < 3 ? ls[i + 1].x - TRIP_WORD_GAP + 1 : TRIP_RIGHT), `${lang}: ${l.text} ends at ${end}`);
-            assert.ok(end <= l.x + l.w && l.x + l.w <= TRIP_RIGHT, `${lang}: ${l.text} its layer ${l.x} ${l.w}`);
+            assert.ok(fonts[i].measure(l.text, l.h, 0).width <= l.w, `${lang}: ${l.text} in ${l.w}`);
         });
+        assert.ok(ls[2].x + ls[2].w < ls[3].x && ls[3].x + ls[3].w <= BELT_X, `${lang}: the odometer ends at ${ls[3].x + ls[3].w}`);
         panelWords(lang).forEach((word) => Array.from(word).forEach((c) =>
             assert.ok(interGlyphs('TEXT').glyphs.some((g) => g.char === c), `the text font lacks ${c}`)));
         assert.ok(w.font.measure(panelWords(lang)[2], RECOVERED_LABEL.h, 0).width <= RECOVERED_LABEL.w, lang);
@@ -413,8 +412,9 @@ test('stepped band: the trip and the odometer on the left with their words, the 
         .map((l) => [l.kind, l.z]), [['effect', 0]]);
     Object.assign(r.control.renderStatus, { perf_stats: 1, map_fps: '30.0', map_kb: 1013 });
     r.step(500);
-    assert.ok(shown().every((l) => !l.visible) && r.at(d._nerd.text).visible);
-    assert.ok(r.at(d._nerd.text).x >= TRIP_X && r.at(d._nerd.text).x + NERD_W <= TRIP_RIGHT);
+    assert.ok(shown().every((l) => l.visible) && r.at(d._nerd.text).visible, 'the stats take nothing\'s place');
+    assert.ok(NERD_LEFT.y >= SONG_BAR.y + SONG_BAR.h && NERD_LEFT.y + NERD_LEFT.h <= 646 && NERD_LEFT.x + NERD_LEFT.w <= SIDE_W);
+    assert.deepStrictEqual([r.at(d._nerd.text).x, r.at(d._nerd.text).y], [NERD_LEFT.x, NERD_LEFT.y]);
     delete vehicle.r.odometer;
     r.control.renderStatus.perf_stats = 0;
     r.step(500);
@@ -614,15 +614,17 @@ test('the Minimalist layout stays inside the panel and keeps the map corridor op
     assert.ok(ITEMS.every((item) => inside(item.rect)) && inside(BAND));
     assert.ok(['speed', 'speedUnit'].every((key) => at(key).x + at(key).w <= SIDE_W));
     assert.ok(['power', 'powerUnit', 'stage'].every((key) => at(key).x >= 1920 - SIDE_W));
-    assert.ok(['date', 'clock', 'temperature'].every((key) => at(key).y >= BAND.y));
-    const energy = ['battery', 'range', 'consumption', 'consumptionUnit'].map(at).concat(ENERGY_ICON, RECOVERED, RECOVERED_LABEL, TYRES, TYRE_CAR);
+    assert.ok(['battery', 'range', 'date', 'clock', 'temperature'].every((key) => at(key).y >= BAND.y));
+    const car = [CHARGE_ICON, at('battery'), at('range'), TOTAL];
+    assert.ok(car.every((r, i) => !i || car[i - 1].x + car[i - 1].w <= r.x), 'charge, range and odometer side by side');
+    const energy = ['consumption', 'consumptionUnit'].map(at).concat(TRIP, TRIP_LABEL, RECOVERED, RECOVERED_LABEL, TYRES, TYRE_CAR);
     /* under the gear, over the band, left of the arc's end */
     energy.forEach((r) => {
         assert.ok(r.y >= at('stage').y + at('stage').h && r.y + r.h <= 646, JSON.stringify(r));
         assert.ok(r.x >= 1920 - SIDE_W && r.x + r.w <= 1920 - 160, JSON.stringify(r));
     });
     const apart = (a, b) => a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
-    [energy.slice(0, 7), energy.slice(0, 5).concat(TYRES, TYRE_CAR)].forEach((set) =>
+    [energy.slice(0, 6), energy.slice(0, 4).concat(TYRES, TYRE_CAR)].forEach((set) =>
         set.forEach((a, i) => set.slice(i + 1).forEach((b) => assert.ok(apart(a, b), JSON.stringify([a, b])))));
     assert.ok(at('clock').x >= 1457 && at('clock').x + at('clock').w < at('temperature').x,
         'date and time clear the native gear and temperature');
@@ -1440,10 +1442,10 @@ test('stepped panel: first heartbeat, card readings, native openings and an old 
         const bar = first.layers[d._bars.range];
         const [consumption, unit] = ['consumption', 'consumptionUnit'].map((key) => first.layers[d._texts[key].ref]);
         assert.ok(power.x >= 1370 && power.y + power.h <= 646, 'power stays in the right instrument');
-        assert.ok([bar, battery, range, consumption, unit].every((r) => r.y >= gear.y + gear.h && r.y + r.h <= 646),
-            'the energy under the gear, over the band');
+        assert.ok([consumption, unit].every((r) => r.y >= gear.y + gear.h && r.y + r.h <= 646), 'the trip under the gear, over the band');
+        assert.ok([bar, battery, range].every((r) => r.y >= 662 && r.x + r.w <= 588), 'the charge and the range in the band');
         assert.ok(bar.x + bar.w <= battery.x && battery.x + battery.w <= range.x && range.y === battery.y);
-        assert.ok(consumption.y >= battery.y + battery.h && consumption.x + consumption.w <= unit.x);
+        assert.ok(consumption.x + consumption.w <= unit.x);
         assert.deepStrictEqual(bar.uniforms.u_level, [0.42]);
         assert.ok(first.layers[d._texts.consumption.ref].visible);
         for (const layer of Object.values(first.layers).filter((l) => l.y + l.h > 662)) {

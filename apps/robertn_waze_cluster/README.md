@@ -166,11 +166,10 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   makes a black box appear over the right instrument. Power appears on
   the right with the current gear below it: P red, R orange, N white,
   D green, B blue.
-  Under the gear are the battery icon, charge percentage and estimated
-  range, the average consumption, and the energy recovered while driving
-  since the head unit started (in green, only with eDrive's power). The
-  left end of the bottom band shows the distance driven since then and the
-  odometer. Its middle is empty unless the turn card is there. The map remains visible through
+  Under the gear is this trip, since the head unit started: the distance
+  driven, the average consumption, and the energy recovered while driving
+  (in green, only with eDrive's power). The left end of the bottom band
+  shows the battery icon, charge percentage, estimated range and odometer. Its middle is empty unless the turn card is there. The map remains visible through
   both fades, with extra shading behind the lower instruments and music.
   A **Continuous** band saved by an older version is ignored. With a map
   service too old to leave the gear visible, the map stays in the centre
@@ -207,7 +206,7 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   indicates the charge level. Icon and percentage turn amber below 20%
   and red below 10%. Average consumption
   comes from eDrive or the trip computer. The performance statistics, when
-  on, take the place of the distance and the odometer. The weekday, date, time and outside
+  on, appear under the song. The weekday, date, time and outside
   temperature appear at the right.
 
   The four tyre pressures, in the car's unit, take the place of the
