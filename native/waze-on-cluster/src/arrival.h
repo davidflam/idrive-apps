@@ -30,7 +30,8 @@
  * payload's time where the two agree, the car's clock plus the time left
  * where they differ by a time zone's whole quarter hours, and nothing
  * otherwise, or while the car's clock is not known: no arrival time rather
- * than a wrong one. */
+ * than a wrong one. The card shows the time left alone, and only with an
+ * arrival time that passes. */
 #ifndef WOC_ARRIVAL_H
 #define WOC_ARRIVAL_H
 

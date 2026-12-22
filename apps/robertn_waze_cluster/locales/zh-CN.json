@@ -165,7 +165,7 @@
     "Return both displays to BMW. You can bring the phone map back without patching again.": "两个屏幕均恢复显示宝马内容。再次显示手机地图时无需重新应用补丁。",
     "Save the display choice and HUD map settings separately for this driver.": "为此驾驶员单独保存屏幕选择和抬头显示地图的设置。",
     "Hide BMW's turn box over the map. The app's turn card stays available.": "显示手机地图时隐藏宝马转向提示。仍可使用本应用的转向卡片。",
-    "See the next turn, distance and arrival time on the map during navigation.": "导航时，仪表盘地图会显示下一次转向、距离和到达时间。",
+    "See the next turn, distance and time left on the map during navigation.": "导航时，仪表盘地图会显示下一次转向、距离和剩余时间。",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "隐藏本应用的转向卡片。手机提供的指引仍可能显示。",
     "Place directions on one line below your position, leaving the route ahead clear.": "在位置箭头下方用一行显示指引，避免遮挡前方路线。",
     "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "调整应用转向卡片的大小。没有正在进行的指引时，将显示示例10秒。",

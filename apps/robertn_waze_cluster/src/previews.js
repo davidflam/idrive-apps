@@ -6,7 +6,7 @@
 const MOVE = 'Move the map 10 pixels per press. Centre resets both directions.';
 const TURN_CARD = {
     image: 'card-top',
-    text: 'See the next turn, distance and arrival time on the map during navigation.',
+    text: 'See the next turn, distance and time left on the map during navigation.',
     choices: [
         { label: 'Off', image: 'card-off', text: "Hide the app's turn card. Directions drawn by your phone can still appear." },
         { label: 'Below the arrow', image: 'card-bottom', text: 'Place directions on one line below your position, leaving the route ahead clear.' },

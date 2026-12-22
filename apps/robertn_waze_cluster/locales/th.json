@@ -163,7 +163,7 @@
     "Return both displays to BMW. You can bring the phone map back without patching again.": "แสดงข้อมูล BMW ทั้งสองจอ เปิดแผนที่อีกครั้งได้ โดยไม่ต้องใช้แพตช์ใหม่",
     "Save the display choice and HUD map settings separately for this driver.": "บันทึกหน้าจอที่เลือกและการตั้งค่าแผนที่ HUD แยกสำหรับผู้ขับคนนี้",
     "Hide BMW's turn box over the map. The app's turn card stays available.": "ซ่อนคำแนะนำ BMW เมื่อแสดงแผนที่โทรศัพท์ ยังใช้การ์ดเลี้ยวของแอปได้",
-    "See the next turn, distance and arrival time on the map during navigation.": "ขณะนำทาง หน้าปัดจะแสดงจุดเลี้ยวถัดไป ระยะทางและเวลาถึง",
+    "See the next turn, distance and time left on the map during navigation.": "ขณะนำทาง หน้าปัดจะแสดงจุดเลี้ยวถัดไป ระยะทางและเวลาที่เหลือ",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "ซ่อนการ์ดเลี้ยวของแอป คำแนะนำจากโทรศัพท์อาจยังแสดงอยู่",
     "Place directions on one line below your position, leaving the route ahead clear.": "แสดงคำแนะนำหนึ่งบรรทัดใต้ลูกศร เพื่อให้เห็นเส้นทางข้างหน้า",
     "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "ปรับขนาดการ์ดเลี้ยวของแอป หากไม่มีคำแนะนำที่ใช้งานอยู่ จะแสดงตัวอย่างเป็นเวลา 10 วินาที",

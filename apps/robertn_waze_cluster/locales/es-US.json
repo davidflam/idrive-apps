@@ -163,7 +163,7 @@
     "Return both displays to BMW. You can bring the phone map back without patching again.": "Vuelve al contenido de BMW en ambas pantallas. Puedes recuperar el mapa sin aplicar otro parche.",
     "Save the display choice and HUD map settings separately for this driver.": "Guarda la pantalla elegida y los ajustes del mapa del HUD para este conductor.",
     "Hide BMW's turn box over the map. The app's turn card stays available.": "Oculta los giros de BMW al ver el mapa del teléfono. Puedes seguir usando la tarjeta de la app.",
-    "See the next turn, distance and arrival time on the map during navigation.": "Al navegar, el tablero muestra el próximo giro, la distancia y la hora de llegada.",
+    "See the next turn, distance and time left on the map during navigation.": "Al navegar, el tablero muestra el próximo giro, la distancia y el tiempo restante.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Oculta la tarjeta de la app. Las indicaciones del teléfono pueden seguir apareciendo.",
     "Place directions on one line below your position, leaving the route ahead clear.": "Las indicaciones ocupan una línea bajo la flecha para dejar libre la ruta por delante.",
     "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Cambia el tamaño de nuestra tarjeta de giro. Sin indicaciones activas, se muestra un ejemplo durante 10 segundos.",

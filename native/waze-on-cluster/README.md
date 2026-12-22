@@ -165,7 +165,7 @@ the cluster is hidden (cluster-render README, "Guide hold"). The app's
 **Hide BMW's turn box** checkbox turns that off and on at once.
 
 **Turn card.** The next manoeuvre (an arrow, the distance and the road),
-the arrival time and the time left as an image layer over the cluster map
+and the time left to the destination as an image layer over the cluster map
 (`src/turn_card.h`): at the top of the map, on two lines (the default);
 below the phone's position arrow and the street name it writes there,
 compact (all on one line); or none. It shows and hides with the map, on
@@ -173,9 +173,9 @@ the map slot only (not while hosted, not on the HUD). When the map fills
 the whole panel, the upper card occupies 504x78 pixels at (708,176).
 **Below the arrow** puts the compact 504x48 card at (708,560), above the
 trip data. Both use the large fonts in `turn_card.h`. The Minimalist
-overlay reserves space for arrival information only when available.
+overlay reserves space for the time left only when available.
 A street name without a distance uses the middle of the upper card.
-The arrow and arrival time retain a shaded background at both ends.
+The arrow and the time left retain a shaded background at both ends.
 **In the bottom band** puts
 that compact card at (686,660), in the app's black strip under the
 map, always at its own size, and leaves the map clear. Without that strip
@@ -296,23 +296,18 @@ Auto's), and outside the CarPlay fallback the card keeps an instruction with no 
 (the way out) through those spells and one with a distance for 2.5 s
 (`src/guided_card.h`).
 
-The arrival time at the right of the card follows iDrive's clock format
-(`2:01 PM` or `14:01`), even during navigation. The card reads the time
-unit from Vehicle's statusNewCurrentUnitsStatusExt (SOME/IP 0xB510, event
-0x802E) and uses 24-hour time until it receives a valid setting. The time
-left (`12 min`, `1 h 05`) goes below the arrival time, or beside it on the
-compact card when there is room for the road. The Minimalist compact card
-shows it only when the whole street name fits.
+The card shows the time left (`12 min`, `1 h 05`) at its right, never the
+time of arrival: beside the cluster's own clock that one reads as the
+time now. A long street name is cut to leave it room.
 
-The destination time comes from Guidance's finalDestinationInfo (event
+It comes from Guidance's finalDestinationInfo (event
 0x8005, `src/arrival.h`). Nothing in it says whether its hour is the car's
 (CarPlay's is UTC until the phone sends its time zone), so the card checks
 each payload, as it comes, against
 the car's own clock (KombiIF's statusShowTimeDate) plus the time left, and
-keeps the outcome until the next one: within 2 min, it shows
-it; off by a time zone's whole quarter hours, it shows the car's clock plus
-the time left; otherwise, or while the car's clock is not known, no
-segment. The log has the event's length and the 26 bytes the card reads, in
+keeps the outcome until the next one. Within 2 min, or off by a time
+zone's whole quarter hours, the time left shows; otherwise, or while the
+car's clock is not known, no segment. The log has the event's length and the 26 bytes the card reads, in
 hex (not the destination's position after them), and each change of the
 check's outcome. The tool loads the unit's libvsomeip3 at run time, once
 the card is on, so it starts on head-unit software without vsomeip 3 too.

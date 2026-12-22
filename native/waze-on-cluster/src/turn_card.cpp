@@ -457,7 +457,7 @@ unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool co
             if (themed) {
                 const float nx = std::fabs((x + 0.5f) - w / 2.0f) / (w / 2.0f);
                 /* Keep the map visible while retaining enough contrast for
-                 * the arrow and the ETA at the two horizontal extremes. */
+                 * the arrow and the time left at the two horizontal extremes. */
                 const float t = nx < 0.25f ? 0.0f : nx > 0.92f ? 1.0f : (nx - 0.25f) / 0.67f;
                 const float fade = 0.94f - 0.30f * t * t * (3.0f - 2.0f * t);
                 c.blend(x, y, 3, 11, 23, inside * fade);
@@ -466,26 +466,12 @@ unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool co
         }
     const CardFont &df = large ? card_font_distance_large() : card_font_distance();
     const CardFont &rf = large ? card_font_road_large() : card_font_road();
-    /* The arrival time's segment at the right end, after a thin divider:
-     * the time in the distance's bold, the time left in grey (on the
-     * second line; on the compact card after the time, where it fits). The
-     * text left of the divider ends before it. No arrival time: no segment. */
+    /* The time left's segment at the right end, after a thin divider, in the
+     * distance's bold. The text left of the divider ends before it. No time
+     * left: no segment. */
     const int text_end = (int)w - S(12), gap = S(10);
-    int arrival_w = 0, left_w = 0;
-    const size_t space = m.arrival.find(' ');
-    std::vector<CardRun> arrival = card_line(df, m.arrival.substr(0, space), S(100), &arrival_w);
-    /* AM/PM in the road font leaves room for the road and time left. */
-    if (space != std::string::npos) {
-        int suffix_w = 0;
-        arrival_w += S(4);
-        for (CardRun run : card_line(rf, m.arrival.substr(space + 1), S(40), &suffix_w)) {
-            run.x16 += arrival_w * 16;
-            arrival.push_back(run);
-        }
-        arrival_w += suffix_w;
-    }
-    std::vector<CardRun> left =
-        arrival.empty() ? std::vector<CardRun>() : card_line(rf, m.remaining, S(100), &left_w);
+    int left_w = 0;
+    const std::vector<CardRun> left = card_line(df, m.remaining, S(100), &left_w);
     auto divider = [&](int x, int y0, int y1) {
         for (int y = y0; y < y1; y++)
             c.blend(x, y, 96, 102, 112, 1);
@@ -518,34 +504,20 @@ unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool co
         else
             draw_icon(&c, m, S(6), S(3), S(28));
         const int tx = themed ? S(38) : S(42), base = S(25);
-        int dw = 0, rw = 0;
-        card_line(df, m.distance, 999, &dw);
-        card_line(rf, m.road, 999, &rw);
-        /* the time left only where the distance and the road still fit: the
-         * whole name on the Minimalist card, elsewhere some of it (60 px,
-         * or the whole of a shorter one) */
-        const int road_need = themed || rw < S(60) ? rw : S(60);
-        int seg_x = text_end - arrival_w - (left.empty() ? 0 : S(8) + left_w);
-        const int divider_space = themed ? gap + S(4) : 2 * gap;
-        const int road_start = tx + dw + (road_only ? 0 : gap);
-        if (!left.empty() && road_start + road_need > seg_x - divider_space) {
-            left.clear();
-            seg_x = text_end - arrival_w;
-        }
-        const int room_end = arrival.empty() ? text_end : seg_x - divider_space;
+        int dw = 0;
+        const int seg_x = text_end - left_w;
+        const int room_end = left.empty() ? text_end : seg_x - (themed ? gap + S(4) : 2 * gap);
         const std::vector<CardRun> dist = card_line(df, m.distance, room_end - tx, &dw);
         draw_line(&c, dist, tx, base, 255, 255, 255);
         const int rx = dist.empty() ? tx : tx + dw + gap;
-        if (arrival.empty() || room_end - rx >= S(16)) {   /* room for a letter and the ellipsis */
+        if (left.empty() || room_end - rx >= S(16)) {   /* room for a letter and the ellipsis */
             const auto road = road_line(room_end - rx);
             draw_line(&c, road, rx, base, road_only ? 255 : 200, road_only ? 255 : 208,
                       road_only ? 255 : 220);
         }
-        if (!arrival.empty()) {
+        if (!left.empty()) {
             divider(seg_x - gap, S(7), S(28));
-            draw_line(&c, arrival, seg_x, base, 255, 255, 255);
-            if (!left.empty())
-                draw_line(&c, left, text_end - left_w, base, 176, 182, 190);
+            draw_line(&c, left, seg_x, base, 255, 255, 255);
         }
         return w;
     }
@@ -556,8 +528,7 @@ unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool co
     /* the text right of the arrow: the distance in bold on top, the road
      * below; the distance alone in the middle */
     const int tx = themed ? S(58) : S(62);
-    const int seg_w = arrival_w > left_w ? arrival_w : left_w;
-    const int div_x = text_end - seg_w - S(12), room_end = arrival.empty() ? text_end : div_x - gap;
+    const int div_x = text_end - left_w - S(12), room_end = left.empty() ? text_end : div_x - gap;
     const auto road = road_line(room_end - tx);
     const int base = road.empty() || road_only ? S(37) : S(27);
     const std::vector<CardRun> dist = card_line(df, m.distance, room_end - tx, nullptr);
@@ -565,11 +536,9 @@ unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool co
     if (!road.empty())
         draw_line(&c, road, tx, road_only ? base : S(48), road_only ? 255 : 200, road_only ? 255 : 208,
                   road_only ? 255 : 220);
-    if (!arrival.empty()) {
+    if (!left.empty()) {
         divider(div_x, S(10), (int)h - S(10));
-        draw_line(&c, arrival, text_end - arrival_w, left.empty() ? S(37) : S(27), 255, 255, 255);
-        if (!left.empty())
-            draw_line(&c, left, text_end - left_w, S(48), 176, 182, 190);
+        draw_line(&c, left, text_end - left_w, S(37), 255, 255, 255);
     }
     return w;
 }

@@ -109,12 +109,11 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   brought a map layout of its own; reconnect your phone to use it.
 - **Hide BMW's turn box:** ticked (the default), BMW's turn-by-turn box on
   the cluster is hidden while the map shows.
-- **Turn card** puts the next manoeuvre, arrival time and time left **At
-  the top** (the CarPlay default), **Below the arrow** or, on iDrive 7,
+- **Turn card** puts the next manoeuvre and the time left to the
+  destination **At the top** (the CarPlay default), **Below the arrow** or, on iDrive 7,
   **In the bottom band**: with the map on the whole cluster the card goes
   in the black band under it, at one size, and leaves the map clear.
-  Elsewhere that choice puts it below the arrow. The arrival time
-  follows iDrive's 12-hour or 24-hour clock. Choose **Off** to hide this
+  Elsewhere that choice puts it below the arrow. Choose **Off** to hide this
   card. Android Auto draws its own, so ours shows over it only once you
   choose a place.
 - On supported CarPlay setups, **From map app (CarPlay)** gives the phone

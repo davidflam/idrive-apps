@@ -389,7 +389,7 @@ test('stepped band: the trip under the gear, the odometer after the range, the c
     vehicle.r.odometer = { value: 5109 };
     r.step(500);
     const shown = () => [w.trip.number, w.trip.word, w.total.number, w.total.word].map(r.at);
-    assert.deepStrictEqual(shown().map((l) => l.text), ['24,6 km', 'viagem', '5.109 km', 'total']);
+    assert.deepStrictEqual(shown().map((l) => l.text), ['24,6 km', 'viagem', '5.109 km', 'odo']);
     assert.ok(shown().every((l) => l.visible));
     /* the longest each language can show, each clear of the next and of the belt warning */
     vehicle.r.tripKm.value = 1234;

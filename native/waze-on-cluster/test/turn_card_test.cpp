@@ -8,10 +8,9 @@
  * Arabic in display order, Thai tone marks raised; a card with a plate, an arrow and text, a
  * plain mark for an arrow not known, and none for no manoeuvre; mirrored
  * arrows; roads not taken grey; a change of the distance alone touching
- * only the text's rows; the arrival time's segment after a divider, the
- * time over the time left, the text before it ending at the divider, none
- * without an arrival time; the compact card, all on one line, the segment at
- * its end and the time left only where the road still fits; the app's example over the
+ * only the text's rows; the time left's segment after a divider, the text
+ * before it ending at the divider, none without a time left; the compact
+ * card, all on one line, the segment at its end; the app's example over the
  * navigation's manoeuvre until it ends, on its own once its time is up
  * (card_choice.h); the setting as the configuration says without a saved
  * choice over CarPlay's map and off over Android Auto's, the app's choice
@@ -68,7 +67,7 @@ static unsigned white(const std::vector<uint8_t> &c, unsigned x0, unsigned y0, u
     return n;
 }
 
-/* the arrival segment's divider (96,102,112) in a rectangle */
+/* the time left's divider (96,102,112) in a rectangle */
 static unsigned divider(const std::vector<uint8_t> &c, unsigned x0, unsigned y0, unsigned x1, unsigned y1)
 {
     unsigned n = 0;
@@ -386,7 +385,6 @@ static void large_test()
     m.kind = Maneuver::Left;
     m.distance = "300 m";
     m.road = "Av. Paulista";
-    m.arrival = "13:34";
     m.remaining = "19 min";
     std::vector<uint8_t> small, large, compact;
     render_turn_card(m, &small, false);
@@ -404,10 +402,10 @@ static void large_test()
     white_box(small, kTurnCardW, 0, 0, 62, 56, sab);
     const float ka = (float)(ab[3] - ab[1]) / (sab[3] - sab[1]);
     ok("large: the arrow about 1.4 times as tall", ka > 1.3f && ka < 1.5f);
-    /* the arrival time white at the right end */
+    /* the time left white at the right end */
     unsigned tb[4];
     white_box(large, kTurnCardLargeW, 380, 0, 504, 42, tb);
-    ok("large: the arrival time at the right, inside the card", tb[2] > 440 && tb[2] <= 504 - 12);
+    ok("large: the time left at the right, inside the card", tb[2] > 440 && tb[2] <= 504 - 12);
     unsigned cb[4];
     white_box(compact, kTurnCardLargeW, 0, 0, 504, 48, cb);
     ok("large compact: drawn, inside the card", cb[3] > cb[1] && cb[3] <= 48);
@@ -450,7 +448,6 @@ static void large_test()
     ok("themes: centre compact card remains unchanged", centre == small);
     m.distance.clear();
     m.road = "R. Miguel Abras";
-    m.arrival = "19:36";
     m.remaining = "12 min";
     std::vector<uint8_t> road_only_top, road_only_compact;
     render_turn_card(m, &road_only_top, false, true, 100, TurnCardTheme::Minimal);
@@ -467,8 +464,8 @@ static void large_test()
     m.road = "R. Miguel Abrax";
     std::vector<uint8_t> last_letter;
     render_turn_card(m, &last_letter, true, true, 100, TurnCardTheme::Minimal);
-    ok("minimal compact: the last letter fits alongside arrival and duration", last_letter != road_only_compact);
-    // Beside a distance, the time left gives way to the end of the name.
+    ok("minimal compact: the last letter fits alongside the time left", last_letter != road_only_compact);
+    // Beside a distance, the time left stays and a long name is cut.
     auto minimal_compact = [&](const char *distance, const char *road, const char *left) {
         m.distance = distance;
         m.road = road;
@@ -477,12 +474,14 @@ static void large_test()
         render_turn_card(m, &px, true, true, 100, TurnCardTheme::Minimal);
         return px;
     };
-    const auto augusta = minimal_compact("1,2 km", "Rua Augusta", "12 min");
-    ok("minimal compact: a name the time left would cut takes its room",
-       augusta == minimal_compact("1,2 km", "Rua Augusta", "") &&
-           augusta != minimal_compact("1,2 km", "Rua Augustx", "12 min"));
-    ok("minimal compact: the time left stays beside a name that fits",
-       minimal_compact("20 m", "R. Sol", "12 min") != minimal_compact("20 m", "R. Sol", ""));
+    ok("minimal compact: a street name whole beside the distance and the time left",
+       minimal_compact("1,2 km", "Rua Augusta", "12 min") != minimal_compact("1,2 km", "Rua Augustx", "12 min") &&
+           minimal_compact("1,2 km", "Rua Augusta", "1 h 05") != minimal_compact("1,2 km", "Rua Augustx", "1 h 05"));
+    ok("minimal compact: a long name is cut, the time left stays",
+       minimal_compact("1,2 km", "Avenida Muito Comprida do Exemplo A", "12 min") ==
+               minimal_compact("1,2 km", "Avenida Muito Comprida do Exemplo B", "12 min") &&
+           minimal_compact("1,2 km", "Avenida Muito Comprida do Exemplo A", "12 min") !=
+               minimal_compact("1,2 km", "Avenida Muito Comprida do Exemplo A", "13 min"));
     m.distance.clear();
     m.remaining = "12 min";
     m.road = u8"한국로";
@@ -492,7 +491,6 @@ static void large_test()
     ok("minimal top: a road without a distance still uses the Korean pack", last_letter != centre);
     m.distance = "300 m";
     m.road = u8"한국로";
-    m.arrival.clear();
     m.remaining.clear();
     std::vector<uint8_t> korean;
     render_turn_card(m, &korean, false, true);
@@ -622,74 +620,43 @@ int main()
     ok("sharp right: up the left, the head down on the right",
        white(sharp, 12, 30, 26, 50) > 40 && white(sharp, 36, 26, 54, 46) > 25);
 
-    /* the arrival time's segment: a divider, the time in bold over the time left */
-    {
-        auto width = [](const CardFont &f, const char *t) {
-            int w = 0;
-            card_line(f, t, 999, &w);
-            return w;
-        };
-        const int tw = width(dist, "14:05"), lw = width(road, "12 min"), end = (int)kTurnCardW - 12;
-        const int div = end - (tw > lw ? tw : lw) - 12;
+    /* the time left's segment: a divider, then the time left in bold */
+    for (const char *left : {"12 min", "1 h 05", "23 h 59"}) {
+        int lw = 0;
+        card_line(dist, left, 999, &lw);
+        const int end = (int)kTurnCardW - 12, div = end - lw - 12;
+        const std::string is = std::string("time left ") + left + ": ";
+        auto say = [&](const char *what, bool good) { ok((is + what).c_str(), good); };
         Maneuver a;
         a.kind = Maneuver::Left;
         a.distance = "200 m";
         a.road = "Avenida Muito Comprida do Exemplo Distante";
-        std::vector<uint8_t> plain, left_only, eta, eta_alone;
+        std::vector<uint8_t> plain, eta, alone, low, low_long;
         render_turn_card(a, &plain);
-        a.remaining = "12 min";
-        render_turn_card(a, &left_only);
-        ok("no arrival time: no segment, the card as without one, its road to the end",
-           left_only == plain && divider(plain, 200, 10, 348, 46) == 0 && light(plain, 300, 32, 348, 52) > 20);
-        a.arrival = "14:05";
+        say("without it no segment, the road to the end",
+            divider(plain, 200, 10, 348, 46) == 0 && light(plain, 300, 32, 348, 52) > 20);
+        a.remaining = left;
         render_turn_card(a, &eta);
-        ok("arrival: a thin grey divider down the card's right part", divider(eta, div, 10, div + 1, 46) >= 30 &&
-                                                                       divider(eta, 62, 0, div, kTurnCardH) == 0);
-        ok("arrival: the time in white bold at the first line's end", white(eta, end - tw, 7, end, 28) > 40);
-        ok("arrival: the time left in grey below it, right-aligned", light(eta, end - lw, 32, end, 52) > 25);
-        ok("arrival: the road ends before the divider", light(eta, 62, 32, div - 9, 52) > 60 && light(eta, div - 9, 32, div, 52) == 0);
+        say("a thin grey divider down the card's right part",
+            divider(eta, div, 10, div + 1, 46) >= 30 && divider(eta, 62, 0, div, kTurnCardH) == 0);
+        say("white bold in the middle of the segment's height",
+            white(eta, end - lw, 18, end, 40) > 40 && white(eta, end - lw, 0, end, 16) == 0 &&
+                light(eta, end - lw, 44, end, 52) == 0);
+        say("the road ends before the divider", light(eta, 62, 32, div - 9, 52) > 60 && light(eta, div - 9, 32, div, 52) == 0);
         a.road.clear();
-        render_turn_card(a, &eta_alone);
-        ok("arrival: with the distance alone in the middle, the segment as it is",
-           white(eta_alone, 62, 18, 200, 40) > 60 && divider(eta_alone, div, 10, div + 1, 46) >= 30 &&
-               light(eta_alone, end - lw, 32, end, 52) > 25);
+        render_turn_card(a, &alone);
+        say("with the distance alone in the middle, the segment as it is",
+            white(alone, 62, 18, 200, 40) > 60 && divider(alone, div, 10, div + 1, 46) >= 30 && white(alone, end - lw, 18, end, 40) > 40);
         a.road = "Rua Exemplo";
-        a.remaining.clear();
-        std::vector<uint8_t> no_left;
-        render_turn_card(a, &no_left);
-        ok("arrival without a time left: the time alone, in the middle of the segment's height",
-           white(no_left, end - tw, 18, end, 40) > 40 && white(no_left, end - tw, 0, end, 16) == 0 &&
-               light(no_left, end - tw, 44, end, 52) == 0);
-
-        /* compact: one line, the time left where some of the road still fits */
-        std::vector<uint8_t> low_eta, low_long, low_long_time;
-        a.remaining = "12 min";
-        a.road = "Rua Exemplo";
-        render_turn_card(a, &low_eta, true);
-        const int lseg = end - tw - 8 - lw;
-        ok("compact: divider, time and time left at the line's end, the road before them",
-           divider(low_eta, lseg - 10, 7, lseg - 9, 28) >= 15 && white(low_eta, lseg, 4, lseg + tw, 27) > 30 &&
-               light(low_eta, end - lw, 4, end, 30) > 20 && light(low_eta, 125, 4, lseg - 20, 30) > 20);
+        render_turn_card(a, &low, true);
+        say("compact: at the line's end, the road before the divider",
+            divider(low, end - lw - 10, 7, end - lw - 9, 28) >= 15 && white(low, end - lw, 4, end, 27) > 30 &&
+                light(low, 125, 4, end - lw - 20, 30) > 20);
         a.distance = "1.234,5 km";
         a.road = "Avenida Muito Comprida do Exemplo";
         render_turn_card(a, &low_long, true);
-        a.remaining.clear();
-        render_turn_card(a, &low_long_time, true);
-        ok("compact: no room for the road with the time left: the time alone at the end",
-           low_long == low_long_time && white(low_long, end - tw, 4, end, 27) > 30 &&
-               divider(low_long, end - tw - 10, 7, end - tw - 9, 28) >= 15);
-
-        a.remaining = "21 min";
-        for (bool compact : {false, true}) {
-            std::vector<uint8_t> am, pm;
-            a.arrival = "12:59 AM";
-            render_turn_card(a, &am, compact);
-            a.arrival = "12:59 PM";
-            render_turn_card(a, &pm, compact);
-            ok(compact ? "compact: AM and PM fit after two digits" : "arrival: AM and PM fit after two digits",
-               am != pm && white(am, end - 26, 12, end - 16, 27) > 10 &&
-                   white(am, end - 16, 12, end, 27) > 25 && white(pm, end - 16, 12, end, 27) > 25);
-        }
+        say("compact: stays beside a long distance and name",
+            divider(low_long, end - lw - 10, 7, end - lw - 9, 28) >= 15 && white(low_long, end - lw, 4, end, 27) > 30);
     }
 
     /* the compact card below the arrow: one line */
@@ -721,7 +688,6 @@ int main()
         m.kind = Maneuver::Right;
         m.distance = "300 m";
         m.road = "North Circular Road / Great Cambridge Road";
-        m.arrival = "12:59 PM";
         m.remaining = "1 h 05";
         for (bool compact : {false, true}) {
             std::vector<uint8_t> original, px;

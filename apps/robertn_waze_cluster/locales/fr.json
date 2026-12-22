@@ -163,7 +163,7 @@
     "Return both displays to BMW. You can bring the phone map back without patching again.": "Les deux écrans affichent le contenu BMW. La carte du téléphone reste disponible sans autre correctif.",
     "Save the display choice and HUD map settings separately for this driver.": "Mémorisez pour ce conducteur le choix de l’écran et les réglages de la carte du HUD.",
     "Hide BMW's turn box over the map. The app's turn card stays available.": "Masquez les indications BMW sur la carte du téléphone. La carte de manœuvre de l’appli reste disponible.",
-    "See the next turn, distance and arrival time on the map during navigation.": "En guidage, le combiné affiche la prochaine manœuvre, la distance et l’heure d’arrivée.",
+    "See the next turn, distance and time left on the map during navigation.": "En guidage, le combiné affiche la prochaine manœuvre, la distance et le temps restant.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Masquez la carte de manœuvre de l’appli. Le téléphone peut encore afficher ses indications.",
     "Place directions on one line below your position, leaving the route ahead clear.": "Les indications tiennent sur une ligne sous la flèche et laissent la route devant vous dégagée.",
     "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Redimensionnez notre carte de manœuvre. Sans guidage actif, un exemple apparaît pendant 10 secondes.",

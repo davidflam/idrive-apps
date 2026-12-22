@@ -163,7 +163,7 @@
     "Return both displays to BMW. You can bring the phone map back without patching again.": "두 화면에 BMW 정보를 표시합니다. 패치 없이 휴대폰 지도로 돌아갈 수 있습니다.",
     "Save the display choice and HUD map settings separately for this driver.": "이 운전자를 위해 화면 선택과 HUD 지도 설정을 따로 저장합니다.",
     "Hide BMW's turn box over the map. The app's turn card stays available.": "휴대폰 지도를 볼 때 BMW 안내를 숨깁니다. 앱의 회전 카드는 계속 사용할 수 있습니다.",
-    "See the next turn, distance and arrival time on the map during navigation.": "경로 안내 중 계기판 지도에 다음 회전, 거리, 도착 시간이 표시됩니다.",
+    "See the next turn, distance and time left on the map during navigation.": "경로 안내 중 계기판 지도에 다음 회전, 거리, 남은 시간이 표시됩니다.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "앱의 회전 카드를 숨깁니다. 휴대폰에서 보내는 안내는 계속 표시될 수 있습니다.",
     "Place directions on one line below your position, leaving the route ahead clear.": "화살표 아래 한 줄로 안내를 표시해 앞쪽 경로를 가리지 않습니다.",
     "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "앱의 회전 안내 카드 크기를 조절합니다. 활성 안내가 없으면 예시가 10초 동안 표시됩니다.",

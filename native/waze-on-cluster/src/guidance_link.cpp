@@ -649,7 +649,6 @@ bool GuidanceLink::take(Maneuver *m)
         Maneuver &shown = selection.turn;
         on_hook_.store(selection.from_phone());
         if (shown.kind != Maneuver::None && card_.box.guiding() != 0) {
-            shown.arrival = arrival_.time();
             shown.remaining = arrival_.left();
         }
         if (shown != published_) {

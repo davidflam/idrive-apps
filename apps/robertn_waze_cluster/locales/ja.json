@@ -163,7 +163,7 @@
     "Return both displays to BMW. You can bring the phone map back without patching again.": "両方の画面をBMWの表示に戻します。パッチの再適用なしでスマートフォンの地図に戻せます。",
     "Save the display choice and HUD map settings separately for this driver.": "表示先とHUDの地図設定をこのドライバー専用の設定として保存します。",
     "Hide BMW's turn box over the map. The app's turn card stays available.": "地図の表示中はBMWの右左折案内を隠します。アプリの案内カードは引き続き使えます。",
-    "See the next turn, distance and arrival time on the map during navigation.": "ルート案内中はメーターの地図に次の曲がり角、距離、到着時刻が表示されます。",
+    "See the next turn, distance and time left on the map during navigation.": "ルート案内中はメーターの地図に次の曲がり角、距離、残り時間が表示されます。",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "アプリの案内カードを隠します。スマートフォンの案内は表示される場合があります。",
     "Place directions on one line below your position, leaving the route ahead clear.": "矢印の下に1行で案内を表示するので、進行方向の経路が見やすくなります。",
     "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "アプリの案内カードのサイズを変更します。案内がないときは、サンプルを10秒間表示します。",

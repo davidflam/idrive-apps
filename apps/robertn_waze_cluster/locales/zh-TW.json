@@ -165,7 +165,7 @@
     "Return both displays to BMW. You can bring the phone map back without patching again.": "兩個螢幕都恢復顯示 BMW 內容。再次顯示手機地圖時無須重新套用修補。",
     "Save the display choice and HUD map settings separately for this driver.": "為這位駕駛人單獨儲存螢幕選擇和抬頭顯示地圖的設定。",
     "Hide BMW's turn box over the map. The app's turn card stays available.": "顯示手機地圖時隱藏 BMW 轉彎提示。仍可使用本應用程式的轉彎卡片。",
-    "See the next turn, distance and arrival time on the map during navigation.": "導航時，儀表板地圖會顯示下一個轉彎、距離與抵達時間。",
+    "See the next turn, distance and time left on the map during navigation.": "導航時，儀表板地圖會顯示下一個轉彎、距離與剩餘時間。",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "隱藏本應用程式的轉彎卡片。手機提供的指引仍可能顯示。",
     "Place directions on one line below your position, leaving the route ahead clear.": "在位置箭頭下方用一行顯示指引，避免遮住前方路線。",
     "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "調整應用程式轉向卡片的大小。沒有進行中的指引時，將顯示範例10秒。",

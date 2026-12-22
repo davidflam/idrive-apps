@@ -163,7 +163,7 @@
     "Return both displays to BMW. You can bring the phone map back without patching again.": "Vis BMW-innhold på begge skjermene. Du kan slå på telefonkartet igjen uten en ny patch.",
     "Save the display choice and HUD map settings separately for this driver.": "Lagre skjermvalget og innstillingene for HUD-kartet separat for denne føreren.",
     "Hide BMW's turn box over the map. The app's turn card stays available.": "Skjul BMWs svinganvisninger når telefonkartet vises. Du kan fortsatt bruke appens svingkort.",
-    "See the next turn, distance and arrival time on the map during navigation.": "Under navigasjon vises neste sving, avstand og ankomsttid på kartet i instrumentpanelet.",
+    "See the next turn, distance and time left on the map during navigation.": "Under navigasjon vises neste sving, avstand og gjenstående tid på kartet i instrumentpanelet.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Skjul appens svingkort. Anvisninger fra telefonen kan fortsatt vises.",
     "Place directions on one line below your position, leaving the route ahead clear.": "Én linje under pilen gjør at du ser ruten foran deg.",
     "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Endre størrelsen på svingkortet vårt. Uten aktive anvisninger vises et eksempel i 10 sekunder.",

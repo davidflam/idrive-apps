@@ -6,13 +6,12 @@
  *
  * The card is kTurnCardW x kTurnCardH, straight alpha: a dark rounded plate,
  * the arrow in its left square, the distance on the first line and the road
- * on the second. With an arrival time, a segment of its own at the right,
- * after a thin grey divider: the time in the distance's bold over the time
- * left in grey; the text left of it ends before the divider. Below the
+ * on the second. With the time left to the destination, a segment of its own
+ * at the right, after a thin grey divider, in the distance's bold; the text
+ * left of it ends before the divider. Never the time of arrival: next to
+ * the cluster's clock it reads as the time now. Below the
  * arrow it is compact, kTurnCardCompactH high: the arrow smaller and the
- * distance and road side by side on one line, the segment at its end (the
- * time left after the time only where some of the road still fits, on the
- * Minimalist card the whole name). The arrows are drawn as BMW's own are: a heavy white way to go, the roads not
+ * distance and road side by side on one line, the segment at its end. The arrows are drawn as BMW's own are: a heavy white way to go, the roads not
  * taken grey, a right-hand kind the mirror of its left-hand one. The text
  * is antialiased Roboto (card_font.h), accents and all; a line that does
  * not fit ends in an ellipsis. */
@@ -72,13 +71,11 @@ struct Maneuver {
     int exit_deg = 0;
     std::string distance;   /* as shown: "200 m" */
     std::string road;       /* the road after the manoeuvre, or its description */
-    std::string arrival;    /* the destination time in iDrive's format, "14:01" or "2:01 PM"; "" none */
-    std::string remaining;  /* the time left to it, "12 min", "1 h 05"; only with arrival */
+    std::string remaining;  /* the time left to the destination, "12 min", "1 h 05"; "" none */
 
     bool operator==(const Maneuver &o) const
     {
-        return kind == o.kind && exit_deg == o.exit_deg && distance == o.distance && road == o.road &&
-               arrival == o.arrival && remaining == o.remaining;
+        return kind == o.kind && exit_deg == o.exit_deg && distance == o.distance && road == o.road && remaining == o.remaining;
     }
     bool operator!=(const Maneuver &o) const { return !(*this == o); }
 };

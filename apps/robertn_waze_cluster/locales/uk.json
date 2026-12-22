@@ -163,7 +163,7 @@
     "Return both displays to BMW. You can bring the phone map back without patching again.": "Поверніть вміст BMW на обидва екрани. Знову ввімкнути карту телефона можна без нового патча.",
     "Save the display choice and HUD map settings separately for this driver.": "Збережіть вибір екрана й налаштування карти на HUD окремо для цього водія.",
     "Hide BMW's turn box over the map. The app's turn card stays available.": "Сховайте підказки BMW, коли видно карту телефона. Картка маневру застосунку залишається доступною.",
-    "See the next turn, distance and arrival time on the map during navigation.": "Під час навігації на панелі приладів видно наступний маневр, відстань і час прибуття.",
+    "See the next turn, distance and time left on the map during navigation.": "Під час навігації на панелі приладів видно наступний маневр, відстань і час, що залишився.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Сховайте картку маневру застосунку. Підказки телефона можуть залишатися на карті.",
     "Place directions on one line below your position, leaving the route ahead clear.": "Підказки в одному рядку під стрілкою не закривають маршрут попереду.",
     "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Змініть розмір картки маневру. Якщо активних підказок немає, на 10 секунд з’явиться приклад.",

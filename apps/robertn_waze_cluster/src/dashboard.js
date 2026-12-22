@@ -495,12 +495,12 @@ const TYRE_CAR_FS = 'precision mediump float;varying vec2 v_uv;uniform vec4 u_lo
 
 /* The panel's words, as the weekday: English where a language has none. */
 const WORDS = {
-    pt: ['viagem', 'total', 'recuperados'],
-    en: ['trip', 'total', 'recovered'],
-    de: ['Fahrt', 'gesamt', 'rekuperiert'],
-    es: ['viaje', 'total', 'recuperados'],
-    fr: ['trajet', 'total', 'récupérés'],
-    it: ['viaggio', 'totale', 'recuperati']
+    pt: ['viagem', 'odo', 'recuperados'],
+    en: ['trip', 'odo', 'recovered'],
+    de: ['Fahrt', 'odo', 'rekuperiert'],
+    es: ['viaje', 'odo', 'recuperados'],
+    fr: ['trajet', 'odo', 'récupérés'],
+    it: ['viaggio', 'odo', 'recuperati']
 };
 function panelWords(lang) {
     return WORDS[String(lang).split('-')[0]] || WORDS.en;

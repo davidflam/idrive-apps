@@ -20,7 +20,8 @@ covered the gear is gone, also for drivers who had it before.
 
 **Turn card** has a new place on iDrive 7, **In the bottom band**: the
 directions go in the black band under the full-screen map and leave the
-map clear.
+map clear. The card shows the time left instead of the arrival time, which
+could be taken for the clock.
 
 On the full-screen map, power is in whole kW. The arc has a tick at zero
 and marks the latest peaks for a few seconds. Tyre pressures appear for

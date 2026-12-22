@@ -6,10 +6,13 @@ Add a turn card position in the black band under the map, for the map on
 the whole iDrive 7 cluster. The map stays clear. Elsewhere the card goes
 below the arrow.
 
+The turn card no longer shows the arrival time, easily taken for the
+time now beside the cluster's clock. The time left takes its place, in
+the same large type.
+
 Improve the Minimalist turn cards on iDrive 7. Keep the arrow and
-arrival time legible over the map and centre a lone road name in
-the upper card. Both cards keep their previous footprint. The compact
-card leaves out the time left when the street name needs its room.
+time left legible over the map and centre a lone road name in
+the upper card. Both cards keep their previous footprint.
 
 Support the segmented iDrive 7 dashboard on the first live map update
 and save the bottom band with the driver's settings. Keep the normal

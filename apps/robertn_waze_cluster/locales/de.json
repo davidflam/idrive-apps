@@ -163,7 +163,7 @@
     "Return both displays to BMW. You can bring the phone map back without patching again.": "Beide Anzeigen zeigen BMW-Inhalte. Die Handykarte lässt sich ohne neuen Patch wieder einschalten.",
     "Save the display choice and HUD map settings separately for this driver.": "Die Anzeige und die Einstellungen der HUD-Karte für dieses Fahrerprofil getrennt speichern.",
     "Hide BMW's turn box over the map. The app's turn card stays available.": "BMW-Abbiegehinweise bei sichtbarer Handykarte ausblenden. Die Abbiegekarte der App bleibt verfügbar.",
-    "See the next turn, distance and arrival time on the map during navigation.": "Bei aktiver Zielführung zeigt das Kombi die nächste Abbiegung, Entfernung und Ankunftszeit.",
+    "See the next turn, distance and time left on the map during navigation.": "Bei aktiver Zielführung zeigt das Kombi die nächste Abbiegung, Entfernung und Restzeit.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Die Abbiegekarte der App ausblenden. Hinweise vom Handy können weiterhin erscheinen.",
     "Place directions on one line below your position, leaving the route ahead clear.": "Eine Zeile unter dem Positionspfeil lässt den Blick auf die Strecke davor frei.",
     "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Größe unserer Abbiegekarte ändern. Ohne aktive Fahrhinweise erscheint für 10 Sekunden ein Beispiel.",

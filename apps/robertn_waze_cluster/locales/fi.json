@@ -163,7 +163,7 @@
     "Return both displays to BMW. You can bring the phone map back without patching again.": "Näytä BMW:n sisältö molemmissa näytöissä. Puhelimen kartan saa takaisin ilman uutta korjausta.",
     "Save the display choice and HUD map settings separately for this driver.": "Tallenna näyttövalinta ja HUD-kartan asetukset erikseen tälle kuljettajalle.",
     "Hide BMW's turn box over the map. The app's turn card stays available.": "Piilota BMW:n ajo-ohjeet puhelimen kartan ajaksi. Voit yhä käyttää sovelluksen käännöskorttia.",
-    "See the next turn, distance and arrival time on the map during navigation.": "Opastuksen aikana mittariston kartalla näkyvät seuraava käännös, etäisyys ja saapumisaika.",
+    "See the next turn, distance and time left on the map during navigation.": "Opastuksen aikana mittariston kartalla näkyvät seuraava käännös, etäisyys ja jäljellä oleva aika.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Piilota sovelluksen käännöskortti. Puhelimen omat ohjeet voivat yhä näkyä.",
     "Place directions on one line below your position, leaving the route ahead clear.": "Ohjeet näkyvät yhdellä rivillä nuolen alla, joten näet edessä olevan reitin.",
     "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Muuta kääntymiskorttimme kokoa. Ilman aktiivisia ajo-ohjeita esimerkki näkyy 10 sekuntia.",

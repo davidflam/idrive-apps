@@ -163,7 +163,7 @@
     "Return both displays to BMW. You can bring the phone map back without patching again.": "Her iki ekranda BMW içeriğini gösterin. Telefonun haritası yeni bir yama olmadan geri getirilebilir.",
     "Save the display choice and HUD map settings separately for this driver.": "Ekran seçimini ve HUD haritası ayarlarını bu sürücü için ayrı kaydedin.",
     "Hide BMW's turn box over the map. The app's turn card stays available.": "Telefonun haritası açıkken BMW yönlendirmelerini gizleyin. Uygulamanın dönüş kartı kullanılabilir.",
-    "See the next turn, distance and arrival time on the map during navigation.": "Navigasyon sırasında göstergede sıradaki dönüşü, mesafeyi ve varış saatini görün.",
+    "See the next turn, distance and time left on the map during navigation.": "Navigasyon sırasında göstergede sıradaki dönüşü, mesafeyi ve kalan süreyi görün.",
     "Hide the app's turn card. Directions drawn by your phone can still appear.": "Uygulamanın dönüş kartını gizleyin. Telefonun kendi yönlendirmeleri yine görünebilir.",
     "Place directions on one line below your position, leaving the route ahead clear.": "Yönlendirmeler okun altında tek satırda yer alır ve ilerideki rotayı kapatmaz.",
     "Resize our turn card. When no directions are active, an example appears for 10 seconds.": "Dönüş kartımızın boyutunu değiştirin. Etkin yol tarifi yoksa 10 saniyeliğine bir örnek gösterilir.",
