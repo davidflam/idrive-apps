@@ -84,6 +84,7 @@
 
 #include "arrival.h"
 #include "card_guidance.h"
+#include "route_left.h"
 #include "turn_card.h"
 
 namespace vsomeip_v3 { class application; class message; }
@@ -126,6 +127,9 @@ public:
     /* Whether BMW's own route guides (GuidedCard::bmw_route); false while
      * not known. Any thread. */
     bool bmw_route() const { return bmw_route_.load(); }
+    /* Metres left to the destination (route_left.h) as of the last take(),
+     * -1 not known. Any thread. */
+    int route_m() const { return route_m_.load(); }
     /* The cluster's navigation view (cluster_nav_view.h), -1 not known.
      * Any thread. */
     int nav_view() const { return nav_view_.load(); }
@@ -167,6 +171,9 @@ private:
     bool clock_logged_ = false;
     CardGuidance card_;
     LocalClock clock_;       /* the car's local time of day (arrival.h) */
+    RouteLeft route_;        /* the distance left to the destination */
+    int64_t route_logged_at_ = 0;
+    std::atomic<int> route_m_{-1};
     ArrivalShown arrival_;   /* the arrival time and time left (arrival.h) */
     int64_t arrival_ms_ = 0; /* when the last 0x8005 payload came (steady_ms) */
     ArrivalCheck noted_check_ = ArrivalCheck::None;

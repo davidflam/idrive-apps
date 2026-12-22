@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "route_box.h"
 
+#include <cmath>
 #include <cstring>
 
 namespace woc {
@@ -50,12 +51,22 @@ std::vector<Str> strings(const uint8_t *p, size_t n)
 
 /* At most this many events a screen (a car sends 3), and in a list of the
  * route's events. */
+/* No route is longer, metres. */
+const double kMaxRouteM = 5e6;
 const size_t kMaxEvents = 16, kMaxListEvents = 64;
 
 /* An event's distance, unit, text and direction, and a roundabout's exit
  * (route_box.h). */
 void read_event(const uint8_t *d, size_t n, RouteBoxEvent *e)
 {
+    /* uid, distanceToDestination, unreliable, the source's union */
+    if (n >= 33 && d[16] == 0 && u32_at(d + 17) == 8 && u32_at(d + 21) == 1) {
+        const uint64_t bits = (uint64_t)u32_at(d + 8) << 32 | u32_at(d + 12);
+        double v;
+        std::memcpy(&v, &bits, sizeof v);
+        if (std::isfinite(v) && v >= 0 && v <= kMaxRouteM)
+            e->to_destination = v;
+    }
     const std::vector<Str> ss = strings(d, n);
     if (ss.empty())
         return;
@@ -200,6 +211,34 @@ std::string route_box_distance(const std::string &distance, uint32_t unit)
     if (blank(distance))
         return std::string();
     return unit == 4 ? distance + " m" : unit == 1 ? distance + " km" : distance;
+}
+
+int route_left_of(const std::vector<RouteBoxEvent> &events)
+{
+    if (events.empty())
+        return -1;
+    const RouteBoxEvent &e = events.front();
+    if (e.kind == kRouteBoxEmpty || e.to_destination < 0 || (e.to_destination == 0 && e.kind != kRouteBoxDestination))
+        return -1;
+    /* "300", "1,5" or "5.1": digits, and one or two more after a mark */
+    const std::string t = road_text(e.distance);
+    double v = 0, part = 0;
+    size_t i = 0, decimals = 0;
+    for (; i < t.size() && t[i] >= '0' && t[i] <= '9'; i++)
+        v = v * 10 + (t[i] - '0');
+    if (i == 0 || i > 5)
+        return -1;
+    if (i < t.size() && (t[i] == ',' || t[i] == '.')) {
+        double scale = 0.1;
+        for (i++; i < t.size() && t[i] >= '0' && t[i] <= '9'; i++, decimals++, scale /= 10)
+            part += (t[i] - '0') * scale;
+        if (decimals < 1 || decimals > 2)
+            return -1;
+    }
+    if (i != t.size() || (e.unit != 4 && e.unit != 1))
+        return -1;
+    const double m = (v + part) * (e.unit == 1 ? 1000 : 1) + e.to_destination;
+    return m <= kMaxRouteM ? (int)(m + 0.5) : -1;
 }
 
 bool unit_known(uint32_t unit)

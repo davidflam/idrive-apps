@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* Writes every kind of turn card, over a map-coloured ground, as one PAM
  * picture (RGB_ALPHA), to look at the drawing; "compact" the compact cards
- * (below the arrow), "eta" each with an arrival time and a time left, under
+ * (below the arrow), "eta" each with a time left, under
  * an hour on some and over on others; "scripts" the road names in the
  * scripts the road font's packs draw (fonts/ in this tree), before and after
  * a cut:
@@ -94,9 +94,6 @@ int main(int argc, char **argv)
         m.distance = list[k].dist;
         m.road = list[k].road;
         if (eta) {
-            char at[8];
-            std::snprintf(at, sizeof at, "%02d:%02d", (8 + k) % 24, (k * 7) % 60);
-            m.arrival = at;
             /* every third without a time left, as when travelTime does not read */
             const int left = (k % 3 == 2) ? 0 : (k % 2 ? 5 + k * 2 : 60 + k * 9);
             char ls[16] = "";

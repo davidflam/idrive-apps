@@ -11,6 +11,9 @@ time now beside the cluster's clock. The time left takes its place, in
 the same large type, also when the phone's arrival time and the car's
 clock disagree.
 
+Say the distance left to the destination in the status, for the app's
+charge on arrival.
+
 Improve the Minimalist turn cards on iDrive 7. Keep the arrow and
 time left legible over the map and centre a lone road name in
 the upper card. Both cards keep their previous footprint.

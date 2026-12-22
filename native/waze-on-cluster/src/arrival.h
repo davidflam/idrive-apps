@@ -276,6 +276,8 @@ public:
     }
     const std::string &time() const { return time_; }
     const std::string &left() const { return left_; }
+    /* The time left in seconds; 0: none. */
+    uint32_t travel_s() const { return left_.empty() ? 0 : travel_seconds(payload_.data(), payload_.size()); }
     /* The last check and the difference it found (check_arrival). */
     ArrivalCheck last_check() const { return check_; }
     int diff_s() const { return diff_s_; }

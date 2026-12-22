@@ -468,7 +468,7 @@ const glsl3 = (c) => `vec3(${c.slice(0, 3).map((x) => x.toFixed(2)).join(',')})`
 /* On the stepped panel the block under the gear, inside the arc, is this
  * trip's: the distance, the average consumption and the energy recovered.
  * The band's left is the car's: the charge, the range and, in P, the
- * odometer. The
+ * odometer, or with a route the charge expected on arrival. The
  * band's middle stays free for the turn card (the map service's "band"). */
 const CHARGE_ICON = rect(82, 667, 54, 28);
 const TRIP = rect(1390, 467, 190, 36), TRIP_LABEL = rect(1592, 475, 112, 26);
@@ -496,18 +496,31 @@ const TYRE_CAR_FS = 'precision mediump float;varying vec2 v_uv;uniform vec4 u_lo
 
 /* The panel's words, as the weekday: English where a language has none. */
 const WORDS = {
-    pt: ['viagem', 'odo', 'recuperados'],
-    en: ['trip', 'odo', 'recovered'],
-    de: ['Fahrt', 'odo', 'rekuperiert'],
-    es: ['viaje', 'odo', 'recuperados'],
-    fr: ['trajet', 'odo', 'récupérés'],
-    it: ['viaggio', 'odo', 'recuperati']
+    pt: ['viagem', 'odo', 'recuperados', 'na chegada'],
+    en: ['trip', 'odo', 'recovered', 'on arrival'],
+    de: ['Fahrt', 'odo', 'rekuperiert', 'am Ziel'],
+    es: ['viaje', 'odo', 'recuperados', 'al llegar'],
+    fr: ['trajet', 'odo', 'récupérés', 'à l’arrivée'],
+    it: ['viaggio', 'odo', 'recuperati', 'all’arrivo']
 };
 function panelWords(lang) {
     return WORDS[String(lang).split('-')[0]] || WORDS.en;
 }
 
 /* "24,6 km" or "1,8 kWh": one decimal, whole from 1000 on; '' with none. */
+/* The charge on reaching the destination, %: the car's own range says how
+ * far the charge goes, so the route takes its share of it. Rounded down, and
+ * 0 for a route longer than the range; previous stands until the value is a
+ * quarter clear of it, so it does not flicker. null with no route or a
+ * reading missing. */
+function arrivalCharge(battery, range, routeM, previous) {
+    const ok = (r) => r && Number.isFinite(r.value);
+    if (!ok(battery) || !ok(range) || range.value <= 0 || !Number.isFinite(routeM) || routeM < 0) return null;
+    const x = Math.max(0, battery.value * (1 - routeM / 1000 / range.value));
+    if (Number.isFinite(previous) && x > previous - 0.25 && x < previous + 1.25) return previous;
+    return Math.floor(x);
+}
+
 function amountText(r, unit, mark) {
     if (!r || typeof r.value !== 'number' || !isFinite(r.value) || r.value < 0) {
         return '';
@@ -1060,12 +1073,18 @@ class Dashboard {
     }
 
     /* The distance driven this trip, under the gear, and in P the odometer in
-     * the band, each with its word. Driving, the range is the only distance
-     * there. */
+     * the band, each with its word. With a route, the charge expected on
+     * arrival takes the odometer's place, in any gear. */
     _writeWay(mark) {
         const w = this._way, v = this._vehicle;
-        const words = panelWords(this._language());
-        const texts = [amountText(v.reading('tripKm'), 'km', mark), stageOf(v.reading('gear')) === 'P' ? odometerText(v.reading('odometer'), mark) : ''];
+        const all = panelWords(this._language());
+        const rs = this._control && this._control.connectedRender() ? this._control.renderStatus : null;
+        const battery = v.reading('battery');
+        w.arrival = arrivalCharge(battery, v.reading('range'), rs ? rs.route_m : null, w.arrival);
+        const routed = w.arrival !== null, words = [all[0], routed ? all[3] : all[1]];
+        const color = !routed ? ODO_COLOR : chargeColor({ value: w.arrival });
+        const texts = [amountText(v.reading('tripKm'), 'km', mark), routed ? `${w.arrival} %`
+            : stageOf(v.reading('gear')) === 'P' ? odometerText(v.reading('odometer'), mark) : ''];
         const key = texts.concat(words).join('|');
         if (key !== w.key) {
             w.key = key;
@@ -1080,6 +1099,7 @@ class Dashboard {
                 this._cr.set(ref, { x: x, w: width });
                 return x + width;
             };
+            this._cr.set(w.total.number.ref, { color: color });
             if (texts[1]) place(w.total.word.ref, words[1], place(w.total.number.ref, texts[1], TOTAL.x) + TOTAL_WORD_GAP);
         }
         [w.trip, w.total].forEach((p, i) => {
@@ -1484,7 +1504,7 @@ class Dashboard {
             if (stepped) {
                 const over = { target: 'panel', klass: 'overlay', z: 1, visible: false, maxGlyphs: 16 };
                 const text = (r, color, align) => this._makeText(cr, font, ref, Object.assign({ align: align || 'left', color }, over, r));
-                this._way = { font: font, key: null,
+                this._way = { font: font, key: null, arrival: null,
                     trip: { number: this._makeText(cr, this._fonts.small, refs.small, Object.assign({ align: 'right', color: WHITE }, over, TRIP)),
                         word: text(TRIP_LABEL, LABEL), shown: false },
                     total: { number: text(TOTAL, ODO_COLOR), word: text(TOTAL, LABEL), shown: false } };
@@ -1601,7 +1621,7 @@ class Dashboard {
     }
 }
 
-module.exports = { panelWords, WORDS, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP, TRIP_LABEL, TOTAL, TOTAL_WORD_GAP, BELT_X, NERD_LEFT, CHARGE_ICON,
+module.exports = { panelWords, WORDS, arrivalCharge, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP, TRIP_LABEL, TOTAL, TOTAL_WORD_GAP, BELT_X, NERD_LEFT, CHARGE_ICON,
     PEAK_HOLD_MS, PEAK_FADE_MS, nerdText, NERD_W, NERD_Y, NERD_H, songVisual, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, MODE, MODE_COLORS, modeText, odometerText, ODO_MID, ODO_GAP, ODO_LABEL, ODO_LABEL_H, ODO_LABEL_Y,
     SONG_BAR, SONG_RIGHT, songBarFs, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R,
     SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth,

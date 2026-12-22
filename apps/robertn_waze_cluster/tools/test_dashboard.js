@@ -25,7 +25,7 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { panelWords, WORDS, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP, TRIP_LABEL, TOTAL, TOTAL_WORD_GAP, BELT_X, NERD_LEFT, CHARGE_ICON,
+const { panelWords, arrivalCharge, WORDS, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP, TRIP_LABEL, TOTAL, TOTAL_WORD_GAP, BELT_X, NERD_LEFT, CHARGE_ICON,
     PEAK_HOLD_MS, PEAK_FADE_MS, nerdText, NERD_W, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, LABEL, MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_BAR, SONG_RIGHT, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, COVER, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, powerLevel, chargeColor, AMBER, RED, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
@@ -429,6 +429,59 @@ test('stepped band: the trip under the gear, the odometer after the range, the c
     r.control.renderStatus.perf_stats = 0;
     r.step(500);
     assert.deepStrictEqual(shown().map((l) => l.visible), [true, true, false, false], 'no odometer: the trip alone');
+    d.stop();
+});
+
+test('the charge on arrival: the route\'s share of the range, rounded down, steady', () => {
+    const f = (soc, km, m, prev) => arrivalCharge(soc === null ? null : { value: soc }, km === null ? null : { value: km }, m, prev);
+    assert.strictEqual(f(68, 287, 57400, null), 54);
+    assert.strictEqual(f(68, 287, 0, null), 68);
+    assert.strictEqual(f(20, 60, 60000, null), 0);
+    assert.strictEqual(f(20, 60, 90000, null), 0, 'a route longer than the range');
+    for (const none of [f(null, 287, 1000), f(68, null, 1000), f(68, 0, 1000), f(68, 287, undefined), f(68, 287, null), f(68, 287, -1), f(68, 287, '1000')]) {
+        assert.strictEqual(none, null);
+    }
+    /* 100 km of range: a kilometre a percent */
+    assert.strictEqual(f(100, 100, 46100, 54), 54, 'a little under: it stands');
+    assert.strictEqual(f(100, 100, 46300, 54), 53);
+    assert.strictEqual(f(100, 100, 44800, 54), 54, 'a little over: it stands');
+    assert.strictEqual(f(100, 100, 44700, 54), 55);
+    assert.strictEqual(f(100, 100, 20000, 54), 80, 'another route: at once');
+});
+
+test('stepped band: with a route, the charge on arrival in the odometer\'s place', () => {
+    const r = steppedRig(), { d, vehicle } = r, w = d._way, rs = r.control.renderStatus;
+    const number = () => r.at(w.total.number), word = () => r.at(w.total.word);
+    Object.assign(vehicle.r, { battery: { value: 68 }, range: { value: 287 }, odometer: { value: 24318 }, gear: { value: 'D5' } });
+    r.step(500);
+    assert.ok(!number().visible && !word().visible, 'driving with no route: neither');
+    rs.route_m = 57400;
+    r.step(500);
+    assert.ok(number().visible && word().visible);
+    assert.deepStrictEqual([number().text, word().text, number().color], ['54 %', 'na chegada', [1, 1, 1, 1]]);
+    vehicle.r.gear = { value: 'P' };
+    r.step(500);
+    assert.strictEqual(number().text, '54 %', 'parked with a route: still it');
+    for (const lang of Object.keys(WORDS)) {
+        r.language(lang);
+        r.step(500);
+        assert.ok(number().x + number().w < word().x && word().x + word().w <= BELT_X, `${lang}: ends at ${word().x + word().w}`);
+    }
+    r.language('pt-BR');
+    rs.route_m = 230000;
+    r.step(500);
+    assert.deepStrictEqual([number().text, number().color], ['13 %', AMBER]);
+    rs.route_m = 300000;
+    r.step(500);
+    assert.deepStrictEqual([number().text, number().color], ['0 %', RED]);
+    delete rs.route_m;
+    r.step(500);
+    assert.deepStrictEqual([number().text, word().text], ['24.318 km', 'odo'], 'the route ended: the odometer in P');
+    assert.notDeepStrictEqual(number().color, RED);
+    r.control.connectedRender = () => false;
+    rs.route_m = 57400;
+    assert.doesNotThrow(() => r.step(500));
+    assert.notStrictEqual(number().text, '54 %', 'the map service gone: none');
     d.stop();
 });
 

@@ -169,7 +169,10 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   driven, the average consumption, and the energy recovered while driving
   (in green, only with eDrive's power). The left end of the bottom band
   shows the battery icon, charge percentage, estimated range and, in P,
-  the odometer. Its middle is empty unless the turn card is there. The map remains visible through
+  the odometer. With a CarPlay or Android Auto route that says its length,
+  the charge expected **on arrival** takes the odometer's place in any
+  gear: the charge less the route's share of the car's estimated range,
+  amber below 20% and red below 10%. Its middle is empty unless the turn card is there. The map remains visible through
   both fades, with extra shading behind the lower instruments and music.
   A **Continuous** band saved by an older version is ignored. With a map
   service too old to leave the gear visible, the map stays in the centre

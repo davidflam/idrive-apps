@@ -184,7 +184,7 @@ private:
 std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const char *turn_card_blocked, bool always_packed,
                         const FeedConfig::Perf &perf = FeedConfig::Perf(), bool gpu_failed = false,
                         const std::string &panel_probe = std::string(),
-                        const std::string &panel_layout = std::string())
+                        const std::string &panel_layout = std::string(), int route_m = -1)
 {
     /* stats: the map's updates a second and KB an update, once cluster-render
      * reported them */
@@ -227,6 +227,10 @@ std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const 
            (panel_probe.empty() ? std::string()
                                 : ",\"panel_probe\":" + json_escape(panel_probe) + ",\"panel_probe_max\":\"P\"") +
            (panel_layout.empty() ? std::string() : ",\"panel_layout\":" + json_escape(panel_layout)) +
+           /* the distance left to the destination, only while known: to
+            * 100 m, as the route box shows it, for the app's charge on
+            * arrival */
+           (route_m >= 0 ? ",\"route_m\":" + std::to_string((route_m + 50) / 100 * 100) : std::string()) +
            "}";
 }
 
@@ -1212,7 +1216,8 @@ int serve(Config cfg)
                                  !id8 && feed.panel_probe_supported()
                                      ? (feed.panel_probe().empty() ? std::string("off") : feed.panel_probe())
                                      : std::string(),
-                                 !id8 && feed.panel_probe_supported() ? feed.panel_layout() : std::string());
+                                 !id8 && feed.panel_probe_supported() ? feed.panel_layout() : std::string(),
+                                 guided ? guidance.route_m() : -1);
             /* The frame rate changes the status every second; the log keeps
              * to its state, reason and target, so the app's last lines are not
              * all status. */

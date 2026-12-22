@@ -306,6 +306,15 @@ car's clock. That check only goes to the log. The log has the event's length and
 hex (not the destination's position after them), and each change of the
 check's outcome. The tool loads the unit's libvsomeip3 at run time, once
 the card is on, so it starts on head-unit software without vsomeip 3 too.
+The status also has `route_m`, the metres left to the destination to 100 m,
+while the route box says them (`src/route_left.h`): its next event's
+distance as shown plus that event's own distance to the destination. The
+app works out the charge on arrival from it. It is left out when the phone
+does not give the distance, a minute after the box last did, and when it is
+too short for the time left (under 10 km/h over more than half an hour), as
+from a phone that lists only the next manoeuvres. The log has it once a
+minute.
+
 The cluster's central display area (CAR › Settings › Displays › Instrument
 cluster) decides whether there is a route box to read: set to Off or
 Assisted Driving View, the navigation gives the card no manoeuvres. The

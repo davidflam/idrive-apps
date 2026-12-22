@@ -18,6 +18,10 @@ Battery charge and range are at the bottom left, with the odometer in P. The sel
 the power and updates up to ten times a second. The full-height band that
 covered the gear is gone, also for drivers who had it before.
 
+During a CarPlay or Android Auto route, the full-screen iDrive 7 map shows
+the battery charge expected on arrival beside the range. It appears only
+when the phone gives the distance to the destination.
+
 **Turn card** has a new place on iDrive 7, **In the bottom band**: the
 directions go in the black band under the full-screen map and leave the
 map clear. The card shows the time left instead of the arrival time, which

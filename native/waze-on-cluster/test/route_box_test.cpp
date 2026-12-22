@@ -21,6 +21,7 @@
 #include "guided_card.h"
 #include "event_payload.h"
 #include "route_box.h"
+#include "route_left.h"
 
 using namespace woc;
 
@@ -387,6 +388,54 @@ int main()
     ok("units 0, 1 and 4 known, 7 not", unit_known(0) && unit_known(1) && unit_known(4) && !unit_known(7));
     ok("an empty slot: no arrow, known", kind_of_event(kRouteBoxEmpty, 0) == Maneuver::None &&
                                              event_known(kRouteBoxEmpty, 0));
+
+    {
+        /* the distance left to the destination, as a CarPlay drive had it:
+         * the f64 after the event's uid, then whether it is unreliable */
+        auto left = [](Payload e, double dtd, uint8_t unreliable = 0) {
+            uint64_t v;
+            std::memcpy(&v, &dtd, sizeof v);
+            for (int i = 0; i < 8; i++)
+                e.b[16 + i] = (uint8_t)(v >> (56 - 8 * i));
+            e.b[24] = unreliable;
+            Payload p;
+            p.screen(kClusterRouteBox, {e, empty_slot()});
+            std::vector<RouteBoxEvent> events;
+            parse_route_box(p.b.data(), p.b.size(), kClusterRouteBox, &events);
+            return route_left_of(events);
+        };
+        ok("route left: the turn's distance and the rest", left(turn("300", 4, "Rua", 2), 8985) == 9285);
+        ok("route left: kilometres with either mark", left(fork("5.1", 1, "Rua", 1), 3505) == 8605 &&
+                                                          left(turn("5,1", 1, "Rua", 5), 3505) == 8605 &&
+                                                          left(turn("12", 1, "Rua", 5), 100) == 12100);
+        ok("route left: a roundabout", left(roundabout("200", 4, "Rua", 90, 1), 1000) == 1200);
+        ok("route left: the destination next", left(destination("250", 4, "Casa", 2), 0) == 250);
+        ok("route left: 0 from a turn: not said", left(turn("300", 4, "Rua", 2), 0) == -1);
+        ok("route left: unreliable: none", left(turn("300", 4, "Rua", 2), 8985, 1) == -1);
+        ok("route left: no distance shown: none", left(turn(" ", 0, "Rua", 2), 8985) == -1);
+        ok("route left: a unit or a number not known: none",
+           left(turn("300", 7, "Rua", 2), 8985) == -1 && left(turn("1.200", 4, "Rua", 2), 8985) == -1 &&
+               left(turn("x", 4, "Rua", 2), 8985) == -1);
+        ok("route left: a value out of range: none", left(turn("300", 4, "Rua", 2), -1) == -1 &&
+                                                         left(turn("300", 4, "Rua", 2), 1e9) == -1 &&
+                                                         left(turn("300", 4, "Rua", 2), 0.0 / 0.0) == -1);
+        ok("route left: an empty box: none", route_left_of({}) == -1 && route_left_of({RouteBoxEvent()}) == -1);
+
+        RouteLeft r;
+        ok("route left: none at first", r.metres(0, 0) == -1);
+        r.set(9000, 1000);
+        ok("route left: kept while the car stands still", r.metres(3600000, 900) == 9000);
+        r.set(-1, 5000);
+        r.set(-1, 60000);
+        ok("route left: kept a minute once the box says none",
+           r.metres(64999, 900) == 9000 && r.metres(65000, 900) == -1);
+        r.set(8000, 70000);
+        ok("route left: back with the next one", r.metres(200000, 900) == 8000);
+        ok("route left: too short for its time: not the whole route",
+           r.metres(200000, 1800) == 8000 && r.metres(200000, 2880) == 8000 && r.metres(200000, 2881) == -1);
+        r.clear();
+        ok("route left: cleared", r.metres(200000, 0) == -1);
+    }
 
     std::printf("%s\n", failures ? "FAILED" : "all ok");
     return failures ? 1 : 0;

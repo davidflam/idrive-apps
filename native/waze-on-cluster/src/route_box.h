@@ -16,7 +16,11 @@
  *   u32 length, u32 kind  2 a turn, 4 a fork, 5 a roundabout, 6 the
  *                         destination, 7 an empty slot; others (ferries,
  *                         motorway entries...) not seen yet
- *   ...                   (33 bytes)
+ *   u64    uid
+ *   f64    distanceToDestination  metres from this event to the destination;
+ *                         0 the destination's own
+ *   u8     unreliable     0 or 1
+ *   u32 8, u32 1, u64     the source's id
  *   string distance       "300"; " " or "" when none is shown
  *   u32    unit           4 metres, 1 kilometres ("1,5"); 0 without a distance
  *   f64    (1.0)
@@ -47,7 +51,10 @@
  * a U-turn round it) and number. Drives had the turns noted on the road,
  * and a fork and roundabouts the kinds 4 and 5 with these fields. This is
  * how a car sent it (iDrive 7, Google Maps over CarPlay, 2026-11), not an
- * interface definition: a payload laid out otherwise yields no manoeuvre. */
+ * interface definition: a payload laid out otherwise yields no manoeuvre.
+ * The first three fields' names are the HMI's own for this event: a CarPlay
+ * drive of 10 km it logged (2026-11-09) had 8985 with "1" km to the turn,
+ * then 8603, 3505 with "5.1" km, 3141, 2352 and 0. */
 #ifndef WOC_ROUTE_BOX_H
 #define WOC_ROUTE_BOX_H
 
@@ -77,6 +84,7 @@ struct RouteBoxEvent {
     std::string text;         /* the road, or an instruction */
     uint32_t direction = 0;   /* a roundabout: the u32 after its exit (2); 0: not found */
     uint16_t exit_angle = 0;  /* a roundabout: 1 to 360 clockwise from straight on; 0: not found */
+    double to_destination = -1;   /* metres from it to the destination; -1 not found, or unreliable */
     uint8_t exit_number = 0;  /* a roundabout: 1 the first exit, 0 a U-turn round it */
 };
 
@@ -103,6 +111,12 @@ bool event_known(uint32_t kind, uint32_t direction);
 std::string route_box_distance(const std::string &distance, uint32_t unit);
 /* Whether route_box_distance knows unit (0, 1 or 4). */
 bool unit_known(uint32_t unit);
+
+/* Metres from the car to the destination: the first event's distance as
+ * shown, so to about 100 m from 1 km up, and from it to the destination. -1
+ * when either is missing, or 0 from an event that is not the destination
+ * (one that does not say it). */
+int route_left_of(const std::vector<RouteBoxEvent> &events);
 
 /* The turn card's manoeuvre for a screen's events: the first one's; none
  * when every slot is empty. A roundabout's exit_deg is its exit angle from

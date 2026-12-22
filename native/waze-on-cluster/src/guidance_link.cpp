@@ -342,8 +342,10 @@ void GuidanceLink::read_hook(int64_t now)
         std::memcpy(&cr, CMSG_DATA(h), sizeof cr);
         if (!hook_uids_.count((uint32_t)cr.uid))
             continue;
-        if (card_.receive(hook_buf_.data(), (size_t)n, (int)cr.pid, now))
+        if (card_.receive(hook_buf_.data(), (size_t)n, (int)cr.pid, now)) {
             arrival_.clear();
+            route_.clear();
+        }
     }
     /* a hook whose process ended says nothing more */
     if (now - alive_checked_ >= 1000) {
@@ -352,8 +354,10 @@ void GuidanceLink::read_hook(int64_t now)
             const int pid = card_.pid(s);
             if (pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) {
                 card_.gone(s);
-                if (s == PhoneGuidance::CarPlay && card_.box.provider() == 1)
+                if (s == PhoneGuidance::CarPlay && card_.box.provider() == 1) {
                     arrival_.clear();
+                    route_.clear();
+                }
                 log_info("guidance: %s's hook ended with its process (%d)", s == PhoneGuidance::CarPlay ? "CarPlay" : "Android Auto",
                          pid);
             }
@@ -370,8 +374,10 @@ void GuidanceLink::on_availability(bool up)
         up_ = up;
         if (up)
             up_since_ = std::chrono::steady_clock::now();
-        else
+        else {
             card_.box.clear_box();   /* no box: nothing to hold either */
+            route_.clear();
+        }
     }
     log_info("guidance: the navigation's route box %s", up ? "offered" : "gone");
     wake();
@@ -393,6 +399,7 @@ void GuidanceLink::on_guide_availability(bool up)
             guiding_.store(-1);
             bmw_route_.store(false);
             arrival_.clear();
+            route_.clear();
         }
     }
     log_info("guidance: the navigation's Guidance service %s", up ? "offered" : "gone");
@@ -525,6 +532,8 @@ void GuidanceLink::on_guiding(const std::shared_ptr<vsomeip::message> &msg, bool
         guiding_.store(now);
         bmw_route_.store(card_.box.bmw_route());
         arrival_.guiding(was, now);
+        if ((now == 0 && was != 0) || (provider && before > 0 && v > 0 && before != v))
+            route_.clear();
         if (provider) {
             arrival_.provider(before, v);
             provider_.store(v);
@@ -595,8 +604,10 @@ void GuidanceLink::on_message(const std::shared_ptr<vsomeip::message> &msg)
                 new_units_.insert(e.unit);
         }
         /* the list mid-rebuild: the box keeps what it had */
-        if (whole)
+        if (whole) {
             card_.box.set_box(m, steady_ms());
+            route_.set(route_left_of(events), steady_ms());
+        }
     }
     wake();
 }
@@ -611,7 +622,8 @@ bool GuidanceLink::take(Maneuver *m)
     bool subscribe = false, guide_subscribe = false, kombi_subscribe = false, vehicle_subscribe = false;
     bool changed = false, first = false;
     CardSelection selection;
-    int provider;
+    int provider, route_m;
+    uint32_t travel_s;
     bool box_present;
     std::set<uint32_t> events, units;
     {
@@ -651,6 +663,9 @@ bool GuidanceLink::take(Maneuver *m)
         if (shown.kind != Maneuver::None && card_.box.guiding() != 0) {
             shown.remaining = arrival_.left();
         }
+        route_m = card_.box.guiding() == 0 ? -1 : route_.metres(now_ms, arrival_.travel_s());
+        travel_s = arrival_.travel_s();
+        route_m_.store(route_m);
         if (shown != published_) {
             published_ = shown;
             *m = shown;
@@ -687,6 +702,11 @@ bool GuidanceLink::take(Maneuver *m)
         app_->request_event(kVehicle, kVehicleInstance, kUnits, std::set<vsomeip::eventgroup_t>{kVehicleGroup},
                             vsomeip::event_type_e::ET_UNKNOWN, vsomeip::reliability_type_e::RT_UNKNOWN);
         app_->subscribe(kVehicle, kVehicleInstance, kVehicleGroup, kVehicleMajor, kUnits);
+    }
+    /* once a minute, to check it against a drive */
+    if (route_m >= 0 && (!route_logged_at_ || steady_ms() - route_logged_at_ >= 60000)) {
+        route_logged_at_ = steady_ms();
+        log_info("guidance: %d m left to the destination by the route box, %u s by the navigation", route_m, (unsigned)travel_s);
     }
     if (first)
         log_info("guidance: the first route box for the cluster came");
