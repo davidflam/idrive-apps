@@ -499,9 +499,10 @@ function panelLayout(stepped = false) {
     const items = stepped ? instruments(true) : ITEMS;
     const power = items.find((it) => it.key === 'power');
     const unit = items.find((it) => it.key === 'powerUnit');
+    const gear = items.find((it) => it.key === 'stage');
     return {
-        stepped, items, power, unit, song: MUSIC,
-        slow: items.filter((it) => it !== SPEED_ITEM && it !== power && it !== unit),
+        stepped, items, power, unit, gear, song: MUSIC,
+        slow: items.filter((it) => it !== SPEED_ITEM && it !== power && it !== unit && it !== gear),
         sides: [false, true].map((right) => sideEffect(right, stepped ? 646 : 660, stepped)),
         cover: stepped ? coverText(BEZEL) : COVER_TEXT, probeCover: coverText(BAND_COVER)
     };
@@ -762,7 +763,7 @@ class Dashboard {
         this._control.holdRender(true);
         if (this._vehicle.on) this._vehicle.on('parkLost', this._parkLost);
         this._vehicle.start();
-        // Speed comes from notifications. Only every fifth tick handles
+        // Speed and gear come from notifications. Only every fifth tick handles
         // trip integration and media. Count actual timer delays separately.
         let elapsed = 0;
         this._timer = this._setInterval(() => {
@@ -1285,6 +1286,9 @@ class Dashboard {
         const changed = this._writeItem(SPEED_ITEM, shown);
         const visible = this._shown && this._cr.ready && this._cr.texts;
         this._lastSpeed = visible ? this._labels.speed : undefined;
+        // The gear also comes from notifications. Keep it ahead of the
+        // power read, and send it only when its letter or colour changes.
+        this._writeItem(this._layout.gear, shown);
         this._writeAcc();
         const powerStart = this._now();
         if (stats) stats.speed.record(speed, wall, powerStart - start, changed);

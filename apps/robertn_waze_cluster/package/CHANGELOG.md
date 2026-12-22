@@ -11,7 +11,8 @@ Draw the power arc on graphics chips that calculate at reduced precision.
 On iDrive 7, choose **Bottom band** under **General**. The new
 **Segmented** layout shows battery charge and range beside the average
 consumption and leaves room for the cluster's gear, driving mode and
-belt warning. The selected gear appears in colour below the power.
+belt warning. The selected gear appears in colour below the power
+and updates up to ten times a second.
 Choose **Continuous (previous)** to restore the
 full-height map. Each driver can save a choice.
 

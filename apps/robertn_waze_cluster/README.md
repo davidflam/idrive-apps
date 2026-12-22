@@ -186,9 +186,9 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   direction the display passes through zero. The renderer interpolates
   the arc over 100 ms. A missing reading clears the indicator immediately.
   The trip average uses the unfiltered readings.
-  The speed and cruise control displays check the latest notifications
-  every 100 ms without extra requests to the car. The fast ticks send
-  speed updates before polling power. To avoid flicker, the display steps
+  The speed, gear and cruise control displays check the latest
+  notifications every 100 ms without extra requests to the car. The fast
+  ticks send speed and gear updates before polling power. To avoid flicker, the display steps
   up from 40 to 41 at 40.5 km/h and back down below 40.4 km/h. The same
   rule applies at other speeds except at zero, where normal rounding applies.
   Missing or stale speed clears the number and releases the full-screen map.

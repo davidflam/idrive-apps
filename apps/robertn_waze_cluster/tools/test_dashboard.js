@@ -1796,6 +1796,35 @@ test('dashboard: speed follows the latest reading every 100 ms even at constant 
     d.stop();
 });
 
+test('dashboard: the gear follows its notification every 100 ms, ahead of the power read, in both layouts', () => {
+    for (const layout of ['stepped', 'full']) {
+        const timers = fakeTimers(), vehicle = fakeVehicle(), cr = new FakeCr();
+        vehicle.r = { speed: { value: 0 }, powerKw: { value: 1 }, gear: { value: 'P' } };
+        const control = { connectedRender: () => true, panelLayout: () => layout,
+            renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' }, holdRender() {}, sendDash() {} };
+        const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
+            setInterval: timers.setInterval, clearInterval: timers.clearInterval, cover: fakeCover() });
+        d.start();
+        cr.showAll();
+        const timer = timers.intervals[0], gear = cr.layers[d._texts.stage.ref];
+        let atPoll = null;
+        vehicle.pollPower = () => { atPoll = gear.text; };
+        assert.strictEqual(d._layout.stepped, layout === 'stepped');
+        for (const [value, color] of [['R', [1, 0.62, 0.2, 1]], ['N', [1, 1, 1, 1]], ['D', [0.42, 0.9, 0.58, 1]], ['B', [0.33, 0.66, 1, 1]]]) {
+            vehicle.r.gear = { value };
+            timer.fn();
+            assert.strictEqual(gear.text, value, 'shown on the next 100 ms tick');
+            assert.strictEqual(atPoll, value, 'before the power read');
+            assert.deepStrictEqual(gear.color, color);
+        }
+        let writes = 0;
+        d._texts.stage.set = () => { writes++; return true; };
+        for (let i = 0; i < 10; i++) timer.fn();
+        assert.strictEqual(writes, 0, 'an unchanged gear is not sent again');
+        d.stop();
+    }
+});
+
 test('dashboard: a delayed power poll cannot hold back the newest speed', () => {
     const timers = fakeTimers(), vehicle = fakeVehicle(), cr = new FakeCr();
     vehicle.r = { speed: { value: 30 }, powerKw: { value: 10 } };
