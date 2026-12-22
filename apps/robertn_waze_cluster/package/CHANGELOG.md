@@ -9,10 +9,10 @@ the street name. Existing driver profiles keep their bottom band.
 Draw the power arc on graphics chips that calculate at reduced precision.
 
 On iDrive 7, choose **Bottom band** under **General**. The new
-**Segmented** layout shows range and battery charge in the right card
-and leaves room for the cluster's gear, driving mode and belt warning.
-Choose **Continuous (previous)** to restore the full-height map and
-keep the battery readings at the bottom. Each driver can save a choice.
+**Segmented** layout shows battery charge and range beside the average
+consumption and leaves room for the cluster's gear, driving mode and
+belt warning. Choose **Continuous (previous)** to restore the
+full-height map. Each driver can save a choice.
 
 On iDrive 7, use **Diagnostics** L to check battery charge and estimated
 range inside the right instrument. M–O bring back the bottom readouts

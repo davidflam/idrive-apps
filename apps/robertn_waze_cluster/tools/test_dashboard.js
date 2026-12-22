@@ -1336,10 +1336,13 @@ test('stepped panel: first heartbeat, card readings, native openings and continu
         assert.ok(!Object.keys(d._texts).some((key) => key.startsWith('stage')), 'only native gear');
         const [power, range, battery] = ['power', 'range', 'battery'].map((key) => first.layers[d._texts[key].ref]);
         const bar = first.layers[d._bars.range];
-        assert.ok(power.h > range.h && range.h > battery.h);
-        assert.ok(power.y + power.h < range.y && range.y + range.h < battery.y && battery.y + battery.h < bar.y);
-        assert.ok([power, range, battery, bar].every((r) => r.x >= 1370 && r.y + r.h <= 646 &&
-            r.x + r.w / 2 === bar.x + bar.w / 2), 'centre the readings on the charge bar');
+        const [consumption, unit] = ['consumption', 'consumptionUnit'].map((key) => first.layers[d._texts[key].ref]);
+        assert.ok(power.x >= 1370 && power.y + power.h <= 646, 'power stays in the right instrument');
+        const row = [bar, battery, range, consumption, unit];
+        assert.ok(row.every((r, i) => r.y >= 662 && r.y + r.h <= 720 && r.x + r.w <= (i + 1 < row.length ? row[i + 1].x : 588)),
+            'charge, range and trip average share the band without touching the belt warning');
+        assert.strictEqual(range.y, consumption.y);
+        assert.strictEqual(battery.y, consumption.y);
         assert.deepStrictEqual(bar.uniforms.u_level, [0.42]);
         assert.ok(first.layers[d._texts.consumption.ref].visible);
         for (const layer of Object.values(first.layers).filter((l) => l.y + l.h > 662)) {

@@ -164,13 +164,13 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
 
   **Segmented** is the default with a compatible full-panel map service.
   It places the map at 1920 × 646 and leaves the gear, driving mode and
-  seat-belt light to the cluster. Power appears above the estimated
-  range, charge percentage and battery bar on the right. The trip
-  average stays on the left. The map remains visible through both
-  fades, with extra shading behind the range and music.
+  seat-belt light to the cluster. Power appears on the right.
+  The battery icon, charge percentage, estimated range and trip average
+  share the left end of the bottom band. The map remains visible through
+  both fades, with extra shading behind the lower instruments and music.
 
-  If the car covers the range and charge, choose **Continuous (previous)**
-  for a 1920 × 720 map with the battery readings in the bottom band.
+  Choose **Continuous (previous)** for a 1920 × 720 map with the same
+  battery readings in the band.
   Older services use this layout automatically. It shows the selected
   gear beside the iX3's black area.
 
@@ -198,8 +198,8 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   The [eDrive](https://github.com/cauliflowermossgrape/idrive7-apps)
   app supplies the high-voltage battery charge and estimated range.
   Without that data the panel uses the car's range and displays `-- %`
-  for missing charge. A battery icon in the continuous band or a bar
-  in the segmented layout indicates the charge level. Average consumption
+  for missing charge. The battery icon in the bottom band
+  indicates the charge level. Average consumption
   comes from eDrive or the trip computer. The centre shows the odometer
   or performance statistics. The weekday, date, time and outside
   temperature appear at the right.

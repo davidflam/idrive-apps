@@ -2,10 +2,11 @@
 // Copyright (C) 2026 Robert Nisipeanu
 /**
  * Minimalist instruments for the 1920x720 full-panel map. Speed, ACC
- * and music sit on the left. Power, range and battery sit on the right.
+ * and music sit on the left. Power sits on the right. Battery, range and
+ * consumption share the band's left end, clear of the belt warning.
  * The segmented band leaves the gear and drive mode to the cluster.
- * The continuous fallback moves battery and range to the band, clear
- * of the iX3 mask. Parked probes use the same reference as that fallback.
+ * The continuous fallback keeps its readouts clear of the iX3 mask.
+ * Parked probes use the same reference as that fallback.
  *
  * The map covers the gauges only while these readouts are on screen: the
  * render keeps it in the centre, the gauges around it, and fills the panel
@@ -79,7 +80,7 @@ const DATE = { x: WEEKDAY.x, y: 682, w: WEEKDAY.w, h: 27 };
 /* 00:00 needs 102.37 px in Inter Small. Keep the right edge at 1710. */
 const CLOCK = { x: 1606, y: BAND_TEXT_Y, w: 104, h: 37 };
 const TEMPERATURE = { x: 1920 - BAND_IN - 124, y: BAND_TEXT_Y, w: 124, h: BAND_TEXT_H };
-const CONS_W = 80, CONS_UNIT = 'kWh/100km';
+const CONS_UNIT = 'kWh/100km';
 /* the digits' foot: centred in the line, CAP_SHARE (0.74) of it high
  * (tools/make_dash_font.py) */
 const footOf = (y, h) => y + (h + 0.74 * h) / 2;
@@ -456,7 +457,6 @@ function stageOf(r) {
 
 function rect(x, y, w, h) { return { x, y, w, h }; }
 
-const CHARGE_COLOR = [0.76, 0.88, 1, 1];
 const SPEED_ITEM = { key: 'speed', font: 'big', rect: rect(102, 179, 356, 178),
     text: (v, shown) => speedText(shown ? shown.speed : (v.fresh('speed', SPEED_FRESH_MS) ? v.reading('speed') : null),
         shown && shown.previousSpeed) };
@@ -470,14 +470,11 @@ function instruments(stepped) {
             color: (v, shown) => (shown ? shown.kw < 0 : powerRegen(v.reading('power'), v.reading('powerKw'))) ? REGEN : WHITE },
         { key: 'powerUnit', font: 'small', rect: stepped ? rect(1580, 272, 80, 32) : rect(1535, 277, 80, 30),
             text: (v, shown) => shown.kw === null ? ' ' : 'kW', color: () => LABEL },
-        { key: 'range', font: 'small', align: stepped ? 'center' : 'left',
-            rect: stepped ? rect(1490, 346, 260, 56) : rect(256, 663, 128, 36), text: (v) => rangeText(v.reading('range')) },
-        { key: 'battery', font: 'small', align: stepped ? 'center' : 'left',
-            rect: stepped ? rect(1490, 413, 260, 40) : rect(148, 663, 102, 36), text: (v) => batteryText(v.reading('battery')),
-            color: () => stepped ? CHARGE_COLOR : WHITE },
-        { key: 'consumption', font: 'small', align: 'right', rect: rect(stepped ? 192 : 382, 663, 76, 36),
+        { key: 'range', font: 'small', align: 'left', rect: rect(256, 663, 126, 36), text: (v) => rangeText(v.reading('range')) },
+        { key: 'battery', font: 'small', align: 'left', rect: rect(148, 663, 102, 36), text: (v) => batteryText(v.reading('battery')) },
+        { key: 'consumption', font: 'small', align: 'right', rect: rect(382, 663, 76, 36),
             text: (v, d) => consumptionText(v.reading('consumption'), d.decimal) },
-        { key: 'consumptionUnit', font: 'small', align: 'left', rect: rect(stepped ? 192 + CONS_W + 5 : 466, 675, 118, 21),
+        { key: 'consumptionUnit', font: 'small', align: 'left', rect: rect(466, 675, 118, 21),
             text: () => CONS_UNIT },
         { key: 'date', font: 'small', rect: DATE, text: (v, shown) => shown.clock.date },
         { key: 'clock', font: 'small', align: 'right', rect: CLOCK, text: (v, shown) => shown.clock.time },
@@ -506,8 +503,7 @@ function panelLayout(stepped = false) {
         stepped, items, power, unit, song: MUSIC,
         slow: items.filter((it) => it !== SPEED_ITEM && it !== power && it !== unit),
         sides: [false, true].map((right) => sideEffect(right, stepped ? 646 : 660, stepped)),
-        cover: stepped ? coverText(BEZEL) : COVER_TEXT, probeCover: coverText(BAND_COVER),
-        chargeBar: stepped ? rect(1510, 476, 220, 8) : null
+        cover: stepped ? coverText(BEZEL) : COVER_TEXT, probeCover: coverText(BAND_COVER)
     };
 }
 
@@ -588,8 +584,8 @@ class Dashboard {
 
     preparingPanelTest() { return !!this._sceneTest && !this._sceneTest.shown; }
 
-    // A–F modify the continuous band in place. The live battery and
-    // range would obscure their patterns on the segmented layout.
+    // A–F modify the continuous band in place. The segmented layout has
+    // no continuous band to open.
     canLegacyPanelTest() { return !this._layout.stepped && this.canPanelTest(); }
 
     canSceneTest(mode) {
@@ -1415,7 +1411,7 @@ class Dashboard {
             visible: false, fs, z }, r));
         const mode = this._test;
         const stepped = !this._sceneTest && layout.stepped;
-        const chargeBar = stepped ? layout.chargeBar : mode === 'L' ? CARD_BAR : null;
+        const chargeBar = mode === 'L' ? CARD_BAR : null;
         const fullBand = (!this._sceneTest && !stepped) || mode === 'P';
         const centre = fullBand || stepped || mode === 'O';
         const right = centre || mode === 'N';
