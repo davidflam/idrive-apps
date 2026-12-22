@@ -26,7 +26,7 @@ const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
 const { panelWords, arrivalCharge, WORDS, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP, TRIP_LABEL, TOTAL, TOTAL_WORD_GAP, BELT_X, NERD_LEFT, CHARGE_ICON,
-    PEAK_HOLD_MS, PEAK_FADE_MS, nerdText, NERD_W, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, LABEL, MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_BAR, SONG_RIGHT, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, COVER, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, powerLevel, chargeColor, AMBER, RED, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+    PEAK_HOLD_MS, PEAK_FADE_MS, nerdText, NERD_W, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, LABEL, MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_BAR, SONG_POS, SONG_TOTAL, songTime, SONG_RIGHT, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, COVER, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, powerLevel, chargeColor, AMBER, RED, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -2202,7 +2202,7 @@ test('dashboard: the enlarged song row stays in the left fade and never holds th
     d.stop();
 });
 
-test('the song progress uses the full widened bar and no elapsed-time label', () => {
+test('the song progress uses the full widened bar', () => {
     assert.strictEqual(vd.progressOf({ elapsedTime: 83, totalTime: 225 }), '83/225');
     assert.strictEqual(vd.progressOf({ position: 83500, duration: 225000 }), '83/225', 'in ms');
     assert.strictEqual(vd.progressOf({ current: '1:23', total: '3:45' }), '83/225', 'as m:ss');
@@ -2219,6 +2219,31 @@ test('the song progress uses the full widened bar and no elapsed-time label', ()
     const { songBarFs } = require('../src/dashboard.js');
     assert.ok(!/(float \w+=|vec\d\(|mix\(|[-+*\/<>,]\s*)-?\d+(?![\d.])/.test(
         songBarFs(SONG_BAR.w, SONG_BAR.h).replace(/vec[234]|mat\d/g, 'V')));
+});
+
+test('stepped panel: the time played and the song\'s length under the bar\'s ends, with the bar', () => {
+    assert.deepStrictEqual([0, 9.9, 83, 240, 3599, 3600, 3723].map(songTime), ['0:00', '0:09', '1:23', '4:00', '59:59', '1:00:00', '1:02:03']);
+    const r = steppedRig(), { d, vehicle } = r, s = d._song;
+    const at = () => s.times.map(r.at);
+    vehicle.r.song = { value: 'Title\nArtist\nArtist\n' };
+    r.step(500);
+    assert.ok(at().every((l) => !l.visible) && !r.cr.layers[s.bar].visible, 'no duration: neither the bar nor the times');
+    vehicle.r.progress = { value: { pos: 83, total: 240 } };
+    r.step(500);
+    assert.ok(at().every((l) => l.visible) && r.cr.layers[s.bar].visible);
+    assert.deepStrictEqual(at().map((l) => [l.text, l.align]), [['1:23', 'left'], ['4:00', 'right']]);
+    vehicle.r.progress = { value: { pos: 84, total: 240 } };
+    r.step(500);
+    assert.deepStrictEqual(at().map((l) => l.text), ['1:24', '4:00']);
+    /* the longest: each in its rect, clear of the other, the bar and the stats */
+    assert.ok(d._fonts.text.measure('10:00:00', SONG_POS.h, 0).width <= SONG_POS.w);
+    assert.ok(SONG_POS.x + SONG_POS.w <= SONG_TOTAL.x && SONG_TOTAL.x + SONG_TOTAL.w === SONG_RIGHT);
+    assert.ok(SONG_POS.y >= SONG_BAR.y + SONG_BAR.h && SONG_POS.y + SONG_POS.h <= NERD_LEFT.y);
+    assert.ok(Array.from('0123456789:').every((c) => interGlyphs('TEXT').glyphs.some((g) => g.char === c)));
+    vehicle.r.song = null;
+    r.step(500);
+    assert.ok(at().every((l) => !l.visible), 'no song: none');
+    d.stop();
 });
 
 test('accShown: on or standby with a set speed of 5-250 km/h, or none known (the icon alone); else nothing', () => {
@@ -2449,8 +2474,8 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, 9 + ITEMS.length + 11 + 3 + 7,
-            'the fades, band pieces, charge, every readout, song, trip and odometer, stats, weekday, cruise control, recovered energy and tyres');
+        assert.strictEqual(refs.length, 9 + ITEMS.length + 11 + 2 + 3 + 7,
+            'the fades, band pieces, charge, every readout, song and its times, trip and odometer, stats, weekday, cruise control, recovered energy and tyres');
         const songRefs = [d._song.note.ref, d._song.cover, d._song.artist.ref, d._song.title.ref, d._song.bar];
         const readoutRefs = d._required;
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));

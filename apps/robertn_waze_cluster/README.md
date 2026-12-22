@@ -230,7 +230,8 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
 
   The song title appears above the artist in a 308 px column beside
   the album cover or a music note. Long lines end in an ellipsis. The
-  progress bar appears when the head unit or phone reports a duration.
+  progress bar appears when the head unit or phone reports a duration,
+  with the time played and the song's length under its ends.
   The log's notes have what the car sends for the driving mode and for the
   driver assistance (ACC). The log's notes have what the head
   unit and the phone's player send for the song and each cover shown, with

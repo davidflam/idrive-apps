@@ -22,6 +22,8 @@ During a CarPlay or Android Auto route, the full-screen iDrive 7 map shows
 the battery charge expected on arrival beside the range. It appears only
 when the phone gives the distance to the destination.
 
+The song's progress bar has the time played and the song's length under it.
+
 Average consumption shows `--` for the first 500 m of a drive, instead of
 the board computer's average from an earlier trip.
 

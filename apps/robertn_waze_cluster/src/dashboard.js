@@ -90,6 +90,8 @@ const SONG_TITLE_X = SONG.x + SONG_COVER + 12, SONG_RIGHT = 464;
 const SONG_ROOM = SONG_RIGHT - SONG_TITLE_X;
 const SONG_DIM = [1, 1, 1, 0.6];
 const SONG_BAR = rect(SONG.x - 6, SONG.y + 76, SONG_RIGHT - SONG.x + 12, 14);
+/* Under the bar's ends: the time played and the song's length. */
+const SONG_POS = rect(SONG.x, 588, 130, 26), SONG_TOTAL = rect(SONG_RIGHT - 130, 588, 130, 26);
 const MUSIC = { x: SONG.x, y: SONG.y, titleX: SONG_TITLE_X, room: SONG_ROOM,
     title: SONG_TOP_Y, artist: SONG_BOTTOM_Y, one: SONG_ONE_Y, h: SONG_TEXT_H, artistH: SONG_ARTIST_H, bar: SONG_BAR };
 /* The odometer in the band's middle: "ODO", small and dim, then the km
@@ -151,6 +153,13 @@ const songBarFs = (w, h) => 'precision mediump float;varying vec2 v_uv;uniform f
     `float a0=6.0;float a1=max(a0,u_level*${w}.0-6.0);float hx=mix(a0,a1,clamp(u_pos,0.0,1.0));` +
     'float d=length(p-vec2(clamp(p.x,a0,a1),cy))-2.0;float line=clamp(0.5-d,0.0,1.0)*(p.x<=hx?1.0:0.3);' +
     'float dot=clamp(0.5-(length(p-vec2(hx,cy))-5.0),0.0,1.0);gl_FragColor=vec4(1.0,1.0,1.0,max(line,dot));}';
+
+/* Seconds as "1:23", or "1:02:03" from an hour. */
+function songTime(s) {
+    const t = Math.max(0, Math.floor(s)), two = (n) => String(n).padStart(2, '0');
+    const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60;
+    return (h ? `${h}:${two(m)}` : String(m)) + ':' + two(t % 60);
+}
 
 function songProgressLayout(l, p) {
     if (!l || !p || !(p.total > 0)) return null;
@@ -476,7 +485,7 @@ const RECOVERED = rect(1390, 547, 190, 36), RECOVERED_LABEL = rect(1592, 555, 11
 /* the odometer after the range, smaller to end clear of the belt warning */
 const TOTAL = rect(392, 669, 130, 28), TOTAL_WORD_GAP = 8, BELT_X = 588;
 /* the performance statistics, between the song and the band */
-const NERD_LEFT = rect(74, 606, 440, 30);
+const NERD_LEFT = rect(74, 614, 440, 30);
 /* the tyres, in the recovered energy's place: the car from above, a
  * pressure beside each wheel */
 const TYRE_CAR = rect(1598, 563, 44, 72);
@@ -947,7 +956,8 @@ class Dashboard {
                     this._cr.set(s.title.ref, { y: l.top ? m.title : m.one });
                 }
             }
-            const g = s.bar ? songProgressLayout(l, l ? this._progress() : null) : null;
+            const p = l ? this._progress() : null;
+            const g = s.bar ? songProgressLayout(l, p) : null;
             if (g) {
                 const bar = Math.round(g.barLevel * 10000) / 10000 + ' ' + Math.round(g.pos * 1000) / 1000;
                 if (bar !== s.barKey) {
@@ -955,6 +965,11 @@ class Dashboard {
                     this._cr.uniform(s.bar, 'u_level', [g.barLevel]);
                     this._cr.uniform(s.bar, 'u_pos', [g.pos]);
                 }
+                const times = [songTime(Math.min(p.pos, p.total)), songTime(p.total)];
+                s.times.forEach((t, i) => {
+                    if (times[i] !== s.timesShown[i]) t.set(times[i]);
+                });
+                s.timesShown = times;
             }
             const on = !!this._shown && !!l;
             if (on !== s.shown) {
@@ -964,7 +979,7 @@ class Dashboard {
             const rowOn = on && !!g;
             if (rowOn !== s.rowOn) {
                 s.rowOn = rowOn;
-                this._cr.set(s.bar, { visible: rowOn });
+                [s.bar].concat(s.times.map((t) => t.ref)).forEach((r) => this._cr.set(r, { visible: rowOn }));
             }
             const showPic = on && pic;
             if (showPic !== s.pic || on !== s.noteOn) {
@@ -1492,6 +1507,10 @@ class Dashboard {
                 cover: cover, coverVersion: 0,
                 bar: cr.effect(Object.assign({ target: 'panel', klass: 'overlay', z: 2, fs: songBarFs(m.bar.w, m.bar.h),
                     visible: false }, m.bar)),
+                times: !stepped ? [] : [[SONG_POS, 'left', ODO_COLOR], [SONG_TOTAL, 'right', LABEL]].map(([r, align, color]) =>
+                    this._makeText(cr, font, ref, Object.assign({ target: 'panel', klass: 'overlay', z: 2, align, maxGlyphs: 10,
+                        color, visible: false }, r))),
+                timesShown: [],
                 barKey: null, rowOn: false,
                 key: null, shown: false, pic: false, noteOn: false };
             cr.uniform(this._song.bar, 'u_level', [0]);
@@ -1623,7 +1642,7 @@ class Dashboard {
 
 module.exports = { panelWords, WORDS, arrivalCharge, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP, TRIP_LABEL, TOTAL, TOTAL_WORD_GAP, BELT_X, NERD_LEFT, CHARGE_ICON,
     PEAK_HOLD_MS, PEAK_FADE_MS, nerdText, NERD_W, NERD_Y, NERD_H, songVisual, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, MODE, MODE_COLORS, modeText, odometerText, ODO_MID, ODO_GAP, ODO_LABEL, ODO_LABEL_H, ODO_LABEL_Y,
-    SONG_BAR, SONG_RIGHT, songBarFs, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R,
+    SONG_BAR, SONG_POS, SONG_TOTAL, songTime, SONG_RIGHT, songBarFs, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R,
     SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth,
     Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BEZEL, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, rangeBarFs,
     powerLevel, chargeColor, AMBER, RED, BIG_CHARS,
