@@ -2,9 +2,9 @@
 // Copyright (C) 2026 Robert Nisipeanu
 /**
  * Minimalist instruments for the 1920x720 full-panel map. Speed, ACC
- * and music sit on the left. Power sits on the right. Battery, range and
+ * and music sit on the left. Power and the gear sit on the right. Battery, range and
  * consumption share the band's left end, clear of the belt warning.
- * The segmented band leaves the gear and drive mode to the cluster.
+ * The segmented band also leaves the cluster's own gear and mode visible.
  * The continuous fallback keeps its readouts clear of the iX3 mask.
  * Parked probes use the same reference as that fallback.
  *
@@ -478,13 +478,13 @@ function instruments(stepped) {
             text: () => CONS_UNIT },
         { key: 'date', font: 'small', rect: DATE, text: (v, shown) => shown.clock.date },
         { key: 'clock', font: 'small', align: 'right', rect: CLOCK, text: (v, shown) => shown.clock.time },
-        { key: 'temperature', font: 'small', align: 'right', rect: TEMPERATURE, text: (v) => temperatureText(v.reading('temperature')) }
-    ];
-    if (!stepped) {
-        items.push({ key: 'stage', font: 'small', rect: rect(IX3_MASK.x + IX3_MASK.w + 36, IX3_MASK.y + (IX3_MASK.h - 68) / 2, 96, 68),
+        { key: 'temperature', font: 'small', align: 'right', rect: TEMPERATURE, text: (v) => temperatureText(v.reading('temperature')) },
+        // Under the power, or beside the iX3 mask on the continuous band.
+        { key: 'stage', font: 'small', rect: stepped ? rect(1560, 352, 120, 96)
+            : rect(IX3_MASK.x + IX3_MASK.w + 36, IX3_MASK.y + (IX3_MASK.h - 68) / 2, 96, 68),
             text: (v) => stageOf(v.reading('gear')) || '-',
-            color: (v) => STAGE_COLORS[stageOf(v.reading('gear'))] || WHITE });
-    }
+            color: (v) => STAGE_COLORS[stageOf(v.reading('gear'))] || WHITE }
+    ];
     return items;
 }
 

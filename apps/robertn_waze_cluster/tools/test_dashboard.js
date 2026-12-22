@@ -1333,7 +1333,17 @@ test('stepped panel: first heartbeat, card readings, native openings and continu
         assert.ok(!d._mode && d._odo && d._weekday);
         assert.strictEqual(first.layers[d._texts.range.ref].text, '147 km');
         assert.strictEqual(first.layers[d._texts.battery.ref].text, '42 %');
-        assert.ok(!Object.keys(d._texts).some((key) => key.startsWith('stage')), 'only native gear');
+        const gear = first.layers[d._texts.stage.ref], kw = first.layers[d._texts.powerUnit.ref];
+        assert.ok(gear.y >= kw.y + kw.h && gear.y + gear.h <= 646 && gear.x + gear.w / 2 === kw.x + kw.w / 2,
+            'the gear is centred under the power, clear of the native band');
+        for (const [value, text, color] of [['R', 'R', [1, 0.62, 0.2, 1]], ['N', 'N', [1, 1, 1, 1]],
+            ['D5', 'D', [0.42, 0.9, 0.58, 1]], ['B', 'B', [0.33, 0.66, 1, 1]], [null, '-', [1, 1, 1, 1]],
+            ['P', 'P', [1, 0.3, 0.27, 1]]]) {
+            vehicle.r.gear = value && { value };
+            d.tick();
+            assert.strictEqual(gear.text, text);
+            assert.deepStrictEqual(gear.color, color, text);
+        }
         const [power, range, battery] = ['power', 'range', 'battery'].map((key) => first.layers[d._texts[key].ref]);
         const bar = first.layers[d._bars.range];
         const [consumption, unit] = ['consumption', 'consumptionUnit'].map((key) => first.layers[d._texts[key].ref]);
@@ -1364,7 +1374,7 @@ test('stepped panel: first heartbeat, card readings, native openings and continu
         assert.ok(first.closed && d.live && d._mode);
         assert.ok(!('panel_layout' in last()) && !last().panel_probe);
         assert.ok(renders[1].layers[d._texts.range.ref].y > 646);
-        assert.ok(d._texts.stage || d._texts.stageP);
+        assert.strictEqual(renders[1].layers[d._texts.stage.ref].x, 1643);
         assert.ok(last().cover.includes('1424,324,180,112'));
         layout = 'stepped';
         delete rs.panel_layout;
@@ -1393,7 +1403,7 @@ test('stepped instruments: parked L restores the reference scene and exits to th
     r.d.setPanelTest('off');
     r.rs.panel_probe = 'off';
     r.step(15);
-    assert.ok(r.d.live && r.d._layout.stepped && !r.d._texts.stage);
+    assert.ok(r.d.live && r.d._layout.stepped && r.cr.layers[r.d._texts.stage.ref].x === 1560);
     r.d.stop();
 });
 

@@ -164,7 +164,9 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
 
   **Segmented** is the default with a compatible full-panel map service.
   It places the map at 1920 × 646 and leaves the gear, driving mode and
-  seat-belt light to the cluster. Power appears on the right.
+  seat-belt light to the cluster. Power appears on the right
+  with the current gear below it: P red, R orange, N white, D green,
+  B blue.
   The battery icon, charge percentage, estimated range and trip average
   share the left end of the bottom band. The map remains visible through
   both fades, with extra shading behind the lower instruments and music.
