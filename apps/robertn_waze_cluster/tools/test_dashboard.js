@@ -387,6 +387,7 @@ test('stepped band: the trip under the gear, the odometer after the range, the c
     assert.ok(d.live);
     vehicle.r.tripKm = { value: 24.64 };
     vehicle.r.odometer = { value: 5109 };
+    vehicle.r.gear = { value: 'P' };
     r.step(500);
     const shown = () => [w.trip.number, w.trip.word, w.total.number, w.total.word].map(r.at);
     assert.deepStrictEqual(shown().map((l) => l.text), ['24,6 km', 'viagem', '5.109 km', 'odo']);
@@ -415,6 +416,15 @@ test('stepped band: the trip under the gear, the odometer after the range, the c
     assert.ok(shown().every((l) => l.visible) && r.at(d._nerd.text).visible, 'the stats take nothing\'s place');
     assert.ok(NERD_LEFT.y >= SONG_BAR.y + SONG_BAR.h && NERD_LEFT.y + NERD_LEFT.h <= 646 && NERD_LEFT.x + NERD_LEFT.w <= SIDE_W);
     assert.deepStrictEqual([r.at(d._nerd.text).x, r.at(d._nerd.text).y], [NERD_LEFT.x, NERD_LEFT.y]);
+    for (const gear of [{ value: 'D5' }, { value: 'R' }, null]) {
+        vehicle.r.gear = gear;
+        r.step(500);
+        assert.deepStrictEqual(shown().map((l) => l.visible), [true, true, false, false], 'the odometer only in P');
+    }
+    vehicle.r.gear = { value: 'P' };
+    r.step(500);
+    assert.ok(shown().every((l) => l.visible));
+    assert.deepStrictEqual(r.at(d._texts.consumptionUnit).color, LABEL, 'the unit in grey, as the words');
     delete vehicle.r.odometer;
     r.control.renderStatus.perf_stats = 0;
     r.step(500);

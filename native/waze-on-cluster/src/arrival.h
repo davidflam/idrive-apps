@@ -30,8 +30,9 @@
  * payload's time where the two agree, the car's clock plus the time left
  * where they differ by a time zone's whole quarter hours, and nothing
  * otherwise, or while the car's clock is not known: no arrival time rather
- * than a wrong one. The card shows the time left alone, and only with an
- * arrival time that passes. */
+ * than a wrong one. The card shows the time left alone, whatever that check
+ * says: it is a duration, right in any time zone. The arrival time goes to
+ * the log. */
 #ifndef WOC_ARRIVAL_H
 #define WOC_ARRIVAL_H
 
@@ -90,14 +91,14 @@ inline uint32_t travel_seconds(const uint8_t *p, size_t n)
 
 /* The time left to the destination (travelTime, the u32 at 8) as the card
  * shows it, in whole minutes rounded: "12 min" under an hour, "1 h 05" from
- * one; "" without an arrival time to show (arrival_minute) or with a travel
- * time of 0 or more than kMaxTravelSeconds. "min" and "h" stay as they are
+ * one; "" for a payload laid out otherwise than read here or a travel time
+ * of 0 or more than kMaxTravelSeconds. The arrival time may be missing. "min" and "h" stay as they are
  * in every language: the card's font covers Latin, Greek and Cyrillic
  * only. */
 inline std::string time_left(const uint8_t *p, size_t n)
 {
     const uint32_t s = travel_seconds(p, n);
-    if (s == 0 || arrival_minute(p, n) < 0)
+    if (s == 0 || p[12] > 1 || p[17] > 1 || p[22] > 1)
         return "";
     const unsigned minutes = (s + 30) / 60 > 0 ? (s + 30) / 60 : 1;
     char out[16];
@@ -207,8 +208,8 @@ inline ArrivalCheck check_arrival(const uint8_t *p, size_t n, int local_now, int
 }
 
 /* What the card shows of the arrival (guidance_link.h): the last payload's
- * arrival time, as check_arrival lets it through, and its time left with
- * it, never without it; dropped when the navigation stops guiding or
+ * arrival time, as check_arrival lets it through, and its time left, with
+ * or without it; dropped when the navigation stops guiding or
  * guidance passes from one phone to another (guidingProvider from one
  * non-zero value to another: CarPlay to Android Auto), and kept at a
  * route's start (0 to a phone), whose payload may come just before.
@@ -284,7 +285,7 @@ private:
     {
         check_ = check_arrival(payload_.data(), payload_.size(), local_now, &minute_, &diff_s_);
         const std::string time = format_arrival(minute_, twelve_hour_);
-        const std::string left = time.empty() ? std::string() : time_left(payload_.data(), payload_.size());
+        const std::string left = time_left(payload_.data(), payload_.size());
         const bool changed = time != time_ || left != left_;
         time_ = time;
         left_ = left;

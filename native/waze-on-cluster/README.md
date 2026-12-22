@@ -300,14 +300,9 @@ The card shows the time left (`12 min`, `1 h 05`) at its right, never the
 time of arrival: beside the cluster's own clock that one reads as the
 time now. A long street name is cut to leave it room.
 
-It comes from Guidance's finalDestinationInfo (event
-0x8005, `src/arrival.h`). Nothing in it says whether its hour is the car's
-(CarPlay's is UTC until the phone sends its time zone), so the card checks
-each payload, as it comes, against
-the car's own clock (KombiIF's statusShowTimeDate) plus the time left, and
-keeps the outcome until the next one. Within 2 min, or off by a time
-zone's whole quarter hours, the time left shows; otherwise, or while the
-car's clock is not known, no segment. The log has the event's length and the 26 bytes the card reads, in
+It comes from Guidance's finalDestinationInfo (event 0x8005,
+`src/arrival.h`), whether or not the phone's arrival time agrees with the
+car's clock. That check only goes to the log. The log has the event's length and the 26 bytes the card reads, in
 hex (not the destination's position after them), and each change of the
 check's outcome. The tool loads the unit's libvsomeip3 at run time, once
 the card is on, so it starts on head-unit software without vsomeip 3 too.

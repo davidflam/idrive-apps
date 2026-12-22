@@ -467,7 +467,8 @@ const glsl3 = (c) => `vec3(${c.slice(0, 3).map((x) => x.toFixed(2)).join(',')})`
 
 /* On the stepped panel the block under the gear, inside the arc, is this
  * trip's: the distance, the average consumption and the energy recovered.
- * The band's left is the car's: the charge, the range and the odometer. The
+ * The band's left is the car's: the charge, the range and, in P, the
+ * odometer. The
  * band's middle stays free for the turn card (the map service's "band"). */
 const CHARGE_ICON = rect(82, 667, 54, 28);
 const TRIP = rect(1390, 467, 190, 36), TRIP_LABEL = rect(1592, 475, 112, 26);
@@ -535,7 +536,7 @@ function instruments(stepped) {
         { key: 'consumption', font: 'small', align: 'right', rect: stepped ? rect(1504, 507, 76, 36) : rect(382, 663, 76, 36),
             text: (v, d) => consumptionText(v.reading('consumption'), d.decimal) },
         { key: 'consumptionUnit', font: 'small', align: 'left', rect: stepped ? rect(1592, 519, 118, 21) : rect(466, 675, 118, 21),
-            text: () => CONS_UNIT },
+            text: () => CONS_UNIT, color: () => (stepped ? LABEL : WHITE) },
         { key: 'date', font: 'small', rect: DATE, text: (v, shown) => shown.clock.date },
         { key: 'clock', font: 'small', align: 'right', rect: CLOCK, text: (v, shown) => shown.clock.time },
         { key: 'temperature', font: 'small', align: 'right', rect: TEMPERATURE, text: (v) => temperatureText(v.reading('temperature')) },
@@ -1058,12 +1059,13 @@ class Dashboard {
         }
     }
 
-    /* The distance driven this trip, under the gear, and the odometer in the
-     * band, each with its word. */
+    /* The distance driven this trip, under the gear, and in P the odometer in
+     * the band, each with its word. Driving, the range is the only distance
+     * there. */
     _writeWay(mark) {
         const w = this._way, v = this._vehicle;
         const words = panelWords(this._language());
-        const texts = [amountText(v.reading('tripKm'), 'km', mark), odometerText(v.reading('odometer'), mark)];
+        const texts = [amountText(v.reading('tripKm'), 'km', mark), stageOf(v.reading('gear')) === 'P' ? odometerText(v.reading('odometer'), mark) : ''];
         const key = texts.concat(words).join('|');
         if (key !== w.key) {
             w.key = key;

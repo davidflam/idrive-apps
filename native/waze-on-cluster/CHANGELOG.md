@@ -8,7 +8,8 @@ below the arrow.
 
 The turn card no longer shows the arrival time, easily taken for the
 time now beside the cluster's clock. The time left takes its place, in
-the same large type.
+the same large type, also when the phone's arrival time and the car's
+clock disagree.
 
 Improve the Minimalist turn cards on iDrive 7. Keep the arrow and
 time left legible over the map and centre a lone road name in

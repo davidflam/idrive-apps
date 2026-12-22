@@ -168,7 +168,8 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   Under the gear is this trip, since the head unit started: the distance
   driven, the average consumption, and the energy recovered while driving
   (in green, only with eDrive's power). The left end of the bottom band
-  shows the battery icon, charge percentage, estimated range and odometer. Its middle is empty unless the turn card is there. The map remains visible through
+  shows the battery icon, charge percentage, estimated range and, in P,
+  the odometer. Its middle is empty unless the turn card is there. The map remains visible through
   both fades, with extra shading behind the lower instruments and music.
   A **Continuous** band saved by an older version is ignored. With a map
   service too old to leave the gear visible, the map stays in the centre
@@ -401,7 +402,7 @@ longer offered.
   itself if the GPU refuses the size or the service stops while trying it;
   the line under it then says it failed, until ticked again.
 - **Stats for nerds in the bottom band:** the map's updates a second and
-  KB an update (`9,8 fps  214 KB/quadro`) in the odometer's place.
+  KB an update (`9,8 fps  214 KB/quadro`) under the song.
 
 ## Remove
 

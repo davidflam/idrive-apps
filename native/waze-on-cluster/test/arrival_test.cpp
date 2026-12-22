@@ -120,8 +120,9 @@ int main()
                                                             left(travel(p, kMaxTravelSeconds + 1)).empty() &&
                                                             left(travel(p, 0xFFFFFFFFu)).empty() &&
                                                             left(travel(p, kMaxTravelSeconds)) == "96 h 00");
-    ok("time left: none without an arrival time to show", left(payload(14, 5, 0, 1)).empty() &&
-                                                            time_left(p.data(), p.size() - 1).empty());
+    ok("time left: without an arrival time too", left(payload(14, 5, 0, 1)) == "21 min");
+    ok("time left: none from a short payload or one laid out otherwise",
+       time_left(p.data(), p.size() - 1).empty() && left(garbage).empty());
 
     /* the car's clock: KombiIF statusShowTimeDate */
     {
@@ -219,7 +220,7 @@ int main()
         a.provider(1, 2);
         const auto midnight = payload(0, 0);
         ok("new provider and a late clock: midnight",
-           !a.set(midnight.data(), midnight.size(), -1) && a.clock(86400 - 1260) && a.time() == "12:00 AM");
+           a.set(midnight.data(), midnight.size(), -1) && a.time().empty() && a.clock(86400 - 1260) && a.time() == "12:00 AM");
         const auto noon = payload(12, 0);
         ok("noon", a.set(noon.data(), noon.size(), 12 * 3600 - 1260) && a.time() == "12:00 PM");
         ok("mismatch: no arrival", a.set(p.data(), p.size(), NOW + 420) && a.time().empty());
@@ -230,8 +231,8 @@ int main()
     /* what the card shows across the navigation's changes */
     {
         ArrivalShown n;
-        ok("shown: a payload before the clock: neither the time nor the time left",
-           n.set(p.data(), p.size(), -1) == false && n.time().empty() && n.left().empty() && n.last_check() == ArrivalCheck::NoClock);
+        ok("shown: a payload before the clock: the time left alone",
+           n.set(p.data(), p.size(), -1) && n.time().empty() && n.left() == "21 min" && n.last_check() == ArrivalCheck::NoClock);
         ok("shown: no sample yet changes nothing", !n.clock(-1) && n.time().empty());
         ok("shown: the first clock sample: that payload checked once, its time and time left",
            n.clock(NOW) && n.time() == "14:05" && n.left() == "21 min" && n.last_check() == ArrivalCheck::Matches);
@@ -239,8 +240,8 @@ int main()
         ok("shown: the clock 10 min on, the payload unchanged: the time kept", !n.clock(NOW + 600) && n.time() == "14:05" &&
                                                                                    n.left() == "21 min");
         ok("shown: and an hour on: still kept", !n.clock(NOW + 3600) && n.time() == "14:05");
-        ok("shown: a new payload 7 min off the clock: neither", n.set(p.data(), p.size(), NOW + 420) && n.time().empty() &&
-                                                                   n.left().empty() && n.last_check() == ArrivalCheck::Mismatch);
+        ok("shown: a new payload 7 min off the clock: the time left alone", n.set(p.data(), p.size(), NOW + 420) && n.time().empty() &&
+                                                                   n.left() == "21 min" && n.last_check() == ArrivalCheck::Mismatch);
         ok("shown: a later clock sample does not judge it again", !n.clock(NOW) && n.time().empty());
         ok("shown: a new payload a time zone off: the corrected time with its time left",
            n.set(p.data(), p.size(), NOW + 3600) && n.time() == "15:05" && n.left() == "21 min");
@@ -277,7 +278,7 @@ int main()
         ok("shown: dropped when the navigation stops guiding", b.time().empty() && b.left().empty());
         std::vector<uint8_t> bad = payload(14, 5, 0, 1);
         b.set(p.data(), p.size(), NOW);
-        ok("shown: an invalid time drops both", b.set(bad.data(), bad.size(), NOW) && b.time().empty() && b.left().empty());
+        ok("shown: an invalid time leaves the time left", b.set(bad.data(), bad.size(), NOW) && b.time().empty() && b.left() == "21 min");
     }
 
     std::printf("%s\n", failures ? "FAILED" : "all ok");
