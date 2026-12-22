@@ -1,5 +1,7 @@
 # Releases
 
+For the iDrive 7 test USB on this fork, see [Gerar o pen-drive de teste](PENDRIVE.md).
+
 `release.js` builds the repository's components from HEAD and publishes
 them with the catalog the [mgu Store](https://github.com/robertnisipeanu/mgu-store)
 reads (its `docs/PUBLISHING.md`, "2. Catalog"): each tool with a
