@@ -105,4 +105,21 @@ async function run() {
     console.log('ACC trace: subscriptions, 200 raw changes, clock, stale speed, bounded queue, stop passed');
 }
 
-run().catch((e) => { console.error(e); process.exitCode = 1; });
+/* without a recorder: its own signals are not asked for, the icon's is */
+async function off() {
+    const asked = [];
+    const someip = { buildTypedProxy: (iface, instance) => ({ init() {}, waitUntilAvailable() {},
+        displayDriverAssistenceSystemLongitudinalGuidance: { subscribe() { asked.push('guidance'); } },
+        displayDrivingAssistentSystemsMode: { subscribe() { asked.push('mode'); } },
+        statusDisplaySpeed: { subscribe() { asked.push('xad'); } },
+        displayDriverAssistanceLongitudinal: { subscribe() { asked.push('longitudinal'); } },
+        desiredDisplayedVelocity: { subscribe() { asked.push('desired' + instance); } } }) };
+    const car = new VehicleData({ someip, sendAcc: null });
+    car.start();
+    await new Promise((resolve) => setImmediate(resolve));
+    car.stop();
+    assert.deepStrictEqual(asked, ['guidance']);
+    console.log('ACC trace off: only the icon\'s own signal is subscribed to');
+}
+
+run().then(off).catch((e) => { console.error(e); process.exitCode = 1; });

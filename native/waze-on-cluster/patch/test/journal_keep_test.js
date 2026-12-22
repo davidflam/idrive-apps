@@ -365,8 +365,9 @@ var USEFUL = [
 })();
 
 /* The load line from a stand-in /proc: the load averages, MemAvailable, the
- * processes in D state, the top 5 by CPU over the interval (name[pid] and
- * percent of one CPU), no command line; a process that ended or started
+ * processes in D state, the cores' use, the top 12 by CPU over the interval
+ * (name[pid] and percent of one CPU, a node with its app's path), no other
+ * argument; a process that ended or started
  * meanwhile, a pid reused (its start time differs) counted right. */
 (function () {
     var proc = fresh('proc');
@@ -380,6 +381,8 @@ var USEFUL = [
     fs.writeFileSync(path.join(proc, 'loadavg'), '28.14 25.39 19.08 3/412 9999\n');
     fs.writeFileSync(path.join(proc, 'meminfo'), 'MemTotal:        7900000 kB\nMemFree:          100000 kB\nMemAvailable:     831488 kB\n');
     fs.writeFileSync(path.join(proc, 'uptime'), '1.0 1.0\n');
+    function total(line) { fs.writeFileSync(path.join(proc, 'stat'), 'cpu  ' + line + ' 0 0\ncpu0 1 0 0 0\ncpu1 1 0 0 0\nintr 5\n'); }
+    total('1000 0 1000 5000 100 0 0 0');
     stat(1, 'systemd', 'S', 50); stat(812, 'carplay', 'S', 1000); stat(1152, 'cluster-render', 'R', 2000); stat(77, 'gone', 'S', 5);
     stat(400, 'reused', 'S', 9000, 100); stat(901, 'Main Thread', 'D', 10);
     var now = 1000000, s = new jk.LoadSampler(proc, function () { return now; });
@@ -387,10 +390,20 @@ var USEFUL = [
     now += 30000;
     stat(812, 'carplay', 'D', 1000 + 900); stat(1152, 'cluster-render', 'R', 2000 + 2400); fs.rmSync(path.join(proc, '77'), { recursive: true });
     stat(500, 'newcomer', 'S', 300); stat(400, 'reused', 'S', 30, 2000); stat(1, 'systemd', 'S', 53); stat(902, 'idle', 'S', 0);
+    total('3000 100 2000 5800 200 50 50 0');
     var l = s.line();
-    assert(/^load 28\.14 25\.39 19\.08; MemAvailable 812 MiB; D state 2; CPU over 30 s: cluster-render\[1152\] 80\.0%, carplay\[812\] 30\.0%, newcomer\[500\] 10\.0%, reused\[400\] 1\.0%, systemd\[1\] 0\.1%; sampled in \d+ ms$/.test(l), l);
+    assert(/^load 28\.14 25\.39 19\.08; MemAvailable 812 MiB; D state 2; cores 2, busy 78\.0%, iowait 2\.4%; CPU over 30 s: cluster-render\[1152\] 80\.0%, carplay\[812\] 30\.0%, newcomer\[500\] 10\.0%, reused\[400\] 1\.0%, systemd\[1\] 0\.1%; sampled in \d+ ms$/.test(l), l);
     assert(l.indexOf('SECRET') < 0 && l.indexOf('--token') < 0, 'no command line');
     assert(l.length < jk.LINE_MAX, 'one short line');
+    /* a node says which app it is by its paths alone; /proc/stat gone leaves the cores out */
+    now += 30000;
+    stat(600, 'node', 'S', 300); stat(601, 'node', 'S', 150);
+    fs.writeFileSync(path.join(proc, '600', 'cmdline'), '/usr/bin/node\0--token\0SECRET-ARG\0/a/run/apps/edrive/ma in.js\0/x\0/SECRET\0');
+    fs.writeFileSync(path.join(proc, '601', 'cmdline'), 'node\0app.js\0');
+    fs.unlinkSync(path.join(proc, 'stat'));
+    l = s.line();
+    assert(/; D state 2; CPU over 30 s: node:apps\/edrive\/ma_in\.js\+x\[600\] 10\.0%, node\[601\] 5\.0%; sampled/.test(l), l);
+    assert(l.indexOf('SECRET') < 0, l);
     /* the cost on this machine's /proc, where there is one */
     if (fs.existsSync('/proc/self/stat')) {
         var real = new jk.LoadSampler('/proc');
@@ -398,10 +411,10 @@ var USEFUL = [
         var t0 = Date.now(), line = null;
         while (!line) line = real.line();
         var ms = Date.now() - t0, n = fs.readdirSync('/proc').filter(function (x) { return /^\d+$/.test(x); }).length;
-        assert(/^load [\d.]+ [\d.]+ [\d.]+; MemAvailable \d+ MiB; D state \d+; CPU over 0 s: /.test(line), line);
+        assert(/^load [\d.]+ [\d.]+ [\d.]+; MemAvailable \d+ MiB; D state \d+(; cores \d+, busy [\d.]+%, iowait [\d.]+%)?; CPU over 0 s: /.test(line), line);
         console.log('ok   the load line: /proc sampled in ' + ms + ' ms over ' + n + ' processes');
     }
-    console.log('ok   the load line: load, MemAvailable, D state, the top 5 by CPU over the interval, names and pids only');
+    console.log('ok   the load line: load, MemAvailable, D state, the cores, the top 12 by CPU over the interval, names, pids and node paths only');
 })();
 
 /* The service with a stand-in journalctl: without -f it prints `backlog`
@@ -590,6 +603,7 @@ var USEFUL = [
     var lproc = fresh('lproc');
     fs.mkdirSync(path.join(lproc, '42'));
     fs.writeFileSync(path.join(lproc, '42', 'stat'), '42 (busy) R 1 42 42 0 -1 0 0 0 0 0 100 0 0 0 20 0 1 0 100 1000 10\n');
+    fs.writeFileSync(path.join(lproc, '42', 'cmdline'), '/usr/bin/node\0/apps/busy/main.js\0');
     fs.writeFileSync(path.join(lproc, 'loadavg'), '1.00 0.50 0.25 1/100 42\n');
     fs.writeFileSync(path.join(lproc, 'meminfo'), 'MemAvailable:     102400 kB\n');
     fs.writeFileSync(path.join(lproc, 'boot_id'), '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\n');

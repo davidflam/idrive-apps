@@ -187,6 +187,9 @@ const ROW_CHARS = 90;
 const PRESS_DEDUPE_MS = 400;
 const HIDE_SETTLE_MS = 800;
 const LANG_INIT_WAIT_MS = 150;
+/* true: the raw cruise control signals recorded for Save logs, to find how
+ * another car sends its set speed (acc_trace.js) */
+const ACC_TRACE = false;
 const HMI_CONTEXT = ['de.bmw.infotainment.hmi.hmicontext.HMIContext', 'HMI_CID'];
 const { t } = i18n;
 const QR_DIR = path.join(fs.existsSync('/dev/shm') ? '/dev/shm' : os.tmpdir(),
@@ -236,7 +239,7 @@ class WazeClusterApp extends OnlineApp {
          * page shown or not */
         this._dashboard = new Dashboard({ control: this._control, log: logger, language: i18n.language,
             vehicle: new VehicleData({ someip: someipBuilders, log: logger, note: (line) => this._control.sendNote(line),
-                sendAcc: (text) => this._control.sendAcc(text),
+                sendAcc: ACC_TRACE ? (text) => this._control.sendAcc(text) : null,
                 edrive: new EdriveShare({ log: logger }) }) });
         this._dashboardStarted = false;
         this._control.on('refused', () => this._profiles.load());

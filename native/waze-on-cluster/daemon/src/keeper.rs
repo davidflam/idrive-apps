@@ -38,9 +38,9 @@
 //! runs `keep`, it follows no link in the folders and creates only new files.
 //!
 //! Every LOAD_MS it logs a load line (to the journal, which brings it back):
-//! the load averages, MemAvailable, the processes in D state and the TOP
-//! processes by CPU over the interval, by name and pid, and how long the
-//! sample took.
+//! the load averages, MemAvailable, the processes in D state, how busy the
+//! cores were and the TOP processes by CPU over the interval, by name and pid
+//! (a node's with the end of its paths), and how long the sample took.
 //!
 //! Every SAMPLE_MS it appends the sampler's lines (sampler.rs: the cluster
 //! stream, the car's Wi-Fi, CarPlay's and Android Auto's connections, the
@@ -74,7 +74,7 @@ const LINE_MAX: usize = 1024;
 const RATE: f64 = 256.0 * 1024.0;
 const PENDING_MAX: usize = 256 * 1024;
 const BOOT_S: f64 = 10.0;
-const TOP: usize = 5;
+const TOP: usize = 12;
 const PIDS_MAX: usize = 4096;
 const TICKS_PER_S: f64 = 100.0;
 const MARK: &str = "kept-last";
@@ -782,8 +782,17 @@ fn to_fixed1(x: f64) -> String {
 }
 
 /// the load line's sampler over PROC
-/// (at, [(key, name, pid, ticks)], processes in D state)
-type Sample = (f64, Vec<(String, String, String, f64)>, usize);
+/// (at, [(key, name, pid, ticks)], processes in D state, every core's ticks)
+type Sample = (f64, Vec<(String, String, String, f64)>, usize, Option<Total>);
+
+/// /proc/stat's ticks over every core
+#[derive(Clone)]
+struct Total {
+    total: f64,
+    idle: f64,
+    iowait: f64,
+    cores: usize,
+}
 
 struct LoadSampler {
     proc: String,
@@ -791,6 +800,41 @@ struct LoadSampler {
 }
 
 impl LoadSampler {
+    /// None when /proc/stat cannot be read
+    fn total(&self) -> Option<Total> {
+        let text = utf8(&read_file(&format!("{}/stat", self.proc)).ok()?);
+        let first = text.lines().find_map(|l| l.strip_prefix("cpu "))?;
+        let v: Vec<f64> = first.split_whitespace().take(8).map_while(|x| x.parse::<u64>().ok()).map(|x| x as f64).collect();
+        if v.len() < 8 {
+            return None;
+        }
+        let core = |l: &str| l.strip_prefix("cpu").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
+        Some(Total { total: v.iter().sum(), idle: v[3], iowait: v[4], cores: text.lines().filter(|l| core(l)).count() })
+    }
+
+    /// A node process's app: ":" and the end (3 parts) of the first two
+    /// paths it was started with, never another argument; "" for any other
+    /// process.
+    fn app(&self, name: &str, pid: &str) -> String {
+        if name != "node" {
+            return String::new();
+        }
+        let Ok(b) = read_file(&format!("{}/{}/cmdline", self.proc, pid)) else { return String::new() };
+        let paths: Vec<String> = b
+            .split(|&c| c == 0)
+            .skip(1)
+            .filter(|a| a.first() == Some(&b'/'))
+            .take(2)
+            .map(|a| {
+                let s: String = a.iter().map(|&c| c as char).collect();
+                let parts: Vec<&str> = s.split('/').filter(|x| !x.is_empty()).collect();
+                let end = parts[parts.len().saturating_sub(3)..].join("/");
+                end.chars().map(|c| if c.is_ascii_alphanumeric() || "_.@/-".contains(c) { c } else { '_' }).take(80).collect()
+            })
+            .collect();
+        if paths.is_empty() { String::new() } else { format!(":{}", paths.join("+")) }
+    }
+
     /// None when PROC cannot be read
     fn sample(&self) -> Option<Sample> {
         let names = readdir_sorted(&self.proc).ok()?;
@@ -822,7 +866,7 @@ impl LoadSampler {
             let start = f.get(19).copied().unwrap_or("undefined");
             procs.push((format!("{}/{}", nm, start), name, nm.clone(), num(11) + num(12)));
         }
-        Some((mono_ms(), procs, d))
+        Some((mono_ms(), procs, d, self.total()))
     }
 
     fn line(&mut self) -> Option<String> {
@@ -856,8 +900,15 @@ impl LoadSampler {
             .filter(|d| !d.is_empty())
             .map(|d| format!("{} MiB", (d.parse::<f64>().unwrap_or(0.0) / 1024.0).round() as i64))
             .unwrap_or_else(|| "?".into());
-        let list: Vec<String> = top.iter().take(TOP).map(|(name, pid, pct)| format!("{}[{}] {}%", name, pid, to_fixed1(*pct))).collect();
-        Some(format!("load {}; MemAvailable {}; D state {}; CPU over {} s: {}; sampled in {} ms", load, avail, cur.2, secs.round() as i64,
+        let list: Vec<String> = top.iter().take(TOP).map(|(name, pid, pct)| format!("{}{}[{}] {}%", name, self.app(name, pid), pid, to_fixed1(*pct))).collect();
+        let busy = match (&prev.3, &cur.3) {
+            (Some(a), Some(b)) if b.total > a.total => {
+                let (all, idle, iowait) = (b.total - a.total, b.idle - a.idle, b.iowait - a.iowait);
+                format!("; cores {}, busy {}%, iowait {}%", b.cores, to_fixed1((all - idle - iowait) / all * 100.0), to_fixed1(iowait / all * 100.0))
+            }
+            _ => String::new(),
+        };
+        Some(format!("load {}; MemAvailable {}; D state {}{}; CPU over {} s: {}; sampled in {} ms", load, avail, cur.2, busy, secs.round() as i64,
             if list.is_empty() { "none".into() } else { list.join(", ") }, (mono_ms() - t0).round() as i64))
     }
 }
@@ -1266,4 +1317,48 @@ pub fn main() -> ! {
     lp.on_stop(quit);
     start(&mut k, &mut lp);
     lp.run(&mut k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As journal_keep_test.js has it for journal_keep.js.
+    #[test]
+    fn load_line() {
+        let d = std::env::temp_dir().join(format!("woc-load-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let put = |p: &str, t: &str| {
+            let f = d.join(p);
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, t).unwrap();
+        };
+        let stat = |pid: u32, name: &str, ticks: u32| {
+            put(&format!("{}/stat", pid), &format!("{} ({}) S 1 1 1 0 -1 0 0 0 0 0 {} 0 0 0 20 0 1 0 100 1000 10\n", pid, name, ticks));
+        };
+        put("loadavg", "1.00 0.50 0.25 1/100 42\n");
+        put("meminfo", "MemAvailable:     102400 kB\n");
+        put("stat", "cpu  1000 0 1000 5000 100 0 0 0 0 0\ncpu0 1 0 0 0\ncpu1 1 0 0 0\nintr 5\n");
+        stat(600, "node", 100);
+        put("600/cmdline", "/usr/bin/node\0--token\0SECRET-ARG\0/a/run/apps/edrive/ma in.js\0/x\0/SECRET\0");
+        stat(601, "node", 100);
+        put("601/cmdline", "node\0app.js\0");
+        stat(812, "carplay", 100);
+        let mut s = LoadSampler { proc: d.to_string_lossy().into_owned(), prev: None };
+        assert!(s.line().is_none(), "the first sample has no interval");
+        s.prev.as_mut().unwrap().0 -= 30000.0;
+        put("stat", "cpu  3000 100 2000 5800 200 50 50 0 0 0\ncpu0 1 0 0 0\ncpu1 1 0 0 0\nintr 5\n");
+        stat(600, "node", 400);
+        stat(601, "node", 250);
+        stat(812, "carplay", 1000);
+        let l = s.line().unwrap();
+        assert!(l.starts_with("load 1.00 0.50 0.25; MemAvailable 100 MiB; D state 0; cores 2, busy 78.0%, iowait 2.4%; CPU over 30 s: \
+            carplay[812] 30.0%, node:apps/edrive/ma_in.js+x[600] 10.0%, node[601] 5.0%; sampled in "), "{}", l);
+        /* /proc/stat gone leaves the cores out */
+        fs::remove_file(d.join("stat")).unwrap();
+        s.prev.as_mut().unwrap().0 -= 30000.0;
+        let l = s.line().unwrap();
+        assert!(l.contains("; D state 0; CPU over 30 s: none; "), "{}", l);
+        fs::remove_dir_all(&d).unwrap();
+    }
 }

@@ -1260,7 +1260,7 @@ test('VehicleData: a decoder that throws or a subscribe that fails never throws 
     const v = new vd.VehicleData({ someip, setTimeout: t.setTimeout, clearTimeout: t.clearTimeout,
         setInterval: t.setInterval, clearInterval: t.clearInterval });
     v.start();
-    await until('retries planned', () => t.timeouts.length === vd.SIGNALS.length);
+    await until('retries planned', () => t.timeouts.length === vd.SIGNALS.filter((s) => !s.traceOnly).length);
     assert.strictEqual(v.reading('speed'), null);
     v.stop();
     assert.strictEqual(t.timeouts.length, 0);

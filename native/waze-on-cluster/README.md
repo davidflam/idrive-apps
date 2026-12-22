@@ -924,11 +924,14 @@ against the CPU on generated inputs, including a 1920x720 atlas.
 
 ### ACC diagnostics on iDrive 7
 
-While the dashboard service runs, the app subscribes to longitudinal
+The app no longer records these: the set speed is decoded and shown.
+`ACC_TRACE` in `apps/robertn_waze_cluster/src/robertn_waze_cluster.js`
+turns the recording on again, to look into another car.
+
+While it is on and the dashboard service runs, the app subscribes to longitudinal
 guidance and mode (FASuS), XAD speed, longitudinal traffic-sign display
 and both HMIControlAD instances of `desiredDisplayedVelocity`. These are
-read-only subscriptions. The ACC icon continues to use the existing
-state decoder. No candidate is shown as the set speed.
+read-only subscriptions. The ACC icon and its speed use the guidance alone.
 
 Use **Save logs** before the next boot. The two rolling files in
 `/run/waze-on-cluster` hold up to 4 MiB each. The export includes
@@ -1000,7 +1003,8 @@ sources are left out.
   lines that explain nothing (the firewall's blocked packets, Wi-Fi scans,
   audit records) and with a short summary of each boot's kernel log. Every
   30 s it adds a load line: the load averages, MemAvailable, the processes
-  in D state and the 5 processes that used the most CPU.
+  in D state, how busy the cores were, and the 12 processes that used the
+  most CPU, a node process with the end of its script's path.
 - It writes the newest of those lines to `/var/opt/waze-on-cluster/journal/`
   only when they are worth keeping across a restart: shortly after a
   failure (an `INCIDENT` line, a crash or failure of carplay, aapd or one

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+The journal's load line says how busy the cores were and names 12
+processes instead of 5, with the script of each node process.
+
 The full-screen iDrive 7 map no longer jumps back to the centre for a
 moment when the head unit is busy: the readouts may now pause for 2.5
 seconds, not 1.5, before the car's own gauges return.

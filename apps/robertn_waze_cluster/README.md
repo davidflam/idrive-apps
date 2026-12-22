@@ -224,9 +224,10 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   iX3 sent it). The number beside the icon is the requested speed in km/h
   decoded from `valueRequestSpeed`. The low byte holds the high nibble
   of the speed and the high byte holds the low nibble. Unknown or invalid values
-  leave the icon alone. The display only reads this signal. Save logs during the same
-  boot to collect the dedicated ACC trace, including both instances of
-  HMIControlAD's desiredDisplayedVelocity.
+  leave the icon alone. The display only reads this signal. `ACC_TRACE` in
+  `src/robertn_waze_cluster.js` turns on a recording of the raw signals
+  for another car, both instances of HMIControlAD's
+  desiredDisplayedVelocity included.
 
   The song title appears above the artist in a 308 px column beside
   the album cover or a music note. Long lines end in an ellipsis. The

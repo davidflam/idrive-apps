@@ -891,16 +891,16 @@ const SIGNALS = [
     { iface: FASUS, instance: '1', field: 'displayDriverAssistenceSystemLongitudinalGuidance', reading: 'accGuidance',
         decode: accOf, logFirst: true, noteMs: ACC_NOTE_MS, noteLen: 600, shape: accShape },
     { iface: FASUS, instance: '1', field: 'displayDrivingAssistentSystemsMode', reading: 'assistMode',
-        decode: () => null, logFirst: true, noteMs: ASSIST_NOTE_MS, noteLen: 1000, shape: shapeOf },
+        decode: () => null, traceOnly: true, logFirst: true, noteMs: ASSIST_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: XAD_SPEED, instance: '1', field: 'statusDisplaySpeed', reading: 'assistSpeed',
-        decode: () => null, logFirst: true, noteMs: ACC_NOTE_MS, noteLen: 600, shape: shapeOf },
+        decode: () => null, traceOnly: true, logFirst: true, noteMs: ACC_NOTE_MS, noteLen: 600, shape: shapeOf },
     /* what the cluster shows of the longitudinal assistance (the set speed,
      * maybe): noted only, to find the cruise control's set speed */
     { iface: TRAFFIC_SIGNS, instance: '1', field: 'displayDriverAssistanceLongitudinal', reading: 'assistLongitudinal',
-        decode: () => null, logFirst: true, noteMs: ACC_NOTE_MS, noteLen: 600, shape: shapeOf },
+        decode: () => null, traceOnly: true, logFirst: true, noteMs: ACC_NOTE_MS, noteLen: 600, shape: shapeOf },
     /* Separate subscriptions, as the MGU advertises both instances. */
-    { iface: HMI_AD, instance: '1', field: 'desiredDisplayedVelocity', reading: 'desired1', decode: () => null },
-    { iface: HMI_AD, instance: '2', field: 'desiredDisplayedVelocity', reading: 'desired2', decode: () => null },
+    { iface: HMI_AD, instance: '1', field: 'desiredDisplayedVelocity', reading: 'desired1', decode: () => null, traceOnly: true },
+    { iface: HMI_AD, instance: '2', field: 'desiredDisplayedVelocity', reading: 'desired2', decode: () => null, traceOnly: true },
     { iface: MILEAGE_SUPREME, instance: '1', field: 'mileageSupreme', reading: 'odoSupreme',
         decode: odometerSupremeOf, read: true, logFirst: true, noteMs: ODO_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: SECURE_MILEAGE, instance: '1', field: 'mileage', reading: 'odoSecure',
@@ -920,7 +920,7 @@ const SIGNALS = [
 class VehicleData extends EventEmitter {
     /* options: someip (oap-sdk's someipBuilders: buildTypedProxy), log
      * ({info, warn}), note ((line) => ..., the lines a signal with noteMs
-     * sends, to the render's log), sendAcc (a dedicated record accepted or queued), now (() => ms), setTimeout/clearTimeout/setInterval/
+     * sends, to the render's log), sendAcc (a dedicated record accepted or queued; none: no ACC trace, nor its own signals), now (() => ms), setTimeout/clearTimeout/setInterval/
      * clearInterval (for the tests). Emits 'change' when a reading does. */
     constructor(options) {
         super();
@@ -976,7 +976,7 @@ class VehicleData extends EventEmitter {
         this._panelPark = null;
         this._panelParkAt = null;
         this._gearNotes = {};
-        SIGNALS.forEach((s) => this._watch(s, this._gen));
+        SIGNALS.forEach((s) => { if (this._accTrace || !s.traceOnly) this._watch(s, this._gen); });
     }
 
     stop() {

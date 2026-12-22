@@ -54,9 +54,10 @@
  * follows no link in the folders and creates only new files.
  *
  * Every LOAD_MS it logs a load line (to the journal, which brings it back
- * here): the load averages, MemAvailable, the processes in D state and the
- * TOP processes by CPU over the interval, from /proc/<pid>/stat (name and
- * pid, never a command line), and the time the sample took.
+ * here): the load averages, MemAvailable, the processes in D state, how
+ * busy the cores were and the TOP processes by CPU over the interval, from
+ * /proc/<pid>/stat (name and pid; a node's with the end of the paths it was
+ * started with, never another argument), and the time the sample took.
  *
  * The caps hold the last 10 minutes whatever the units log: every rotated
  * file holds more than FILE_MAX - LINE_MAX bytes, so the files keep at least
@@ -99,7 +100,7 @@ var PENDING_MAX = 256 * 1024;
 var BOOT_S = 10;
 var LOAD_MS = Number(process.env.WOC_JOURNAL_LOAD_MS) || 30000;
 var PROC = process.env.WOC_PROC || '/proc';
-var TOP = 5;
+var TOP = 12;
 var PIDS_MAX = 4096;
 var CLK_TCK = 100;
 var MARK = 'kept-last';
@@ -537,6 +538,28 @@ function LoadSampler(proc, now) {
     this.prev = null;
     this.buf = Buffer.alloc(1024);
 }
+/* /proc/stat's ticks over every core: { total, idle, iowait, cores }, or
+ * null when it cannot be read */
+LoadSampler.prototype.total = function () {
+    var text;
+    try { text = fs.readFileSync(this.proc + '/stat', 'utf8'); } catch (e) { return null; }
+    var m = /^cpu +(\d+) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)/.exec(text);
+    if (!m) return null;
+    var v = m.slice(1).map(Number);
+    return { total: v.reduce(function (a, b) { return a + b; }, 0), idle: v[3], iowait: v[4],
+        cores: (text.match(/^cpu\d/mg) || []).length };
+};
+/* A node process's app: ":" and the end (3 parts) of the first two paths it
+ * was started with, never another argument; "" for any other process. */
+LoadSampler.prototype.app = function (p) {
+    if (p.name !== 'node') return '';
+    var args;
+    try { args = fs.readFileSync(this.proc + '/' + p.pid + '/cmdline', 'latin1').split('\0').slice(1); } catch (e) { return ''; }
+    var paths = args.filter(function (a) { return a[0] === '/'; }).slice(0, 2).map(function (a) {
+        return a.split('/').filter(Boolean).slice(-3).join('/').replace(/[^A-Za-z0-9_.@\/-]/g, '_').slice(0, 80);
+    });
+    return paths.length ? ':' + paths.join('+') : '';
+};
 LoadSampler.prototype.sample = function () {
     var names = fs.readdirSync(this.proc), procs = {}, d = 0, n = 0;
     for (var i = 0; i < names.length && n < PIDS_MAX; i++) {
@@ -552,7 +575,7 @@ LoadSampler.prototype.sample = function () {
         procs[names[i] + '/' + f[19]] = { name: s.slice(open + 1, close).replace(/[^\x21-\x7e]/g, '_'), pid: names[i],
             ticks: Number(f[11]) + Number(f[12]) };
     }
-    return { at: this.now(), procs: procs, d: d };
+    return { at: this.now(), procs: procs, d: d, cpu: this.total() };
 };
 LoadSampler.prototype.line = function () {
     var t0 = this.now(), cur;
@@ -569,8 +592,13 @@ LoadSampler.prototype.line = function () {
     var load = '?', avail = '?';
     try { load = fs.readFileSync(this.proc + '/loadavg', 'utf8').split(' ').slice(0, 3).join(' '); } catch (e) { /* none */ }
     try { avail = Math.round(Number(/^MemAvailable:\s+(\d+)/m.exec(fs.readFileSync(this.proc + '/meminfo', 'utf8'))[1]) / 1024) + ' MiB'; } catch (e) { /* none */ }
-    return 'load ' + load + '; MemAvailable ' + avail + '; D state ' + cur.d + '; CPU over ' + Math.round(secs) + ' s: ' +
-        (top.slice(0, TOP).map(function (x) { return x.p.name + '[' + x.p.pid + '] ' + x.pct.toFixed(1) + '%'; }).join(', ') || 'none') +
+    var busy = '', a = prev.cpu, b = cur.cpu, all = a && b ? b.total - a.total : 0, self = this;
+    if (all > 0) {
+        busy = '; cores ' + b.cores + ', busy ' + ((all - (b.idle - a.idle) - (b.iowait - a.iowait)) / all * 100).toFixed(1) +
+            '%, iowait ' + ((b.iowait - a.iowait) / all * 100).toFixed(1) + '%';
+    }
+    return 'load ' + load + '; MemAvailable ' + avail + '; D state ' + cur.d + busy + '; CPU over ' + Math.round(secs) + ' s: ' +
+        (top.slice(0, TOP).map(function (x) { return x.p.name + self.app(x.p) + '[' + x.p.pid + '] ' + x.pct.toFixed(1) + '%'; }).join(', ') || 'none') +
         '; sampled in ' + Math.round(this.now() - t0) + ' ms';
 };
 

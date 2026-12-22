@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+The app no longer records the cruise control's raw signals, a little less
+work for the head unit.
+
 The full-screen iDrive 7 map no longer jumps back to the centre for a
 moment when the head unit is busy: the readouts may now pause for 2.5
 seconds, not 1.5, before the car's own gauges return.
