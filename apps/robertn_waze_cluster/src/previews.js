@@ -25,14 +25,6 @@ const MAIN = {
         ]
     },
     wocProfile: { image: 'profile', text: 'Save the display choice and HUD map settings separately for this driver.' },
-    wocPanelLayout: {
-        image: 'cluster',
-        text: 'Keep the native gear and warning openings below the map.',
-        choices: [
-            { label: 'Segmented', image: 'cluster', text: 'Keep the native gear and warning openings below the map.' },
-            { label: 'Continuous (previous)', image: 'cluster', text: 'Use the previous full-width bottom band.' }
-        ]
-    },
     wocPacked: { image: 'cluster', text: 'Smoother map (experimental)' },
     wocGuide: { image: 'turn-box', text: "Hide BMW's turn box over the map. The app's turn card stays available." },
     wocTurnCard: TURN_CARD,

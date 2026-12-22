@@ -126,8 +126,6 @@ const HEAD_HUD_NAME = 'wocHeadHud';
 const HUD_NAME = 'wocHud';
 const HUD_KEEP_NAME = 'wocHudKeep';
 const SHOW_ON_NAME = 'wocShowOn';
-const PANEL_LAYOUT_NAME = 'wocPanelLayout';
-const PANEL_LAYOUTS = ['stepped', 'full'];
 const PROFILE_NAME = 'wocProfile';
 const PROFILE_STATUS_NAME = 'wocProfileStatus';
 const HUD_SIZE_NAME = 'wocHudSize';
@@ -151,7 +149,7 @@ const DIAG_HEAD2 = 'wocDiagHead2';
 const GLPROBE_NAME = 'wocGlprobe';
 const PANEL_TEST_STOP = 'wocPanelTestStop';
 const PANEL_TEST_STATUS = 'wocPanelTestStatus';
-const PANEL_TEST_MODES = ['off', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P'];
+const PANEL_TEST_MODES = ['off', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P'];
 const PANEL_TEST_CHOICES = PANEL_TEST_MODES.slice(1);
 const panelTestName = (mode) => `wocPanelTest${mode}`;
 const GLPROBE_RESULT = 'wocGlprobeResult';
@@ -333,7 +331,7 @@ class WazeClusterApp extends OnlineApp {
             HEAD_GENERAL_NAME, HEAD_HUD_NAME, SHOW_ON_NAME, PROFILE_NAME, PROFILE_STATUS_NAME, HUD_NAME, HUD_KEEP_NAME, HUD_SIZE_NAME, HUD_POS_NAME]
             .concat(Object.values(HUD_MOVE_NAMES), [HUD_CENTRE_NAME, CAPTURE_NAME, CAPTURE_STATUS,
                 LOGS_NAME, LOGS_SAVE, LOGS_STATUS, LOGS_PREVIEW, LOGS_URL], LOGS_ROW_NAMES);
-        if (!this._id8()) names.push(PREVIEW_NAME, PANEL_LAYOUT_NAME, CP_TURN_CARD_NAME, CLUSTER_FULL_NAME, PACKED_NAME,
+        if (!this._id8()) names.push(PREVIEW_NAME, CP_TURN_CARD_NAME, CLUSTER_FULL_NAME, PACKED_NAME,
             TURN_CARD_SIZE_NAME,
             DIAG_NAME, DIAG_HEAD1, DIAG_HEAD2, GLPROBE_NAME, PANEL_TEST_STOP, PANEL_TEST_STATUS,
             ...PANEL_TEST_CHOICES.map(panelTestName), GLPROBE_RESULT,
@@ -393,11 +391,10 @@ class WazeClusterApp extends OnlineApp {
         });
         // The SDK selects the item before the control can accept or refuse it.
         [[SHOW_ON_NAME, this._shownOnChoices(), (v) => this._control.showOn(v)],
-            [PANEL_LAYOUT_NAME, PANEL_LAYOUTS, (v) => this._control.setPanelLayout(v)],
             [TURN_CARD_NAME, TURN_CARD_MODES, (v) => this._control.setTurnCard(v)],
             [CP_TURN_CARD_NAME, TURN_CARD_MODES, (v) => this._control.setTurnCard(v)],
             [CP_COLOURS_NAME, MAP_COLOURS, (v) => this._control.setMapColours(v)]]
-            .filter(([name]) => (name !== CP_TURN_CARD_NAME && name !== PANEL_LAYOUT_NAME) || !this._id8())
+            .filter(([name]) => name !== CP_TURN_CARD_NAME || !this._id8())
             .forEach(([name, values, set]) => this._components[name].on('action', (ev) => this._press(name, () => {
                 delete this._written[`cell:${name}:SelectedItem`];
                 set(values[ev && ev.row]);
@@ -725,7 +722,6 @@ class WazeClusterApp extends OnlineApp {
     _selectedRow(name) {
         const c = this._control;
         if (name === SHOW_ON_NAME) return this._shownOnChoices().indexOf(c.shownOn());
-        if (name === PANEL_LAYOUT_NAME) return PANEL_LAYOUTS.indexOf(c.panelLayout());
         if (name === CP_COLOURS_NAME) return MAP_COLOURS.indexOf(c.mapColours());
         return TURN_CARD_MODES.indexOf(c.turnCard());
     }
@@ -751,13 +747,8 @@ class WazeClusterApp extends OnlineApp {
 
     _writePanelTest() {
         const mode = this._dashboard.panelTest();
-        const canStart = this._dashboard.canPanelTest();
-        const canLegacyStart = this._dashboard.canLegacyPanelTest ? this._dashboard.canLegacyPanelTest() : canStart;
         const canSceneStart = (choice) => this._dashboard.canSceneTest ? this._dashboard.canSceneTest(choice) : false;
         const labels = {
-            A: t('A · Current rendering'), B: t('B · Native gear window'),
-            C: t('C · Entire bottom strip open'), D: t('D · Map in right rectangle'),
-            E: t('E · Right test pattern'), F: t('F · Pattern + gear window'),
             G: t('G · Keep strip from y = 646'), H: t('H · Stepped strip at y = 646'),
             I: t('I · Keep strip from y = 624'), J: t('J · Centre map 1088 × 480'),
             K: t('K · No map, strip at y = 646'), L: t('L · Battery and range in card'),
@@ -768,7 +759,7 @@ class WazeClusterApp extends OnlineApp {
         PANEL_TEST_CHOICES.forEach((choice) => {
             const name = panelTestName(choice);
             this._write(name, labels[choice] + (mode === choice ? ` · ${t('On')}` : ''));
-            this._setEnabled(name, choice <= 'F' ? canLegacyStart : canSceneStart(choice));
+            this._setEnabled(name, canSceneStart(choice));
         });
         /* An active test must remain stoppable even if the car moves or the
          * live panel disappears before the dashboard's next safety check. */
@@ -776,9 +767,8 @@ class WazeClusterApp extends OnlineApp {
         this._setEnabled(PANEL_TEST_STOP, mode !== 'off');
         const preparing = this._dashboard.preparingPanelTest && this._dashboard.preparingPanelTest();
         this._write(PANEL_TEST_STATUS, preparing ? mode + ' · ' + t('Starting…') : mode !== 'off' ?
-            t('Test {0} active; choose Stop test', mode) : canStart || PANEL_TEST_CHOICES.some((choice) =>
-                choice > 'F' && canSceneStart(choice)) ?
-                t('Choose A–P; each test stops automatically after 60 seconds') :
+            t('Test {0} active; choose Stop test', mode) : PANEL_TEST_CHOICES.some(canSceneStart) ?
+                t('Choose G–P; each test stops automatically after 60 seconds') :
                 t('Available only with the full-screen map shown, car stopped in P'));
     }
 
@@ -787,11 +777,10 @@ class WazeClusterApp extends OnlineApp {
         this._panelTestSnapshot = '';
         const update = () => {
             if (this._shutdownPromise || !this._pages.diag) return;
-            const scene = this._dashboard.canSceneTest ? PANEL_TEST_CHOICES.slice(6)
+            const scene = this._dashboard.canSceneTest ? PANEL_TEST_CHOICES
                 .map((choice) => this._dashboard.canSceneTest(choice) ? choice : '').join('') : '';
             const preparing = this._dashboard.preparingPanelTest ? this._dashboard.preparingPanelTest() : false;
-            const legacy = this._dashboard.canLegacyPanelTest ? this._dashboard.canLegacyPanelTest() : this._dashboard.canPanelTest();
-            const snapshot = `${this._dashboard.panelTest()}:${this._dashboard.canPanelTest()}:${legacy}:${scene}:${preparing}`;
+            const snapshot = `${this._dashboard.panelTest()}:${scene}:${preparing}`;
             if (snapshot !== this._panelTestSnapshot) {
                 this._panelTestSnapshot = snapshot;
                 this._renderDiag();
@@ -883,8 +872,6 @@ class WazeClusterApp extends OnlineApp {
         this._write(AA_CARD_NAME, c.cardText());
         this._setSelected(AA_CARD_NAME, c.cardHidden());
         if (!this._id8()) {
-            this._writeValueList(PANEL_LAYOUT_NAME, t('Bottom band'));
-            this._setEnabled(PANEL_LAYOUT_NAME, c.canSetPanelLayout());
             this._write(CLUSTER_FULL_NAME, c.clusterSizeText());
             this._setSelected(CLUSTER_FULL_NAME, c.clusterSize() === 'full');
             this._write(PACKED_NAME, c.packedText());

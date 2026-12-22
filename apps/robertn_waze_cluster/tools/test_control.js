@@ -107,27 +107,17 @@ test('panel scene requests are temporary dash messages, absent on release and no
         { cmd: 'dash', live: '1', theme: 'classic', panel_probe: 'prepare' },
         { cmd: 'dash', live: '1', panel_probe: 'K' },
         { cmd: 'dash', live: '0' },
-        { cmd: 'dash', live: '1', cover: '1,2,3,4' }
+        { cmd: 'dash', live: '1', cover: '1,2,3,4', panel_layout: 'stepped' }
     ]);
 });
 
-test('the segmented bottom band is capability-gated, saved, and only sent for normal live dashboards', () => {
+test('the segmented bottom band goes with every normal live dashboard, whatever a profile saved', () => {
     const c = control(), messages = [];
     c.render.send = (m) => messages.push(m);
-    c.renderStatus = null;
-    assert.strictEqual(c.panelLayout(), 'full');
-    assert.strictEqual(c.canSetPanelLayout(), false);
-    c.renderStatus = { panel_layout: 'stepped' };
-    assert.strictEqual(c.panelLayout(), 'stepped');
-    c.noteProfileSettings({ theme: 'classic', panel_layout: 'full' });
-    assert.strictEqual(c.panelLayout(), 'full', 'old theme value ignored while the independent band is restored');
-    c.noteProfileSettings({ theme: 'premium', panel_layout: 'stepped' });
-    assert.strictEqual(c.panelLayout(), 'stepped');
-    assert.strictEqual(typeof c.theme, 'undefined');
-    assert.strictEqual(typeof c.setTheme, 'undefined');
-    c.sendDash(true, '1,2,3,4', undefined, 'original', undefined, c.panelLayout());
-    c.sendDash(true, '', undefined, 'original', 'O', c.panelLayout());
-    c.sendDash(false, '', undefined, 'original', undefined, c.panelLayout());
+    ['panelLayout', 'setPanelLayout', 'theme', 'setTheme'].forEach((k) => assert.strictEqual(typeof c[k], 'undefined'));
+    c.sendDash(true, '1,2,3,4', undefined, 'original');
+    c.sendDash(true, '', undefined, 'original', 'O');
+    c.sendDash(false, '', undefined, 'original');
     assert.deepStrictEqual(messages, [
         { cmd: 'dash', live: '1', cover: '1,2,3,4', panel_layout: 'stepped' },
         { cmd: 'dash', live: '1', panel_probe: 'O' },

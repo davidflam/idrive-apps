@@ -158,23 +158,17 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   use the same style. When the phone supplies only a street name, the
   upper card centres it vertically beside the arrow.
 
-  **Bottom band** follows the driver's map profile. The instruments
-  stay active during a change until the replacement layers are ready
-  and the car is still reporting speed.
-
-  **Segmented** is the default with a compatible full-panel map service.
-  It places the map at 1920 × 646 and leaves the gear, driving mode and
-  seat-belt light to the cluster. Power appears on the right
-  with the current gear below it: P red, R orange, N white, D green,
-  B blue.
+  The map is 1920 × 646 and leaves the gear, driving mode and seat-belt
+  light at the bottom to the cluster. On the iX3, covering its own gear
+  makes a black box appear over the right instrument. Power appears on
+  the right with the current gear below it: P red, R orange, N white,
+  D green, B blue.
   The battery icon, charge percentage, estimated range and trip average
   share the left end of the bottom band. The map remains visible through
   both fades, with extra shading behind the lower instruments and music.
-
-  Choose **Continuous (previous)** for a 1920 × 720 map with the same
-  battery readings in the band.
-  Older services use this layout automatically. It shows the selected
-  gear beside the iX3's black area.
+  A **Continuous** band saved by an older version is ignored. With a map
+  service too old to leave the gear visible, the map stays in the centre
+  with the gauges around it.
 
   Power comes from eDrive when available. Otherwise the app estimates
   it from the eDRIVE needle and the iX3's peak power (210 kW driving,
@@ -219,8 +213,6 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   The song title appears above the artist in a 308 px column beside
   the album cover or a music note. Long lines end in an ellipsis. The
   progress bar appears when the head unit or phone reports a duration.
-  With the continuous band, the driving mode appears to the left of
-  the cluster's own gear indicator.
   The log's notes have what the car sends for the driving mode and for the
   driver assistance (ACC). The log's notes have what the head
   unit and the phone's player send for the song and each cover shown, with
@@ -231,7 +223,7 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   whatever the car is set to. Untick it and restart to go back. Not yet
   tried on a car.
 
-  During continuous full-screen operation, `dash stats` in the exported
+  During uninterrupted full-screen operation, `dash stats` in the exported
   log summarises about 15 seconds per line. `ms` and `ticks` give the
   duration and number of 100 ms callbacks. `lag_max` is the largest
   excess over 100 ms between callbacks and `late50` counts delays of at
@@ -328,8 +320,7 @@ the logs (`glprobe: …`).
 
 On iDrive 7, **Step 2** checks which parts of the right card the cluster
 can display. Park in P at 0 km/h with the full-screen map and instruments
-active. Keep Diagnostics open and scroll to the individual A–P buttons.
-Use **Continuous (previous)** for A–F. G–P run from either layout.
+active. Keep Diagnostics open and scroll to the individual G–P buttons.
 Press an available letter or **Stop test** to restore the instruments.
 You can skip Step 1. Each selection expires after 60 seconds. Leaving Diagnostics,
 losing fresh Park or zero speed, or losing the full-screen panel ends
@@ -337,12 +328,6 @@ the test. The selection is never saved.
 
 | Mode | What to look for |
 | --- | --- |
-| A | Normal instruments, for comparison. |
-| B | The checker with a wider window over the original gear at (1332, 624), 128 × 96 pixels. |
-| C | The checker with the entire bottom strip open from y = 624. |
-| D | The map behind the right card, with the map feed's black cover removed there. |
-| E | A blue and violet checker at (1400, 310), 215 × 140 pixels. |
-| F | The checker with the M Track default gear window at (1380, 660), 80 × 60 pixels. |
 | G | Create a 1920 × 646 map above the native bottom strip. |
 | H | Same map as G, with a black separator down to y = 662, shortened to 658 between x = 1196 and 1424. |
 | I | Create a 1920 × 624 map to leave the whole bottom 96 pixels to the car. |
@@ -362,15 +347,10 @@ service confirms release before creating the test layers. This time
 counts towards the 60 seconds. Stay in P and keep Diagnostics open.
 Check whether the large native P returned before the instruments appeared.
 Record any delay before the centre turns black or clears. Switch directly
-between G–P or use **Stop test** to return to A–F.
+between G–P or use **Stop test** to finish.
 
-While parked, compare **E → F → B → C** from the same position. The
-checker stays fixed while the opening grows. Look for colour across the
-centre of the checker. The white P at the bottom alone cannot tell you
-whether the black rectangle went away. Stop the test when finished.
-The exported logs record the requested pattern and opening (`panel test:`)
-and changes in reported selector state (`vehicle: selector`). Only a photo
-or video shows the final composition. See the [iX3 measurements and
+The exported logs record each test (`panel test:`) and changes in reported
+selector state (`vehicle: selector`). Only a photo or video shows the final composition. See the [iX3 measurements and
 comparison with M Track](docs/ix3-gear-window.md).
 
 ## Map performance

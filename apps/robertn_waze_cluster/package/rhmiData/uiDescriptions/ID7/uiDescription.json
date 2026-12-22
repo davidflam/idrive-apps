@@ -761,29 +761,6 @@
             }
           ]
         },
-        "126": {
-          "type": "valueList",
-          "name": "wocPanelLayout",
-          "properties": {
-            "Visible": { "value": 1, "type": "UInt" },
-            "Focusable": { "value": 3, "type": "UInt" },
-            "Preview": { "value": 70, "type": "UInt" }
-          },
-          "cells": {
-            "HeaderText": { "value": "Bottom band", "type": "Text" },
-            "SelectedItem": { "value": 0, "type": "UInt" }
-          },
-          "rows": [
-            {
-              "ItemText": { "value": "Segmented", "type": "Text" },
-              "ItemSelectionText": { "value": "Segmented", "type": "Text" }
-            },
-            {
-              "ItemText": { "value": "Continuous (previous)", "type": "Text" },
-              "ItemSelectionText": { "value": "Continuous (previous)", "type": "Text" }
-            }
-          ]
-        },
         "63": {
           "type": "checkBox",
           "name": "wocProfile",
@@ -1702,42 +1679,6 @@
               }
             }
           ]
-        },
-        "110": {
-          "type": "button",
-          "name": "wocPanelTestA",
-          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
-          "rows": [{ "Text": { "value": "A · Current rendering", "type": "Text" } }]
-        },
-        "111": {
-          "type": "button",
-          "name": "wocPanelTestB",
-          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
-          "rows": [{ "Text": { "value": "B · Native gear window", "type": "Text" } }]
-        },
-        "112": {
-          "type": "button",
-          "name": "wocPanelTestC",
-          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
-          "rows": [{ "Text": { "value": "C · Entire bottom strip open", "type": "Text" } }]
-        },
-        "113": {
-          "type": "button",
-          "name": "wocPanelTestD",
-          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
-          "rows": [{ "Text": { "value": "D · Map in right rectangle", "type": "Text" } }]
-        },
-        "114": {
-          "type": "button",
-          "name": "wocPanelTestE",
-          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
-          "rows": [{ "Text": { "value": "E · Right test pattern", "type": "Text" } }]
-        },
-        "115": {
-          "type": "button",
-          "name": "wocPanelTestF",
-          "properties": { "Visible": { "value": 1, "type": "UInt" }, "Focusable": { "value": 3, "type": "UInt" } },
-          "rows": [{ "Text": { "value": "F · Pattern + gear window", "type": "Text" } }]
         },
         "116": {
           "type": "button", "name": "wocPanelTestG",

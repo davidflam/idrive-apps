@@ -28,7 +28,6 @@ void main(){
   vec2 at=v_uv*vec2(${w}.0,${h}.0)-vec2(${PATCH.x-x}.0,${PATCH.y-y}.0);
   vec2 size=vec2(${PATCH.w}.0,${PATCH.h}.0);
   if(at.x>=0.0&&at.x<size.x&&at.y>=0.0&&at.y<size.y){
-   if(u_panelProbe<1.5){gl_FragColor=vec4(0.0);return;}
    vec2 edgeDist=min(at,size-at);
    float check=mod(floor(at.x/20.0)+floor(at.y/20.0),2.0);
    vec3 tile=mix(vec3(0.02,0.67,0.88),vec3(0.36,0.15,0.65),check);

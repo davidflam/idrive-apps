@@ -5,16 +5,14 @@
 The full-screen iDrive 7 map now uses **Minimalist** for everyone.
 Song titles and artists are larger, with more contrast behind the
 estimated range. The top and bottom turn cards make more room for
-the street name. Existing driver profiles keep their bottom band.
+the street name.
 Draw the power arc on graphics chips that calculate at reduced precision.
 
-On iDrive 7, choose **Bottom band** under **General**. The new
-**Segmented** layout shows battery charge and range beside the average
-consumption and leaves room for the cluster's gear, driving mode and
-belt warning. The selected gear appears in colour below the power
-and updates up to ten times a second.
-Choose **Continuous (previous)** to restore the
-full-height map. Each driver can save a choice.
+The full-screen iDrive 7 map leaves the cluster's own gear, driving mode
+and belt warning visible at the bottom. Battery charge and range appear
+beside the average consumption. The selected gear appears in colour below
+the power and updates up to ten times a second. The full-height band that
+covered the gear is gone, also for drivers who had it before.
 
 On iDrive 7, use **Diagnostics** L to check battery charge and estimated
 range inside the right instrument. M–O bring back the bottom readouts
@@ -26,24 +24,14 @@ buttons G–K while parked. Each waits eight seconds after the old map
 is released so the native gear display can settle. Stop the test as
 soon as the requested gear leaves Park, even before the readout changes.
 
-Blend the right card around the measured iX3 black rectangle. In parked
-Diagnostics, compare E, F, B and C to see whether opening more of the
-original gear area clears the centre of the same test pattern. Record
-brief selector changes in the logs.
+Record brief selector changes in the logs.
 
 Keep every hour and minute visible in the full-screen clock, including
 wide combinations such as 00:00.
 
-On iDrive 7, use the six A–F buttons under **Diagnostics** while parked
-with the full-screen map active. They replace a selector that could be
-missing on the iX3. Compare the right card with the map, a test pattern
-and windows onto the original cluster. Choose **Stop test** to finish
-early. Each selection lasts up to one minute and is never saved.
-
 Show the cruise control's requested speed in km/h when active or on
 standby on a compatible iDrive 7. Keep the icon alone for an invalid
-reading. Update the speed before polling power and keep the current
-instruments live while switching layouts.
+reading. Update the speed before polling power.
 
 The full-screen map shows the weekday above the date with a
 four-digit year, beside the time and temperature.

@@ -1,5 +1,9 @@
 # iX3 right card and gear window
 
+The app now draws only the segmented layout described at the end. The
+continuous band and the live tests A–F, which changed it in place, are
+gone. Their measurements stay here as the reason for that layout.
+
 ## The two rectangles
 
 All coordinates use the top left of the 1920 × 720 panel as the origin.
@@ -127,7 +131,7 @@ after selection, including the eight-second wait after release.
   1460 below the separator are left to the belt and gear displays.
   No full-width background or late cutout is used in M, N or O.
 * P requests a 1920 × 720 map with the usual band from y = 624.
-  Compare with E to see whether a fresh full-size composition can
+  Compare with the photos of E to see whether a fresh full-size composition can
   display the same checker. As in the other fresh scenes, the map
   service omits cover optimizations, host overrides and turn cards.
   A positive result alone cannot isolate a single compositor mechanism.
@@ -153,5 +157,4 @@ only the opaque card interiors and bezel for cover optimization.
 The first live dashboard message requests `panel_layout=stepped`.
 The normal speed and layer checks still precede that message. The
 eight-second preparation remains exclusive to G–P. Check the first
-appearance, a switch from continuous back to segmented, and a reconnect
-on the car. The software renderer cannot reproduce the native mask.
+appearance and a reconnect on the car. The software renderer cannot reproduce the native mask.

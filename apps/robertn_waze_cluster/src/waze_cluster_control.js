@@ -15,7 +15,7 @@
  *                   {"cmd":"turn_card","mode":"off"|"bottom"|"top"|"phone"}
  *                   {"cmd":"cluster"|"hud","on":"0"|"1"}, {"cmd":"hud","hud_width_pct"|"hud_x","hud_y"|"hud_keep_shown"}
  *                   {"cmd":"dash","live":"0"|"1"[,"cover":"x,y,w,h;..."][,"panel_layout":"stepped"]}
- *                    The readouts on screen, their opaque areas and the optional ID7 bottom band.
+ *                    The readouts on screen, their opaque areas and the ID7 bottom band.
  *                    the map's settings (patchd saves them)
  *     tool -> app   {"ev":"status","state":"idle"|"starting"|"showing"|"frozen"|"error"|"unsupported"|"native",
  *                    "target","page","reason","hide_bmw_guidance","guide_disabled","cluster","hud",
@@ -45,7 +45,6 @@
  *     app    -> daemon  {"cmd":"status"}
  *                       {"cmd":"apply","panel":"high","mode":"avb"}
  *                       {"cmd":"revert"}
- *                       {"cmd":"panel-layout","panel_layout":"stepped"|"full"}
  *                       {"cmd":"aa-apply"} | {"cmd":"aa-revert"}
  *                       {"cmd":"aa-density","value":n} | {"cmd":"aa-card","value":"shown"|"hidden"}
  *                       {"cmd":"reboot"}  activate a deferred change, CarPlay's or
@@ -454,7 +453,6 @@ class WazeClusterControl extends EventEmitter {
         this.glprobe = new GlProbe();   /* the Diagnostics page's shader test (glprobe.js) */
         this._turnCardAsked = null; /* the position asked for, until the render confirms it */
         this._turnCardSizeAsked = null; /* the size asked for, until the render confirms it */
-        this._panelLayout = 'stepped';
         /* what a map setting written now is for ({profile, own}), null while
          * none may be written; {} names none (a page without driver profiles) */
         this._writeTarget = () => ({});
@@ -547,7 +545,6 @@ class WazeClusterControl extends EventEmitter {
      * them, a change asked meanwhile keeps it, the page closes, or STORED_MS
      * has passed. */
     showStored(settings, moved) {
-        this.noteProfileSettings(settings);
         this._stored = { settings, moved: !!moved || !!(this._stored && this._stored.moved) };
         const shown = new Promise((resolve) => {
             const w = { settings, resolve, timer: setTimeout(() => this._storedShown(w), STORED_MS) };
@@ -556,31 +553,6 @@ class WazeClusterControl extends EventEmitter {
         this._applyStored();
         this._storedShown();
         return shown;
-    }
-
-    panelLayout() {
-        return this.renderStatus && this.renderStatus.panel_layout ? this._panelLayout : 'full';
-    }
-
-    noteProfileSettings(settings) {
-        const panelLayout = settings && ['stepped', 'full'].includes(settings.panel_layout) ? settings.panel_layout : 'stepped';
-        if (panelLayout !== this._panelLayout) {
-            this._panelLayout = panelLayout;
-            this.emit('panelLayout', panelLayout);
-            this.emit('change');
-        }
-    }
-
-    setPanelLayout(panelLayout) {
-        if (!['stepped', 'full'].includes(panelLayout) || panelLayout === this._panelLayout || !this.canSetPanelLayout()) return;
-        this._panelLayout = panelLayout;
-        this.emit('panelLayout', panelLayout);
-        this.emit('change');
-        this._write([[null, { cmd: 'panel-layout', panel_layout: panelLayout }]]);
-    }
-
-    canSetPanelLayout() {
-        return this.connectedPatch() && !!this._writeTarget() && !!(this.renderStatus && this.renderStatus.panel_layout);
     }
 
     /* The waits for stored settings the render shows now (w: that one, all: every one) end. */
@@ -665,7 +637,7 @@ class WazeClusterControl extends EventEmitter {
     /* The readouts over the map on screen or gone (the render's "dash"),
      * with what of the panel they hide whole ("x,y,w,h;...", dashboard.js
      * COVER) while on screen. */
-    sendDash(live, cover, stats, theme, panelProbe, panelLayout) {
+    sendDash(live, cover, stats, theme, panelProbe) {
         const m = { cmd: 'dash', live: live ? '1' : '0' };
         if (live && panelProbe)
             m.panel_probe = panelProbe;
@@ -675,8 +647,9 @@ class WazeClusterControl extends EventEmitter {
             m.stats = stats;
         if (live && theme && theme !== 'original')
             m.theme = theme;
-        if (live && !panelProbe && panelLayout === 'stepped')
-            m.panel_layout = panelLayout;
+        // The map ends above the cluster's own gear, mode and belt light.
+        if (live && !panelProbe)
+            m.panel_layout = 'stepped';
         return this.render.send(m);
     }
 

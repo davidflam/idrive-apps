@@ -615,9 +615,6 @@ class ProfileSync extends EventEmitter {
         if (c && c.isOpen()) {
             return changed || c.writes === writes ? c.showStored(s, changed) : undefined;
         }
-        // With the page closed the dashboard still runs. Ignore a stale
-        // profile reply if a newer setting was written in the meantime.
-        if (c && c.noteProfileSettings && (changed || c.writes === writes)) c.noteProfileSettings(s);
         if (!changed) {
             return undefined;
         }

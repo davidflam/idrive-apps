@@ -4,9 +4,9 @@
  * Minimalist instruments for the 1920x720 full-panel map. Speed, ACC
  * and music sit on the left. Power and the gear sit on the right. Battery, range and
  * consumption share the band's left end, clear of the belt warning.
- * The segmented band also leaves the cluster's own gear and mode visible.
- * The continuous fallback keeps its readouts clear of the iX3 mask.
- * Parked probes use the same reference as that fallback.
+ * The segmented band leaves the cluster's own gear and mode visible: covering
+ * them makes the iX3's cluster draw a black box over the right instrument.
+ * The parked tests G–P keep their own reference geometry, clear of that box.
  *
  * The map covers the gauges only while these readouts are on screen: the
  * render keeps it in the centre, the gauges around it, and fills the panel
@@ -30,7 +30,6 @@ const i18n = require('./i18n.js');
 const TICK_MS = 500;
 const FAST_TICK_MS = 100;
 const HEARTBEAT_MS = 300;
-const LAYOUT_HANDOFF_MS = 1000;
 const PANEL_TEST_MS = 60000;
 // On the iX3 the native P moves back about 6 s after the map exits,
 // beyond the renderer's 3 s linger. Start after a confirmed quiet interval.
@@ -38,16 +37,11 @@ const PANEL_RELEASE_MS = 8000;
 const BAND_TESTS = ['L', 'M', 'N', 'O', 'P'];
 const SCENE_TESTS = ['G', 'H', 'I', 'J', 'K', ...BAND_TESTS];
 const SCENE_START_MS = PANEL_RELEASE_MS + 7000;
-const TEST_CUT = 113;
-// F reproduces M Track's default gear window. B extends it left to the
-// end of the drive mode and up to the top of our band.
-const GEAR_WINDOW = rect(1380, 660, 80, 60);
 const { SPEED_FRESH_MS } = require('./vehicle_data.js');
 const APP = 'robertn_waze_cluster';
 
 const BIG_CHARS = '0123456789-PRNDMS ';
 const BAND = { x: 0, y: 624, w: 1920, h: 96 };
-const WIDE_GEAR_WINDOW = rect(1332, BAND.y, 128, BAND.h);
 const SEPARATOR = [rect(0, 646, 1196, 16), rect(1196, 646, 228, 12), rect(1424, 646, 496, 16)];
 // Create only the individual occupied parts of the band. A full-width
 // layer with a transparent hole could still reserve the gear's area.
@@ -296,17 +290,14 @@ function rangeLevel(r) {
     return r && typeof r.value === 'number' && r.value >= 0 && r.value <= 100 ? Math.round(r.value) / 100 : -1;
 }
 
-/* The band: faint at its top, black from a third of the way down, as the
+/* Test P's full band: faint at its top, black from a third of the way down, as the
  * area the iX3's cluster draws right of its own gear at the bottom (about
  * x 1410-1450, y 668-702). */
 const BAND_FS = 'precision mediump float;varying vec2 v_uv;' +
     'void main(){gl_FragColor=vec4(0.0,0.0,0.0,clamp(0.15+2.6*v_uv.y,0.0,1.0));}';
 
-// Skip only 4x4 blocks fully inside opaque areas. The segmented layout
-// needs the map under both fades, including the old iX3 mask.
-const in4 = (v) => Math.ceil(v / 4) * 4, out4 = (v) => Math.floor(v / 4) * 4;
-const coverOf = (x0, y0, x1, y1) => ({ x: in4(x0), y: in4(y0), w: out4(x1) - in4(x0), h: out4(y1) - in4(y0) });
-/* And what the iX3 cluster's bezel hides at the top: its two upper corners
+/* What the map need not draw: only what the iX3 cluster's bezel hides at
+ * the top, as the map shows under both fades: its two upper corners
  * and the driver camera's housing in the middle, in steps, measured on a
  * photo of the car with the map shown (2026-12-12; the boxes' corners as
  * the reference, within 2 px), each 16 px clear of where the map shows,
@@ -317,10 +308,7 @@ const BEZEL = [
     { x: 776, y: 0, w: 44, h: 72 }, { x: 820, y: 0, w: 304, h: 100 },
     { x: 1604, y: 0, w: 156, h: 36 }, { x: 1760, y: 0, w: 92, h: 80 }, { x: 1852, y: 0, w: 68, h: 132 }
 ];
-const BAND_COVER = [coverOf(BAND.x, BAND.y + BAND.h * (1 - 0.15) / 2.6 + 4, BAND.x + BAND.w, BAND.y + BAND.h)].concat(BEZEL);
-const COVER = [coverOf(IX3_MASK.x, IX3_MASK.y, IX3_MASK.x + IX3_MASK.w, IX3_MASK.y + IX3_MASK.h)].concat(BAND_COVER);
-const coverText = (areas) => areas.map((r) => [r.x, r.y, r.w, r.h].join(',')).join(';');
-const COVER_TEXT = coverText(COVER);
+const COVER_TEXT = BEZEL.map((r) => [r.x, r.y, r.w, r.h].join(',')).join(';');
 
 /* What each readout shows. */
 function speedText(r, previous) {
@@ -479,7 +467,7 @@ function instruments(stepped) {
         { key: 'date', font: 'small', rect: DATE, text: (v, shown) => shown.clock.date },
         { key: 'clock', font: 'small', align: 'right', rect: CLOCK, text: (v, shown) => shown.clock.time },
         { key: 'temperature', font: 'small', align: 'right', rect: TEMPERATURE, text: (v) => temperatureText(v.reading('temperature')) },
-        // Under the power, or beside the iX3 mask on the continuous band.
+        // Under the power, or beside the iX3 mask in the parked tests.
         { key: 'stage', font: 'small', rect: stepped ? rect(1560, 352, 120, 96)
             : rect(IX3_MASK.x + IX3_MASK.w + 36, IX3_MASK.y + (IX3_MASK.h - 68) / 2, 96, 68),
             text: (v) => stageOf(v.reading('gear')) || '-',
@@ -488,23 +476,23 @@ function instruments(stepped) {
     return items;
 }
 
-const ITEMS = instruments(false);
+const ITEMS = instruments(true);
 const BATTERY_FS = 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
     'void main(){vec2 p=v_uv*vec2(54.0,28.0);vec2 q=abs(p-vec2(24.0,14.0));' +
     'float d=max(q.x-23.0,q.y-13.0);float outline=1.0-smoothstep(0.6,1.6,abs(d));' +
     'float tip=step(49.0,p.x)*step(q.y,6.0);float fill=step(d,-3.0)*step(p.x,4.0+40.0*u_level);' +
     'gl_FragColor=vec4(mix(vec3(0.78),vec3(0.3,0.78,1.0),fill),max(fill,max(tip,outline)));}';
 
-function panelLayout(stepped = false) {
-    const items = stepped ? instruments(true) : ITEMS;
+// Drives use the stepped layout; only the parked tests take the other.
+function panelLayout(stepped = true) {
+    const items = stepped ? ITEMS : instruments(false);
     const power = items.find((it) => it.key === 'power');
     const unit = items.find((it) => it.key === 'powerUnit');
     const gear = items.find((it) => it.key === 'stage');
     return {
         stepped, items, power, unit, gear, song: MUSIC,
         slow: items.filter((it) => it !== SPEED_ITEM && it !== power && it !== unit && it !== gear),
-        sides: [false, true].map((right) => sideEffect(right, stepped ? 646 : 660, stepped)),
-        cover: stepped ? coverText(BEZEL) : COVER_TEXT, probeCover: coverText(BAND_COVER)
+        sides: [false, true].map((right) => sideEffect(right, stepped ? 646 : 660, stepped))
     };
 }
 
@@ -518,7 +506,6 @@ class Dashboard {
     constructor(options) {
         const o = options || {};
         this._layout = panelLayout();
-        this._requestedStepped = false;
         this._test = 'off';
         this._testUntil = 0;
         this._sceneTest = null;
@@ -551,7 +538,6 @@ class Dashboard {
         this._stats = null;
         this._refreshAt = null;
         this._heartbeatAt = null;
-        this._transition = null;
         this._cr = null;
         this._fonts = {};
         this._required = [];    /* all layers required for full-screen permission */
@@ -578,16 +564,12 @@ class Dashboard {
 
     canPanelTest() {
         const cr = this._cr;
-        return !!(!this._sceneTest && this.live && !this._transition && cr && cr.cuts && !cr.quarantine &&
-            this._control.connectedRender() && !this._viewUnavailable(this, this._control.renderStatus) &&
+        return !!(!this._sceneTest && this.live && cr && !cr.quarantine &&
+            this._control.connectedRender() && !this._unavailable(this._control.renderStatus) &&
             this._vehicle.parkedForPanelTest && this._vehicle.parkedForPanelTest());
     }
 
     preparingPanelTest() { return !!this._sceneTest && !this._sceneTest.shown; }
-
-    // A–F modify the continuous band in place. The segmented layout has
-    // no continuous band to open.
-    canLegacyPanelTest() { return !this._layout.stepped && this.canPanelTest(); }
 
     canSceneTest(mode) {
         const rs = this._control.connectedRender() && this._control.renderStatus;
@@ -610,8 +592,7 @@ class Dashboard {
         this._stats = null;
         this._heartbeatAt = this._refreshAt = null;
         this._dropLayers();
-        // G–P use the same reference geometry regardless of the saved band.
-        if (this._layout.stepped) this._layout = panelLayout();
+        this._layout = panelLayout(false);
         this._sayNote(`panel test: ${old} -> ${mode} theme=${this.theme()} prepare`);
         this._sceneTick(false);
         return this._test;
@@ -623,6 +604,7 @@ class Dashboard {
         this._sceneTest = null;
         this._testUntil = 0;
         this._dropLayers();
+        this._layout = panelLayout();
         this._refreshAt = null;
         try { this._control.sendDash(false, ''); } catch (e) { /* owner loss also releases the map */ }
         this._sayNote(`panel test: ${mode} -> off ${why || 'selection'}`);
@@ -683,77 +665,10 @@ class Dashboard {
         }
     }
 
-    // A single, temporary cut-out belongs to this connection. The client
-    // caches both cut-outs and uniforms for replay even when disconnected,
-    // so clear both on every exit, including a lost renderer.
     setPanelTest(mode, reason) {
         if (SCENE_TESTS.includes(mode)) return mode === this._test ? mode : this._startSceneTest(mode);
-        if (this._sceneTest) {
-            this._stopSceneTest(reason);
-            return 'off';
-        }
-        if (!['A', 'B', 'C', 'D', 'E', 'F'].includes(mode) || !this.canLegacyPanelTest()) mode = 'off';
-        if (mode === this._test) return mode;
-        const old = this._test;
-        this._test = mode;
-        this._testUntil = mode === 'off' ? 0 : this._now() + PANEL_TEST_MS;
-        // Compare E -> F -> B -> C with only the lower opening changing.
-        // A black background in B/C would conceal a successful result.
-        const windowFor = (m) => m === 'C' ? BAND : m === 'B' ? WIDE_GEAR_WINDOW : m === 'F' ? GEAR_WINDOW : null;
-        const probeFor = (m) => m === 'D' ? 1 : (m === 'off' || m === 'A' ? 0 : 2);
-        const cr = this._cr;
-        try {
-            if (cr && windowFor(old) !== windowFor(mode)) cr.cutout('panel', windowFor(mode), TEST_CUT);
-            if (cr && probeFor(old) !== probeFor(mode)) cr.uniform(this._required[1], 'u_panelProbe', [probeFor(mode)]);
-        } catch (err) {
-            // A partial write cannot be trusted. Closing the connection
-            // also removes its cut-outs and discards cached test uniforms.
-            this._test = 'off';
-            this._undraw();
-            this._say(false, 'panel test renderer failed');
-            return 'off';
-        }
-        const cut = windowFor(mode);
-        const note = `panel test: ${old} -> ${mode} theme=${this.theme()} probe=${probeFor(mode)} ` +
-            `cut=${cut ? coverText([cut]) : 'none'} ${reason || 'selection'}`;
-        this._log.info(note);
-        this._sayNote(note);
-        return mode;
-    }
-
-    _checkPanelTest() {
-        if (this._test === 'off') return;
-        if (this._now() >= this._testUntil) this.setPanelTest('off', 'timeout');
-        else if (!this.canPanelTest()) this.setPanelTest('off', 'park or panel unavailable');
-    }
-
-    _changeLayout(stepped) {
-        const matches = (layout) => layout.stepped === stepped;
-        if (matches(this._layout)) return;
-        if (this._transition) {
-            this._abortLayoutChange();
-            if (matches(this._layout)) return;
-        }
-        this.setPanelTest('off', 'layout change');
-        const layout = panelLayout(stepped);
-        const rs = this._control.connectedRender && this._control.connectedRender() && this._control.renderStatus;
-        if (this.live && this._cr && rs && rs.target === 'panel' && rs.state === 'showing') {
-            // Build the new layout on a second connection. The current
-            // instruments and their native lease stay intact until every
-            // candidate layer is confirmed and its cover has been sent.
-            const old = this._captureRender();
-            this._layout = layout;
-            this._transition = { old, started: this._now() };
-            try {
-                this._draw();
-            } catch (err) {
-                this._abortLayoutChange(err && err.message || 'new renderer failed');
-                return;
-            }
-            return;
-        }
-        this._undraw();
-        this._layout = layout;
+        if (this._sceneTest) this._stopSceneTest(reason);
+        return 'off';
     }
 
     start() {
@@ -812,11 +727,7 @@ class Dashboard {
 
     _tickFast() {
         if (this._sceneTest) return this._sceneTick(false);
-        this._checkPanelTest();
-        const active = this._transition ? this._transition.old : null;
-        const shown = active ? active._shown : this._shown;
-        const cr = active ? active._cr : this._cr;
-        if (!shown || !cr || !cr.ready || !cr.texts) {
+        if (!this._shown || !this._cr || !this._cr.ready || !this._cr.texts) {
             return;
         }
         try {
@@ -824,33 +735,11 @@ class Dashboard {
             if (rs && rs.target === 'panel' && rs.state === 'showing') {
                 // Speed is notification-backed and safety-relevant. Put it
                 // on screen before a possibly delayed synchronous power read.
-                const oldWrite = this._transition ? this._withOldRender(() => this._writeSpeed()) : null;
-                let write;
-                if (!oldWrite || (this._cr && this._cr.ready && this._cr.texts)) {
-                    try {
-                        write = oldWrite ? this._withoutStats(() => this._writeSpeed()) : this._writeSpeed();
-                    } catch (err) {
-                        if (!oldWrite) throw err;
-                        this._abortLayoutChange(err && err.message || 'candidate update failed');
-                        return;
-                    }
-                }
+                const write = this._writeSpeed();
                 this._poll(true);
-                if (oldWrite) this._writeOldPower(oldWrite);
-                if (write) {
-                    write.powerStart = this._now();
-                    try {
-                        const finish = () => { this._writePower(write, true); this._finishWrite(write, !oldWrite); };
-                        if (oldWrite) this._withoutStats(finish); else finish();
-                    } catch (err) {
-                        if (!oldWrite) throw err;
-                        this._abortLayoutChange(err && err.message || 'candidate update failed');
-                        return;
-                    }
-                }
-                if (oldWrite && this.live && this._refreshAt !== null &&
-                    (this._heartbeatAt === null || this._now() - this._heartbeatAt >= HEARTBEAT_MS)) this._heartbeat();
-                this._finishLayoutChange(rs);
+                write.powerStart = this._now();
+                this._writePower(write, true);
+                this._finishWrite(write, true);
             }
         } catch (err) {
             this._say(false, 'fast update failed: ' + (err && err.message));
@@ -860,45 +749,26 @@ class Dashboard {
     /* The full tick owns entry into full-screen mode. Any tick may revoke it. */
     tick() {
         if (this._sceneTest) return this._sceneTick(true);
-        this._checkPanelTest();
         let why = '';
         try {
             const rs = this._control.connectedRender() ? this._control.renderStatus : null;
             const panel = !!rs && rs.target === 'panel';
             this._poll(false, panel, panel && rs.state === 'showing');
-            if (panel) {
-                // The first live heartbeat already carries the geometry.
-                // Retry a refused change on reconnect or a new selection,
-                // never on every refresh of the same profile.
-                const stepped = (rs.panel_layout === 'full' || rs.panel_layout === 'stepped') &&
-                    !!this._control.panelLayout && this._control.panelLayout() === 'stepped';
-                if (!this._cr || stepped !== this._requestedStepped) {
-                    this._requestedStepped = stepped;
-                    this._changeLayout(stepped);
-                }
-            }
-            if (panel && !this._cr) {
+            // An older map service only fills the whole panel, the cluster's
+            // own gear included: the map stays in the centre with it.
+            const segmented = panel && !!rs.panel_layout;
+            if (segmented && !this._cr) {
                 this._draw();
-            } else if (!panel && this._cr) {
+            } else if (!segmented && this._cr) {
                 this._undraw();
             }
             if (!this._cr) {
-                why = rs ? 'the map is not on the whole cluster' : 'no word from the render';
+                why = !rs ? 'no word from the render' : panel ? 'the map service cannot leave the gear visible'
+                    : 'the map is not on the whole cluster';
             } else {
                 const showing = rs.state === 'showing';
                 this._visible(showing);
-                if (this._transition) {
-                    this._withOldRender(() => this._write(false));
-                    try {
-                        this._withoutStats(() => this._write(false));
-                    } catch (err) {
-                        this._abortLayoutChange(err && err.message || 'candidate update failed');
-                    }
-                    if (this.live && this._refreshAt !== null &&
-                        (this._heartbeatAt === null || this._now() - this._heartbeatAt >= HEARTBEAT_MS)) this._heartbeat();
-                } else {
-                    this._write();
-                }
+                this._write();
                 why = this._unavailable(rs);
             }
         } catch (err) {
@@ -908,17 +778,12 @@ class Dashboard {
     }
 
     _unavailable(rs) {
-        if (this._transition && this._finishLayoutChange(rs)) return '';
-        return this._viewUnavailable(this._transition ? this._transition.old : this, rs);
-    }
-
-    _viewUnavailable(view, rs) {
         if (!rs || rs.target !== 'panel' || rs.state !== 'showing') return 'the map is not shown';
-        const { _cr: cr, _shown: shown, _required: required, _states: states } = view;
-        if (!shown) return 'the map is not shown';
+        const cr = this._cr;
+        if (!this._shown) return 'the map is not shown';
         if (!cr || !cr.ready) return 'cluster-render not connected';
         if (!cr.texts) return 'cluster-render draws no text';
-        if (!(required.length > 0 && required.every((r) => r && states[r] === 'shown'))) return 'the readouts are not on screen yet';
+        if (!(this._required.length > 0 && this._required.every((r) => r && this._states[r] === 'shown'))) return 'the readouts are not on screen yet';
         if (!this._vehicle.fresh('speed', SPEED_FRESH_MS)) return 'no speed from the car';
         return '';
     }
@@ -927,7 +792,6 @@ class Dashboard {
     // after another successful instrument update, never from a cached live bit.
     _heartbeat() {
         if (!this.live) return;
-        this._checkPanelTest();
         try {
             const why = this._unavailable(this._control.connectedRender() && this._control.renderStatus);
             if (why) return this._say(false, why);
@@ -937,7 +801,7 @@ class Dashboard {
         }
     }
 
-    _say(live, why, layout = this._transition ? this._transition.old._layout : this._layout) {
+    _say(live, why) {
         this._refreshAt = null;
         if (!live) this.setPanelTest('off', 'dashboard released');
         if (!live) this._heartbeatAt = null;
@@ -946,10 +810,8 @@ class Dashboard {
         let sent = true;
         if (live || this.live) {
             try {
-                const cover = this._test === 'D' ? layout.probeCover : layout.cover;
-                const accepted = this._control.sendDash(live, live ? cover : '',
-                    live ? this._stats.heartbeat(this._now()) : undefined, this.theme(), undefined,
-                    layout.stepped ? 'stepped' : 'full');
+                const accepted = this._control.sendDash(live, live ? COVER_TEXT : '',
+                    live ? this._stats.heartbeat(this._now()) : undefined, this.theme());
                 if (accepted === false) sent = false;
                 else if (live) this._heartbeatAt = this._now();
             } catch (e) {
@@ -957,60 +819,13 @@ class Dashboard {
                 /* the render's own timeout puts the gauges back */
             }
         }
-        if (!sent) this.setPanelTest('off', 'heartbeat failed');
         if (live !== this.live || why !== this._why) {
-            this._log.info(live ? `readouts: on screen; panel layout ${layout.stepped ? 'stepped' : 'full'}`
+            this._log.info(live ? 'readouts: on screen; panel layout stepped'
                 : `readouts: the map stays in the centre (${why})`);
         }
         this.live = live;
         this._why = why;
         return sent;
-    }
-
-    _captureRender() {
-        const fields = ['_layout', '_cr', '_fonts', '_required', '_bars', '_levels', '_texts', '_weekday', '_mode', '_song',
-            '_acc', '_odo', '_nerd', '_colors', '_labels', '_states', '_shown', '_lastPowerKw', '_lastSpeed', '_powerHistory',
-            '_powerAnim', '_powerStatic'];
-        const view = {};
-        fields.forEach((key) => { view[key] = this[key]; });
-        return view;
-    }
-
-    _withoutStats(fn) {
-        const stats = this._stats;
-        this._stats = null;
-        try { return fn(); } finally { this._stats = stats; }
-    }
-
-    _restoreRender(view) {
-        Object.keys(view).forEach((key) => { this[key] = view[key]; });
-    }
-
-    _abortLayoutChange(why) {
-        const transition = this._transition;
-        if (!transition) return;
-        const candidate = this._cr;
-        this._transition = null;
-        this._restoreRender(transition.old);
-        try { if (candidate && candidate !== transition.old._cr) candidate.close(); } catch (e) { /* its layers go with its connection */ }
-        if (why) this._log.warn(`readouts: layout change abandoned: ${why}`);
-    }
-
-    _finishLayoutChange(rs) {
-        const transition = this._transition;
-        if (!transition) return false;
-        if (this._now() - transition.started > LAYOUT_HANDOFF_MS) {
-            this._abortLayoutChange('new layers were not confirmed');
-            return false;
-        }
-        if (this._viewUnavailable(this, rs)) return false;
-        // A successful socket write queues the new cover. A disconnected
-        // control socket must leave the current instruments in place.
-        if (!this._say(true, '', this._layout)) return false;
-        this._transition = null;
-        try { transition.old._cr.close(); } catch (e) { /* the candidate is already complete */ }
-        this._log.info(`readouts: ${this.theme()} layout ${this._layout.stepped ? 'stepped' : 'full'}`);
-        return true;
     }
 
     /* The song's pill: its text and width from the reading now, shown
@@ -1338,26 +1153,6 @@ class Dashboard {
         this._finishWrite(write, renew);
     }
 
-    _writeOldPower(write) {
-        this._withOldRender(() => {
-            write.powerStart = this._now();
-            this._writePower(write, true);
-            this._finishWrite(write, false);
-        });
-    }
-
-    _withOldRender(fn) {
-        const transition = this._transition;
-        const candidate = this._captureRender();
-        this._restoreRender(transition.old);
-        try {
-            return fn();
-        } finally {
-            transition.old = this._captureRender();
-            this._restoreRender(candidate);
-        }
-    }
-
     _draw() {
         const cr = this._makeRender();
         this._cr = cr;
@@ -1367,20 +1162,11 @@ class Dashboard {
         this._labels = {};
         cr.on('layer', (ref, state) => {
             if (this._cr === cr) this._states[ref] = state;
-            else if (this._transition && this._transition.old._cr === cr) this._transition.old._states[ref] = state;
         });
         cr.on('disconnected', () => {
-            if (this._transition && this._transition.old._cr === cr) {
-                this._transition.old._states = {};
-                return;
-            }
             if (this._cr !== cr) return;
             this.setPanelTest('off', 'renderer disconnected');
             if (this._cr !== cr) return;
-            if (this._transition) {
-                this._abortLayoutChange('new renderer disconnected');
-                return;
-            }
             this._states = {};
             this._labels = {};
             this._lastSpeed = undefined;
@@ -1393,9 +1179,6 @@ class Dashboard {
             if (this._cr === cr && this._sceneTest) {
                 this.setPanelTest('off', 'renderer refused ' + op);
                 return;
-            }
-            if (this._cr === cr && (op === 'cutout' || (op === 'uniform' && ref === this._required[1]))) {
-                this.setPanelTest('off', 'renderer refused ' + op);
             }
             if (this._cr === cr && op === 'animate' && ref === this._bars.power) {
                 this._powerStatic = true;
@@ -1414,9 +1197,9 @@ class Dashboard {
         const effect = (r, fs, z) => cr.effect(Object.assign({ target: 'panel', klass: 'overlay',
             visible: false, fs, z }, r));
         const mode = this._test;
-        const stepped = !this._sceneTest && layout.stepped;
+        const stepped = layout.stepped;
         const chargeBar = mode === 'L' ? CARD_BAR : null;
-        const fullBand = (!this._sceneTest && !stepped) || mode === 'P';
+        const fullBand = mode === 'P';
         const centre = fullBand || stepped || mode === 'O';
         const right = centre || mode === 'N';
         const left = right || mode === 'M';
@@ -1551,18 +1334,11 @@ class Dashboard {
     }
 
     _dropLayers() {
-        if (!this._cr && !this._transition) {
+        if (!this._cr) {
             return;
         }
-        const old = this._transition && this._transition.old._cr;
-        this._transition = null;
         try {
-            if (this._cr) this._cr.close();
-        } catch (e) {
-            /* its layers go with its connection */
-        }
-        try {
-            if (old && old !== this._cr) old.close();
+            this._cr.close();
         } catch (e) {
             /* its layers go with its connection */
         }
@@ -1590,18 +1366,13 @@ class Dashboard {
         }
         this._shown = on;
         this._required.forEach((r) => { if (r) this._cr.set(r, { visible: on }); });
-        if (this._transition) {
-            const old = this._transition.old;
-            old._shown = on;
-            old._required.forEach((r) => { if (r) old._cr.set(r, { visible: on }); });
-        }
     }
 }
 
 module.exports = { nerdText, NERD_W, NERD_Y, NERD_H, songVisual, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, MODE, MODE_COLORS, modeText, odometerText, ODO_MID, ODO_GAP, ODO_LABEL, ODO_LABEL_H, ODO_LABEL_Y,
     SONG_BAR, SONG_RIGHT, songBarFs, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R,
     SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth,
-    Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, COVER, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, rangeBarFs,
+    Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BEZEL, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, rangeBarFs,
     powerLevel, BIG_CHARS,
     speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark,
     POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN, LABEL };

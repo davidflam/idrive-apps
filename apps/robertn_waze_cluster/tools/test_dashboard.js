@@ -448,8 +448,8 @@ test('the Minimalist layout stays inside the panel and keeps the map corridor op
     assert.ok(at('clock').x >= 1457 && at('clock').x + at('clock').w < at('temperature').x,
         'date and time clear the native gear and temperature');
     assert.strictEqual(at('speed').h, 178);
-    assert.strictEqual(at('power').h, 80);
-    assert.strictEqual(ITEMS.find((item) => item.key === 'stage').rect.x, 1643);
+    assert.strictEqual(at('power').h, 82);
+    assert.strictEqual(ITEMS.find((item) => item.key === 'stage').rect.x, 1560);
     const small = Font.fromGlyphs(interGlyphs('SMALL').line, interGlyphs('SMALL').glyphs);
     const big = Font.fromGlyphs(interGlyphs('BIG').line, interGlyphs('BIG').glyphs);
     const samples = { speed: '250', speedUnit: 'km/h', power: '-134,0', powerUnit: 'kW', range: '999 km',
@@ -1072,112 +1072,26 @@ function dashRig(render) {
 
 function panelTestRig() {
     const vehicle = fakeVehicle(), timers = fakeTimers(), cr = new FakeCr(), messages = [], notes = [];
-    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' },
         holdRender() {}, sendNote(line) { notes.push(line); }, sendDash(live, cover) { messages.push({ live, cover }); } };
     const r = { vehicle, cr, control, messages, notes, now: 0, parked: true };
     vehicle.r.speed = { value: 0 };
     vehicle.parkedForPanelTest = () => r.parked;
-    cr.cuts = true;
-    cr.cutout = (target, area, id) => {
-        assert.strictEqual(target, 'panel');
-        assert.strictEqual(id, 113);
-        r.cut = area;
-    };
     const d = r.d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
         cover: fakeCover(), now: () => r.now, setInterval: timers.setInterval, clearInterval: timers.clearInterval });
     d.start();
-    assert.strictEqual(d.setPanelTest('F'), 'off', 'requires a confirmed live panel');
     cr.showAll();
     d.tick();
-    r.side = cr.layers[d._required[1]];
-    r.probe = () => (r.side.uniforms && r.side.uniforms.u_panelProbe || [0])[0];
-    r.cover = () => {
-        r.now += 350;
-        d._tickFast();
-        return messages[messages.length - 1].cover;
-    };
     return r;
 }
 
-test('continuous Minimalist keeps live readouts clear of the measured iX3 mask', () => {
-    const { IX3_MASK } = require('../src/theme_effects.js');
-    assert.deepStrictEqual(IX3_MASK, { x: 1422, y: 323, w: 185, h: 114 });
-    const r = panelTestRig(), layout = r.d._layout;
-    const side = layout.sides[1];
-    assert(side.x <= 1400 && side.x + side.w >= 1615 && side.y <= 310 && side.y + side.h >= 450);
-    for (const b of layout.items.map((it) => it.rect).concat(layout.chargeBar || [])) {
-        assert(b.x + b.w <= 1400 || b.x >= 1615 || b.y + b.h <= 310 || b.y >= 450, JSON.stringify(b));
-    }
-    r.d.stop();
-});
-
-test('panel diagnostics: A-F isolate map cover, right shader and bottom windows', () => {
-        const r = panelTestRig(), d = r.d;
-        assert.strictEqual(d.panelTest(), 'off');
-        assert.ok(r.side.fs.includes('uniform float u_panelProbe'));
-        assert.ok(!r.cr.layers[d._required[0]].fs.includes('u_panelProbe'));
-        const normal = r.cover();
-        const hits = (s) => s.split(';').some((a) => {
-            const [x, y, w, h] = a.split(',').map(Number);
-            return x <= 1510 && x + w > 1510 && y <= 380 && y + h > 380;
-        });
-        assert.ok(hits(normal));
-        const gear = { x: 1380, y: 660, w: 80, h: 60 };
-        const wide = { x: 1332, y: 624, w: 128, h: 96 };
-        for (const mode of ['A', 'B', 'C', 'D', 'E', 'F', 'B', 'C', 'E', 'D', 'A', 'F', 'off']) {
-            assert.strictEqual(d.setPanelTest(mode), mode);
-            assert.deepStrictEqual(r.cut || null, mode === 'C' ? BAND : mode === 'B' ? wide : mode === 'F' ? gear : null);
-            assert.strictEqual(r.probe(), mode === 'D' ? 1 : ['B', 'C', 'E', 'F'].includes(mode) ? 2 : 0);
-            const cover = r.cover();
-            if (mode !== 'D') assert.strictEqual(cover, normal);
-            else {
-                assert.ok(!hits(cover));
-                assert.strictEqual(cover.split(';').length, normal.split(';').length - 1);
-            }
-        }
-        assert(r.notes.some((s) => s.includes('panel test: E -> F') && s.includes('probe=2 cut=1380,660,80,60')));
-        assert(r.notes.some((s) => s.includes('probe=2 cut=1332,624,128,96')));
-        assert(r.notes.some((s) => s.includes('probe=2 cut=0,624,1920,96')));
-        assert(r.messages.every((m) => m.live), 'no unnecessary panel release');
-        d.stop();
-});
-
-test('panel diagnostics: every exit clears both controls, including cached state before reconnect', () => {
-    for (const reason of ['time', 'park', 'stale', 'lost', 'disconnect', 'target', 'quarantine', 'unsupported',
-        'refused', 'unknown', 'stop']) {
-        const r = panelTestRig(), d = r.d;
-        assert.strictEqual(d.setPanelTest('F'), 'F');
-        if (reason === 'time') r.now = 60000;
-        if (reason === 'park') r.parked = false;
-        if (reason === 'stale') r.vehicle.freshSpeed = false;
-        if (reason === 'lost') r.control.connectedRender = () => false;
-        if (reason === 'disconnect') { r.cr.ready = false; r.cr.emit('disconnected'); }
-        if (reason === 'target') r.control.renderStatus.state = 'hidden';
-        if (reason === 'quarantine') r.cr.quarantine = 'error';
-        if (reason === 'unsupported') r.cr.cuts = false;
-        if (reason === 'refused') r.cr.emit('refused', 'cutout', 0);
-        if (reason === 'unknown') d.setPanelTest('bad');
-        if (reason === 'stop') d.stop();
-        d._tickFast();
-        assert.strictEqual(d.panelTest(), 'off', reason);
-        assert.strictEqual(r.cut, null, reason);
-        assert.strictEqual(r.probe(), 0, reason);
-        if (!['time', 'refused', 'unknown'].includes(reason)) assert.strictEqual(d.setPanelTest('F'), 'off', reason);
-        d.stop();
-    }
-    const failed = panelTestRig();
-    failed.d.setPanelTest('F');
-    failed.control.sendDash = () => false;
-    failed.cover();
-    assert.strictEqual(failed.d.panelTest(), 'off');
-    assert.strictEqual(failed.cut, null);
-    assert.strictEqual(failed.probe(), 0);
-    failed.d.stop();
-    const r = panelTestRig();
-    r.d.setPanelTest('D');
-    r.parked = false;
-    assert.ok(r.cover().includes('1424,324,180,112'), 'restore the normal cover on leaving Park');
-    r.d.stop();
+test('the black iX3 box is not painted by the driving layout, and the retired A–F tests stay off', () => {
+    const r = panelTestRig(), d = r.d;
+    assert.ok(d.live && d._layout.stepped);
+    assert.ok(d._layout.sides.every((side) => side.h === 646 && !side.fs.includes('vec2 core')));
+    for (const mode of 'ABCDEF') assert.strictEqual(d.setPanelTest(mode), 'off');
+    assert.ok(d.live && !r.cr.closed);
+    d.stop();
 });
 
 function sceneRig() {
@@ -1188,7 +1102,6 @@ function sceneRig() {
     r.control.sendDash = (live, cover, stats, chosenTheme, probe) => r.messages.push({ live, cover, probe });
     r.d._makeRender = () => {
         r.cr = new FakeCr();
-        r.cr.cuts = true;
         return r.cr;
     };
     r.step = (n = 1) => {
@@ -1251,7 +1164,6 @@ test('L–P: restore live readings in stages and keep the native gear free throu
         const r = sceneRig(), d = r.d;
         Object.assign(r.vehicle.r, { gear: { value: 'P' }, battery: { value: 43 }, range: { value: 148 },
             temperature: { value: 27 }, clock: { value: -180 }, driveMode: { value: 'ECO PRO' } });
-        const normal = Object.values(r.cr.layers).map((l) => [l.kind, l.x, l.y, l.w, l.h, l.fs]);
         for (const mode of 'LMNOP') {
             r.show(mode);
             const layers = Object.values(r.cr.layers);
@@ -1277,7 +1189,8 @@ test('L–P: restore live readings in stages and keep the native gear free throu
             assert.strictEqual(!!d._weekday, 'NOP'.includes(mode));
             assert.strictEqual(!!d._mode && !!d._odo && !!d._nerd, 'OP'.includes(mode));
             if (mode === 'P') {
-                assert.deepStrictEqual(layers.map((l) => [l.kind, l.x, l.y, l.w, l.h, l.fs]), normal);
+                assert.ok(layers.some((l) => l.kind === 'effect' && l.x === 0 && l.y === 624 && l.w === 1920 && l.h === 96));
+                assert.strictEqual(right.h, 660);
                 continue;
             }
             const strips = layers.filter((l) => l.kind === 'effect' && l.z === 0 && l.y >= 646)
@@ -1296,18 +1209,16 @@ test('L–P: restore live readings in stages and keep the native gear free throu
         assert.ok(!r.last().live && r.cr.closed);
 });
 
-test('stepped panel: first heartbeat, card readings, native openings and continuous fallback', () => {
+test('stepped panel: first heartbeat, card readings, native openings and an old map service', () => {
         const messages = [], timers = fakeTimers(), vehicle = fakeVehicle(), renders = [];
-        let layout = 'stepped';
         const rs = { target: 'panel', state: 'showing', panel_layout: 'full', panel_probe: 'off', panel_probe_max: 'P' };
-        const control = { connectedRender: () => true, renderStatus: rs, panelLayout: () => layout,
+        const control = { connectedRender: () => true, renderStatus: rs,
             holdRender() {}, sendDash: WazeClusterControl.prototype.sendDash, render: { send(m) { messages.push(m); } } };
         vehicle.parkedForPanelTest = () => true;
         vehicle.r = { speed: { value: 0 }, gear: { value: 'P' }, battery: { value: 42 }, range: { value: 147 },
             consumption: { value: 40.9 }, driveMode: { value: 'ECO PRO' } };
         const d = new Dashboard({ control, vehicle, makeRender: () => {
             const cr = new FakeCr();
-            cr.cuts = true;
             renders.push(cr);
             return cr;
         }, makeFont: fakeFont, makeText: fakeText, cover: fakeCover(), now: () => 0,
@@ -1365,24 +1276,15 @@ test('stepped panel: first heartbeat, card readings, native openings and continu
         d.tick();
         assert.ok(d.live && !d.canSceneTest('O'));
         assert.strictEqual(first.layers[d._texts.speed.ref].text, '62');
-        layout = 'full';
-        d.tick();
-        assert.ok(!first.closed && d.live);
-        assert.strictEqual(last().panel_layout, 'stepped');
-        renders[1].showAll();
-        d.tick();
-        assert.ok(first.closed && d.live && d._mode);
-        assert.ok(!('panel_layout' in last()) && !last().panel_probe);
-        assert.ok(renders[1].layers[d._texts.range.ref].y > 646);
-        assert.strictEqual(renders[1].layers[d._texts.stage.ref].x, 1643);
-        assert.ok(last().cover.includes('1424,324,180,112'));
-        layout = 'stepped';
         delete rs.panel_layout;
         d.tick();
-        assert.strictEqual(renders.length, 2, 'old service keeps the continuous band');
+        assert.ok(first.closed && !d.live, 'an old service would cover the native gear');
+        assert.deepStrictEqual(last(), { cmd: 'dash', live: '0' });
+        d.tick();
+        assert.strictEqual(renders.length, 1);
         rs.panel_layout = 'full';
         d.tick();
-        renders[2].showAll();
+        renders[1].showAll();
         d.tick();
         assert.strictEqual(last().panel_layout, 'stepped');
         vehicle.freshSpeed = false;
@@ -1391,9 +1293,8 @@ test('stepped panel: first heartbeat, card readings, native openings and continu
         d.stop();
 });
 
-test('stepped instruments: parked L restores the reference scene and exits to the saved layout', () => {
+test('stepped instruments: parked L restores the reference scene and exits to the segmented layout', () => {
     const r = sceneRig();
-    r.control.panelLayout = () => 'stepped';
     r.rs.panel_layout = 'stepped';
     r.step(15);
     assert.ok(r.d.live && r.d._layout.stepped);
@@ -1413,7 +1314,7 @@ test('stepped instruments: readings fit, music has room and missing charge never
         const values = { speed: 200, powerKw: -134, gear: 'B', range: 999, battery: 100,
             song: 'Forever Young\nImagine Dragons', progress: { pos: 83, total: 298 } };
         for (const key of Object.keys(values)) vehicle.r[key] = { value: values[key] };
-        const control = { connectedRender: () => true, panelLayout: () => 'stepped',
+        const control = { connectedRender: () => true,
             renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' }, holdRender() {}, sendDash() {} };
         const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeText: fakeText, cover: fakeCover(),
             setInterval: timers.setInterval, clearInterval: timers.clearInterval });
@@ -1522,78 +1423,6 @@ test('eDrive: ten live power checks per second, one request, slower reads off th
     assert.strictEqual(writes, 1);
 });
 
-test('dashboard: changing the bottom band keeps the live layout until the candidate is confirmed', () => {
-    const vehicle = fakeVehicle(), timers = fakeTimers(), crs = [], messages = [];
-    let chosen = 'full';
-    const rs = { target: 'panel', state: 'showing', panel_layout: 'full' };
-    const control = { connectedRender: () => true, renderStatus: rs, panelLayout: () => chosen,
-        holdRender() {}, sendDash: WazeClusterControl.prototype.sendDash, render: { send(m) { messages.push(m); } } };
-    const d = new Dashboard({ control, vehicle, makeRender: () => { const cr = new FakeCr(); crs.push(cr); return cr; },
-        makeFont: fakeFont, makeText: fakeText, cover: fakeCover(),
-        setInterval: timers.setInterval, clearInterval: timers.clearInterval });
-    vehicle.r.speed = { value: 120 };
-    vehicle.r.powerKw = { value: -25 };
-    d.start();
-    crs[0].showAll();
-    d.tick();
-    const continuous = crs[0], continuousCover = messages.at(-1).cover;
-    assert.ok(d.live && !d._layout.stepped && messages.at(-1).theme === 'minimal');
-    chosen = 'stepped';
-    d.tick();
-    const segmented = crs[1];
-    assert.ok(segmented !== continuous && !continuous.closed && d.live, 'old layout remains live while the candidate starts');
-    assert.strictEqual(messages.at(-1).cover, continuousCover, 'old cover remains active');
-    vehicle.r.speed.value = 121;
-    timers.intervals.find((t) => t.ms === 100).fn();
-    assert.strictEqual(continuous.layers[d._transition.old._texts.speed.ref].text, '121');
-    segmented.showAll();
-    d.tick();
-    assert.ok(continuous.closed && d.live && d._layout.stepped && !d._transition);
-    assert.strictEqual(messages.at(-1).panel_layout, 'stepped');
-    assert.strictEqual(messages.at(-1).theme, 'minimal');
-    chosen = 'full';
-    d.tick();
-    const fallback = crs[2];
-    fallback.showAll();
-    d.tick();
-    assert.ok(segmented.closed && d.live && !d._layout.stepped);
-    assert.ok(!('panel_layout' in messages.at(-1)));
-    assert.strictEqual(vehicle.started, 1);
-    d.stop();
-});
-
-test('dashboard: failed layout candidates leave the confirmed Minimalist layout visible', () => {
-    const vehicle = fakeVehicle(), timers = fakeTimers(), crs = [], messages = [];
-    let chosen = 'full', now = 0;
-    const rs = { target: 'panel', state: 'showing', panel_layout: 'full' };
-    const control = { connectedRender: () => true, renderStatus: rs, panelLayout: () => chosen,
-        holdRender() {}, sendDash: WazeClusterControl.prototype.sendDash, render: { send(m) { messages.push(m); } } };
-    const d = new Dashboard({ control, vehicle, makeRender: () => { const cr = new FakeCr(); crs.push(cr); return cr; },
-        makeFont: fakeFont, makeText: fakeText, cover: fakeCover(), now: () => now,
-        setInterval: timers.setInterval, clearInterval: timers.clearInterval });
-    vehicle.r.speed = { value: 70 };
-    d.start();
-    crs[0].showAll();
-    d.tick();
-    const confirmed = crs[0], cover = messages.at(-1).cover;
-    chosen = 'stepped';
-    d.tick();
-    const disconnected = crs[1];
-    disconnected.emit('disconnected');
-    assert.ok(disconnected.closed && !confirmed.closed && d.live && !d._layout.stepped);
-    assert.strictEqual(messages.at(-1).cover, cover);
-    assert.ok(!messages.some((m) => m.live === '0'), 'candidate failure never revokes the live layout');
-    chosen = 'full';
-    d.tick();
-    chosen = 'stepped';
-    d.tick();
-    const timedOut = crs[2];
-    now = 1001;
-    d.tick();
-    assert.ok(timedOut.closed && !confirmed.closed && d.live && !d._layout.stepped);
-    d.stop();
-});
-
 test('dashboard: Minimalist shows the weekday, full date and time together across local midnight', () => {
     const vehicle = fakeVehicle(), timers = fakeTimers();
     let now = Date.UTC(2026, 11, 21, 2, 59, 59);
@@ -1601,7 +1430,7 @@ test('dashboard: Minimalist shows the weekday, full date and time together acros
     vehicle.r.speed = { value: 64 };
     vehicle.r.clock = { value: -180 };
     let cr;
-    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' },
         holdRender() {}, sendDash() {} };
     const d = new Dashboard({ control, vehicle, makeRender: () => (cr = new FakeCr()), makeFont: fakeFont,
         makeText: fakeText, language: () => 'pt-BR', setInterval: timers.setInterval, clearInterval: timers.clearInterval,
@@ -1638,7 +1467,7 @@ test('dashboard: Minimalist shows the weekday, full date and time together acros
     d.stop();
 });
 
-test('dashboard: Minimalist typography fits extreme readings and keeps the fixed black area clear', () => {
+test('dashboard: Minimalist typography fits extreme readings', () => {
     const vehicle = fakeVehicle(), timers = fakeTimers();
     vehicle.now = () => Date.UTC(2026, 11, 21, 20, 34);
     const values = { speed: 200, powerKw: -134, gear: 'B', consumption: 99.9, range: 999,
@@ -1647,7 +1476,7 @@ test('dashboard: Minimalist typography fits extreme readings and keeps the fixed
     Object.keys(values).forEach((k) => { vehicle.r[k] = { value: values[k] }; });
         const cr = new FakeCr();
         cr.font = () => 1000;
-        const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+        const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' },
             holdRender() {}, sendDash() {} };
         const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeText: fakeText, cover: fakeCover(),
             setInterval: timers.setInterval, clearInterval: timers.clearInterval });
@@ -1657,7 +1486,6 @@ test('dashboard: Minimalist typography fits extreme readings and keeps the fixed
         assert(d.live);
         for (const it of d._layout.items) {
             const r = it.rect, label = cr.layers[d._texts[it.key].ref].text;
-            assert(r.x + r.w <= 1400 || r.x >= 1615 || r.y + r.h <= 310 || r.y >= 450, it.key);
             assert(d._fonts[it.font].measure(label, r.h, 0).width <= r.w, label);
         }
         for (const field of ['title', 'artist']) {
@@ -1673,7 +1501,7 @@ test('dashboard: independent heartbeat requires a new refresh, all layers and fr
     let now = 0, full = 0;
     vehicle.poll = () => ++full;
     vehicle.r.speed = { value: 12 };
-    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' },
         holdRender() {}, sendDash(on) { live.push(on); } };
     const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
         now: () => now, setInterval: timers.setInterval, clearInterval: timers.clearInterval, cover: fakeCover() });
@@ -1726,7 +1554,7 @@ test('dashboard: bounded timing summary on live messages and no repeated text me
     vehicle.pollPower = () => { now += 3; };
     vehicle.r.speed = { value: 21, at: 0 };
     vehicle.r.powerKw = { value: 12, at: 0 };
-    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' },
         holdRender() {}, sendDash(on, cover, stats) { if (stats) reports.push(stats); } };
     const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
         now: () => now, setInterval: timers.setInterval, clearInterval: timers.clearInterval, cover: fakeCover() });
@@ -1756,7 +1584,7 @@ test('dashboard: bounded timing summary on live messages and no repeated text me
 test('dashboard: speed follows the latest reading every 100 ms even at constant power', () => {
     const timers = fakeTimers(), vehicle = fakeVehicle(), cr = new FakeCr(), live = [];
     vehicle.r = { speed: { value: 40 }, powerKw: { value: 15 } };
-    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' },
         holdRender() {}, sendDash(on) { live.push(on); } };
     const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
         setInterval: timers.setInterval, clearInterval: timers.clearInterval, cover: fakeCover() });
@@ -1796,33 +1624,30 @@ test('dashboard: speed follows the latest reading every 100 ms even at constant 
     d.stop();
 });
 
-test('dashboard: the gear follows its notification every 100 ms, ahead of the power read, in both layouts', () => {
-    for (const layout of ['stepped', 'full']) {
-        const timers = fakeTimers(), vehicle = fakeVehicle(), cr = new FakeCr();
-        vehicle.r = { speed: { value: 0 }, powerKw: { value: 1 }, gear: { value: 'P' } };
-        const control = { connectedRender: () => true, panelLayout: () => layout,
-            renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' }, holdRender() {}, sendDash() {} };
-        const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
-            setInterval: timers.setInterval, clearInterval: timers.clearInterval, cover: fakeCover() });
-        d.start();
-        cr.showAll();
-        const timer = timers.intervals[0], gear = cr.layers[d._texts.stage.ref];
-        let atPoll = null;
-        vehicle.pollPower = () => { atPoll = gear.text; };
-        assert.strictEqual(d._layout.stepped, layout === 'stepped');
-        for (const [value, color] of [['R', [1, 0.62, 0.2, 1]], ['N', [1, 1, 1, 1]], ['D', [0.42, 0.9, 0.58, 1]], ['B', [0.33, 0.66, 1, 1]]]) {
-            vehicle.r.gear = { value };
-            timer.fn();
-            assert.strictEqual(gear.text, value, 'shown on the next 100 ms tick');
-            assert.strictEqual(atPoll, value, 'before the power read');
-            assert.deepStrictEqual(gear.color, color);
-        }
-        let writes = 0;
-        d._texts.stage.set = () => { writes++; return true; };
-        for (let i = 0; i < 10; i++) timer.fn();
-        assert.strictEqual(writes, 0, 'an unchanged gear is not sent again');
-        d.stop();
+test('dashboard: the gear follows its notification every 100 ms, ahead of the power read', () => {
+    const timers = fakeTimers(), vehicle = fakeVehicle(), cr = new FakeCr();
+    vehicle.r = { speed: { value: 0 }, powerKw: { value: 1 }, gear: { value: 'P' } };
+    const control = { connectedRender: () => true,
+        renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' }, holdRender() {}, sendDash() {} };
+    const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
+        setInterval: timers.setInterval, clearInterval: timers.clearInterval, cover: fakeCover() });
+    d.start();
+    cr.showAll();
+    const timer = timers.intervals[0], gear = cr.layers[d._texts.stage.ref];
+    let atPoll = null;
+    vehicle.pollPower = () => { atPoll = gear.text; };
+    for (const [value, color] of [['R', [1, 0.62, 0.2, 1]], ['N', [1, 1, 1, 1]], ['D', [0.42, 0.9, 0.58, 1]], ['B', [0.33, 0.66, 1, 1]]]) {
+        vehicle.r.gear = { value };
+        timer.fn();
+        assert.strictEqual(gear.text, value, 'shown on the next 100 ms tick');
+        assert.strictEqual(atPoll, value, 'before the power read');
+        assert.deepStrictEqual(gear.color, color);
     }
+    let writes = 0;
+    d._texts.stage.set = () => { writes++; return true; };
+    for (let i = 0; i < 10; i++) timer.fn();
+    assert.strictEqual(writes, 0, 'an unchanged gear is not sent again');
+    d.stop();
 });
 
 test('dashboard: a delayed power poll cannot hold back the newest speed', () => {
@@ -1830,7 +1655,7 @@ test('dashboard: a delayed power poll cannot hold back the newest speed', () => 
     vehicle.r = { speed: { value: 30 }, powerKw: { value: 10 } };
     let speedAtPoll = null, d;
     vehicle.pollPower = () => { speedAtPoll = cr.layers[d._texts.speed.ref].text; };
-    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' },
         holdRender() {}, sendDash() {} };
     d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
         setInterval: timers.setInterval, clearInterval: timers.clearInterval, cover: fakeCover() });
@@ -1849,7 +1674,7 @@ test('dashboard: intermediate power refresh changes kW, colour and bar only whil
     vehicle.poll = () => { ++full; };
     vehicle.pollPower = () => { ++power; };
     vehicle.r = { speed: { value: 40 }, powerKw: { value: 15 }, consumption: { value: 18 } };
-    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' },
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' },
         holdRender() {}, sendDash() { ++live; } };
     const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
         setInterval: timers.setInterval, clearInterval: timers.clearInterval, cover: fakeCover(), language: () => 'pt' });
@@ -1904,7 +1729,7 @@ test('dashboard: smooth power uses one bar animation, settles and resets on gaps
     let now = 0;
     cr.animate = (ref, opts) => { moves.push({ ref, opts }); return 7; };
     cr.stop = (ref, anim) => stops.push([ref, anim]);
-    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' }, sendDash() {} };
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' }, sendDash() {} };
     const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText,
         now: () => now, cover: fakeCover() });
     const sample = (value, dt = 100) => {
@@ -2056,7 +1881,7 @@ test('dashboard: nothing drawn or sent while the map is not on the panel; the re
 
 test('dashboard: long tracks replace the previous song on iDrive without String.trimEnd', () => {
     const vehicle = fakeVehicle(), cr = new FakeCr(), cover = fakeCover();
-    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing' }, sendDash() {} };
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' }, sendDash() {} };
     const d = new Dashboard({ control, vehicle, makeRender: () => cr, makeFont: fakeFont, makeText: fakeText, cover });
     vehicle.r.speed = { value: 40 };
     vehicle.r.song = { value: 'Old track\nOld artist' };
@@ -2359,8 +2184,8 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, 4 + ITEMS.length + 10 + 3,
-            'the fades, band, charge, every readout, song, mode, odometer, stats, weekday and cruise control');
+        assert.strictEqual(refs.length, 9 + ITEMS.length + 9 + 3,
+            'the fades, band pieces, charge, every readout, song, odometer, stats, weekday and cruise control');
         const songRefs = [d._song.note.ref, d._song.cover, d._song.artist.ref, d._song.title.ref, d._song.bar];
         const readoutRefs = d._required;
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));
@@ -2427,16 +2252,16 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const pulses = render.received.filter((m) => m.cmd === 'dash');
         assert.strictEqual(pulses[0].stats, undefined);
         assert.ok(/^ms=\d+ ticks=/.test(pulses[1].stats), 'the real control socket carries the timing summary');
-        /* live 1 says what the readouts hide whole: the boxes' insides and
-         * the band's black rows, on 4-pixel edges; live 0 says nothing */
+        /* live 1 says what need not be drawn: only what the bezel hides,
+         * on 4-pixel edges; live 0 says nothing */
         const covers = () => render.received.filter((m) => m.cmd === 'dash').map((m) => m.cover);
         assert.deepStrictEqual(covers(), [COVER_TEXT, COVER_TEXT]);
         /* every rect inside the panel, on 4-pixel edges, none overlapping */
-        const { COVER } = require('../src/dashboard.js');
-        assert.ok(COVER.length <= 16);
-        COVER.forEach((r, i) => {
+        const { BEZEL } = require('../src/dashboard.js');
+        assert.ok(BEZEL.length <= 16);
+        BEZEL.forEach((r, i) => {
             assert.ok([r.x, r.y, r.w, r.h].every((v) => v % 4 === 0) && r.w > 0 && r.h > 0 && r.x + r.w <= 1920 && r.y + r.h <= 720);
-            COVER.slice(i + 1).forEach((o) => assert.ok(o.x >= r.x + r.w || r.x >= o.x + o.w || o.y >= r.y + r.h || r.y >= o.y + o.h));
+            BEZEL.slice(i + 1).forEach((o) => assert.ok(o.x >= r.x + r.w || r.x >= o.x + o.w || o.y >= r.y + r.h || r.y >= o.y + o.h));
         });
         /* the speed stale: live 0, once */
         vehicle.freshSpeed = false;
@@ -2547,6 +2372,7 @@ async function withHostService(bin) {
     const p = spawn(bin, [crSock, scenes], { stdio: ['pipe', 'pipe', 'ignore'] });
     await new Promise((resolve) => p.stdout.once('data', resolve));
     const render = new FakeRender(RSOCK);
+    render.panelLayout = 'full';
     const patch = new FakePatch(PSOCK);
     await Promise.all([render.listen(), patch.listen()]);
     try {
@@ -2580,13 +2406,6 @@ async function withHostService(bin) {
         vehicle.r.gear = { value: 'P' };
         vehicle.parkedForPanelTest = () => true;
         await until('parked panel ready', () => d.canPanelTest(), 3000);
-        for (const mode of ['A', 'D', 'E', 'F', 'B', 'C', 'E', 'off']) {
-            assert.strictEqual(d.setPanelTest(mode), mode);
-            await sleep(70);
-            assert.strictEqual(d.panelTest(), mode);
-            assert.strictEqual(cr.cutouts.size, ['B', 'C', 'F'].includes(mode) ? 1 : 0, 'cutout in ' + mode);
-            assert.deepStrictEqual(errors, [], 'real service accepts panel test ' + mode);
-        }
         // Emulate only the map producer's replies. All probe layers and
         // shader uniforms go through the real renderer connection.
         const ack = (probe) => render._broadcast(Object.assign(render._status(), {
@@ -2619,6 +2438,7 @@ async function withHostService(bin) {
     let failed = 0;
     for (const t of tests) {
         const render = new FakeRender(RSOCK);
+        render.panelLayout = 'full';
         const patch = new FakePatch(PSOCK);
         await Promise.all([render.listen(), patch.listen()]);
         try {

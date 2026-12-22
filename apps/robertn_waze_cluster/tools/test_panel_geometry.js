@@ -9,7 +9,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { SIDE_W, BAND, COVER } = require('../src/dashboard.js');
+const { SIDE_W, BAND, BEZEL } = require('../src/dashboard.js');
 const { sideEffect } = require('../src/theme_effects.js');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
@@ -91,7 +91,7 @@ test('dashboard safe areas end above the bottom information band', () => {
 });
 
 test('dashboard safe areas stay below and between the bezel and camera masks', () => {
-    const bezel = COVER.filter((mask) => mask.y + mask.h <= 132);
+    const bezel = BEZEL;
     assert(bezel.length > 0, 'dashboard exports its measured bezel masks');
     for (const area of areas)
         for (const mask of bezel) assert(!overlaps(area, mask), `${JSON.stringify(area)} overlaps ${JSON.stringify(mask)}`);
