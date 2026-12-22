@@ -11,8 +11,8 @@
  * left in grey; the text left of it ends before the divider. Below the
  * arrow it is compact, kTurnCardCompactH high: the arrow smaller and the
  * distance and road side by side on one line, the segment at its end (the
- * time left after the time only where some of the road still fits). The
- * arrows are drawn as BMW's own are: a heavy white way to go, the roads not
+ * time left after the time only where some of the road still fits, on the
+ * Minimalist card the whole name). The arrows are drawn as BMW's own are: a heavy white way to go, the roads not
  * taken grey, a right-hand kind the mirror of its left-hand one. The text
  * is antialiased Roboto (card_font.h), accents and all; a line that does
  * not fit ends in an ellipsis. */

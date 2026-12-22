@@ -468,6 +468,23 @@ static void large_test()
     std::vector<uint8_t> last_letter;
     render_turn_card(m, &last_letter, true, true, 100, TurnCardTheme::Minimal);
     ok("minimal compact: the last letter fits alongside arrival and duration", last_letter != road_only_compact);
+    // Beside a distance, the time left gives way to the end of the name.
+    auto minimal_compact = [&](const char *distance, const char *road, const char *left) {
+        m.distance = distance;
+        m.road = road;
+        m.remaining = left;
+        std::vector<uint8_t> px;
+        render_turn_card(m, &px, true, true, 100, TurnCardTheme::Minimal);
+        return px;
+    };
+    const auto augusta = minimal_compact("1,2 km", "Rua Augusta", "12 min");
+    ok("minimal compact: a name the time left would cut takes its room",
+       augusta == minimal_compact("1,2 km", "Rua Augusta", "") &&
+           augusta != minimal_compact("1,2 km", "Rua Augustx", "12 min"));
+    ok("minimal compact: the time left stays beside a name that fits",
+       minimal_compact("20 m", "R. Sol", "12 min") != minimal_compact("20 m", "R. Sol", ""));
+    m.distance.clear();
+    m.remaining = "12 min";
     m.road = u8"한국로";
     render_turn_card(m, &last_letter, false, true, 100, TurnCardTheme::Minimal);
     m.road = "???";

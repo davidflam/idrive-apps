@@ -521,12 +521,14 @@ unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool co
         int dw = 0, rw = 0;
         card_line(df, m.distance, 999, &dw);
         card_line(rf, m.road, 999, &rw);
-        /* the time left only where the distance and some of the road (60 px,
-         * or the whole of a shorter one) still fit */
+        /* the time left only where the distance and the road still fit: the
+         * whole name on the Minimalist card, elsewhere some of it (60 px,
+         * or the whole of a shorter one) */
+        const int road_need = themed || rw < S(60) ? rw : S(60);
         int seg_x = text_end - arrival_w - (left.empty() ? 0 : S(8) + left_w);
         const int divider_space = themed ? gap + S(4) : 2 * gap;
         const int road_start = tx + dw + (road_only ? 0 : gap);
-        if (!left.empty() && road_start + (rw < S(60) ? rw : S(60)) > seg_x - divider_space) {
+        if (!left.empty() && road_start + road_need > seg_x - divider_space) {
             left.clear();
             seg_x = text_end - arrival_w;
         }

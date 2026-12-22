@@ -4,7 +4,8 @@
 
 Improve the Minimalist turn cards on iDrive 7. Keep the arrow and
 arrival time legible over the map and centre a lone road name in
-the upper card. Both cards keep their previous footprint.
+the upper card. Both cards keep their previous footprint. The compact
+card leaves out the time left when the street name needs its room.
 
 Support the segmented iDrive 7 dashboard on the first live map update
 and save the bottom band with the driver's settings. Keep the normal

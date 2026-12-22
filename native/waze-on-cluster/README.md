@@ -297,7 +297,8 @@ The arrival time at the right of the card follows iDrive's clock format
 unit from Vehicle's statusNewCurrentUnitsStatusExt (SOME/IP 0xB510, event
 0x802E) and uses 24-hour time until it receives a valid setting. The time
 left (`12 min`, `1 h 05`) goes below the arrival time, or beside it on the
-compact card when there is room for the road.
+compact card when there is room for the road. The Minimalist compact card
+shows it only when the whole street name fits.
 
 The destination time comes from Guidance's finalDestinationInfo (event
 0x8005, `src/arrival.h`). Nothing in it says whether its hour is the car's
