@@ -234,6 +234,7 @@ fs.symlinkSync('versions/0.8.9', path.join(U, 'var/opt/mgu-deploy/current'));
     mk('var/opt/' + id + '/versions/' + v + '/component.json', JSON.stringify({ id: id, kind: 'tool', version: v, token: 'ghp_FAKEtoken0123456789abcdefghijklmnop' }));
     fs.symlinkSync('versions/' + v, path.join(U, 'var/opt', id, 'current'));
 });
+mk('var/opt/public/oap/oap_12201/data/apps/robertn_store.json', '{"userId":"12001"}');
 mk('var/opt/mgu-deploy/state.json', JSON.stringify({
     tools: { 'waze-on-cluster': { version: '0.9.7', firmware: 'S18A-23-07-550', token: 'ghp_FAKEtoken0123456789abcdefghijklmnop' } },
     apps: { robertn_store: { uid: 12001, version: '1.4.0', passphrase: 'hunter2-wifi-passphrase' } },
@@ -312,7 +313,7 @@ assert.strictEqual(get('coding.txt'), 'kombi high_4_1\n');
 assert(get('aapd-status.txt').indexOf('target:          ' + AAPD + '\n') === 0 && /^coding: +kombi high_4_1$/m.test(get('aapd-status.txt')), get('aapd-status.txt'));
 assert(/^file: +.*\/usr\/bin\/aapd$|^error: /m.test(get('aapd-probe.txt')), get('aapd-probe.txt'));
 assert.strictEqual(get('deploy.txt'), 'mgu-deploy 0.8.9\ntools installed (/var/opt/<id>/current):\n  tool cluster-render 0.4.3\n' +
-    '  tool waze-on-cluster 0.9.7\nstate.json:\n  tool waze-on-cluster 0.9.7 firmware S18A-23-07-550\n  app robertn_store 1.4.0\n' +
+    '  tool waze-on-cluster 0.9.7\nstate.json:\n  tool waze-on-cluster 0.9.7 firmware S18A-23-07-550\n  app robertn_store 1.4.0 (oap_12001)\n' +
     '  pending restart: waze-on-cluster - new units\n  last bounce: 2026-11-08T20:33:20Z\n');
 assert.strictEqual(get('someip-media.txt'), '-- /etc/oap/someip/someip-interfaces.json: 4 interfaces\n\n' +
     '-- 1 speaking of media, audio, a player, the radio, a phone or a projection\n\n' +

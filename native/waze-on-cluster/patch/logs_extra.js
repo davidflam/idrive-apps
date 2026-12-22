@@ -248,7 +248,12 @@ function deployText() {
                 (t.needsSetup ? ' (needs setup: ' + str(t.needsSetup) + ')' : '') + (t.afterFirmware ? ' (after a firmware update)' : ''));
         });
         var apps = s.apps && typeof s.apps === 'object' ? s.apps : {};
-        Object.keys(apps).sort().forEach(function (id) { out.push('  app ' + id + ' ' + str((apps[id] || {}).version)); });
+        Object.keys(apps).sort().forEach(function (id) { 
+            /* its folder's name, which the journal's load line has for its process */
+            var user = null, uid = (apps[id] || {}).uid;
+            try { user = readJson(path.join(varOpt, 'public/oap/oap_12201/data/apps', path.basename(id) + '.json')).userId; } catch (e) { /* not registered */ }
+            out.push('  app ' + id + ' ' + str((apps[id] || {}).version) + (/^\d+$/.test(user) ? ' (oap_' + user + ')' : /^\d+$/.test(uid) ? ' (uid ' + uid + ')' : ''));
+        });
         var boot = require('./boot_id.js').bootId();
         (Array.isArray(s.pending_reboot) ? s.pending_reboot : []).forEach(function (p) {
             if (p && typeof p === 'object' && boot && p.boot === boot) out.push('  pending restart: ' + str(p.id) + ' - ' + str(p.reason));

@@ -398,11 +398,11 @@ var USEFUL = [
     /* a node says which app it is by its paths alone; /proc/stat gone leaves the cores out */
     now += 30000;
     stat(600, 'node', 'S', 300); stat(601, 'node', 'S', 150);
-    fs.writeFileSync(path.join(proc, '600', 'cmdline'), '/usr/bin/node\0--token\0SECRET-ARG\0/a/run/apps/edrive/ma in.js\0/x\0/SECRET\0');
+    fs.writeFileSync(path.join(proc, '600', 'cmdline'), '/usr/bin/node\0--token\0SECRET-ARG\0/a/oap_12204/source/java script/runner.js\0/a/b/c/x\0/SECRET\0');
     fs.writeFileSync(path.join(proc, '601', 'cmdline'), 'node\0app.js\0');
     fs.unlinkSync(path.join(proc, 'stat'));
     l = s.line();
-    assert(/; D state 2; CPU over 30 s: node:apps\/edrive\/ma_in\.js\+x\[600\] 10\.0%, node\[601\] 5\.0%; sampled/.test(l), l);
+    assert(/; D state 2; CPU over 30 s: node:oap_12204\/source\/java_script\/runner\.js\+b\/c\/x\[600\] 10\.0%, node\[601\] 5\.0%; sampled/.test(l), l);
     assert(l.indexOf('SECRET') < 0, l);
     /* the cost on this machine's /proc, where there is one */
     if (fs.existsSync('/proc/self/stat')) {

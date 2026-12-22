@@ -549,14 +549,17 @@ LoadSampler.prototype.total = function () {
     return { total: v.reduce(function (a, b) { return a + b; }, 0), idle: v[3], iowait: v[4],
         cores: (text.match(/^cpu\d/mg) || []).length };
 };
-/* A node process's app: ":" and the end (3 parts) of the first two paths it
- * was started with, never another argument; "" for any other process. */
+/* A node process's app: ":" and the end of the first two paths it was
+ * started with (from the app's own folder, oap_<user id>, else 3 parts),
+ * never another argument; "" for any other process. */
 LoadSampler.prototype.app = function (p) {
     if (p.name !== 'node') return '';
     var args;
     try { args = fs.readFileSync(this.proc + '/' + p.pid + '/cmdline', 'latin1').split('\0').slice(1); } catch (e) { return ''; }
     var paths = args.filter(function (a) { return a[0] === '/'; }).slice(0, 2).map(function (a) {
-        return a.split('/').filter(Boolean).slice(-3).join('/').replace(/[^A-Za-z0-9_.@\/-]/g, '_').slice(0, 80);
+        var parts = a.split('/').filter(Boolean), home = -3;
+        parts.forEach(function (x, i) { if (/^oap_\d+$/.test(x)) home = i; });
+        return parts.slice(home).join('/').replace(/[^A-Za-z0-9_.@\/-]/g, '_').slice(0, 80);
     });
     return paths.length ? ':' + paths.join('+') : '';
 };

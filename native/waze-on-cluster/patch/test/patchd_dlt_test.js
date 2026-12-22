@@ -122,6 +122,7 @@ function startPatchd(name, dltReceive, extraEnv) {
         WOC_DLT_RECEIVE: dltReceive,
         WOC_DLT_RETRY_MS: String(RETRY_MS),
         WOC_DLT_RETRY_MAX_MS: String(RETRY_MS),
+        WOC_AUDIO_FOLLOW: '1',
         WOC_FOLLOW_MS: '100',
         WOC_SESSION_END_MS: '300',
         WOC_CAPTURE_SOCK: capture,
@@ -368,6 +369,20 @@ async function capturePolls() {
     await twice();
     ok('capture: a status asked before a start and answered after it does not stop the asking', fake.statuses === 2, fake.statuses);
     fake.state = 'closed';
+    p.child.kill('SIGTERM');
+}
+
+/* The follow is off unless asked for: a session starts nothing. */
+async function followOff() {
+    var dlt = fakeDlt('off');
+    dlt.set('stream');
+    var p = startPatchd('o', dlt.path, { WOC_AUDIO_FOLLOW: '' }), fake = p.fake;
+    await up(p);
+    await advance(p, 2000);
+    var r = await logs(p);
+    ok('without WOC_AUDIO_FOLLOW a session starts no follow and no dlt-receive', r.dlt.runs === 0 && r.dlt.state === 'idle' && fake.follows === 0,
+        JSON.stringify(r.dlt) + ' follows ' + fake.follows);
+    dlt.set('quit');
     p.child.kill('SIGTERM');
 }
 
@@ -642,7 +657,7 @@ async function main() {
     if (FAULT) return lifecycle();
     policy();
     var faultRuns = ['early', 'late', 'uncaught'].map(faultRun);
-    await Promise.all([backoff(), lifecycle(), missing(), capturePolls(), sessionGates(), followRaces()]);
+    await Promise.all([backoff(), lifecycle(), missing(), capturePolls(), sessionGates(), followRaces(), followOff()]);
     var faultResults = await Promise.all(faultRuns);
 
     /* A run that fails before patchd answers, after, or with an uncaught

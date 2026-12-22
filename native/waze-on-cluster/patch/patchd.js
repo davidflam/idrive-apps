@@ -21,7 +21,7 @@
  * reads both at the lowest priority, so every start reports. Capture
  * commands go to the DLT capture service on its own socket, and so does the
  * follow that keeps DLT tracing ON for dlt-receive while a wireless CarPlay
- * or Android Auto session runs (followSync); reading logs changes nothing. Started with --dlt-capture (its unit),
+ * or Android Auto session runs, when AUDIO_FOLLOW is on (followSync); reading logs changes nothing. Started with --dlt-capture (its unit),
  * the daemon runs that service too (dlt_capture.js host, captureCheck): a
  * failure of it restarts the service, never the daemon, and its lines are
  * kept apart from the daemon's own log. It also reads which Wi-Fi band wireless CarPlay
@@ -1957,7 +1957,7 @@ function dltRetryNow() {
     followDlt();
 }
 
-/* The DLT follow: tracing ON, with the Cinemo contexts of the app in session
+/* The DLT follow, when AUDIO_FOLLOW is on: tracing ON, with the Cinemo contexts of the app in session
  * at INFO (dlt_capture.js), only while a wireless CarPlay or Android Auto
  * session runs (projection.js), so the daemon has a listener for
  * dlt-receive then; the default log level and every other context stay as
@@ -1970,6 +1970,11 @@ function dltRetryNow() {
  * contexts or the reason it is refused, goes to the log once. */
 var FOLLOW_MS = parseInt(process.env.WOC_FOLLOW_MS, 10) || 5000;
 var SESSION_END_MS = parseInt(process.env.WOC_SESSION_END_MS, 10) || 25000;
+/* The follow serves only the audio lines in Save logs, and with tracing on
+ * the daemon sends every program's lines (about 1500 a second in a drive,
+ * a sixth of a core to read), so it is off; WOC_AUDIO_FOLLOW=1 in the unit's
+ * environment turns it on, to look into a sound problem. */
+var AUDIO_FOLLOW = process.env.WOC_AUDIO_FOLLOW === '1';
 var projection = null;
 var captureWindow = false;   /* a capture window is open */
 var followState = 'off';     /* the follow as the capture service last said */
@@ -1986,7 +1991,7 @@ function followSeen(st) {
 }
 function followSync() {
     if (quitting) return;
-    var now = monoMs(), session = projection.poll(now);
+    var now = monoMs(), session = AUDIO_FOLLOW ? projection.poll(now) : null;
     if (session) {
         /* a session begins when none ran, or another app's or process's does */
         if (!followApp || followApp.name !== session.name || followApp.pid !== session.pid) followApp = { name: session.name, pid: session.pid, since: now };

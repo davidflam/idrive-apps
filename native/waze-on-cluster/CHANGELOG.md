@@ -3,7 +3,11 @@
 ## Unreleased
 
 The journal's load line says how busy the cores were and names 12
-processes instead of 5, with the script of each node process.
+processes instead of 5, with the script of each node process, whose app
+`deploy.txt` names.
+
+CarPlay and Android Auto sessions no longer turn on the car's own log
+stream to record sound problems, which kept a sixth of a core busy.
 
 The full-screen iDrive 7 map no longer jumps back to the centre for a
 moment when the head unit is busy: the readouts may now pause for 2.5

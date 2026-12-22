@@ -1037,8 +1037,9 @@ sources are left out.
   Android Auto's connections use, the CarPlay Wi-Fi band and frequency
   patchd reads, the map's state, host and HUD, and each source that cannot
   be read, with why. Processes are looked for every 10 s.
-- While a wireless CarPlay or Android Auto session runs, patchd keeps the
-  DLT daemon's tracing on, which the daemon needs to take a reader, and
+- Off by default, as it costs about a sixth of a core during a drive; with
+  `WOC_AUDIO_FOLLOW=1` in `waze-on-cluster-patchd.service`'s environment:
+  while a wireless CarPlay or Android Auto session runs, patchd keeps the DLT daemon's tracing on, which the daemon needs to take a reader, and
   raises to INFO only the Cinemo contexts of the app in session (CarPlay's
   `ACP` or Android Auto's `AAPD`, checked by the app's description, the
   contexts by theirs); the default log level and every other context stay

@@ -812,9 +812,9 @@ impl LoadSampler {
         Some(Total { total: v.iter().sum(), idle: v[3], iowait: v[4], cores: text.lines().filter(|l| core(l)).count() })
     }
 
-    /// A node process's app: ":" and the end (3 parts) of the first two
-    /// paths it was started with, never another argument; "" for any other
-    /// process.
+    /// A node process's app: ":" and the end of the first two paths it
+    /// was started with (from the app's own folder, oap_<user id>, else 3
+    /// parts), never another argument; "" for any other process.
     fn app(&self, name: &str, pid: &str) -> String {
         if name != "node" {
             return String::new();
@@ -828,7 +828,9 @@ impl LoadSampler {
             .map(|a| {
                 let s: String = a.iter().map(|&c| c as char).collect();
                 let parts: Vec<&str> = s.split('/').filter(|x| !x.is_empty()).collect();
-                let end = parts[parts.len().saturating_sub(3)..].join("/");
+                let own = |x: &&str| x.strip_prefix("oap_").is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()));
+                let home = parts.iter().rposition(own).unwrap_or(parts.len().saturating_sub(3));
+                let end = parts[home..].join("/");
                 end.chars().map(|c| if c.is_ascii_alphanumeric() || "_.@/-".contains(c) { c } else { '_' }).take(80).collect()
             })
             .collect();
@@ -1340,7 +1342,7 @@ mod tests {
         put("meminfo", "MemAvailable:     102400 kB\n");
         put("stat", "cpu  1000 0 1000 5000 100 0 0 0 0 0\ncpu0 1 0 0 0\ncpu1 1 0 0 0\nintr 5\n");
         stat(600, "node", 100);
-        put("600/cmdline", "/usr/bin/node\0--token\0SECRET-ARG\0/a/run/apps/edrive/ma in.js\0/x\0/SECRET\0");
+        put("600/cmdline", "/usr/bin/node\0--token\0SECRET-ARG\0/a/oap_12204/source/java script/runner.js\0/a/b/c/x\0/SECRET\0");
         stat(601, "node", 100);
         put("601/cmdline", "node\0app.js\0");
         stat(812, "carplay", 100);
@@ -1353,7 +1355,7 @@ mod tests {
         stat(812, "carplay", 1000);
         let l = s.line().unwrap();
         assert!(l.starts_with("load 1.00 0.50 0.25; MemAvailable 100 MiB; D state 0; cores 2, busy 78.0%, iowait 2.4%; CPU over 30 s: \
-            carplay[812] 30.0%, node:apps/edrive/ma_in.js+x[600] 10.0%, node[601] 5.0%; sampled in "), "{}", l);
+            carplay[812] 30.0%, node:oap_12204/source/java_script/runner.js+b/c/x[600] 10.0%, node[601] 5.0%; sampled in "), "{}", l);
         /* /proc/stat gone leaves the cores out */
         fs::remove_file(d.join("stat")).unwrap();
         s.prev.as_mut().unwrap().0 -= 30000.0;
