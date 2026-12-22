@@ -27,8 +27,7 @@
  *                (energyDischargeHighVoltageStoragePresentDynamic) as a
  *                share of the most (...MaximalDynamic); an iX3 sent 12243
  *                of 12469 full and 10753 of 12455 after 105 km (its log,
- *                2026-12-22). For a car without it, as the eDrive app
- *                shares it (edrive_share.js; options.edrive). CDS
+ *                2026-12-22). None for a car without it. CDS
  *                statusBattery2.conditionBatteryChargingCondition is the
  *                12 V battery's. LSCDataSink statusHighVoltageStorage (the
  *                voltage) is only noted
@@ -41,7 +40,7 @@
  *                car as they change; kept as one signed share (powerOf),
  *                recuperation negative. The first value is logged as sent.
  *                powerKw: the same in kW, the traction alone, with the
- *                scale learned from eDrive (power_fit.js); null before
+ *                scale learned from the battery's energy (power_fit.js); null before
  *   clock        de.bmw.infotainment.KombiIF (instance 1)
  *                statusShowTimeDate: the cluster's display time, as the
  *                HMI's clock shows it (the head unit's time zone and summer
@@ -131,7 +130,7 @@ const PROGRESS_NOTE_MS = 15000;
  * as waze-on-cluster keeps 30 notes a minute (app_note.h). */
 const HV_NOTE_MS = 30000;
 /* The charge, the consumption and the needle's scale, to compare with
- * eDrive's and the car's own: noted this often. */
+ * the car's own: noted this often. */
 const ENERGY_NOTE_MS = 60000;
 /* A note's text, at most (app_note.h keeps 300 characters a line): longer
  * ones (noteLen) go as parts, "[1/3]" ... */
@@ -262,7 +261,7 @@ function batteryOf(v) {
 }
 
 /* highVoltageStorageInfoToExternal -> { pct: the high-voltage battery's
- * charge (0-100, not rounded), kwh: what it holds full } or null. The unit
+ * charge (0-100, not rounded), kwh: what it holds full, now: at the moment } or null. The unit
  * of the energies is not documented: an iX3, 74 kWh usable, sends 12470 for
  * full (2026-12-22), so HV_UNIT_KWH. */
 const HV_UNIT_KWH = 74 / 12470;
@@ -274,7 +273,7 @@ function hvEnergyOf(v) {
     if (!isNum(now) || !isNum(max) || now < 0 || now >= HV_RAW_INVALID || max < HV_RAW_MIN || max >= HV_RAW_INVALID || now > max * 1.02) {
         return null;
     }
-    return { pct: Math.min(100, now / max * 100), kwh: max * HV_UNIT_KWH };
+    return { pct: Math.min(100, now / max * 100), kwh: max * HV_UNIT_KWH, now: now * HV_UNIT_KWH };
 }
 function hvChargeOf(v) {
     const e = hvEnergyOf(v);
@@ -988,7 +987,6 @@ class VehicleData extends EventEmitter {
         this._someip = o.someip;
         this._log = o.log || { info() {}, warn() {} };
         this._note = typeof o.note === 'function' ? o.note : null;
-        this._edrive = o.edrive || null;   /* EdriveShare: samples of the power */
         this._fit = o.powerFit || new PowerFit();
         this._range = o.rangeEstimate || new RangeEstimate();
         this._trip = new TripEnergy();      /* this drive's distance and energy recovered */
@@ -1079,7 +1077,7 @@ class VehicleData extends EventEmitter {
             return g && b && /^D/.test(String(g.value)) ? Object.assign({}, g, { value: 'B' }) : g;
         }
         if (name === 'battery') {
-            return this._readings.battery || (this._edrive && this._edrive.soc()) || null;
+            return this._readings.battery || null;
         }
         if (name === 'consumption') {
             if (this._readings.battery) {
@@ -1174,15 +1172,10 @@ class VehicleData extends EventEmitter {
     /* Each dashboard tick; ask: the map is on the whole cluster. */
     poll(ask) {
         const now = this._now();
-        if (this._edrive) {
-            try {
-                this._edrive.poll(!!ask && this._running && !this._readings.battery, !!ask && this._running && !this._fit.settled);
-                this._fit.sample(this._edrive.sample());
-            } catch (e) {
-                /* never thrown out */
-            }
+        const parked = stageOf((this.reading('gear') || {}).value) === 'P';
+        if (parked) {
+            this._fit.parked();
         }
-        this._fit.poll(now);
         const kw = this.reading('powerKw'), sp = this._readings.speed;
         if (this._accTrace && this._running) {
             this._accTrace.flush();
@@ -1192,7 +1185,7 @@ class VehicleData extends EventEmitter {
         this._trip.add(kw ? kw.value : null, kmh, now);
         this._batteryTrip.add(battery ? battery.value : null, this._fullKwh, this._trip.driven, kmh);
         this._range.add(battery ? battery.value : null, this._fullKwh, this._batteryTrip.used, this._batteryTrip.km,
-            stageOf((this.reading('gear') || {}).value) === 'P', now);
+            parked, now);
         this._noteEnergy(ask);
     }
 
@@ -1202,10 +1195,10 @@ class VehicleData extends EventEmitter {
             return;
         }
         this._energyNoteAt = at;
-        const f = (r, d) => (r ? r.value.toFixed(d) : '--'), t = this._batteryTrip, e = this._edrive;
+        const f = (r, d) => (r ? r.value.toFixed(d) : '--'), t = this._batteryTrip;
         try {
-            this._note(`vehicle: battery ${f(this._readings.battery, 2)} % (eDrive ${f(e && e.soc(), 1)}), used ${t.used.toFixed(2)} % in ` +
-                `${t.km.toFixed(1)} km: ${f(this.reading('consumption'), 1)} kWh/100km; range ${f(this.reading('range'), 0)} km (eDrive ${f(e && e.range(), 0)}, car ${f(this._readings.range, 0)}); needle ${this._fit}`);
+            this._note(`vehicle: battery ${f(this._readings.battery, 2)} %, used ${t.used.toFixed(2)} % in ` +
+                `${t.km.toFixed(1)} km: ${f(this.reading('consumption'), 1)} kWh/100km; range ${f(this.reading('range'), 0)} km (car ${f(this._readings.range, 0)}); needle ${this._fit}`);
         } catch (err) {
             /* a note is never worth an error */
         }
@@ -1274,9 +1267,12 @@ class VehicleData extends EventEmitter {
         }
         if (s.reading === 'battery') {
             const e = hvEnergyOf(raw);
-            if (e) this._fullKwh = e.kwh;
+            if (e) {
+                this._fullKwh = e.kwh;
+                this._fit.energy(e.now, this._now());
+            }
         }
-        if (s.reading === 'power' && value !== null) {
+        if (s.reading === 'power' && value !== undefined) {
             this._fit.needle(value, this._now());
         }
         if (value === undefined) {

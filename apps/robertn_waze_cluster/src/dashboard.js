@@ -361,7 +361,7 @@ function batteryText(r) {
     return (r ? String(Math.round(r.value)) : '--') + ' %';
 }
 /* The traction's power, in kW: the cluster's eDRIVE needle with the scale
- * learned from eDrive (vehicle_data.js reading('powerKw'), power_fit.js),
+ * learned from the battery's energy (vehicle_data.js reading('powerKw'), power_fit.js),
  * else estimated from it (a share of the most, vehicle_data.js powerOf) and
  * the iX3's (G08) most: 210 kW driving (its motor's rating) and 134 kW
  * recuperating (as spec databases give it, not measured). "84 kW" driving,

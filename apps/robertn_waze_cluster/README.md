@@ -180,9 +180,9 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
 
   Power is the traction's alone, driving or recuperating, from the car's
   eDRIVE needle: the climate and what else the car draws are left out. The
-  app learns the needle's scale from the battery's power that eDrive
-  shares, once eDrive was opened in a drive with some recuperation, and
-  keeps it for later drives without eDrive. Until then it estimates
+  app learns the needle's scale by itself, from how the energy the car says
+  is in the battery changes over each half minute (some ten minutes of
+  driving with some recuperation), and keeps it for later drives. Until then it estimates
   it from the iX3's peak power (210 kW driving,
   134 kW recuperating). The estimate may be off in other vehicles.
   It appears in whole kW, negative values in green. A white tick marks
@@ -201,10 +201,8 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   up from 40 to 41 at 40.5 km/h and back down below 40.4 km/h. The same
   rule applies at other speeds except at zero, where normal rounding applies.
   Missing or stale speed clears the number and releases the full-screen map.
-  The other readouts keep their 500 ms interval. eDrive is only read,
-  every 2 seconds and asked for nothing, until the needle's scale is learned
-  (150 samples, some minutes of driving with it open); then no more, also
-  after a restart. A separate 300 ms timer on the same
+  The other readouts keep their 500 ms interval. The eDrive
+  app is not needed. A separate 300 ms timer on the same
   event loop confirms the dashboard only after a new successful update
   within the last 500 ms, with fresh speed and all required layers shown.
   If the app stalls, the service still restores the gauges after 2.5 s.
@@ -214,16 +212,14 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   km, is renewed every 30 seconds and what was learned is kept for later
   drives. In a car that does not send its charge it is the car's own.
   The battery charge comes from the car (the energy left as a
-  share of the most), from the
-  [eDrive](https://github.com/cauliflowermossgrape/idrive7-apps) app in a car that does not send it, else
-  `-- %`. The battery icon
+  share of the most); a car that does not send it shows `-- %`. The battery icon
   indicates the charge level. Icon and percentage turn amber below 20%
   and red below 10%. Average consumption
   is what the battery's charge fell since the start of the trip, of the
   74 kWh an iX3 holds, over the distance: recuperation counts, charging on a
   cable does not, `--` for the first kilometre. In a car that does not send
   its charge it comes from the trip computer. The log notes these values
-  once a minute beside eDrive's. The performance statistics, when
+  once a minute. The performance statistics, when
   on, appear under the song. The weekday, date, time and outside
   temperature appear at the right.
 
@@ -531,9 +527,8 @@ Enter starts or stops a fake CarPlay stream.
 | `src/waze_cluster_control.js` | the render and patch socket clients and the status logic |
 | `src/logs_control.js` | the logs socket client |
 | `src/profile_sync.js` | the driver profile in use and its own map settings |
-| `src/edrive_share.js` | the battery's power as the eDrive app shares it, while the needle's scale is learned, and its charge for a car that does not send it (`/tmp/mgu-edrive.json`, asked for in `/tmp/mgu-edrive-wanted.json`) |
 | `src/range_estimate.js` | the range from the battery's charge and what the car used lately |
-| `src/power_fit.js` | the traction's power in kW from the eDRIVE needle, its scale learned from eDrive's power |
+| `src/power_fit.js` | the traction's power in kW from the eDRIVE needle, its scale learned from the battery's energy |
 | `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption, and the song playing (HmiMediaState, and the phone's MediaPlayer for its title), over SOME/IP; the odometer; this drive's average consumption from eDrive's power |
 | `src/dashboard.js`, `src/dash_font.js`, `src/dash_font_inter.js` | the readouts over the map on the whole cluster, and their fonts: Inter Display (the song's Hebrew letters from Noto Sans Hebrew, written right to left), drawn ahead of time by `tools/make_dash_font.py` (OFL 1.1, `package/LICENSE-OFL-1.1.txt`) |
 | `src/theme_effects.js` | mirrored side fades, power arc and parked diagnostic pattern |

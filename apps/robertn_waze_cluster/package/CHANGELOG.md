@@ -6,9 +6,9 @@ The full-screen iDrive 7 map takes the battery charge straight from the
 car, and the average consumption is now what the battery lost since the
 start of the trip over the distance. The range is worked out from the
 charge and what the car used in the last kilometres. The power shows only what the traction
-uses or recovers, without the climate, from the car's own signal; eDrive
-teaches its scale once and is not read after that, which leaves the head
-unit less to do.
+uses or recovers, without the climate, from the car's own signals, whose
+scale the app learns by itself while driving. The eDrive app is no longer
+needed or read, which leaves the head unit less to do.
 
 The app no longer records the cruise control's raw signals, a little less
 work for the head unit.
