@@ -73,7 +73,7 @@ const BAND_IN = 72;
 const BAND_TEXT_H = 38, BAND_TEXT_Y = 664;
 /* The date starts 13 px after the cluster's own gear. Keep
  * the time on the same baseline as the temperature with either band. */
-const WEEKDAY = { x: 1457, y: 651, w: 149, h: 31 };
+const WEEKDAY = { x: 1458, y: 652, w: 146, h: 30 };
 const DATE = { x: 1458, y: 682, w: 146, h: 27 };
 /* 00:00 needs 102.37 px in Inter Small. Keep the right edge at 1710. */
 const CLOCK = { x: 1606, y: BAND_TEXT_Y, w: 104, h: 37 };
