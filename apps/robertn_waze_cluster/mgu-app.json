@@ -16,6 +16,7 @@
     "src/vehicle_data.js",
     "src/acc_trace.js",
     "src/edrive_share.js",
+    "src/power_fit.js",
     "src/dashboard_stats.js",
     "src/theme_effects.js",
     "src/dashboard.js",

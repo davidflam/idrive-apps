@@ -21,15 +21,16 @@
  *                one (it is open); else de.bmw.infotainment.KombiIF
  *                (instance 1) statusRangeTankStatus.range: km, 0-4094 (4095
  *                no value), the car's own
- *   battery      the high-voltage battery's charge, 0-100 %, as the eDrive
- *                app shares it (edrive_share.js; options.edrive): not known
- *                yet where the car sends it itself (hvChargeOf). CDS statusBattery2
- *                .conditionBatteryChargingCondition, shown before, is the
- *                12 V battery's (an iX3 showed 92 % with its high-voltage
- *                battery at 87 %, 2026-12-11). Vehicle2
- *                highVoltageStorageInfoToExternal and LSCDataSink
- *                statusHighVoltageStorage, where it may be, are noted as
- *                sent (noteMs) to find it; until then -- %
+ *   battery      the high-voltage battery's charge, 0-100 %: Vehicle2
+ *                highVoltageStorageInfoToExternal, the energy in it
+ *                (energyDischargeHighVoltageStoragePresentDynamic) as a
+ *                share of the most (...MaximalDynamic); an iX3 sent 12243
+ *                of 12469 full and 10753 of 12455 after 105 km (its log,
+ *                2026-12-22). For a car without it, as the eDrive app
+ *                shares it (edrive_share.js; options.edrive). CDS
+ *                statusBattery2.conditionBatteryChargingCondition is the
+ *                12 V battery's. LSCDataSink statusHighVoltageStorage (the
+ *                voltage) is only noted
  *   power        de.bmw.infotainment.drivingexcitement.Efficiencytainment2
  *                statusPowerRelativHybrid: the cluster's eDRIVE needle on an
  *                electric car or a plug-in hybrid: the electric drive's and
@@ -38,16 +39,17 @@
  *                displayActualValuePowerRelativeRecuperation), sent by the
  *                car as they change; kept as one signed share (powerOf),
  *                recuperation negative. The first value is logged as sent.
+ *                powerKw: the same in kW, the traction alone, with the
+ *                scale learned from eDrive (power_fit.js); null before
  *   clock        de.bmw.infotainment.KombiIF (instance 1)
  *                statusShowTimeDate: the cluster's display time, as the
  *                HMI's clock shows it (the head unit's time zone and summer
  *                time); kept as the minutes it is ahead of UTC (clockOffsetOf),
  *                as the Store does
- *   consumption  this drive's average, kWh/100 km: the battery's power as
- *                the eDrive app shares it (reading('powerKw')) over the
- *                distance, both summed each poll() while fresh (TripEnergy),
- *                from TRIP_MIN_KM on, none before: the board computer's
- *                is another trip's. Without eDrive's power, from there on
+ *   consumption  this drive's average, kWh/100 km: the battery's charge at
+ *                the first reading less the one now, over the distance
+ *                since (BatteryTrip), from BATTERY_MIN_KM on, none before.
+ *                A car that does not send its charge: from TRIP_MIN_KM on
  *                de.bmw.infotainment.KombiIF (instance 1)
  *                statusBordcomputerAverage.consumptionAverage1BC1: the
  *                board computer's average consumption of the trip (the
@@ -59,7 +61,7 @@
  *                there (its log, 2026-12-11), taken as no value.
  *   trip         the distance driven since this app started (the head
  *                unit's start), the speed summed each poll(); what the
- *                battery got back meanwhile, eDrive's negative power while
+ *                battery got back meanwhile, powerKw while negative and
  *                the car moves (TripEnergy)
  *   tyres        de.bmw.infotainment.vehicle.TPMS statusTyrePressure
  *                .actualValuePressureTyreFLH, FRH, RLH and RRH, and
@@ -98,6 +100,7 @@
 
 const EventEmitter = require('events');
 const { AccTrace } = require('./acc_trace.js');
+const { PowerFit } = require('./power_fit.js');
 
 const SPEED_READ_MS = 2000;
 const SPEED_FRESH_MS = 3000;
@@ -122,9 +125,12 @@ const SONG_FOLLOW_MS = 1500;
 const SONG_COVER_LATE_MS = 3000;
 /* the song's time: sent each second, maybe, so noted seldom */
 const PROGRESS_NOTE_MS = 15000;
-/* The high-voltage battery's candidates (hvChargeOf): at most this often,
+/* The high-voltage battery's (hvEnergyOf): at most this often,
  * as waze-on-cluster keeps 30 notes a minute (app_note.h). */
 const HV_NOTE_MS = 30000;
+/* The charge, the consumption and the needle's scale, to compare with
+ * eDrive's and the car's own: noted this often. */
+const ENERGY_NOTE_MS = 60000;
 /* A note's text, at most (app_note.h keeps 300 characters a line): longer
  * ones (noteLen) go as parts, "[1/3]" ... */
 const NOTE_PART = 200;
@@ -253,11 +259,24 @@ function batteryOf(v) {
     return isNum(b) && b >= 0 && b <= 100 ? b : null;
 }
 
-/* The high-voltage battery's charge, %, from what the car sends: the field
- * is not known yet (the module's head), so null; what the candidates send
- * is noted for it. */
-function hvChargeOf() {
-    return null;
+/* highVoltageStorageInfoToExternal -> { pct: the high-voltage battery's
+ * charge (0-100, not rounded), kwh: what it holds full } or null. The unit
+ * of the energies is not documented: an iX3, 74 kWh usable, sends 12470 for
+ * full (2026-12-22), so HV_UNIT_KWH. */
+const HV_UNIT_KWH = 74 / 12470;
+const HV_RAW_MIN = 500, HV_RAW_INVALID = 65535;
+function hvEnergyOf(v) {
+    const e = findWith(v, 'energyDischargeHighVoltageStoragePresentDynamic');
+    const now = e && e.energyDischargeHighVoltageStoragePresentDynamic;
+    const max = e && e.energyDischargeHighVoltageStorageMaximalDynamic;
+    if (!isNum(now) || !isNum(max) || now < 0 || now >= HV_RAW_INVALID || max < HV_RAW_MIN || max >= HV_RAW_INVALID || now > max * 1.02) {
+        return null;
+    }
+    return { pct: Math.min(100, now / max * 100), kwh: max * HV_UNIT_KWH };
+}
+function hvChargeOf(v) {
+    const e = hvEnergyOf(v);
+    return e && e.pct;
 }
 
 /* The object in v (itself, or one nested in a list or struct) that has
@@ -281,8 +300,8 @@ function findWith(v, key, depth) {
 /* statusPowerRelativHybrid -> the eDRIVE needle as one share: the drive's
  * (0 to 254), or minus the recuperation's while it recuperates; null with
  * either missing or not a value (255), and with both above 0, which the
- * needle cannot be: an iX3 parked, ready, with the air conditioning on sent
- * 15 and 15 (its log, 2026-12-11), as it seems for no reading. */
+ * needle cannot be, unless they cancel: an iX3 parked, ready, with the air
+ * conditioning on sent 15 and 15 (its log, 2026-12-11): no traction, 0. */
 const SHARE_MAX = 254;
 function powerOf(v) {
     const e = findWith(v, 'displayActualValuePowerRelativeDrivingElectric');
@@ -292,7 +311,7 @@ function powerOf(v) {
         return null;
     }
     if (r > 0 && d > 0) {
-        return null;
+        return r === d ? 0 : null;
     }
     return r > 0 ? -r : d;
 }
@@ -339,17 +358,14 @@ function consumptionOf(v) {
     return Math.round(raw / (CONS_DIVISOR / 10)) / 10;   /* one decimal, as the BC */
 }
 
-/* This drive's energy and distance: the battery's power (kW, + driving, -
- * recuperating) and the speed (km/h), summed over each step between two
- * add()s where both are fresh and the step at most TRIP_STEP_MAX_MS: the
- * average in kWh/100 km from TRIP_MIN_KM on, net of what was recuperated,
- * as the car's own BC and eDrive's This drive count it. */
+/* This drive's distance and the energy recovered: the speed (km/h) and the
+ * traction's power (kW, + driving, - recuperating), summed over each step
+ * between two add()s where both are fresh and the step at most
+ * TRIP_STEP_MAX_MS. */
 const TRIP_MIN_KM = 0.5;
 const TRIP_STEP_MAX_MS = 3000;
 class TripEnergy {
     constructor() {
-        this.kwh = 0;
-        this.km = 0;
         this.driven = 0;        /* km, with or without a power reading */
         this.back = null;       /* kWh recuperated while moving; null before any power reading */
         this._at = null;
@@ -366,8 +382,6 @@ class TripEnergy {
         }
         if (ok) {
             const h = step(this._at);
-            this.kwh += kw * h;
-            this.km += kmh * h;
             /* standing still it charges from a cable, not from the brakes */
             this.back = (this.back || 0) + (kw < 0 && kmh > 0 ? -kw * h : 0);
         }
@@ -375,12 +389,56 @@ class TripEnergy {
         this._at = ok ? now : null;
     }
 
-    /* kWh/100 km, one decimal, or null below TRIP_MIN_KM */
-    average() {
-        if (this.km < TRIP_MIN_KM) {
-            return null;
+}
+
+/* This drive's average consumption from the battery's charge: what it lost
+ * since the first reading, over the distance since. What recuperation gives
+ * back counts; what a cable does, a rise of more than CHARGED_PCT while the
+ * car stands, does not. */
+const BATTERY_MIN_KM = 1;
+const CHARGED_PCT = 0.5;
+class BatteryTrip {
+    constructor() {
+        this.used = 0;          /* % */
+        this.km = 0;
+        this._last = null;
+        this._from = 0;
+        this._low = null;       /* the least charge since the car stands */
+        this._charged = false;
+        this._kwh = null;
+    }
+
+    /* pct, kwh: the charge now and what the battery holds full, or null;
+     * km: driven so far; kmh: the speed now, or null */
+    add(pct, kwh, km, kmh) {
+        if (!isNum(pct) || !isNum(kwh)) {
+            return;
         }
-        return Math.round(this.kwh / this.km * 1000) / 10;
+        if (this._last === null) {
+            this._from = km;
+        } else {
+            this.used += this._last - pct;
+        }
+        this._last = pct;
+        this._kwh = kwh;
+        this.km = km - this._from;
+        if (kmh === 0) {
+            if (this._low === null || pct < this._low) {
+                this._low = pct;
+            } else if (this._charged || pct - this._low > CHARGED_PCT) {
+                this._charged = true;
+                this.used += pct - this._low;
+                this._low = pct;
+            }
+        } else if (kmh > 0) {
+            this._low = null;
+            this._charged = false;
+        }
+    }
+
+    /* kWh/100 km, one decimal; null without a charge or below BATTERY_MIN_KM */
+    average() {
+        return this._last === null || this.km < BATTERY_MIN_KM ? null : Math.round(this.used * this._kwh / this.km * 10) / 10;
     }
 }
 
@@ -849,7 +907,7 @@ const SIGNALS = [
         decode: hvChargeOf, read: true, logFirst: true, noteMs: HV_NOTE_MS, noteLen: 1000 },
     { iface: 'de.bmw.infotainment.lsc.LSCDataSink', instance: '1', field: 'statusHighVoltageStorage', reading: 'hvStorage',
         /* the unit has no getter for it, only the notifier: subscribed, never read */
-        decode: hvChargeOf, logFirst: true, noteMs: HV_NOTE_MS, noteLen: 1000 },
+        decode: () => null, logFirst: true, noteMs: HV_NOTE_MS, noteLen: 1000 },
     { iface: 'de.bmw.infotainment.drivingexcitement.Efficiencytainment2', instance: '1', field: 'statusPowerRelativHybrid',
         reading: 'power', decode: powerOf, read: true, logFirst: true, noteMs: NOTE_MS },
     { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusShowTimeDate', reading: 'clock',
@@ -928,8 +986,12 @@ class VehicleData extends EventEmitter {
         this._someip = o.someip;
         this._log = o.log || { info() {}, warn() {} };
         this._note = typeof o.note === 'function' ? o.note : null;
-        this._edrive = o.edrive || null;   /* EdriveShare: the battery's charge and the range */
-        this._trip = new TripEnergy();      /* this drive's average consumption */
+        this._edrive = o.edrive || null;   /* EdriveShare: the range, samples of the power */
+        this._fit = o.powerFit || new PowerFit();
+        this._trip = new TripEnergy();      /* this drive's distance and energy recovered */
+        this._batteryTrip = new BatteryTrip();   /* its average consumption */
+        this._fullKwh = null;
+        this._energyNoteAt = null;
         this._noted = {};       /* reading -> { same, at } of the last note */
         this._gearNotes = {};
         this._now = o.now || Date.now;
@@ -1014,12 +1076,14 @@ class VehicleData extends EventEmitter {
             return g && b && /^D/.test(String(g.value)) ? Object.assign({}, g, { value: 'B' }) : g;
         }
         if (name === 'battery') {
-            return (this._edrive && this._edrive.soc()) || this._readings.battery || null;
+            return this._readings.battery || (this._edrive && this._edrive.soc()) || null;
         }
         if (name === 'consumption') {
-            const avg = this._trip.average();
-            if (avg !== null) return { value: avg, at: this._now() };
-            return this._trip.back === null && this._trip.driven >= TRIP_MIN_KM ? this._readings.consumption || null : null;
+            if (this._readings.battery) {
+                const avg = this._batteryTrip.average();
+                return avg === null ? null : { value: avg, at: this._now() };
+            }
+            return this._trip.driven >= TRIP_MIN_KM ? this._readings.consumption || null : null;
         }
         if (name === 'tripKm') {
             return { value: this._trip.driven, at: this._now() };
@@ -1036,7 +1100,8 @@ class VehicleData extends EventEmitter {
             return t && { value: t, at: p.at };
         }
         if (name === 'powerKw') {
-            return (this._edrive && this._edrive.power()) || null;
+            const p = this._readings.power, kw = p ? this._fit.kw(p.value) : null;
+            return kw === null ? null : { value: kw, at: p.at };
         }
         if (name === 'range') {
             return (this._edrive && this._edrive.range()) || this._readings.range || null;
@@ -1103,27 +1168,42 @@ class VehicleData extends EventEmitter {
         return { value: { pos: shown, total: g.total }, at: g.at };
     }
 
-    /* Allow a power-only refresh between dashboard ticks. The trip
-     * integrator keeps its own regular sampling interval. */
-    pollPower(ask = true, live = ask) {
+    /* Each dashboard tick; ask: the map is on the whole cluster. */
+    poll(ask) {
+        const now = this._now();
         if (this._edrive) {
             try {
-                this._edrive.poll(!!ask && this._running, !!live && this._running);
+                this._edrive.poll(!!ask && this._running, !!ask && this._running && !this._fit.settled);
+                this._fit.sample(this._edrive.sample());
             } catch (e) {
                 /* never thrown out */
             }
         }
-    }
-
-    poll(ask, live = ask) {
-        this.pollPower(ask, live);
+        this._fit.poll(now);
         const kw = this.reading('powerKw'), sp = this._readings.speed;
-        const now = this._now();
         if (this._accTrace && this._running) {
             this._accTrace.flush();
             this._accTrace.record('speed', null, sp, this._speedAt);
         }
-        this._trip.add(kw ? kw.value : null, this.fresh('speed', SPEED_FRESH_MS) ? sp.value : null, now);
+        const kmh = this.fresh('speed', SPEED_FRESH_MS) ? sp.value : null, battery = this._readings.battery;
+        this._trip.add(kw ? kw.value : null, kmh, now);
+        this._batteryTrip.add(battery ? battery.value : null, this._fullKwh, this._trip.driven, kmh);
+        this._noteEnergy(ask);
+    }
+
+    _noteEnergy(ask) {
+        const at = this._elapsed();
+        if (!this._note || !ask || (this._energyNoteAt !== null && at - this._energyNoteAt < ENERGY_NOTE_MS)) {
+            return;
+        }
+        this._energyNoteAt = at;
+        const f = (r, d) => (r ? r.value.toFixed(d) : '--'), t = this._batteryTrip, e = this._edrive;
+        try {
+            this._note(`vehicle: battery ${f(this._readings.battery, 2)} % (eDrive ${f(e && e.soc(), 1)}), used ${t.used.toFixed(2)} % in ` +
+                `${t.km.toFixed(1)} km: ${f(this.reading('consumption'), 1)} kWh/100km; range eDrive ${f(e && e.range(), 0)}, car ${f(this._readings.range, 0)} km; needle ${this._fit}`);
+        } catch (err) {
+            /* a note is never worth an error */
+        }
     }
 
     /* The time now (ms), as the readings are timed. */
@@ -1186,6 +1266,13 @@ class VehicleData extends EventEmitter {
             this._panelParkAt = this._panelPark === null ? null : this._elapsed();
             // The target can change while the displayed gear is still P.
             if (wasParked && !this._panelPark) this.emit('parkLost');
+        }
+        if (s.reading === 'battery') {
+            const e = hvEnergyOf(raw);
+            if (e) this._fullKwh = e.kwh;
+        }
+        if (s.reading === 'power' && value !== null) {
+            this._fit.needle(value, this._now());
         }
         if (value === undefined) {
             return;     /* nothing new: the reading stays */
@@ -1354,5 +1441,5 @@ class VehicleData extends EventEmitter {
 module.exports = {
     VehicleData, SIGNALS, WHEELS, tyresOf, tyreUnitOf, tyresShown, TYRE_STALE_MS, SPEED_READ_MS, SPEED_FRESH_MS, PANEL_PARK_FRESH_MS, READ_STALE_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
     driveModeOf, accOf, odometerOf, odometerSupremeOf, MILEAGE_SUPREME, SECURE_MILEAGE, FES, EFFICIENCY, FASUS, XAD_SPEED, TRAFFIC_SIGNS, accShape, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
-    speedOf, gearOf, stageOf, gearText, gearboxText, gearboxPark, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
+    speedOf, gearOf, stageOf, gearText, gearboxText, gearboxPark, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, hvEnergyOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, BatteryTrip, withoutCounters
 };

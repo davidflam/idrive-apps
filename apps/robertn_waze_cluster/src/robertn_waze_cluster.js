@@ -90,6 +90,7 @@ const { MAIN, LOGS, HINTS } = require('./previews.js');
 const { ProfileSync, sessionReader } = require('./profile_sync.js');
 const { VehicleData } = require('./vehicle_data.js');
 const { EdriveShare } = require('./edrive_share.js');
+const { PowerFit } = require('./power_fit.js');
 const { Dashboard, decimalMark } = require('./dashboard.js');
 const { VERSIONS, FEATURES } = require('./glprobe.js');
 
@@ -190,6 +191,9 @@ const LANG_INIT_WAIT_MS = 150;
 /* true: the raw cruise control signals recorded for Save logs, to find how
  * another car sends its set speed (acc_trace.js) */
 const ACC_TRACE = false;
+/* an app's own folder on the head unit, its working directory
+ * (oap_<user id>/data); none anywhere else */
+const DATA_DIR = /\/oap_\d+\/data$/.test(process.cwd()) ? process.cwd() : null;
 const HMI_CONTEXT = ['de.bmw.infotainment.hmi.hmicontext.HMIContext', 'HMI_CID'];
 const { t } = i18n;
 const QR_DIR = path.join(fs.existsSync('/dev/shm') ? '/dev/shm' : os.tmpdir(),
@@ -240,7 +244,8 @@ class WazeClusterApp extends OnlineApp {
         this._dashboard = new Dashboard({ control: this._control, log: logger, language: i18n.language,
             vehicle: new VehicleData({ someip: someipBuilders, log: logger, note: (line) => this._control.sendNote(line),
                 sendAcc: ACC_TRACE ? (text) => this._control.sendAcc(text) : null,
-                edrive: new EdriveShare({ log: logger }) }) });
+                edrive: new EdriveShare({ log: logger }),
+                powerFit: new PowerFit({ log: logger, file: DATA_DIR && path.join(DATA_DIR, 'power_fit.json') }) }) });
         this._dashboardStarted = false;
         this._control.on('refused', () => this._profiles.load());
         this._control.patch.on('connect', () => this._profiles.load());
