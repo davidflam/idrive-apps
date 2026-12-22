@@ -794,7 +794,7 @@ particular map app drew the route.
   own readouts over it (speed, the selector's position and the electric
   power in kW in one box on the right; battery charge, range and the trip's average consumption (kWh/100 km) on the left of a band at the bottom,
   date and time and outside temperature on its right) and says so with `{"cmd":"dash","live":"1"}`
-  at least every 1.5 s (`control.h`). Without that word for 1.5 s, the
+  at least every 2.5 s (`control.h`). Without that word for 2.5 s, the
   app's connection gone, or the app not running, the map goes back to the
   centre and the gauges show again. With `cluster_target = map` the word
   changes nothing. With the heartbeat the app sends
@@ -813,7 +813,7 @@ particular map app drew the route.
   A recent app also sends a bounded timing summary in `stats` about every
   15 seconds. The service logs it as `dash stats`, together with the largest
   interval it received between consecutive heartbeats. These diagnostics
-  are limited to one line every 10 seconds and do not change the 1.5-second
+  are limited to one line every 10 seconds and do not change the 2.5-second
   fail-safe.
 - **What to expect.** While the map fills the panel the gauges are hidden
   and the app's readouts show in their place; the cluster's warnings still

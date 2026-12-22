@@ -201,7 +201,7 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   request to eDrive once a second. A separate 300 ms timer on the same
   event loop confirms the dashboard only after a new successful update
   within the last 500 ms, with fresh speed and all required layers shown.
-  If the app stalls, the service still restores the gauges after 1.5 s.
+  If the app stalls, the service still restores the gauges after 2.5 s.
   The [eDrive](https://github.com/cauliflowermossgrape/idrive7-apps)
   app supplies the high-voltage battery charge and estimated range.
   Without that data the panel uses the car's range and displays `-- %`

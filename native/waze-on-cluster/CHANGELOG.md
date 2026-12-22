@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The full-screen iDrive 7 map no longer jumps back to the centre for a
+moment when the head unit is busy: the readouts may now pause for 2.5
+seconds, not 1.5, before the car's own gauges return.
+
 Add a turn card position in the black band under the map, for the map on
 the whole iDrive 7 cluster. The map stays clear. Elsewhere the card goes
 below the arrow.

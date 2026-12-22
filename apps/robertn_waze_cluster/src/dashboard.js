@@ -13,14 +13,14 @@
  *
  * The map covers the gauges only while these readouts are on screen: the
  * render keeps it in the centre, the gauges around it, and fills the panel
- * only while the app sends {"cmd":"dash","live":"1"} at least every 1.5 s
+ * only while the app sends {"cmd":"dash","live":"1"} at least every 2.5 s
  * (waze-on-cluster's control.h). That goes every HEARTBEAT_MS, and only while
  *   - the render's map is on the panel (status target "panel") and shown
  *     (state "showing"),
  *   - cluster-render has said each readout layer is shown, and
  *   - the speed came within SPEED_FRESH_MS.
  * Anything else, a crash of the app included, and the gauges are back
- * within 1.5 s. A reading with no value shows "--"; the speed missing for
+ * within 2.5 s. A reading with no value shows "--"; the speed missing for
  * longer keeps the map in the centre.
  */
 'use strict';

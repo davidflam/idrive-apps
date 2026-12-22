@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The full-screen iDrive 7 map no longer jumps back to the centre for a
+moment when the head unit is busy: the readouts may now pause for 2.5
+seconds, not 1.5, before the car's own gauges return.
+
 The full-screen iDrive 7 map now uses **Minimalist** for everyone.
 Song titles and artists are larger, with more contrast behind the
 estimated range. The top and bottom turn cards make more room for

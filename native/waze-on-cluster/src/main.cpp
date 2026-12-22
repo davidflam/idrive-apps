@@ -235,8 +235,9 @@ std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const 
 }
 
 /* The app sends "dash" live 1 every half second while its readouts are
- * drawn; this long without one, the map goes back to the centre. */
-const int64_t kDashLiveMs = 1500;
+ * drawn; this long without one, the map goes back to the centre. A busy
+ * head unit held the app up for 1.9 s on a drive (iX3, 2026-12-22). */
+const int64_t kDashLiveMs = 2500;
 
 class Server : public Control::Handler {
 public:
