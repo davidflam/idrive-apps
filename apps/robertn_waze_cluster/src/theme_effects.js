@@ -50,20 +50,23 @@ function minimalFs(right, x, height, stepped) {
  float support=smoothstep(275.0,350.0,p.y)*(1.0-smoothstep(565.0,646.0,p.y));
  float weight=smoothstep(0.0,110.0,e)*(1.0-smoothstep(180.0,440.0,e));
  alpha=mix(alpha,0.95,0.46*support*weight);` : '';
-    // The arc is 268 px in radius and 458 px long. A tick marks zero; the
+    // The arc is 268 px in radius and 458 px long: a thin line, its filled
+    // part 14 px thick so that it reads at a glance. From the tick at zero
+    // driving fills it upwards and recuperating downwards. A tick marks zero; the
     // marks outside are the latest peaks (level, opacity), driving then regen.
     const power = right ? `
  vec2 g=p-vec2(170.0,351.0);float r=length(g/268.0);float a=atan(g.y,g.x);
  float sector=step(abs(a),0.855);float ring=sector*(1.0-smoothstep(2.5,4.5,abs(r-1.0)*268.0));
- float t=clamp((a+0.855)/1.710,0.0,1.0);float valid=step(0.0,u_level);
- float level=clamp(u_level,0.0,1.0);float zero=0.3333;vec3 pc=mix(vec3(0.08,0.53,0.97),vec3(0.27,0.65,0.54),step(level,zero));
+ float thick=sector*(1.0-smoothstep(6.0,8.0,abs(r-1.0)*268.0));
+ float t=clamp((0.855-a)/1.710,0.0,1.0);float valid=step(0.0,u_level);
+ float level=clamp(u_level,0.0,1.0);float zero=0.3333;vec3 pc=mix(vec3(0.08,0.53,0.97),vec3(0.42,0.90,0.58),step(level,zero));
  vec3 base=vec3(0.56,0.68,0.78);rgb=mix(rgb,base,ring*0.50);
- float lo=min(level,zero);float hi=max(level,zero);float fill=ring*valid*step(lo,t)*step(t,hi);rgb=mix(rgb,pc,fill);
- float mark=ring*valid*(1.0-smoothstep(0.005,0.018,abs(t-level)));rgb=mix(rgb,vec3(0.91,0.99,1.0),mark);
+ float lo=min(level,zero);float hi=max(level,zero);float fill=thick*valid*step(lo,t)*step(t,hi);rgb=mix(rgb,pc,fill);alpha=max(alpha,fill);
+ float mark=thick*valid*(1.0-smoothstep(0.005,0.018,abs(t-level)));rgb=mix(rgb,vec3(0.91,0.99,1.0),mark);alpha=max(alpha,mark);
  float off=(r-1.0)*268.0;float along=abs(t-zero)*458.0;
- float tick=sector*(1.0-smoothstep(1.0,2.2,along))*step(-11.0,off)*step(off,11.0);
+ float tick=sector*(1.0-smoothstep(1.0,2.2,along))*step(-13.0,off)*step(off,13.0);
  rgb=mix(rgb,vec3(0.85,0.91,0.97),tick);alpha=max(alpha,tick);
- float outside=sector*step(3.0,off)*step(off,17.0);
+ float outside=sector*step(9.0,off)*step(off,23.0);
  float most=outside*u_peak.y*(1.0-smoothstep(1.2,2.6,abs(t-u_peak.x)*458.0));
  rgb=mix(rgb,vec3(0.45,0.76,1.0),most);alpha=max(alpha,most);
  most=outside*u_peak.w*(1.0-smoothstep(1.2,2.6,abs(t-u_peak.z)*458.0));

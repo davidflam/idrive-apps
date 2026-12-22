@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+On the full iDrive 7 panel a turn within about 300 m stands out on the turn
+card: a dark arrow on a bright tile, the distance in the tile's colour and
+the card outlined. Going straight on does not.
+
 The journal's load line says how busy the cores were and names 12
 processes instead of 5, with the script of each node process, whose app
 `deploy.txt` names.

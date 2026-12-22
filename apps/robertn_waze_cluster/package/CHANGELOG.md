@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+The full-screen iDrive 7 map is easier to read at a glance. Its small words
+are lighter, the trip's distance and consumption larger, and the charge
+expected on arrival nearly as large as the charge now. The filled part of the power
+arc is twice as thick, and driving now fills it upwards and recuperating
+downwards. The energy recovered shows only in P. A turn within
+about 300 m stands out on the turn card: the arrow on a bright tile, the
+distance in its colour and the card outlined.
+
 **Map performance** now has only the map's frame rate and the statistics.
 The map is always sent in its native resolution: the fixed and adaptive
 resolutions and the reduction on the GPU are gone, and one left on is

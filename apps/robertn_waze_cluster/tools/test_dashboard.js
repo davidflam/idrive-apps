@@ -536,6 +536,7 @@ test('stepped band: the trip under the gear, the odometer after the range, the c
     assert.deepStrictEqual(shown().map((l) => l.text), ['24,6 km', 'viagem', '5.109 km', 'odo']);
     assert.ok(shown().every((l) => l.visible));
     /* the longest each language can show, each clear of the next and of the belt warning */
+    assert.ok(d._fonts.small.measure('888,8 km', TRIP.h, 0).width <= TRIP.w);
     vehicle.r.tripKm.value = 1234;
     vehicle.r.odometer.value = 299999;
     for (const lang of Object.keys(WORDS)) {
@@ -594,7 +595,7 @@ test('the charge on arrival: the route\'s share of the range, rounded down, stea
 
 test('stepped band: with a route, the charge on arrival in the odometer\'s place', () => {
     const r = steppedRig(), { d, vehicle } = r, w = d._way, rs = r.control.renderStatus;
-    const number = () => r.at(w.total.number), word = () => r.at(w.total.word);
+    const number = () => r.at(w.goal.number), word = () => r.at(w.goal.word), total = () => [w.total.number, w.total.word].map(r.at);
     Object.assign(vehicle.r, { battery: { value: 68 }, range: { value: 287 }, odometer: { value: 24318 }, gear: { value: 'D5' } });
     r.step(500);
     assert.ok(!number().visible && !word().visible, 'driving with no route: neither');
@@ -605,10 +606,19 @@ test('stepped band: with a route, the charge on arrival in the odometer\'s place
     vehicle.r.gear = { value: 'P' };
     r.step(500);
     assert.strictEqual(number().text, '54 %', 'parked with a route: still it');
+    assert.ok(number().visible && total().every((l) => !l.visible), 'in the odometer\'s place');
     for (const lang of Object.keys(WORDS)) {
         r.language(lang);
         r.step(500);
-        assert.ok(number().x + number().w < word().x && word().x + word().w <= BELT_X, `${lang}: ends at ${word().x + word().w}`);
+        for (const [soc, m, text] of [[99, 0, '99 %'], [68, 57400, '54 %']]) {
+            vehicle.r.battery.value = soc;
+            rs.route_m = m;
+            r.step(500);
+            assert.strictEqual(number().text, text);
+            assert.strictEqual(number().w, Math.ceil(d._fonts.small.measure(text, number().h, 0).width));
+            assert.strictEqual(word().w, Math.ceil(w.font.measure(word().text, word().h, 0).width));
+            assert.ok(number().x >= 256 + 126 && number().x + number().w < word().x && word().x + word().w <= BELT_X, `${lang}: ends at ${word().x + word().w}`);
+        }
     }
     r.language('pt-BR');
     rs.route_m = 230000;
@@ -619,12 +629,12 @@ test('stepped band: with a route, the charge on arrival in the odometer\'s place
     assert.deepStrictEqual([number().text, number().color], ['0 %', RED]);
     delete rs.route_m;
     r.step(500);
-    assert.deepStrictEqual([number().text, word().text], ['24.318 km', 'odo'], 'the route ended: the odometer in P');
-    assert.notDeepStrictEqual(number().color, RED);
+    assert.deepStrictEqual(total().map((l) => [l.text, l.visible]), [['24.318 km', true], ['odo', true]], 'the route ended: the odometer in P');
+    assert.ok(!number().visible && !word().visible);
     r.control.connectedRender = () => false;
     rs.route_m = 57400;
     assert.doesNotThrow(() => r.step(500));
-    assert.notStrictEqual(number().text, '54 %', 'the map service gone: none');
+    assert.ok(!number().visible, 'the map service gone: none');
     d.stop();
 });
 
@@ -634,8 +644,14 @@ test('stepped panel: the recovered energy; the tyres in its place as they first 
     const all = (list, v) => list.every((x) => x === v);
     assert.ok(all(back(), false) && all(tyres(), false), 'no reading: neither');
     vehicle.r.recovered = { value: 1.84 };
+    for (const gear of ['D5', 'B', 'N', 'R', null]) {
+        vehicle.r.gear = gear && { value: gear };
+        r.step(500);
+        assert.ok(all(back(), false), `none in ${gear}`);
+    }
+    vehicle.r.gear = { value: 'P' };
     r.step(500);
-    assert.ok(all(back(), true));
+    assert.ok(all(back(), true), 'in P');
     assert.deepStrictEqual([r.at(e.number).text, r.at(e.word).text], ['1,8 kWh', 'recuperados']);
     assert.ok(d._fonts.small.measure('99,9 kWh', RECOVERED.h, 0).width <= RECOVERED.w);
     const wheel = (p, low) => ({ p, low: low || 0 });
@@ -824,7 +840,7 @@ test('the Minimalist layout stays inside the panel and keeps the map corridor op
     const car = [CHARGE_ICON, at('battery'), at('range'), TOTAL];
     assert.ok(car.every((r, i) => !i || car[i - 1].x + car[i - 1].w <= r.x), 'charge, range and odometer side by side');
     const energy = ['consumption', 'consumptionUnit'].map(at).concat(TRIP, TRIP_LABEL, RECOVERED, RECOVERED_LABEL, TYRES, TYRE_CAR);
-    /* under the gear, over the band, left of the arc's end */
+    /* under the gear, over the band, clear of the arc and its 14 px fill */
     energy.forEach((r) => {
         assert.ok(r.y >= at('stage').y + at('stage').h && r.y + r.h <= 646, JSON.stringify(r));
         assert.ok(r.x >= 1920 - SIDE_W && r.x + r.w <= 1920 - 160, JSON.stringify(r));
@@ -2537,8 +2553,8 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, 9 + ITEMS.length + 11 + 2 + 3 + 7,
-            'the fades, band pieces, charge, every readout, song and its times, trip and odometer, stats, weekday, cruise control, recovered energy and tyres');
+        assert.strictEqual(refs.length, 9 + ITEMS.length + 11 + 4 + 3 + 7,
+            'the fades, band pieces, charge, every readout, song and its times, trip, odometer and charge on arrival, stats, weekday, cruise control, recovered energy and tyres');
         const songRefs = [d._song.note.ref, d._song.cover, d._song.artist.ref, d._song.title.ref, d._song.bar];
         const readoutRefs = d._required;
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));

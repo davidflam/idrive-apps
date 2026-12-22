@@ -14,7 +14,9 @@
  * distance and road side by side on one line, the segment at its end. The arrows are drawn as BMW's own are: a heavy white way to go, the roads not
  * taken grey, a right-hand kind the mirror of its left-hand one. The text
  * is antialiased Roboto (card_font.h), accents and all; a line that does
- * not fit ends in an ellipsis. */
+ * not fit ends in an ellipsis. On the full panel's card a turn within about
+ * 300 m stands out: its arrow dark on a bright tile, the distance in the
+ * tile's colour and the plate outlined in it. */
 #ifndef WOC_TURN_CARD_H
 #define WOC_TURN_CARD_H
 
@@ -95,6 +97,10 @@ bool turn_card_theme(const std::string &name, TurnCardTheme *out);
  * "roundabout", "arrive", "arrive_left", "arrive_right", "other", "none");
  * false for another name. */
 bool maneuver_kind(const std::string &name, Maneuver::Kind *out);
+
+/* Whether a distance as shown ("250 m", "0,3 km", "900 ft") is within about
+ * 300 m; false for one that names no unit it knows. */
+bool turn_card_near(const std::string &distance);
 
 /* The card's size: kTurnCardW x kTurnCardH, compact kTurnCardCompactH
  * high; large, the kTurnCardLarge ones. Above 125%, the centre-map card's

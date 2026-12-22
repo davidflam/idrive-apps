@@ -139,8 +139,9 @@ const STAGES = ['P', 'R', 'N', 'D', 'B'];
 const WHITE = [1, 1, 1, 1];
 /* the stage in use lit in its colour: P red, R orange, D green, B blue; N white */
 const STAGE_COLORS = { P: [1, 0.3, 0.27, 1], R: [1, 0.62, 0.2, 1], D: [0.42, 0.9, 0.58, 1], B: [0.33, 0.66, 1, 1] };
-/* km/h, the power's scale, ODO */
-const LABEL = [1, 1, 1, 0.55];
+/* km/h, the power's scale, ODO and every small word: light enough to be
+ * read with the sun on the panel */
+const LABEL = [1, 1, 1, 0.78];
 /* the power while it recuperates */
 const REGEN = [0.42, 0.9, 0.58, 1];
 
@@ -475,15 +476,19 @@ const SPEED_ITEM = { key: 'speed', font: 'big', rect: rect(102, 179, 356, 178),
 const glsl3 = (c) => `vec3(${c.slice(0, 3).map((x) => x.toFixed(2)).join(',')})`;
 
 /* On the stepped panel the block under the gear, inside the arc, is this
- * trip's: the distance, the average consumption and the energy recovered.
+ * trip's: the distance, the average consumption and, in P, the energy
+ * recovered.
  * The band's left is the car's: the charge, the range and, in P, the
  * odometer, or with a route the charge expected on arrival. The
  * band's middle stays free for the turn card (the map service's "band"). */
 const CHARGE_ICON = rect(82, 667, 54, 28);
-const TRIP = rect(1390, 467, 190, 36), TRIP_LABEL = rect(1592, 475, 112, 26);
-const RECOVERED = rect(1390, 547, 190, 36), RECOVERED_LABEL = rect(1592, 555, 112, 26);
+const TRIP = rect(1370, 469, 182, 40), TRIP_LABEL = rect(1564, 478, 144, 31);
+const CONS = rect(1370, 517, 182, 40), CONS_LABEL = rect(1564, 530, 160, 26);
+const RECOVERED = rect(1370, 565, 182, 40), RECOVERED_LABEL = rect(1564, 574, 144, 31);
 /* the odometer after the range, smaller to end clear of the belt warning */
 const TOTAL = rect(392, 669, 130, 28), TOTAL_WORD_GAP = 8, BELT_X = 588;
+/* the charge expected on arrival, nearly as large as the charge now */
+const ARRIVAL = rect(398, 665, 100, 34), ARRIVAL_WORD_Y = 671, ARRIVAL_WORD_H = 26;
 /* the performance statistics, between the song and the band */
 const NERD_LEFT = rect(74, 614, 440, 30);
 /* the tyres, in the recovered energy's place: the car from above, a
@@ -555,9 +560,9 @@ function instruments(stepped) {
         { key: 'range', font: 'small', align: 'left', rect: rect(256, 663, 126, 36), text: (v) => rangeText(v.reading('range')) },
         { key: 'battery', font: 'small', align: 'left', rect: rect(148, 663, 102, 36), text: (v) => batteryText(v.reading('battery')),
             color: (v) => chargeColor(v.reading('battery')) },
-        { key: 'consumption', font: 'small', align: 'right', rect: stepped ? rect(1504, 507, 76, 36) : rect(382, 663, 76, 36),
+        { key: 'consumption', font: 'small', align: 'right', rect: stepped ? CONS : rect(382, 663, 76, 36),
             text: (v, d) => consumptionText(v.reading('consumption'), d.decimal) },
-        { key: 'consumptionUnit', font: 'small', align: 'left', rect: stepped ? rect(1592, 519, 118, 21) : rect(466, 675, 118, 21),
+        { key: 'consumptionUnit', font: 'small', align: 'left', rect: stepped ? CONS_LABEL : rect(466, 675, 118, 21),
             text: () => CONS_UNIT, color: () => (stepped ? LABEL : WHITE) },
         { key: 'date', font: 'small', rect: DATE, text: (v, shown) => shown.clock.date },
         { key: 'clock', font: 'small', align: 'right', rect: CLOCK, text: (v, shown) => shown.clock.time },
@@ -1097,28 +1102,31 @@ class Dashboard {
         const battery = v.reading('battery');
         w.arrival = arrivalCharge(battery, v.reading('range'), rs ? rs.route_m : null, w.arrival);
         const routed = w.arrival !== null, words = [all[0], routed ? all[3] : all[1]];
-        const color = !routed ? ODO_COLOR : chargeColor({ value: w.arrival });
         const texts = [amountText(v.reading('tripKm'), 'km', mark), routed ? `${w.arrival} %`
             : stageOf(v.reading('gear')) === 'P' ? odometerText(v.reading('odometer'), mark) : ''];
         const key = texts.concat(words).join('|');
         if (key !== w.key) {
             w.key = key;
-            [w.trip, w.total].forEach((p, i) => {
+            const far = routed ? w.goal : w.total;
+            [w.trip, far].forEach((p, i) => {
                 if (!texts[i]) return;
                 p.number.set(texts[i]);
                 p.word.set(words[i]);
             });
             /* the odometer's word follows its number */
-            const place = (ref, text, x) => {
-                const width = Math.ceil(w.font.measure(text, TOTAL.h, 0).width);
+            const place = (ref, font, text, h, x) => {
+                const width = Math.ceil(font.measure(text, h, 0).width);
                 this._cr.set(ref, { x: x, w: width });
                 return x + width;
             };
-            this._cr.set(w.total.number.ref, { color: color });
-            if (texts[1]) place(w.total.word.ref, words[1], place(w.total.number.ref, texts[1], TOTAL.x) + TOTAL_WORD_GAP);
+            if (routed) this._cr.set(w.goal.number.ref, { color: chargeColor({ value: w.arrival }) });
+            if (texts[1]) {
+                const x = place(far.number.ref, routed ? this._fonts.small : w.font, texts[1], routed ? ARRIVAL.h : TOTAL.h, routed ? ARRIVAL.x : TOTAL.x);
+                place(far.word.ref, w.font, words[1], routed ? ARRIVAL_WORD_H : TOTAL.h, x + TOTAL_WORD_GAP);
+            }
         }
-        [w.trip, w.total].forEach((p, i) => {
-            const on = !!this._shown && !!texts[i];
+        [w.trip, w.total, w.goal].forEach((p, i) => {
+            const on = !!this._shown && !!texts[Math.min(i, 1)] && (i === 0 || routed === (i === 2));
             if (on !== p.shown) {
                 p.shown = on;
                 [p.number.ref, p.word.ref].forEach((ref) => this._cr.set(ref, { visible: on }));
@@ -1126,8 +1134,9 @@ class Dashboard {
         });
     }
 
-    /* The energy recovered this trip; the tyres in its place when their
-     * first pressures come and while one is low. Never throws. */
+    /* In P the energy recovered this trip; the tyres in its place when their
+     * first pressures come and while one is low. In P only: under way the block
+     * keeps what is read at a glance. Never throws. */
     _writeEnergy(shown) {
         const e = this._energy;
         if (!e) {
@@ -1140,7 +1149,7 @@ class Dashboard {
             const tyresOn = !!this._shown && !!tyres &&
                 (tyres.wheels.some((w) => w.low > 0) || (this._tyresAt !== null && now - this._tyresAt < TYRE_INTRO_MS));
             const back = amountText(this._vehicle.reading('recovered'), 'kWh', shown.decimal);
-            const backOn = !!this._shown && !tyresOn && !!back;
+            const backOn = !!this._shown && !tyresOn && !!back && stageOf(this._vehicle.reading('gear')) === 'P';
             if (backOn) {
                 const word = panelWords(shown.language)[2];
                 if (back !== e.back) {
@@ -1526,7 +1535,9 @@ class Dashboard {
                 this._way = { font: font, key: null, arrival: null,
                     trip: { number: this._makeText(cr, this._fonts.small, refs.small, Object.assign({ align: 'right', color: WHITE }, over, TRIP)),
                         word: text(TRIP_LABEL, LABEL), shown: false },
-                    total: { number: text(TOTAL, ODO_COLOR), word: text(TOTAL, LABEL), shown: false } };
+                    total: { number: text(TOTAL, ODO_COLOR), word: text(TOTAL, LABEL), shown: false },
+                    goal: { number: this._makeText(cr, this._fonts.small, refs.small, Object.assign({ align: 'left', color: WHITE }, over, ARRIVAL)),
+                        word: text(Object.assign({}, TOTAL, { y: ARRIVAL_WORD_Y, h: ARRIVAL_WORD_H }), LABEL), shown: false } };
             } else if (centre) {
                 const label = this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: 'left', maxGlyphs: 4,
                     color: LABEL, visible: false, x: ODO_MID - ODO_W / 2, y: ODO_LABEL_Y, w: 60, h: ODO_LABEL_H });
@@ -1543,7 +1554,7 @@ class Dashboard {
             }
             const day = fullBand ? WEEKDAY : Object.assign({}, WEEKDAY, { x: RIGHT_STRIP.x });
             this._weekday = { text: this._makeText(cr, font, ref, Object.assign({ target: 'panel', klass: 'overlay', z: 1,
-                align: 'center', maxGlyphs: 16, color: SONG_DIM, visible: false }, day)), value: null, shown: false };
+                align: 'center', maxGlyphs: 16, color: LABEL, visible: false }, day)), value: null, shown: false };
         } catch (e) {
             this._song = null;
             this._weekday = null;
@@ -1640,7 +1651,7 @@ class Dashboard {
     }
 }
 
-module.exports = { panelWords, WORDS, arrivalCharge, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP, TRIP_LABEL, TOTAL, TOTAL_WORD_GAP, BELT_X, NERD_LEFT, CHARGE_ICON,
+module.exports = { panelWords, WORDS, arrivalCharge, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP, TRIP_LABEL, CONS, CONS_LABEL, ARRIVAL, TOTAL, TOTAL_WORD_GAP, BELT_X, NERD_LEFT, CHARGE_ICON,
     PEAK_HOLD_MS, PEAK_FADE_MS, nerdText, NERD_W, NERD_Y, NERD_H, songVisual, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, MODE, MODE_COLORS, modeText, odometerText, ODO_MID, ODO_GAP, ODO_LABEL, ODO_LABEL_H, ODO_LABEL_Y,
     SONG_BAR, SONG_POS, SONG_TOTAL, songTime, SONG_RIGHT, songBarFs, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R,
     SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth,

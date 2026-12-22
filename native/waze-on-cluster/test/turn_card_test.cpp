@@ -446,6 +446,37 @@ static void large_test()
     render_turn_card(m, &centre, true, false, 100, TurnCardTheme::Premium);
     render_turn_card(m, &small, true, false, 100, TurnCardTheme::Original);
     ok("themes: centre compact card remains unchanged", centre == small);
+    {
+        for (const char *t : {"0 m", "250 m", "300 m", "0,3 km", "0.2 km", "1000 ft", "0.2 mi", "300 yd", "50\xc2\xa0m"})
+            ok("near: within about 300 m", turn_card_near(t));
+        for (const char *t : {"", "m", "250", "350 m", "0,4 km", "1,2 km", "3 km", "0.3 mi", "1100 ft", "250 metros", "1.2.3 m"})
+            ok("near: farther, or no distance it knows", !turn_card_near(t));
+        Maneuver t = m;
+        t.kind = Maneuver::Left;
+        t.road = "Rua Augusta";
+        t.remaining = "12 min";
+        for (const bool compact : {false, true}) {
+            const unsigned h = compact ? kTurnCardLargeCompactH : kTurnCardLargeH;
+            /* under the arrow, clear of it, and on the outline's top edge */
+            const size_t tile = ((size_t)(h - 8) * kTurnCardLargeW + (compact ? 10 : 14)) * 4, rim = (kTurnCardLargeW + 300) * 4;
+            auto bright = [](const std::vector<uint8_t> &px, size_t at) { return px[at] == 76 && px[at + 1] == 213 && px[at + 2] == 255; };
+            std::vector<uint8_t> px;
+            t.distance = "250 m";
+            render_turn_card(t, &px, compact, true, 100, TurnCardTheme::Minimal);
+            ok("near: the arrow on a bright tile, the plate outlined", bright(px, tile) && bright(px, rim));
+            t.distance = "1,2 km";
+            render_turn_card(t, &px, compact, true, 100, TurnCardTheme::Minimal);
+            ok("near: not from afar", !bright(px, tile) && !bright(px, rim));
+            t.distance = "250 m";
+            t.kind = Maneuver::Straight;
+            render_turn_card(t, &px, compact, true, 100, TurnCardTheme::Minimal);
+            ok("near: not for straight on", !bright(px, tile) && !bright(px, rim));
+            t.kind = Maneuver::Left;
+            std::vector<uint8_t> near_original;
+            render_turn_card(t, &near_original, compact, true, 100, TurnCardTheme::Original);
+            ok("near: the original card stays as it was", !bright(near_original, tile) && !bright(near_original, rim));
+        }
+    }
     m.distance.clear();
     m.road = "R. Miguel Abras";
     m.remaining = "12 min";

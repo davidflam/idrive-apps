@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "turn_card.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -422,6 +423,34 @@ bool turn_card_theme(const std::string &name, TurnCardTheme *out)
     return false;
 }
 
+bool turn_card_near(const std::string &distance)
+{
+    double v = 0, scale = 1;
+    size_t i = 0;
+    bool digit = false, mark = false;
+    for (; i < distance.size(); i++) {
+        const char c = distance[i];
+        if (c >= '0' && c <= '9') {
+            digit = true;
+            v = v * 10 + (c - '0');
+            if (mark)
+                scale *= 10;
+        } else if ((c == ',' || c == '.') && digit && !mark)
+            mark = true;
+        else
+            break;
+    }
+    if (!digit)
+        return false;
+    /* a plain or a no-break space before the unit, or none */
+    while (i < distance.size() && (distance[i] == ' ' || distance[i] == '\xc2' || distance[i] == '\xa0'))
+        i++;
+    const std::string unit = distance.substr(i);
+    const double m = unit == "m" ? 1 : unit == "km" ? 1000 : unit == "ft" ? 0.3048 : unit == "yd" ? 0.9144
+                     : unit == "mi" ? 1609.344 : 0;
+    return m > 0 && v / scale * m <= 325;   /* 0.2 mi and 1000 ft too */
+}
+
 void turn_card_size(bool compact, bool large, unsigned size_pct, unsigned *w, unsigned *h)
 {
     *w = large || size_pct <= 125 ? (large ? kTurnCardLargeW : kTurnCardW) : kTurnCardMaxW * 100 / size_pct;
@@ -445,6 +474,8 @@ unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool co
      * top and 504x48 compact geometries remain unchanged, preserving the
      * phone's negotiated safe area and the y=624 instrument band. */
     const bool themed = large && theme == TurnCardTheme::Minimal;
+    /* A turn close by. Straight on asks nothing of the driver. */
+    const bool near = themed && m.kind != Maneuver::Straight && turn_card_near(m.distance);
     /* the plate: dark, a little see-through, its corners rounded */
     const float rad = S(compact ? 10 : 12);
     for (int y = 0; y < (int)h; y++)
@@ -460,7 +491,15 @@ unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool co
                  * the arrow and the time left at the two horizontal extremes. */
                 const float t = nx < 0.25f ? 0.0f : nx > 0.92f ? 1.0f : (nx - 0.25f) / 0.67f;
                 const float fade = 0.94f - 0.30f * t * t * (3.0f - 2.0f * t);
-                c.blend(x, y, 3, 11, 23, inside * fade);
+                c.blend(x, y, 3, 11, 23, inside * (near ? 0.94f : fade));
+                /* the tile under the arrow and the outline */
+                if (near) {
+                    const float tile = edge((compact ? S(35) : S(56)) - fx);
+                    const float rim = 1 - edge(rad - d - 3);
+                    const bool corner = (fx < rad || fx > w - rad) && (fy < rad || fy > h - rad);
+                    const float side = std::min(std::min(fx, w - fx), std::min(fy, h - fy));
+                    c.blend(x, y, 76, 213, 255, inside * std::max(tile, corner ? rim : 1 - edge(side - 3)));
+                }
             } else
                 c.blend(x, y, 16, 20, 28, inside * 0.88f);
         }
@@ -500,15 +539,16 @@ unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool co
         /* one line: the arrow smaller, then the distance in bold and the
          * road after it, on one baseline */
         if (themed)
-            draw_icon(&c, m, S(6), S(3), S(28), 76, 213, 255, 72, 115, 136);
+            draw_icon(&c, m, near ? S(4) : S(6), S(3), S(28), near ? 3 : 76, near ? 11 : 213, near ? 23 : 255,
+                      near ? 40 : 72, near ? 125 : 115, near ? 155 : 136);
         else
             draw_icon(&c, m, S(6), S(3), S(28));
-        const int tx = themed ? S(38) : S(42), base = S(25);
+        const int tx = near ? S(42) : themed ? S(38) : S(42), base = S(25);
         int dw = 0;
         const int seg_x = text_end - left_w;
         const int room_end = left.empty() ? text_end : seg_x - (themed ? gap + S(4) : 2 * gap);
         const std::vector<CardRun> dist = card_line(df, m.distance, room_end - tx, &dw);
-        draw_line(&c, dist, tx, base, 255, 255, 255);
+        draw_line(&c, dist, tx, base, near ? 76 : 255, near ? 213 : 255, 255);
         const int rx = dist.empty() ? tx : tx + dw + gap;
         if (left.empty() || room_end - rx >= S(16)) {   /* room for a letter and the ellipsis */
             const auto road = road_line(room_end - rx);
@@ -522,17 +562,18 @@ unsigned render_turn_card(const Maneuver &m, std::vector<uint8_t> *rgba, bool co
         return w;
     }
     if (themed)
-        draw_icon(&c, m, S(6), S(4), S(48), 76, 213, 255, 72, 115, 136);
+        draw_icon(&c, m, near ? S(4) : S(6), S(4), S(48), near ? 3 : 76, near ? 11 : 213, near ? 23 : 255,
+                  near ? 40 : 72, near ? 125 : 115, near ? 155 : 136);
     else
         draw_icon(&c, m, S(6), S(4), S(48));
     /* the text right of the arrow: the distance in bold on top, the road
      * below; the distance alone in the middle */
-    const int tx = themed ? S(58) : S(62);
+    const int tx = near ? S(64) : themed ? S(58) : S(62);
     const int div_x = text_end - left_w - S(12), room_end = left.empty() ? text_end : div_x - gap;
     const auto road = road_line(room_end - tx);
     const int base = road.empty() || road_only ? S(37) : S(27);
     const std::vector<CardRun> dist = card_line(df, m.distance, room_end - tx, nullptr);
-    draw_line(&c, dist, tx, base, 255, 255, 255);
+    draw_line(&c, dist, tx, base, near ? 76 : 255, near ? 213 : 255, 255);
     if (!road.empty())
         draw_line(&c, road, tx, road_only ? base : S(48), road_only ? 255 : 200, road_only ? 255 : 208,
                   road_only ? 255 : 220);
