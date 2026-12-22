@@ -70,8 +70,8 @@
  *                de.bmw.infotainment.vehicle.Vehicle
  *                statusNewCurrentUnitsStatusExt
  *                .unitOfMeasurementAirPressure (1 bar, 2 kPa, 3 psi). As the
- *                Redline app (idrive7-apps) reads them; not yet seen from
- *                an iX3, so noted.
+ *                Redline app (idrive7-apps) reads them; right on an iX3
+ *                (its driver, 2026-12-22).
  *                The manifest names the whole interface: the installer refuses
  *                the app for one field the unit's version lacks.
  *   song         what the HMI shows as playing, from any source:

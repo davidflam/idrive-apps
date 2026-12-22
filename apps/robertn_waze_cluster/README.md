@@ -226,8 +226,8 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   The four tyre pressures, in the car's unit, take the place of the
   recovered energy for 10 seconds when the car first sends them, and for as
   long as one is low: amber under 93% of the pressure the car asks for, red
-  under 85%. This reads the car's tyre monitor as the Redline app does and
-  has not been tried on an iX3 yet: with no pressures, nothing appears.
+  under 85%. This reads the car's tyre monitor as the Redline app does, and
+  shows the right pressures on an iX3. With no pressures, nothing appears.
 
   Below the speed, the cruise control icon turns green while
   it regulates, grey on standby, nothing while it is off (from the driver
