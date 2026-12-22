@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**Map performance** now has only the map's frame rate and the statistics.
+The map is always sent in its native resolution: the fixed and adaptive
+resolutions and the reduction on the GPU are gone, and one left on is
+undone. The app no longer receives eight of the car's signals that it only
+wrote to the log, a little less work for the head unit.
+
 The full-screen iDrive 7 map takes the battery charge straight from the
 car, and the average consumption is now what the battery lost since the
 start of the trip over the distance. The range is worked out from the

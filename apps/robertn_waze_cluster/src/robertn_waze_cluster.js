@@ -91,7 +91,7 @@ const { ProfileSync, sessionReader } = require('./profile_sync.js');
 const { VehicleData } = require('./vehicle_data.js');
 const { PowerFit } = require('./power_fit.js');
 const { RangeEstimate } = require('./range_estimate.js');
-const { Dashboard, decimalMark } = require('./dashboard.js');
+const { Dashboard } = require('./dashboard.js');
 const { VERSIONS, FEATURES } = require('./glprobe.js');
 
 const logger = logging.getSDKLogger();
@@ -158,27 +158,10 @@ const RESULT_STATE = 'ST_OnlineApps_WazeClusterResult';
 const PERF_NAME = 'wocPerf';
 const PERF_STATE = 'ST_OnlineApps_WazeClusterPerf';
 const PERF_HEAD2 = 'wocPerfHead2';
-/* Fixed mode uses the profile button for the independent frame rate. */
-const PERF_HEAD0 = 'wocPerfHead0';
-const PERF_PROFILE_NAME = 'wocPerfProfile';
-const PERF_SCALE_NAME = 'wocPerfScale';
-const PERF_SCALE_HINT = 'wocPerfScaleHint';
-const PERF_PROFILE_HINT = 'wocPerfProfileHint';
-/* A resolution (hundredths smaller) as the page names it, "1,25x" with the
- * language's decimal mark. */
-function scaleLabel(scale, mark) {
-    return String(scale / 100).replace('.', mark) + 'x';
-}
-/* the page's checkboxes, by the render's perf key, with their hints */
-const PERF_BOXES = {
-    adaptive: { name: 'wocPerfAdaptive', hint: 'wocPerfAdaptiveHint', text: () => t('Adaptive resolution'),
-        says: () => t('Adjusts map detail to keep motion smooth') },
-    gpu: { name: 'wocPerfGpu', hint: 'wocPerfGpuHint', text: () => t('Reduce on the GPU (experimental)'),
-        says: (c) => c.perfGpuFailed() ? t('Off: it failed in this car; press to try again') :
-            t('Reduces the map on the GPU, not the processor; turns itself off if it fails') },
-    stats: { name: 'wocPerfStats', hint: 'wocPerfStatsHint', text: () => t('Stats for nerds in the bottom band'),
-        says: () => t('fps and frame size in place of the ODO') }
-};
+const PERF_FPS_NAME = 'wocPerfProfile';
+const PERF_FPS_HINT = 'wocPerfProfileHint';
+const PERF_STATS_NAME = 'wocPerfStats';
+const PERF_STATS_HINT = 'wocPerfStatsHint';
 const RESULT_HEAD = 'wocResultHead';
 const RESULT_VERSIONS = 'wocResultVersions';
 const RESULT_FEATURES = 'wocResultFeatures';
@@ -344,8 +327,7 @@ class WazeClusterApp extends OnlineApp {
             DIAG_NAME, DIAG_HEAD1, DIAG_HEAD2, GLPROBE_NAME, PANEL_TEST_STOP, PANEL_TEST_STATUS,
             ...PANEL_TEST_CHOICES.map(panelTestName), GLPROBE_RESULT,
             RESULT_HEAD, RESULT_VERSIONS, RESULT_FEATURES, ...RESULT_V_NAMES, ...RESULT_F_NAMES,
-            PERF_NAME, PERF_HEAD0, PERF_PROFILE_NAME, PERF_SCALE_NAME, PERF_SCALE_HINT, PERF_PROFILE_HINT, PERF_HEAD2,
-            ...[].concat(...Object.values(PERF_BOXES).map((b) => [b.name, b.hint])));
+            PERF_NAME, PERF_FPS_NAME, PERF_FPS_HINT, PERF_HEAD2, PERF_STATS_NAME, PERF_STATS_HINT);
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
         const missing = names.filter((name) => !this._components[name]);
         if (missing.length) {
@@ -442,19 +424,15 @@ class WazeClusterApp extends OnlineApp {
             PANEL_TEST_CHOICES.forEach((mode) => this._bind(panelTestName(mode), () => choosePanelTest(mode)));
             this._bind(PERF_NAME, () => Promise.resolve(rhmi.openState(PERF_STATE))
                 .catch((err) => logger.warn(`openState ${PERF_STATE} failed: ${err && err.message}`)));
-            this._bind(PERF_PROFILE_NAME, () => {
-                this._control.nextPerfProfile();
+            this._bind(PERF_FPS_NAME, () => {
+                this._control.nextFixedFps();
                 this._render();
             });
-            this._bind(PERF_SCALE_NAME, () => {
-                this._control.nextPerfScale();
+            this._bind(PERF_STATS_NAME, () => {
+                delete this._written[`selected:${PERF_STATS_NAME}`];
+                this._control.toggleStats();
                 this._render();
             });
-            Object.keys(PERF_BOXES).forEach((key) => this._bind(PERF_BOXES[key].name, () => {
-                delete this._written[`selected:${PERF_BOXES[key].name}`];
-                this._control.togglePerf(key);
-                this._render();
-            }));
             this._bind(GLPROBE_RESULT, () => {
                 if (this._control.glprobe.hasResult()) {
                     Promise.resolve(rhmi.openState(RESULT_STATE))
@@ -968,44 +946,19 @@ class WazeClusterApp extends OnlineApp {
         this._renderLogsPreview();
     }
 
-    /* The Map performance page, from the render's status: each box as it
-     * says, greyed while it says nothing; the profile button sets the
-     * fixed rate when adaptation is off and the service supports it. */
+    /* The Map performance page, from the render's status: the map's frame
+     * rate and the statistics' box, greyed while it says nothing of them. */
     _renderPerf() {
-        const c = this._control;
+        const c = this._control, fps = c.fixedFps(), stats = c.stats();
         this._write(PERF_NAME, t('Map performance ›'));
-        const mark = decimalMark(i18n.language());
-        const scale = c.perfScale();
-        this._write(PERF_HEAD0, t('Map resolution'));
-        const profile = c.perfProfile();
-        const profiles = [t('Quality'), t('Balanced'), t('Performance')];
-        const adaptive = c.perf('adaptive') === true;
-        const manual = !adaptive && c.fixedFps() !== null;
-        const label = manual ? `${c.fixedFps()} fps` : profile === null ? '—' :
-            `${profiles[profile]} · ${[20, 25, 30][profile]} fps · ≤ ${scaleLabel([125, 150, 200][profile], mark)}`;
-        this._write(PERF_PROFILE_NAME, t('Profile: {0}', label));
-        this._setEnabled(PERF_PROFILE_NAME, c.canSetPerfProfile());
-        this._write(PERF_PROFILE_HINT, adaptive ?
-            t('{0} · {1} · {2}; press to change', ...profiles) : manual ?
-                t('{0} · {1} · {2} · {3}; press to change', '20 fps', '24 fps', '25 fps', '30 fps') :
-                t('Only with adaptive resolution on'));
-        // The service rounds the 1920 x 720 source down to multiples of eight.
-        const pixels = (n) => Math.floor(n * 100 / (scale * 8)) * 8;
-        const size = manual && scale ? ` · ${pixels(1920)}×${pixels(720)}` : '';
-        this._write(PERF_SCALE_NAME, t('Fixed resolution: {0}', scale === null ? '—' : scaleLabel(scale, mark) + size));
-        this._setEnabled(PERF_SCALE_NAME, c.canSetPerfScale());
-        this._write(PERF_SCALE_HINT, adaptive ? t('Only with adaptive resolution off') :
-            manual ? c.perfScales().map((s) => scaleLabel(s, mark)).join(' · ') :
-            t('{0} sharp · {1} · {2} · {3} lighter and smoother; press to change',
-                ...[100, 125, 150, 200].map((s) => scaleLabel(s, mark))));
+        this._write(PERF_FPS_NAME, t('Map frame rate: {0}', fps === null ? '—' : `${fps} fps`));
+        this._setEnabled(PERF_FPS_NAME, fps !== null);
+        this._write(PERF_FPS_HINT, t('{0} · {1} · {2} · {3}; press to change', '20 fps', '24 fps', '25 fps', '30 fps'));
         this._write(PERF_HEAD2, t('Statistics'));
-        Object.keys(PERF_BOXES).forEach((key) => {
-            const b = PERF_BOXES[key];
-            this._write(b.name, b.text());
-            this._write(b.hint, b.says(c));
-            this._setSelected(b.name, c.perf(key) === true);
-            this._setEnabled(b.name, c.canSetPerf(key));
-        });
+        this._write(PERF_STATS_NAME, t('Stats for nerds in the bottom band'));
+        this._write(PERF_STATS_HINT, t('fps and frame size in place of the ODO'));
+        this._setSelected(PERF_STATS_NAME, stats === true);
+        this._setEnabled(PERF_STATS_NAME, stats !== null);
     }
 
     /* The Diagnostics and Result pages, from the control's shader test. */

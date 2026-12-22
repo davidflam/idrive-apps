@@ -943,7 +943,7 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     };
     const t = fakeTimers();
     const warns = [];
-    const v = new vd.VehicleData({ someip: fakeSomeip(services), now: () => now, log: { info: (m) => infos.push(m), warn: (m) => warns.push(m) }, note: (l) => notes.push(l),
+    const v = new vd.VehicleData({ someip: fakeSomeip(services), now: () => now, log: { info: (m) => infos.push(m), warn: (m) => warns.push(m) }, note: (l) => notes.push(l), sendAcc: () => {},
         setTimeout: t.setTimeout, clearTimeout: t.clearTimeout, setInterval: t.setInterval, clearInterval: t.clearInterval });
     let changes = 0;
     v.on('change', () => changes++);
@@ -1035,6 +1035,25 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     assert.strictEqual(v.reading('temperature').value, 25, 'nothing taken after stop');
 });
 
+test('VehicleData: what the panel does not use is subscribed only for the ACC trace', () => {
+    const built = (o) => {
+        const seen = [];
+        const t = fakeTimers();
+        const v = new vd.VehicleData(Object.assign({ someip: fakeSomeip({}), setTimeout: t.setTimeout, clearTimeout: t.clearTimeout,
+            setInterval: t.setInterval, clearInterval: t.clearInterval }, o));
+        v._watch = (s) => seen.push(s.field);
+        v.start();
+        v.stop();
+        return seen;
+    };
+    const noted = ['statusHighVoltageStorage', 'mainMenuMetadata', 'coverArt', 'statusFESDisplay', 'statusFESDriveDynamics',
+        'statusFESDriveStrategy', 'statusDrivingBehavior', 'statusECOState1'];
+    const usual = built({}), traced = built({ sendAcc() {} });
+    noted.forEach((f) => assert.ok(!usual.includes(f) && traced.includes(f), f));
+    ['statusCarSpeed2', 'highVoltageStorageInfoToExternal', 'statusPowerRelativHybrid', 'playerMetadata', 'statusFESVehicleDynamicSwitchHMI',
+        'statusTyrePressure'].forEach((f) => assert.ok(usual.includes(f), f));
+});
+
 test('VehicleData: the song from HmiMediaState\'s lines, the title from the phone\'s player while the artist matches; the cover noted in short', async () => {
     /* as an iX3 sent it with Tidal on CarPlay (its log, 2026-12-11) */
     const hmiValue = { sink: 'FRONT', menuEntry: '0', trackId: '0', uiType: 'TWO_LINES', firstLineText: 'Alek Human', firstLineType: 'ARTIST',
@@ -1047,7 +1066,7 @@ test('VehicleData: the song from HmiMediaState\'s lines, the title from the phon
     const sip = fakeSomeip({ [vd.MEDIA_STATE]: { fields: { playerMetadata: song, mainMenuMetadata: {}, coverArt: cover } },
         [vd.MEDIA_PLAYER]: { fields: { currentItemMetadata: player } } });
     let clock = 1000;
-    const v = new vd.VehicleData({ someip: sip, now: () => clock, log: { info: (m) => infos.push(m), warn() {} }, note: (l) => notes.push(l),
+    const v = new vd.VehicleData({ someip: sip, now: () => clock, log: { info: (m) => infos.push(m), warn() {} }, note: (l) => notes.push(l), sendAcc: () => {},
         setTimeout: t.setTimeout, clearTimeout: t.clearTimeout, setInterval: t.setInterval, clearInterval: t.clearInterval });
     v.start();
     await until('song read', () => v.reading('song'));

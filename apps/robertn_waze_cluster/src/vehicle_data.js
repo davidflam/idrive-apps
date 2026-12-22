@@ -908,7 +908,7 @@ const SIGNALS = [
         decode: hvChargeOf, read: true, logFirst: true, noteMs: HV_NOTE_MS, noteLen: 1000 },
     { iface: 'de.bmw.infotainment.lsc.LSCDataSink', instance: '1', field: 'statusHighVoltageStorage', reading: 'hvStorage',
         /* the unit has no getter for it, only the notifier: subscribed, never read */
-        decode: () => null, logFirst: true, noteMs: HV_NOTE_MS, noteLen: 1000 },
+        decode: () => null, traceOnly: true, logFirst: true, noteMs: HV_NOTE_MS, noteLen: 1000 },
     { iface: 'de.bmw.infotainment.drivingexcitement.Efficiencytainment2', instance: '1', field: 'statusPowerRelativHybrid',
         reading: 'power', decode: powerOf, read: true, logFirst: true, noteMs: NOTE_MS },
     { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusShowTimeDate', reading: 'clock',
@@ -918,9 +918,9 @@ const SIGNALS = [
     { iface: MEDIA_STATE, instance: 'HMI_CID', field: 'playerMetadata', reading: 'songHmi',
         decode: hmiSongOf, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: MEDIA_STATE, instance: 'HMI_CID', field: 'mainMenuMetadata', reading: 'songMenu',
-        decode: () => null, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 1000, shape: shapeOf },
+        decode: () => null, traceOnly: true, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: MEDIA_STATE, instance: 'HMI_CID', field: 'coverArt', reading: 'cover',
-        decode: () => null, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 600, shape: shapeOf },
+        decode: () => null, traceOnly: true, read: true, logFirst: true, noteMs: NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: MEDIA_STATE, instance: 'HMI_CID', field: 'trackProgress', reading: 'progressHmi',
         decode: progressOf, read: true, logFirst: true, noteMs: PROGRESS_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: MEDIA_PLAYER, instance: 'CarPlayMedia', field: 'currentItemTime', reading: 'progressCarPlay',
@@ -931,19 +931,19 @@ const SIGNALS = [
      * iX3's statusFESDriveStrategy names SPORT__S, Sport's engine setting,
      * in ECO PRO: 2026-12-12): noted only */
     { iface: FES, instance: '1', field: 'statusFESDisplay', reading: 'modeDisplay',
-        decode: () => null, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
+        decode: () => null, traceOnly: true, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: FES, instance: '1', field: 'statusFESDriveDynamics', reading: 'modeDynamics',
-        decode: () => null, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
+        decode: () => null, traceOnly: true, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: FES, instance: '1', field: 'statusFESDriveStrategy', reading: 'modeStrategy',
-        decode: () => null, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
+        decode: () => null, traceOnly: true, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
     /* the driving experience switch's position: the mode shown */
     { iface: FES, instance: '1', field: 'statusFESVehicleDynamicSwitchHMI', reading: 'modeSwitch',
         decode: driveModeOf, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
     /* the driving behaviour and ECO state: noted only, to learn their shape */
     { iface: EFFICIENCY, instance: '1', field: 'statusDrivingBehavior', reading: 'modeBehavior',
-        decode: () => null, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
+        decode: () => null, traceOnly: true, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: EFFICIENCY, instance: '1', field: 'statusECOState1', reading: 'modeEco',
-        decode: () => null, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
+        decode: () => null, traceOnly: true, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 600, shape: shapeOf },
     /* the driver assistance (ACC: its longitudinal guidance): the cruise
      * control's state and set speed (accOf); its mode and the speed XAD
      * shows noted only (subscribed to only, as the unit has them) */

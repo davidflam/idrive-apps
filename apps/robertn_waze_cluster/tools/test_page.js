@@ -351,12 +351,10 @@ async function main() {
     assert.deepStrictEqual(xmlIds('5').map(([id, type]) => `${id} ${type}`).sort(),
         Object.entries(perfPage.components).map(([id, d]) => `${id} ${d.type}`).sort(), 'application.xml and uiDescription agree on the Map performance page');
     assert.deepStrictEqual(xmlIds('5').map(([id, , w]) => `${perfPage.components[id].name} ${w || ''}`.trim()), ['wocPerfTitle',
-        'wocPerfHead0 LT_Label_Header_1Row', 'wocPerfAdaptive LT_CheckBox_1Row', 'wocPerfAdaptiveHint LT_Label_1Row',
-        'wocPerfProfile LT_Button_1Row', 'wocPerfProfileHint LT_Label_1Row', 'wocPerfScale LT_Button_1Row', 'wocPerfScaleHint LT_Label_1Row',
-        'wocPerfGpu LT_CheckBox_1Row', 'wocPerfGpuHint LT_Label_1Row',
+        'wocPerfProfile LT_Button_1Row', 'wocPerfProfileHint LT_Label_1Row',
         'wocPerfHead2 LT_Label_Header_1Row', 'wocPerfStats LT_CheckBox_1Row', 'wocPerfStatsHint LT_Label_1Row']);
     assert.deepStrictEqual(named(perfPage, 'wocPerfTitle').rows[0].Text, { value: 'SID_WOC_PERF', type: 'StringId' });
-    console.log('ok   the Map performance page: the adaptive resolution box, the profile and fixed resolution buttons, each with its hint line, under a header; the statistics box and its line under another; a child of the main page');
+    console.log('ok   the Map performance page: the frame rate button and its hint line; the statistics box and its line under a header; a child of the main page');
     console.log('ok   the Diagnostics page (step 1\'s test, step 2\'s parked selector, the last result) and the Result page (versions, features), ' +
         'children of the main page and of Diagnostics');
 
@@ -449,7 +447,7 @@ async function main() {
             'wocPanelTestG',
             'wocPanelTestH', 'wocPanelTestI', 'wocPanelTestJ', 'wocPanelTestK', 'wocPanelTestL', 'wocPanelTestM',
             'wocPanelTestN', 'wocPanelTestO', 'wocPanelTestP', 'wocPanelTestStop', 'wocPerf',
-            'wocPerfAdaptive', 'wocPerfGpu', 'wocPerfProfile', 'wocPerfScale', 'wocPerfStats', 'wocProfile', 'wocRestart', 'wocTurnCardShow'],
+            'wocPerfProfile', 'wocPerfStats', 'wocProfile', 'wocRestart', 'wocTurnCardShow'],
             'bound buttons and checkbox');
         assert.strictEqual(byName.wocRestart.visible, false, 'restart button hidden while the map shows');
         assert.strictEqual(rhmi.handles.size, 0, 'no QR PNG generated before the Logs page opens');
@@ -1368,7 +1366,8 @@ async function main() {
 
         /* ---- the Map performance page ---- */
         assert.strictEqual(byName.wocPerfStats.enabled, false, 'greyed while the render says nothing of them');
-        assert.strictEqual(byName.wocPerfScale.enabled, false, 'the resolution greyed while the render says nothing of it');
+        assert.strictEqual(byName.wocPerfProfile.enabled, false, 'the frame rate too');
+        assert.strictEqual(byName.wocPerfProfile.text, 'Map frame rate: —');
         render.perf = { stats: 0, scale: 100 };
         render._broadcast(render._status());
         byName.wocPerf.emit('action');
@@ -1380,82 +1379,32 @@ async function main() {
         assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'perf'), [{ cmd: 'perf', stats: '1' }], 'one perf command a press, the one box');
         assert.ok(!byName.wocPerfScroll && !byName.wocPerfBlocks && !byName.wocPerfHead1, 'no palette techniques on the page');
         console.log('ok   Map performance: Statistics one perf command, ticked as the render then says; no palette techniques');
-        assert.strictEqual(byName.wocPerfGpu.enabled, false, 'Reduce on the GPU greyed with a service before it');
-        render.perf.gpu = 0;
+        assert.ok(!byName.wocPerfGpu && !byName.wocPerfScale && !byName.wocPerfAdaptive, 'no smaller map on the page');
+        /* a press the HMI sends twice within 400 ms counts once */
+        Object.assign(render.perf, { adaptive: 0, gpu: 0, profile: 1, fixed_fps: 30 });
         render._broadcast(render._status());
-        await until('gpu offered, off', () => byName.wocPerfGpu.enabled === true && byName.wocPerfGpu.selected === false &&
-            byName.wocPerfGpu.text === 'Reduce on the GPU (experimental)' &&
-            byName.wocPerfGpuHint.text === 'Reduces the map on the GPU, not the processor; turns itself off if it fails');
-        await sleep(450);
-        byName.wocPerfGpu.emit('action');
-        await until('gpu on', () => byName.wocPerfGpu.selected === true);
-        /* the HMI may send one press twice: within 400 ms nothing, after it a press */
-        await sleep(300);
-        byName.wocPerfGpu.emit('action');
-        await sleep(50);
-        assert.strictEqual(render.received.filter((m) => m.cmd === 'perf' && m.gpu).length, 1, 'a press sent twice counts once');
-        assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'perf' && m.gpu), [{ cmd: 'perf', gpu: '1' }]);
-        /* the service turns it off itself: the box unticked, the hint says why */
-        render.perf.gpu = 0;
-        render.perfGpuFailed = 1;
-        render._broadcast(render._status());
-        await until('gpu failed', () => byName.wocPerfGpu.selected === false && byName.wocPerfGpu.enabled === true &&
-            byName.wocPerfGpuHint.text === 'Off: it failed in this car; press to try again');
-        render.perfGpuFailed = 0;
-        render._broadcast(render._status());
-        await until('gpu failure gone', () => byName.wocPerfGpuHint.text.startsWith('Reduces the map'));
-        console.log('ok   Reduce on the GPU: one perf command a press; turned off by the service, the hint says it failed');
-        assert.strictEqual(byName.wocPerfScale.text, 'Fixed resolution: 1x');
-        assert.strictEqual(byName.wocPerfScaleHint.text, '1x sharp · 1.25x · 1.5x · 2x lighter and smoother; press to change');
-        const scales = [];
-        for (const want of ['1.25x', '1.5x', '2x', '1x']) {
-            await sleep(450);
-            byName.wocPerfScale.emit('action');
-            await until(`resolution ${want}`, () => byName.wocPerfScale.text === `Fixed resolution: ${want}`);
-            scales.push(render.perf.scale);
-        }
-        assert.deepStrictEqual(scales, [125, 150, 200, 100], 'each press the next resolution, after 2x back to 1x');
-        assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'perf' && m.scale).map((m) => m.scale), ['125', '150', '200', '100']);
-        console.log('ok   Map resolution: each press one perf scale command, 1x, 1.25x, 1.5x, 2x and back, the button as the render then says');
-
-        assert.strictEqual(byName.wocPerfAdaptive.enabled, false, 'older service');
-        Object.assign(render.perf, { adaptive: 0, profile: 1, scale: 125 });
-        render._broadcast(render._status());
-        await until('balanced by default', () => byName.wocPerfAdaptive.enabled &&
-            byName.wocPerfProfile.text === 'Profile: Balanced · 25 fps · ≤ 1.5x');
-        assert.strictEqual(byName.wocPerfProfile.enabled, false);
-        assert.strictEqual(byName.wocPerfProfileHint.text, 'Only with adaptive resolution on');
-        Object.assign(render.perf, { fixed_fps: 30, scale: 100 });
-        render._broadcast(render._status());
-        await until('manual fps', () => byName.wocPerfProfile.enabled && byName.wocPerfProfile.text === 'Profile: 30 fps' &&
+        await until('30 fps', () => byName.wocPerfProfile.enabled && byName.wocPerfProfile.text === 'Map frame rate: 30 fps' &&
             byName.wocPerfProfileHint.text === '20 fps · 24 fps · 25 fps · 30 fps; press to change');
-        for (const rate of [20, 24, 25, 30, 20]) {
+        for (const rate of [20, 24, 25, 30]) {
             await sleep(450);
             byName.wocPerfProfile.emit('action');
-            await until('manual rate', () => byName.wocPerfProfile.text === `Profile: ${rate} fps`);
-            assert.strictEqual(render.perf.profile, 1);
-        }
-        for (const size of ['1.1x · 1744×648', '1.25x · 1536×576', '1.5x · 1280×480',
-            '1.75x · 1096×408', '2x · 960×360', '1x · 1920×720', '1.1x · 1744×648', '1.25x · 1536×576']) {
-            await sleep(450);
-            byName.wocPerfScale.emit('action');
-            await until(size, () => byName.wocPerfScale.text === `Fixed resolution: ${size}`);
-            assert.strictEqual(render.perf.fixed_fps, 20);
-        }
-        assert.strictEqual(byName.wocPerfAdaptive.text, 'Adaptive resolution');
-        byName.wocPerfAdaptive.emit('action');
-        await until('adaptive', () => byName.wocPerfProfile.enabled && !byName.wocPerfScale.enabled && byName.wocPerfScaleHint.visible &&
-            byName.wocPerfScaleHint.text === 'Only with adaptive resolution off' &&
-            byName.wocPerfProfileHint.text === 'Quality · Balanced · Performance; press to change');
-        for (const want of ['Performance', 'Quality', 'Balanced']) {
-            await sleep(450);
             byName.wocPerfProfile.emit('action');
-            await until(want, () => byName.wocPerfProfile.text.includes(want));
+            await until(`${rate} fps`, () => byName.wocPerfProfile.text === `Map frame rate: ${rate} fps`);
         }
-        byName.wocPerfAdaptive.emit('action');
-        await until('restore manual scale', () => byName.wocPerfProfile.text === 'Profile: 20 fps' && byName.wocPerfScale.enabled && byName.wocPerfScaleHint.visible &&
-            byName.wocPerfScale.text === 'Fixed resolution: 1.25x · 1536×576' && byName.wocPerfScaleHint.text.includes('1.75x'));
-        console.log('ok   adaptive resolution: adaptive profiles unchanged, fixed 20/24/25/30 fps cycle and manual scale restored');
+        assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'perf').slice(1),
+            ['20', '24', '25', '30'].map((r) => ({ cmd: 'perf', fixed_fps: r })), 'at the native resolution nothing else is sent');
+        /* a smaller map an earlier app left: back to the native one, asked once */
+        Object.assign(render.perf, { adaptive: 1, gpu: 1, scale: 125 });
+        render._broadcast(render._status());
+        await until('native again', () => render.perf.adaptive === 0 && render.perf.gpu === 0 && render.perf.scale === 100);
+        assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'perf').slice(5), [{ cmd: 'perf', adaptive: '0', gpu: '0', scale: '100' }]);
+        render.perf.scale = 150;
+        render._broadcast(render._status());
+        await sleep(100);
+        assert.strictEqual(render.received.filter((m) => m.cmd === 'perf').length, 6, 'once a connection');
+        render.perf.scale = 100;
+        render._broadcast(render._status());
+        console.log('ok   Map performance: 20/24/25/30 fps, one command a press; the map always in its native resolution');
 
         /* the display language: every row in its words, English for a word it lacks */
         assert.deepStrictEqual(hmiContexts, ['de.bmw.infotainment.hmi.hmicontext.HMIContext HMI_CID'], 'HMIContext HMI_CID followed');
@@ -1479,8 +1428,6 @@ async function main() {
         assert.strictEqual(preview['0:Description'], 'Nur auf der Windschutzscheibe anzeigen.');
         assert.strictEqual(byName.wocCpColours.cells['1:ItemSelectionText'], 'Hell');
         assert.strictEqual(byName.wocMap.text, before[2], 'a word German lacks: its English');
-        assert.strictEqual(byName.wocPerfScaleHint.text, '1x · 1,1x · 1,25x · 1,5x · 1,75x · 2x',
-            'the resolutions with German\'s decimal comma');
         assert.strictEqual(byName.wocTurnCard.cells.HeaderText, 'Turn card', 'a word German lacks: its English');
         displayLanguage('ENGLISCH__US');
         await until('English again', () => byName.wocEnable.text === 'Patch' && byName.wocHeadGeneral.text === 'General' &&

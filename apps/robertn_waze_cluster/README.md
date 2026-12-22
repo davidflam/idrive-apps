@@ -393,30 +393,14 @@ blocks: the 64-colour palette and its techniques (smart scrolling, smooth
 motion, less detail at the sides) cost the head unit more CPU and are no
 longer offered.
 
-- **Adaptive resolution:** the map service sends the map smaller while
-  the upload is too busy for the profile's frame rate, and sharper again
-  once it has been light for a while (at least 30 s after the last
-  change, longer each time it had to step straight back). A still map
-  never changes it. Off until ticked.
-- **Profile** cycles through Quality (20 fps, up to 1.25x smaller),
-  Balanced (25 fps, 1.5x) and Performance (30 fps, 2x) in adaptive mode.
-  With adaptation off, the same button selects a separate 20, 25 or
-  30 fps limit (default 30). Switching modes preserves both choices.
-- **Fixed resolution** uses the same six sizes as the adaptive controller.
-  On a 1920×720 panel these are 1x (native), 1.1x (1744×648),
-  1.25x (1536×576), 1.5x (1280×480), 1.75x (1096×408) and 2x (960×360).
-  At 1x no resize runs. The renderer still sends compact map updates
-  when Smoother map is on. Older services keep their four size choices.
-  For native detail, try fixed 1x at 20 fps with Smoother map on.
-  On a 1920×720 panel the renderer can briefly defer subtle changes
-  at the sides when bandwidth is tight. The centre keeps its usual
+The map is always sent in its native resolution, 1920×720 on the whole
+cluster. The smaller resolutions, the adaptive one and the reduction on the
+GPU are no longer offered; one that an earlier version left on is undone.
+
+- **Map frame rate** goes through 20, 24, 25 and 30 fps at most
+  (default 30). On a 1920×720 panel the renderer can briefly defer subtle
+  changes at the sides when bandwidth is tight. The centre keeps its usual
   sensitivity to changes.
-- **Reduce on the GPU (experimental):** the smaller map (Adaptive
-  resolution, or a Fixed resolution above 1x) is made by the head unit's
-  GPU instead of its processor, while the HUD map is off. Off until
-  ticked. Not yet tried on every car, so the map service turns it off by
-  itself if the GPU refuses the size or the service stops while trying it;
-  the line under it then says it failed, until ticked again.
 - **Stats for nerds in the bottom band:** the map's updates a second and
   KB an update (`9,8 fps  214 KB/quadro`) under the song.
 

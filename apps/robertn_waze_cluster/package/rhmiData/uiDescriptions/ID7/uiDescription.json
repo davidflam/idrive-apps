@@ -2514,54 +2514,6 @@
             }
           ]
         },
-        "242": {
-          "type": "checkBox",
-          "name": "wocPerfGpu",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Reduce on the GPU (experimental)",
-                "type": "Text"
-              },
-              "eParam_RowSelected": {
-                "value": false,
-                "type": "Bool"
-              }
-            }
-          ]
-        },
-        "243": {
-          "type": "label",
-          "name": "wocPerfGpuHint",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "",
-                "type": "Text"
-              }
-            }
-          ]
-        },
         "244": {
           "type": "label",
           "name": "wocPerfProfileHint",
@@ -2654,120 +2606,6 @@
             }
           ]
         },
-        "248": {
-          "type": "label",
-          "name": "wocPerfHead0",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Map resolution",
-                "type": "Text"
-              }
-            }
-          ]
-        },
-        "249": {
-          "type": "button",
-          "name": "wocPerfScale",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Map resolution",
-                "type": "Text"
-              }
-            }
-          ]
-        },
-        "250": {
-          "type": "label",
-          "name": "wocPerfScaleHint",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "",
-                "type": "Text"
-              }
-            }
-          ]
-        },
-        "251": {
-          "type": "checkBox",
-          "name": "wocPerfAdaptive",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "Adaptive resolution (experimental)",
-                "type": "Text"
-              },
-              "eParam_RowSelected": {
-                "value": false,
-                "type": "Bool"
-              }
-            }
-          ]
-        },
-        "252": {
-          "type": "label",
-          "name": "wocPerfAdaptiveHint",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "",
-                "type": "Text"
-              }
-            }
-          ]
-        },
         "253": {
           "type": "button",
           "name": "wocPerfProfile",
@@ -2784,7 +2622,7 @@
           "rows": [
             {
               "Text": {
-                "value": "Profile",
+                "value": "Map frame rate",
                 "type": "Text"
               }
             }
