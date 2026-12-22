@@ -22,7 +22,7 @@
  *                  {"cmd":"hud","hud_keep_shown":"0"|"1"}  kept shown over BMW's pop-ups, or not
  *                  {"cmd":"guide","hide":0|1}  BMW's turn box hidden or not (guide_setting.h)
  *                  {"cmd":"turn_card_size","pct":75..150}  steps of 5; status turn_card_size_pct
- *                  {"cmd":"turn_card","mode":"off"|"bottom"|"top"|"phone"}  the turn card (turn_card_setting.h)
+ *                  {"cmd":"turn_card","mode":"off"|"bottom"|"top"|"band"|"phone"}  the turn card (turn_card_setting.h)
  *                  {"cmd":"maneuver","kind":...,"distance":...,"road":...,"exit":...,"if_idle":1}  what the card shows
  *                  (turn_card.h's kinds; "exit": a roundabout's, in degrees; "if_idle": only while
  *                  the navigation does not guide, card_choice.h); kind "none": nothing
@@ -39,7 +39,7 @@
  *   tool -> owner  {"ev":"status",...,"hide_bmw_guidance":0|1,"guide_disabled":0|1,
  *                   "cluster":0|1,"hud":0|1,"hud_state":"off"|"disabled"|"idle"|"starting"|"showing"|...,
  *                   "hud_width_pct":...,"hud_x":...,"hud_y":...,"hud_keep_shown":0|1,
- *                   "turn_card":"off"|"bottom"|"top"|"phone","always_packed":0|1,
+ *                   "turn_card":"off"|"bottom"|"top"|"band"|"phone","always_packed":0|1,
  *                   "perf_stats":0|1,
  *                   "perf_adaptive":0|1,"perf_profile":0|1|2,"perf_effective_scale":...,
  *                   "perf_fixed_fps":20|24|25|30,"perf_scale":100|110|125|150|175|200,"perf_gpu":0|1,"perf_gpu_failed":0|1 (gpu turned off by

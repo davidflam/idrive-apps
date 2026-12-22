@@ -872,6 +872,26 @@ int main()
         ok("the app's off", s.set("off") && s.mode() == TurnCardSetting::Off);
     }
     ok("after a restart: off, over the configuration's top", TurnCardSetting("top", path).mode() == TurnCardSetting::Off);
+    {
+        TurnCardSetting s("top", path);
+        ok("the app's band", s.set("band") && s.mode() == TurnCardSetting::Band && std::string(s.name()) == "band");
+        std::ifstream f(path);
+        std::string first;
+        ok("band: an earlier version reads bottom", std::getline(f, first) && first == "turn_card = bottom");
+    }
+    ok("after a restart: still band", TurnCardSetting("top", path).mode() == TurnCardSetting::Band);
+    {
+        TurnCardSetting s("top", path);
+        s.set_projection(false, true);
+        ok("band survives the phone's card", s.set("phone") && s.phone());
+    }
+    {
+        TurnCardSetting s("top", path);
+        s.set_projection(false, true);
+        ok("the phone's card gone: band again", s.phone() && s.set_projection(false, false) && s.mode() == TurnCardSetting::Band);
+        ok("from band to top", s.set("top") && TurnCardSetting("off", path).mode() == TurnCardSetting::Top);
+    }
+    ok("the configuration's band", TurnCardSetting("band", path + ".none").mode() == TurnCardSetting::Band);
     std::ofstream(path) << "turn_card = sideways\n";
     ok("a saved value that is none of them: off", TurnCardSetting("top", path).mode() == TurnCardSetting::Off);
     std::ofstream(path) << "garbage\n";

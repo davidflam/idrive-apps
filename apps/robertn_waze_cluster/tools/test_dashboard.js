@@ -25,7 +25,8 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const vd = require('../src/vehicle_data.js');
-const { nerdText, NERD_W, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, LABEL, MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_BAR, SONG_RIGHT, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, COVER, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, powerLevel, chargeColor, AMBER, RED, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
+const { panelWords, WORDS, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP_X, TRIP_RIGHT, TRIP_WORD_GAP, TRIP_GAP, ENERGY_ICON,
+    PEAK_HOLD_MS, PEAK_FADE_MS, nerdText, NERD_W, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, LABEL, MODE, MODE_COLORS, odometerText, ODO_MID, ODO_LABEL_Y, ODO_LABEL_H, SONG_BAR, SONG_RIGHT, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R, SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth, Dashboard, ITEMS, COVER, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, powerLevel, chargeColor, AMBER, RED, BIG_CHARS, speedText, gearText, temperatureText, rangeText, batteryText, clockText, powerText, powerRegen, powerKw, consumptionText, decimalMark, POWER_DRIVE_KW, POWER_REGEN_KW, stageOf, REGEN } =
     require('../src/dashboard.js');
 const { glyphs, interGlyphs, CHARS } = require('../src/dash_font.js');
 const { Font } = require('../src/cluster_render_text.js');
@@ -230,11 +231,12 @@ test('power: the eDRIVE needle as one share, in kW as the iX3 gives at most, rec
     assert.strictEqual(powerKw({ value: 0 }), 0);
     assert.strictEqual(powerKw(null), null);
     assert.strictEqual(powerKw({ value: NaN }), null);
-    assert.strictEqual(powerText({ value: 40 }), '84,0 kW');
-    assert.strictEqual(powerText({ value: -30 }), '-40,2 kW');
-    assert.strictEqual(powerText({ value: -30 }, null, '.'), '-40.2 kW', 'the decimal point in a language that writes one');
-    assert.strictEqual(powerText({ value: 0 }), '0,0 kW');
-    assert.strictEqual(powerText(null, { value: -0.04 }), '0,0 kW', 'no minus on a zero');
+    assert.strictEqual(powerText({ value: 40 }), '84 kW');
+    assert.strictEqual(powerText({ value: -30 }), '-40 kW');
+    assert.strictEqual(powerText(null, { value: 34.6 }), '35 kW', 'whole kW');
+    assert.strictEqual(powerText({ value: 0 }), '0 kW');
+    assert.strictEqual(powerText(null, { value: -0.4 }), '0 kW', 'no minus on a zero');
+    assert.ok(!powerRegen(null, { value: -0.4 }) && powerRegen(null, { value: -0.6 }), 'green with the minus');
     assert.strictEqual(powerText(null), ' ', 'a car without the needle: nothing');
     assert.ok(powerRegen({ value: -18 }) && !powerRegen({ value: 35 }) && !powerRegen({ value: 0 }) && !powerRegen(null));
     const it = ITEMS.find((i) => i.key === 'power');
@@ -307,6 +309,180 @@ test('consumption: this drive\'s average from eDrive\'s power over the distance,
         v.poll(true);
     }
     assert.strictEqual(v.reading('consumption').value, 50, "this drive's from eDrive");
+});
+
+test('trip: the distance needs only the speed; the recovered energy only while moving, none without a power reading', () => {
+    const t = new vd.TripEnergy();
+    let now = 0;
+    for (let i = 0; i <= 200; i++, now += 500) t.add(null, 36, now);
+    assert.ok(Math.abs(t.driven - 1) < 1e-9);
+    assert.strictEqual(t.back, null, 'no power reading: none, not zero');
+    now += 60000;
+    for (let i = 0; i <= 100; i++, now += 500) t.add(-36, 36, now);
+    assert.ok(Math.abs(t.driven - 1.5) < 1e-9, 'nothing over the gap');
+    assert.ok(Math.abs(t.back - 0.5) < 1e-9);
+    for (let i = 0; i <= 100; i++, now += 500) t.add(18, 36, now);
+    const back = t.back;
+    assert.ok(back >= 0.5 && back < 0.51, 'driving takes nothing from it');
+    for (let i = 0; i <= 100; i++, now += 500) t.add(-11, 0, now);
+    assert.strictEqual(t.back, back, 'charging from a cable is not recovered');
+    let clock = 0;
+    const v = new vd.VehicleData({ someip: fakeSomeip({}), now: () => clock });
+    assert.strictEqual(v.reading('tripKm').value, 0);
+    assert.strictEqual(v.reading('recovered'), null);
+    for (let i = 0; i <= 200; i++, clock += 500) {
+        v._put(vd.SIGNALS.find((s) => s.reading === 'speed'), { speedVehicleCentreOfGravity: 36 * 64 });
+        v.poll(false);
+    }
+    assert.ok(Math.abs(v.reading('tripKm').value - 1) < 1e-9);
+});
+
+test('tyres: 0.1 of the car\'s unit, the unit sent or told from the values, low against the target, stale after ten minutes', () => {
+    const sent = (a, b, c, d, p) => ({ [p + 'FLH']: a, [p + 'FRH']: b, [p + 'RLH']: c, [p + 'RRH']: d });
+    const actual = (...x) => vd.tyresOf(sent(...x, 'actualValuePressureTyre'), 'actualValuePressureTyre');
+    assert.strictEqual(actual(27, 27, 29, 65535), '27/27/29/');
+    [null, {}, sent(65535, 65532, 0, 'x', 'actualValuePressureTyre')].forEach((v) =>
+        assert.strictEqual(vd.tyresOf(v, 'actualValuePressureTyre'), null));
+    assert.deepStrictEqual([1, 'KPA', 3, 9, 'toString'].map((u) => vd.tyreUnitOf({ unitOfMeasurementAirPressure: u })), ['bar', 'kPa', 'psi', null, null]);
+    const bar = vd.tyresShown('27/25/24/', '29/29/29/29', null);
+    assert.strictEqual(bar.unit, 'bar');
+    assert.deepStrictEqual(bar.wheels, [{ p: 2.7, low: 0 }, { p: 2.5, low: 1 }, { p: 2.4, low: 2 }, { p: null, low: 0 }]);
+    assert.strictEqual(vd.tyresShown('390/390/420/420', null, null).unit, 'psi');
+    assert.strictEqual(vd.tyresShown('2700/2700/2900/2900', null, null).unit, 'kPa');
+    assert.ok(vd.tyresShown('390/390/420/420', null, null).wheels.every((w) => w.low === 0), 'no target: never low');
+    assert.strictEqual(vd.tyresShown('900/900/900/900', null, 'bar'), null, 'nothing a tyre can have');
+    assert.deepStrictEqual([tyreText({ p: 2.7 }, 'bar', ','), tyreText({ p: 39.4 }, 'psi', ','), tyreText({ p: 270 }, 'kPa', '.'), tyreText({ p: null }, 'bar', ',')],
+        ['2,7', '39', '270', '--']);
+    let now = 0;
+    const v = new vd.VehicleData({ someip: fakeSomeip({}), now: () => now });
+    assert.strictEqual(v.reading('tyres'), null);
+    const put = (reading, value) => v._put(vd.SIGNALS.find((s) => s.reading === reading), value);
+    put('tyrePressure', sent(27, 27, 29, 29, 'actualValuePressureTyre'));
+    put('tyreTarget', sent(29, 29, 29, 29, 'targetPressureTyre'));
+    put('tyreUnit', { unitOfMeasurementAirPressure: 1 });
+    assert.deepStrictEqual(v.reading('tyres').value.wheels.map((w) => w.p), [2.7, 2.7, 2.9, 2.9]);
+    now += vd.TYRE_STALE_MS + 1;
+    assert.strictEqual(v.reading('tyres'), null, 'stale');
+});
+
+/* A dashboard on the stepped panel, shown, its clock moved by step(). */
+function steppedRig(over) {
+    const cr = new FakeCr(), vehicle = fakeVehicle(), timers = fakeTimers();
+    cr.font = () => 1000;
+    let now = 1000, lang = 'pt-BR';
+    vehicle.r = { speed: { value: 60 }, powerKw: { value: 0 } };
+    const control = { connectedRender: () => true, renderStatus: { target: 'panel', state: 'showing', panel_layout: 'full' },
+        holdRender() {}, sendDash() {} };
+    const d = new Dashboard(Object.assign({ control, vehicle, makeRender: () => cr, makeText: fakeText, cover: fakeCover(), now: () => now,
+        language: () => lang, setInterval: timers.setInterval, clearInterval: timers.clearInterval }, over));
+    d.start();
+    cr.showAll();
+    d.tick();
+    return { cr, vehicle, d, control, at: (t) => cr.layers[t.ref], language: (l) => { lang = l; },
+        step(ms) { now += ms; d.tick(); } };
+}
+
+test('stepped band: the trip and the odometer on the left with their words, the centre free, the stats in their place', () => {
+    const r = steppedRig(), { d, vehicle } = r, w = d._way;
+    assert.ok(d.live);
+    vehicle.r.tripKm = { value: 24.64 };
+    vehicle.r.odometer = { value: 5109 };
+    r.step(500);
+    const shown = () => [w.trip.number, w.trip.word, w.total.number, w.total.word].map(r.at);
+    assert.deepStrictEqual(shown().map((l) => l.text), ['24,6 km', 'viagem', '5.109 km', 'total']);
+    assert.ok(shown().every((l) => l.visible));
+    /* the longest each language can show, each clear of the next and of the belt warning */
+    vehicle.r.tripKm.value = 1234;
+    vehicle.r.odometer.value = 299999;
+    for (const lang of Object.keys(WORDS)) {
+        r.language(lang);
+        r.step(500);
+        const ls = shown(), fonts = [d._fonts.small, w.font, d._fonts.small, w.font];
+        ls.forEach((l, i) => {
+            const end = l.x + fonts[i].measure(l.text, l.h, 0).width;
+            assert.ok(l.x >= TRIP_X && end <= (i < 3 ? ls[i + 1].x - TRIP_WORD_GAP + 1 : TRIP_RIGHT), `${lang}: ${l.text} ends at ${end}`);
+            assert.ok(end <= l.x + l.w && l.x + l.w <= TRIP_RIGHT, `${lang}: ${l.text} its layer ${l.x} ${l.w}`);
+        });
+        panelWords(lang).forEach((word) => Array.from(word).forEach((c) =>
+            assert.ok(interGlyphs('TEXT').glyphs.some((g) => g.char === c), `the text font lacks ${c}`)));
+        assert.ok(w.font.measure(panelWords(lang)[2], RECOVERED_LABEL.h, 0).width <= RECOVERED_LABEL.w, lang);
+    }
+    assert.deepStrictEqual([panelWords('ja'), panelWords(null), panelWords('pt-PT')], [WORDS.en, WORDS.en, WORDS.pt]);
+    /* the middle, where the turn card goes: only its black strip */
+    assert.deepStrictEqual(Object.values(r.cr.layers).filter((l) => l.visible && l.y >= 646 && l.x + l.w > 680 && l.x < 1196 && l.y >= 658)
+        .map((l) => [l.kind, l.z]), [['effect', 0]]);
+    Object.assign(r.control.renderStatus, { perf_stats: 1, map_fps: '30.0', map_kb: 1013 });
+    r.step(500);
+    assert.ok(shown().every((l) => !l.visible) && r.at(d._nerd.text).visible);
+    assert.ok(r.at(d._nerd.text).x >= TRIP_X && r.at(d._nerd.text).x + NERD_W <= TRIP_RIGHT);
+    delete vehicle.r.odometer;
+    r.control.renderStatus.perf_stats = 0;
+    r.step(500);
+    assert.deepStrictEqual(shown().map((l) => l.visible), [true, true, false, false], 'no odometer: the trip alone');
+    d.stop();
+});
+
+test('stepped panel: the recovered energy; the tyres in its place as they first come and while one is low', () => {
+    const r = steppedRig(), { d, vehicle } = r, e = d._energy;
+    const back = () => [e.number, e.word].map((t) => r.at(t).visible), tyres = () => e.tyres.map((t) => r.at(t).visible).concat(r.cr.layers[e.car].visible);
+    const all = (list, v) => list.every((x) => x === v);
+    assert.ok(all(back(), false) && all(tyres(), false), 'no reading: neither');
+    vehicle.r.recovered = { value: 1.84 };
+    r.step(500);
+    assert.ok(all(back(), true));
+    assert.deepStrictEqual([r.at(e.number).text, r.at(e.word).text], ['1,8 kWh', 'recuperados']);
+    assert.ok(d._fonts.small.measure('99,9 kWh', RECOVERED.h, 0).width <= RECOVERED.w);
+    const wheel = (p, low) => ({ p, low: low || 0 });
+    vehicle.r.tyres = { value: { unit: 'bar', wheels: [wheel(2.7), wheel(2.7), wheel(2.9), wheel(2.9)] } };
+    r.step(500);
+    assert.ok(all(back(), false) && all(tyres(), true), 'the first pressures');
+    assert.deepStrictEqual(e.tyres.map((t) => r.at(t).text), ['2,7', '2,7', '2,9', '2,9']);
+    r.step(TYRE_INTRO_MS - 1);
+    assert.ok(all(tyres(), true));
+    r.step(1);
+    assert.ok(all(back(), true) && all(tyres(), false), 'then the energy again');
+    vehicle.r.tyres = { value: { unit: 'bar', wheels: [wheel(2.7), wheel(2.5, 1), wheel(2.9), wheel(2.2, 2)] } };
+    r.step(500);
+    assert.ok(all(tyres(), true));
+    assert.deepStrictEqual(e.tyres.map((t) => r.at(t).color), [[1, 1, 1, 1], AMBER, [1, 1, 1, 1], RED]);
+    assert.deepStrictEqual(r.cr.layers[e.car].uniforms.u_low, [0, 1, 0, 2]);
+    r.step(60000);
+    assert.ok(all(tyres(), true), 'as long as one is low');
+    vehicle.r.tyres = null;
+    r.step(500);
+    assert.ok(all(back(), true) && all(tyres(), false));
+    assert.ok(d.live, 'none of them needed for the panel');
+    assert.ok(e.tyres.concat(e.number, e.word).every((t) => !d._required.includes(t.ref)));
+    d.stop();
+});
+
+test('stepped panel: the arc marks the latest peaks, then they fade', () => {
+    const r = steppedRig(), { d, vehicle } = r;
+    const peak = () => (r.cr.layers[d._bars.power].uniforms.u_peak || [0, 0, 0, 0]);
+    const settle = (kw) => { vehicle.r.powerKw = { value: kw }; for (let i = 0; i < 4; i++) r.step(100); };
+    settle(4);
+    assert.deepStrictEqual(peak(), [0, 0, 0, 0], 'too little to mark');
+    settle(80);
+    assert.deepStrictEqual(peak(), [powerLevel(80), 1, 0, 0]);
+    settle(20);
+    assert.deepStrictEqual(peak(), [powerLevel(80), 1, 0, 0], 'stays at the most');
+    settle(-60);
+    assert.deepStrictEqual(peak(), [powerLevel(80), 1, powerLevel(-60), 1]);
+    settle(0);
+    r.step(PEAK_HOLD_MS - 1600 + PEAK_FADE_MS / 2);
+    assert.ok(peak()[1] > 0 && peak()[1] < 1 && peak()[3] >= peak()[1], JSON.stringify(peak()));
+    r.step(PEAK_FADE_MS + 400);
+    assert.deepStrictEqual(peak(), [0, 0, 0, 0]);
+    settle(30);
+    vehicle.r.powerKw = null;
+    r.step(100);
+    assert.deepStrictEqual(peak(), [0, 0, 0, 0], 'no reading: none');
+    let sent = 0;
+    const uniform = r.cr.uniform;
+    r.cr.uniform = function (ref, name, v) { sent += name === 'u_peak'; return uniform.call(this, ref, name, v); };
+    settle(3);
+    assert.strictEqual(sent, 0, 'sent only when it changes');
+    d.stop();
 });
 
 test('notes: throttle before shaping but keep decoding on every sample', () => {
@@ -438,9 +614,16 @@ test('the Minimalist layout stays inside the panel and keeps the map corridor op
     assert.ok(ITEMS.every((item) => inside(item.rect)) && inside(BAND));
     assert.ok(['speed', 'speedUnit'].every((key) => at(key).x + at(key).w <= SIDE_W));
     assert.ok(['power', 'powerUnit', 'stage'].every((key) => at(key).x >= 1920 - SIDE_W));
-    assert.ok(['range', 'battery', 'consumption', 'consumptionUnit', 'date', 'clock', 'temperature']
-        .every((key) => at(key).y >= BAND.y));
-    assert.ok(at('consumptionUnit').x + at('consumptionUnit').w <= 588, 'trip average clears the belt warning');
+    assert.ok(['date', 'clock', 'temperature'].every((key) => at(key).y >= BAND.y));
+    const energy = ['battery', 'range', 'consumption', 'consumptionUnit'].map(at).concat(ENERGY_ICON, RECOVERED, RECOVERED_LABEL, TYRES, TYRE_CAR);
+    /* under the gear, over the band, left of the arc's end */
+    energy.forEach((r) => {
+        assert.ok(r.y >= at('stage').y + at('stage').h && r.y + r.h <= 646, JSON.stringify(r));
+        assert.ok(r.x >= 1920 - SIDE_W && r.x + r.w <= 1920 - 160, JSON.stringify(r));
+    });
+    const apart = (a, b) => a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+    [energy.slice(0, 7), energy.slice(0, 5).concat(TYRES, TYRE_CAR)].forEach((set) =>
+        set.forEach((a, i) => set.slice(i + 1).forEach((b) => assert.ok(apart(a, b), JSON.stringify([a, b])))));
     assert.ok(at('clock').x >= 1457 && at('clock').x + at('clock').w < at('temperature').x,
         'date and time clear the native gear and temperature');
     assert.strictEqual(at('speed').h, 178);
@@ -448,7 +631,7 @@ test('the Minimalist layout stays inside the panel and keeps the map corridor op
     assert.strictEqual(ITEMS.find((item) => item.key === 'stage').rect.x, 1560);
     const small = Font.fromGlyphs(interGlyphs('SMALL').line, interGlyphs('SMALL').glyphs);
     const big = Font.fromGlyphs(interGlyphs('BIG').line, interGlyphs('BIG').glyphs);
-    const samples = { speed: '250', speedUnit: 'km/h', power: '-134,0', powerUnit: 'kW', range: '999 km',
+    const samples = { speed: '250', speedUnit: 'km/h', power: '-134', powerUnit: 'kW', range: '999 km',
         battery: '100 %', consumption: '99,9', consumptionUnit: CONS_UNIT, date: '31/12/2026',
         clock: '23:59', temperature: '-40 °C', stage: 'B' };
     for (const item of ITEMS) {
@@ -546,6 +729,8 @@ test('VehicleData: readings from the car, none for no value; a missing service t
         [vd.TRAFFIC_SIGNS]: { fields: { displayDriverAssistanceLongitudinal: {} } },
         [vd.MILEAGE_SUPREME]: { fields: { mileageSupreme: odo } },
         [vd.SECURE_MILEAGE]: { fields: { mileage: {} } },
+        'de.bmw.infotainment.vehicle.TPMS': { fields: { statusTyrePressure: {}, statusTargetTyrePressure: {} } },
+        'de.bmw.infotainment.vehicle.Vehicle': { fields: { statusNewCurrentUnitsStatusExt: {} } },
         'de.bmw.infotainment.misc.MDrive': { fields: { dataDisplayGearbox: gearDisplay } }
     };
     const t = fakeTimers();
@@ -1237,7 +1422,7 @@ test('stepped panel: first heartbeat, card readings, native openings and an old 
         assert.ok(d._layout.sides.every((side) => side.h === 646 && !side.fs.includes('vec2 core')));
         assert.strictEqual(d.setPanelTest('E'), 'off');
         assert.ok(d.canSceneTest('O'));
-        assert.ok(!d._mode && d._odo && d._weekday);
+        assert.ok(!d._mode && !d._odo && d._way && d._energy && d._weekday);
         assert.strictEqual(first.layers[d._texts.range.ref].text, '147 km');
         assert.strictEqual(first.layers[d._texts.battery.ref].text, '42 %');
         const gear = first.layers[d._texts.stage.ref], kw = first.layers[d._texts.powerUnit.ref];
@@ -1255,11 +1440,10 @@ test('stepped panel: first heartbeat, card readings, native openings and an old 
         const bar = first.layers[d._bars.range];
         const [consumption, unit] = ['consumption', 'consumptionUnit'].map((key) => first.layers[d._texts[key].ref]);
         assert.ok(power.x >= 1370 && power.y + power.h <= 646, 'power stays in the right instrument');
-        const row = [bar, battery, range, consumption, unit];
-        assert.ok(row.every((r, i) => r.y >= 662 && r.y + r.h <= 720 && r.x + r.w <= (i + 1 < row.length ? row[i + 1].x : 588)),
-            'charge, range and trip average share the band without touching the belt warning');
-        assert.strictEqual(range.y, consumption.y);
-        assert.strictEqual(battery.y, consumption.y);
+        assert.ok([bar, battery, range, consumption, unit].every((r) => r.y >= gear.y + gear.h && r.y + r.h <= 646),
+            'the energy under the gear, over the band');
+        assert.ok(bar.x + bar.w <= battery.x && battery.x + battery.w <= range.x && range.y === battery.y);
+        assert.ok(consumption.y >= battery.y + battery.h && consumption.x + consumption.w <= unit.x);
         assert.deepStrictEqual(bar.uniforms.u_level, [0.42]);
         assert.ok(first.layers[d._texts.consumption.ref].visible);
         for (const layer of Object.values(first.layers).filter((l) => l.y + l.h > 662)) {
@@ -1687,7 +1871,7 @@ test('dashboard: intermediate power refresh changes kW, colour and bar only whil
     vehicle.r.powerKw.value = -25;
     vehicle.r.consumption.value = 19;
     timer.fn();
-    assert.strictEqual(text('power').text, '0,0', 'pass through zero before regeneration');
+    assert.strictEqual(text('power').text, '0', 'pass through zero before regeneration');
     assert.strictEqual(text('powerUnit').text, 'kW');
     assert.notDeepStrictEqual(text('power').color, REGEN);
     assert.deepStrictEqual(cr.layers[d._bars.power].uniforms.u_level, [powerLevel(0)]);
@@ -1696,7 +1880,7 @@ test('dashboard: intermediate power refresh changes kW, colour and bar only whil
     for (const [kw, shown] of [[-25, -15], [-25, -25], [-24.2, -24.8]]) {
         vehicle.r.powerKw.value = kw;
         timer.fn();
-        assert.strictEqual(text('power').text, shown.toFixed(1).replace('.', ','));
+        assert.strictEqual(text('power').text, String(Math.round(shown)));
         assert.deepStrictEqual(text('power').color, REGEN);
         assert.deepStrictEqual(cr.layers[d._bars.power].uniforms.u_level, [powerLevel(shown)]);
     }
@@ -1708,7 +1892,7 @@ test('dashboard: intermediate power refresh changes kW, colour and bar only whil
     delete vehicle.r.powerKw;
     vehicle.r.power = { value: 40 };
     timer.fn();
-    assert.strictEqual(text('power').text, '84,0', 'needle fallback');
+    assert.strictEqual(text('power').text, '84', 'needle fallback');
     assert.deepStrictEqual([full, power, live], [2, 5, 1]);
     let updates = 0;
     const set = d._texts.power.set;
@@ -1740,13 +1924,13 @@ test('dashboard: smooth power uses one bar animation, settles and resets on gaps
         d.tick();
         return cr.layers[d._texts.power.ref].text;
     };
-    assert.strictEqual(sample(0), '0.0');
+    assert.strictEqual(sample(0), '0');
     const bar = d._bars.power;
     assert.strictEqual(moves.length, 0, 'first sample has no invented starting point');
-    assert.strictEqual(sample(40), '10.0');
+    assert.strictEqual(sample(40), '10');
     assert.strictEqual(vehicle.r.powerKw.value, 40, 'display filter leaves the vehicle reading alone');
-    assert.strictEqual(sample(40), '30.0');
-    assert.strictEqual(sample(40), '40.0');
+    assert.strictEqual(sample(40), '30');
+    assert.strictEqual(sample(40), '40');
     assert.strictEqual(moves.length, 3);
     [10, 30, 40].forEach((end, i) => {
         const { ref, opts } = moves[i];
@@ -1756,32 +1940,32 @@ test('dashboard: smooth power uses one bar animation, settles and resets on gaps
         assert.deepStrictEqual(opts.keys, [[0, powerLevel([0, 10, 30][i])], [100, powerLevel(end)]]);
         if (i) assert.strictEqual(opts.anim, 7, 'replace the same animation');
     });
-    assert.strictEqual(sample(40), '40.0');
+    assert.strictEqual(sample(40), '40');
     assert.strictEqual(moves.length, 3, 'no animation for steady power');
-    assert.strictEqual(sample(-20), '0.0');
-    assert.strictEqual(sample(-20), '-5.0');
-    assert.strictEqual(sample(-20), '-20.0');
-    assert.strictEqual(sample(20), '0.0');
+    assert.strictEqual(sample(-20), '0');
+    assert.strictEqual(sample(-20), '-5');
+    assert.strictEqual(sample(-20), '-20');
+    assert.strictEqual(sample(20), '0');
     assert.strictEqual(sample(null), ' ');
     assert.deepStrictEqual(stops[stops.length - 1], [bar, 7]);
     assert.deepStrictEqual(cr.layers[bar].uniforms.u_level, [-1]);
-    assert.strictEqual(sample(30), '30.0');
-    assert.strictEqual(sample(-50, 1000), '-50.0');
+    assert.strictEqual(sample(30), '30');
+    assert.strictEqual(sample(-50, 1000), '-50');
     control.renderStatus.state = 'hidden';
     sample(20);
     control.renderStatus.state = 'showing';
-    assert.strictEqual(sample(10), '10.0');
+    assert.strictEqual(sample(10), '10');
     cr.animate = () => 0;
-    assert.strictEqual(sample(30), '15.0');
+    assert.strictEqual(sample(30), '15');
     assert.deepStrictEqual(cr.layers[bar].uniforms.u_level, [powerLevel(15)], 'static fallback');
     cr.animate = () => 8;
-    assert.strictEqual(sample(30), '25.0');
+    assert.strictEqual(sample(30), '25');
     cr.emit('refused', 'animate', bar, 'unavailable');
     assert.deepStrictEqual(cr.layers[bar].uniforms.u_level, [powerLevel(25)]);
-    assert.strictEqual(sample(30), '30.0');
+    assert.strictEqual(sample(30), '30');
     assert.deepStrictEqual(cr.layers[bar].uniforms.u_level, [powerLevel(30)]);
     cr.emit('disconnected');
-    assert.strictEqual(sample(-15), '-15.0', 'no replay of old power on reconnect');
+    assert.strictEqual(sample(-15), '-15', 'no replay of old power on reconnect');
 });
 
 test('eDrive: asked while on the panel (its other askers kept), its charge and range used while fresh', () => {
@@ -1850,10 +2034,10 @@ test('eDrive: asked while on the panel (its other askers kept), its charge and r
     assert.strictEqual(v2.reading('battery'), null);
     assert.strictEqual(batteryText(v.reading('battery')), '87 %');
     /* the power: eDrive's kW first, else the needle's estimate */
-    assert.strictEqual(powerText({ value: 40 }, { value: -23.4 }), '-23,4 kW');
+    assert.strictEqual(powerText({ value: 40 }, { value: -23.4 }), '-23 kW');
     assert.ok(powerRegen(null, { value: -23.4 }) && !powerRegen(null, { value: 12 }));
-    assert.strictEqual(powerText(null, { value: 0.4 }), '0,4 kW');
-    assert.strictEqual(powerText({ value: 40 }, null), '84,0 kW');
+    assert.strictEqual(powerText(null, { value: 0.4 }), '0 kW');
+    assert.strictEqual(powerText({ value: 40 }, null), '84 kW');
     assert.strictEqual(powerText(null, null), ' ');
     const v3 = new vd.VehicleData({ someip: fakeSomeip({}), edrive: { poll() {}, soc: () => null, range: () => null, power: () => ({ value: 55, at: 1 }) } });
     assert.strictEqual(v3.reading('powerKw').value, 55);
@@ -2186,8 +2370,8 @@ test('dashboard: live 1 only with the map shown on the panel, every readout show
         const cr = crs[0];
         assert.strictEqual(cr.connects, 1);
         const refs = Object.keys(cr.layers);
-        assert.strictEqual(refs.length, 9 + ITEMS.length + 9 + 3,
-            'the fades, band pieces, charge, every readout, song, odometer, stats, weekday and cruise control');
+        assert.strictEqual(refs.length, 9 + ITEMS.length + 11 + 3 + 7,
+            'the fades, band pieces, charge, every readout, song, trip and odometer, stats, weekday, cruise control, recovered energy and tyres');
         const songRefs = [d._song.note.ref, d._song.cover, d._song.artist.ref, d._song.title.ref, d._song.bar];
         const readoutRefs = d._required;
         assert.ok(refs.every((r) => cr.layers[r].target === 'panel' && cr.layers[r].klass === 'overlay'));

@@ -258,7 +258,7 @@ class FakeRender extends LineServer {
                 this._statusTimer = setTimeout(() => this._broadcast(this._status()), this.statusDelayMs);
             }
         }
-        if (msg.cmd === 'turn_card' && ['off', 'bottom', 'top'].indexOf(msg.mode) >= 0 && this.turnCard) {
+        if (msg.cmd === 'turn_card' && ['off', 'bottom', 'top', 'band'].indexOf(msg.mode) >= 0 && this.turnCard) {
             if (this.carplayCard !== undefined) this.carplayCard = 0;
             this.turnCard = msg.mode;
             this._broadcast(this._status());

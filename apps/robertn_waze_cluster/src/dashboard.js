@@ -2,8 +2,11 @@
 // Copyright (C) 2026 Robert Nisipeanu
 /**
  * Minimalist instruments for the 1920x720 full-panel map. Speed, ACC
- * and music sit on the left. Power and the gear sit on the right. Battery, range and
- * consumption share the band's left end, clear of the belt warning.
+ * and music sit on the left, the trip and the odometer under them in the band,
+ * clear of the belt warning. Power, the gear, battery, range, consumption and
+ * recovered energy sit on the right; the tyres take the last one's place as
+ * their first pressures come and while one is low. The band's middle is free
+ * for the turn card.
  * The segmented band leaves the cluster's own gear and mode visible: covering
  * them makes the iX3's cluster draw a black box over the right instrument.
  * The parked tests G–P keep their own reference geometry, clear of that box.
@@ -56,7 +59,8 @@ const CARD_RANGE = rect(1434, 328, 160, 44);
 const CARD_CHARGE = rect(1434, 373, 160, 38);
 const CARD_BAR = rect(1434, 419, 160, 7);
 const BLACK_FS = 'precision mediump float;void main(){gl_FragColor=vec4(0.0,0.0,0.0,1.0);}';
-/* The band's texts: on the left, left of the cluster's seat-belt light
+/* The band's texts (of the parked tests; for the panel's own see
+ * instruments): on the left, left of the cluster's seat-belt light
  * (from about x 590-600), the range, its bar, the battery's charge and the
  * consumption; on the right, after the cluster's own gear (P, about x
  * 1360-1445), the date and time and the temperature together; this far in
@@ -356,6 +360,8 @@ function batteryText(r) {
  * either. r: the needle's reading; kw: eDrive's. */
 const POWER_DRIVE_KW = 210;
 const POWER_REGEN_KW = 134;
+/* The arc's marks of the most power lately: from PEAK_MIN_KW on. */
+const PEAK_MIN_KW = 5, PEAK_HOLD_MS = 8000, PEAK_FADE_MS = 2000;
 function powerKwExact(r, kw) {
     if (kw && typeof kw.value === 'number' && isFinite(kw.value)) {
         return kw.value;
@@ -369,20 +375,15 @@ function powerKw(r, kw) {
     const k = powerKwExact(r, kw);
     return k === null ? null : Math.round(k);
 }
-/* one decimal, with the decimal mark given ('.' or ','): "1,2 kW",
- * "-12,5 kW"; under 0.05 either way "0,0 kW" */
-function powerTenths(r, kw) {
-    const k = powerKwExact(r, kw);
-    return k === null ? null : Math.round(k * 10) / 10;
+/* whole kW, as it changes up to ten times a second: "35 kW", "-12 kW" */
+function powerText(r, kw) {
+    return powerLabel(powerKwExact(r, kw));
 }
-function powerText(r, kw, mark) {
-    return powerLabel(powerTenths(r, kw), mark);
-}
-function powerLabel(k, mark, unit = true) {
-    return k === null ? ' ' : (k < 0 ? '-' : '') + Math.abs(k).toFixed(1).replace('.', mark === '.' ? '.' : ',') + (unit ? ' kW' : '');
+function powerLabel(k, unit = true) {
+    return k === null ? ' ' : String(Math.round(k) || 0) + (unit ? ' kW' : '');
 }
 function powerRegen(r, kw) {
-    const k = powerTenths(r, kw);
+    const k = powerKw(r, kw);
     return k !== null && k < 0;
 }
 
@@ -462,21 +463,75 @@ const SPEED_ITEM = { key: 'speed', font: 'big', rect: rect(102, 179, 356, 178),
     text: (v, shown) => speedText(shown ? shown.speed : (v.fresh('speed', SPEED_FRESH_MS) ? v.reading('speed') : null),
         shown && shown.previousSpeed) };
 
+const glsl3 = (c) => `vec3(${c.slice(0, 3).map((x) => x.toFixed(2)).join(',')})`;
+
+/* On the stepped panel each side has a subject: the way covered on the left
+ * (the speed, the trip and the odometer), energy on the right, the charge,
+ * range and average under the power and the gear, inside the arc. The band's
+ * middle stays free for the turn card (the map service's "band"). */
+const CHARGE_ICON = rect(82, 667, 54, 28), ENERGY_ICON = rect(1440, 471, 54, 28);
+const RECOVERED = rect(1390, 547, 190, 36), RECOVERED_LABEL = rect(1592, 555, 112, 26);
+/* the trip and the odometer: from TRIP_X, each number and its word */
+const TRIP_X = 82, TRIP_RIGHT = 588, TRIP_WORD_GAP = 10, TRIP_GAP = 22;
+/* the tyres, in the recovered energy's place: the car from above, a
+ * pressure beside each wheel */
+const TYRE_CAR = rect(1598, 563, 44, 72);
+const TYRES = [rect(1494, 563, 98, 34), rect(1648, 563, 98, 34), rect(1494, 601, 98, 34), rect(1648, 601, 98, 34)];
+/* Shown this long when the first pressures come, then only while one is low. */
+const TYRE_INTRO_MS = 10000;
+const TYRE_CAR_FS = 'precision mediump float;varying vec2 v_uv;uniform vec4 u_low;' +
+    'float box(vec2 p,vec2 b,float r){vec2 q=abs(p)-b+r;return length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;}' +
+    'void main(){vec2 p=v_uv*vec2(44.0,72.0)-vec2(22.0,36.0);' +
+    'float body=1.0-smoothstep(0.6,1.8,abs(box(p,vec2(13.0,32.0),9.0)));' +
+    'float glass=1.0-smoothstep(0.0,1.2,min(box(p-vec2(0.0,-12.0),vec2(8.5,4.0),2.0),box(p-vec2(0.0,19.0),vec2(8.0,3.0),2.0)));' +
+    'float wheel=1.0-smoothstep(0.0,1.2,box(vec2(abs(p.x)-17.0,abs(p.y)-18.0),vec2(2.6,7.0),2.0));' +
+    'float low=p.y<0.0?(p.x<0.0?u_low.x:u_low.y):(p.x<0.0?u_low.z:u_low.w);' +
+    `vec3 warn=mix(${glsl3(AMBER)},${glsl3(RED)},step(1.5,low));` +
+    'vec3 c=mix(vec3(0.70),mix(vec3(0.9),warn,step(0.5,low)),wheel);' +
+    'gl_FragColor=vec4(c,max(wheel,max(body*0.85,glass*0.45)));}';
+
+/* The panel's words, as the weekday: English where a language has none. */
+const WORDS = {
+    pt: ['viagem', 'total', 'recuperados'],
+    en: ['trip', 'total', 'recovered'],
+    de: ['Fahrt', 'gesamt', 'rekuperiert'],
+    es: ['viaje', 'total', 'recuperados'],
+    fr: ['trajet', 'total', 'récupérés'],
+    it: ['viaggio', 'totale', 'recuperati']
+};
+function panelWords(lang) {
+    return WORDS[String(lang).split('-')[0]] || WORDS.en;
+}
+
+/* "24,6 km" or "1,8 kWh": one decimal, whole from 1000 on; '' with none. */
+function amountText(r, unit, mark) {
+    if (!r || typeof r.value !== 'number' || !isFinite(r.value) || r.value < 0) {
+        return '';
+    }
+    const t = r.value >= 999.95 ? String(Math.round(r.value)) : r.value.toFixed(1);
+    return t.replace('.', mark === ',' ? ',' : '.') + ' ' + unit;
+}
+
+/* One tyre's pressure ({ p, low }) in the car's unit: "2,7" bar, "39" psi. */
+function tyreText(w, unit, mark) {
+    return w.p === null ? '--' : unit === 'bar' ? w.p.toFixed(1).replace('.', mark === ',' ? ',' : '.') : String(Math.round(w.p));
+}
+
 function instruments(stepped) {
     const items = [
         SPEED_ITEM,
         { key: 'speedUnit', font: 'small', rect: rect(220, 353, 120, 38), text: () => 'km/h', color: () => LABEL },
         { key: 'power', font: 'small', rect: stepped ? rect(1475, 188, 290, 82) : rect(1420, 189, 310, 80),
-            text: (v, shown) => powerLabel(shown.kw, shown.decimal, false),
-            color: (v, shown) => (shown ? shown.kw < 0 : powerRegen(v.reading('power'), v.reading('powerKw'))) ? REGEN : WHITE },
+            text: (v, shown) => powerLabel(shown.kw, false),
+            color: (v, shown) => (shown ? Math.round(shown.kw) < 0 : powerRegen(v.reading('power'), v.reading('powerKw'))) ? REGEN : WHITE },
         { key: 'powerUnit', font: 'small', rect: stepped ? rect(1580, 272, 80, 32) : rect(1535, 277, 80, 30),
             text: (v, shown) => shown.kw === null ? ' ' : 'kW', color: () => LABEL },
-        { key: 'range', font: 'small', align: 'left', rect: rect(256, 663, 126, 36), text: (v) => rangeText(v.reading('range')) },
-        { key: 'battery', font: 'small', align: 'left', rect: rect(148, 663, 102, 36), text: (v) => batteryText(v.reading('battery')),
+        { key: 'range', font: 'small', align: 'left', rect: stepped ? rect(1610, 467, 126, 36) : rect(256, 663, 126, 36), text: (v) => rangeText(v.reading('range')) },
+        { key: 'battery', font: 'small', align: 'left', rect: stepped ? rect(1502, 467, 102, 36) : rect(148, 663, 102, 36), text: (v) => batteryText(v.reading('battery')),
             color: (v) => chargeColor(v.reading('battery')) },
-        { key: 'consumption', font: 'small', align: 'right', rect: rect(382, 663, 76, 36),
+        { key: 'consumption', font: 'small', align: 'right', rect: stepped ? rect(1504, 507, 76, 36) : rect(382, 663, 76, 36),
             text: (v, d) => consumptionText(v.reading('consumption'), d.decimal) },
-        { key: 'consumptionUnit', font: 'small', align: 'left', rect: rect(466, 675, 118, 21),
+        { key: 'consumptionUnit', font: 'small', align: 'left', rect: stepped ? rect(1592, 519, 118, 21) : rect(466, 675, 118, 21),
             text: () => CONS_UNIT },
         { key: 'date', font: 'small', rect: DATE, text: (v, shown) => shown.clock.date },
         { key: 'clock', font: 'small', align: 'right', rect: CLOCK, text: (v, shown) => shown.clock.time },
@@ -491,7 +546,6 @@ function instruments(stepped) {
 }
 
 const ITEMS = instruments(true);
-const glsl3 = (c) => `vec3(${c.slice(0, 3).map((x) => x.toFixed(2)).join(',')})`;
 // Half a percent below each limit: u_level holds whole percents.
 const BATTERY_FS = 'precision mediump float;varying vec2 v_uv;uniform float u_level;' +
     'void main(){vec2 p=v_uv*vec2(54.0,28.0);vec2 q=abs(p-vec2(24.0,14.0));' +
@@ -568,6 +622,10 @@ class Dashboard {
         this._acc = null;       /* the cruise control's layers: { icon, speed, unit, key, shown } */
         this._odo = null;       /* the odometer's layers: { label, number, value, x, shown } */
         this._nerd = null;      /* stats for nerds in its place: { text, value, shown } */
+        this._way = null;       /* the trip and the odometer in the band: { trip, total, key, on } */
+        this._energy = null;    /* the recovered energy and, in its place, the tyres */
+        this._tyresAt = null;   /* when the first pressures were shown */
+        this._peaks = null;     /* the arc's recent peaks: { drive, regen: { kw, at }, key } */
         this._colors = {};      /* item key -> its colour as last set */
         this._labels = {};
         this._states = {};      /* layer ref -> its state, as cluster-render says */
@@ -948,7 +1006,7 @@ class Dashboard {
      * throws. */
     _writeOdo() {
         const o = this._odo;
-        if (!o) {
+        if (!o && !this._way) {
             return;
         }
         try {
@@ -965,6 +1023,10 @@ class Dashboard {
                     this._nerd.shown = on;
                     this._cr.set(this._nerd.text.ref, { visible: on });
                 }
+            }
+            if (this._way) {
+                this._writeWay(!!nerd, mark);
+                return;
             }
             /* the odometer, or none while the stats take its place */
             const t = nerd ? '' : odometerText(this._vehicle.reading('odometer'), mark);
@@ -989,6 +1051,88 @@ class Dashboard {
                 this._cr.set(o.number.ref, { visible: on });
             }
         } catch (e) {
+            /* never worth the readouts */
+        }
+    }
+
+    /* The trip and the odometer from the band's left, each number with its
+     * word after it; none while the stats take their place. */
+    _writeWay(nerd, mark) {
+        const w = this._way, v = this._vehicle;
+        const words = panelWords(this._language());
+        const texts = nerd ? ['', ''] : [amountText(v.reading('tripKm'), 'km', mark), odometerText(v.reading('odometer'), mark)];
+        const key = texts.concat(words).join('|');
+        if (key !== w.key) {
+            w.key = key;
+            let x = TRIP_X;
+            [w.trip, w.total].forEach((p, i) => {
+                if (!texts[i]) return;
+                p.number.set(texts[i]);
+                p.word.set(words[i]);
+                const place = (ref, text, font, h) => {
+                    const width = Math.ceil(font.measure(text, h, 0).width);
+                    this._cr.set(ref, { x: x, w: width });
+                    return width;
+                };
+                x += place(p.number.ref, texts[i], this._fonts.small, BAND_TEXT_H) + TRIP_WORD_GAP;
+                x += place(p.word.ref, words[i], w.font, ODO_LABEL_H) + TRIP_GAP;
+            });
+        }
+        [w.trip, w.total].forEach((p, i) => {
+            const on = !!this._shown && !!texts[i];
+            if (on !== p.shown) {
+                p.shown = on;
+                [p.number.ref, p.word.ref].forEach((ref) => this._cr.set(ref, { visible: on }));
+            }
+        });
+    }
+
+    /* The energy recovered this trip; the tyres in its place when their
+     * first pressures come and while one is low. Never throws. */
+    _writeEnergy(shown) {
+        const e = this._energy;
+        if (!e) {
+            return;
+        }
+        try {
+            const r = this._vehicle.reading('tyres'), tyres = r && r.value;
+            const now = this._now();
+            if (tyres && this._shown && this._tyresAt === null) this._tyresAt = now;
+            const tyresOn = !!this._shown && !!tyres &&
+                (tyres.wheels.some((w) => w.low > 0) || (this._tyresAt !== null && now - this._tyresAt < TYRE_INTRO_MS));
+            const back = amountText(this._vehicle.reading('recovered'), 'kWh', shown.decimal);
+            const backOn = !!this._shown && !tyresOn && !!back;
+            if (backOn) {
+                const word = panelWords(shown.language)[2];
+                if (back !== e.back) {
+                    e.back = back;
+                    e.number.set(back);
+                }
+                if (word !== e.said) {
+                    e.said = word;
+                    e.word.set(word);
+                }
+            }
+            if (tyresOn) {
+                const key = JSON.stringify([tyres, shown.decimal]);
+                if (key !== e.key) {
+                    e.key = key;
+                    tyres.wheels.forEach((w, i) => {
+                        e.tyres[i].set(tyreText(w, tyres.unit, shown.decimal));
+                        e.tyres[i].color(w.low > 1 ? RED : w.low ? AMBER : WHITE);
+                    });
+                    this._cr.uniform(e.car, 'u_low', tyres.wheels.map((w) => w.low));
+                }
+            }
+            if (backOn !== e.backOn) {
+                e.backOn = backOn;
+                [e.number.ref, e.word.ref].forEach((ref) => this._cr.set(ref, { visible: backOn }));
+            }
+            if (tyresOn !== e.tyresOn) {
+                e.tyresOn = tyresOn;
+                e.tyres.map((t) => t.ref).concat(e.car).forEach((ref) => this._cr.set(ref, { visible: tyresOn }));
+            }
+        } catch (err) {
             /* never worth the readouts */
         }
     }
@@ -1141,8 +1285,34 @@ class Dashboard {
             written = this._writeItem(this._layout.power, shown);
             this._writeItem(this._layout.unit, shown);
         }
+        this._writePeaks(shown.kw, powerStart);
         this._lastPowerKw = shown.kw;
         if (stats) stats.power.record(power, wall + powerStart - start, this._now() - powerStart, written);
+    }
+
+    /* A mark outside the arc at the most power driven and recuperated
+     * lately: for PEAK_HOLD_MS, then fading. Never throws. */
+    _writePeaks(kw, now) {
+        try {
+            const p = this._peaks || (this._peaks = { drive: null, regen: null, key: '' });
+            const side = (was, x) => {
+                if (x >= PEAK_MIN_KW && (!was || x >= was.kw || now < was.at)) return { kw: x, at: now };
+                return was && now - was.at < PEAK_HOLD_MS + PEAK_FADE_MS ? was : null;
+            };
+            const lit = !!this._shown && kw !== null;
+            p.drive = lit ? side(p.drive, kw) : null;
+            p.regen = lit ? side(p.regen, -kw) : null;
+            const mark = (x, sign) => (x ? [powerLevel(sign * x.kw),
+                Math.round(Math.min(1, 1 - (now - x.at - PEAK_HOLD_MS) / PEAK_FADE_MS) * 10) / 10] : [0, 0]);
+            const u = mark(p.drive, 1).concat(mark(p.regen, -1));
+            const key = u.join(' ');
+            if (key !== p.key) {
+                p.key = key;
+                this._cr.uniform(this._bars.power, 'u_peak', u);
+            }
+        } catch (e) {
+            /* never worth the readouts */
+        }
     }
 
     _finishWrite(write, renew = true) {
@@ -1167,6 +1337,7 @@ class Dashboard {
         this._writeBandLabel(this._mode, mode, MODE_COLORS[mode]);
         this._writeBandLabel(this._weekday, shown.clock.weekday);
         this._writeOdo();
+        this._writeEnergy(shown);
         this._writeSong();
         this._finishWrite(write, renew);
     }
@@ -1210,6 +1381,9 @@ class Dashboard {
         this._mode = null;
         this._odo = null;
         this._nerd = null;
+        this._way = null;
+        this._energy = null;
+        this._peaks = null;
         this._acc = null;
         const layout = this._layout;
         const effect = (r, fs, z) => cr.effect(Object.assign({ target: 'panel', klass: 'overlay',
@@ -1237,7 +1411,7 @@ class Dashboard {
         }
         let range = null;
         if (chargeBar) range = effect(chargeBar, rangeBarFs(chargeBar.w, chargeBar.h), 1);
-        else if (left) range = effect(rect(82, 667, 54, 28), BATTERY_FS, 1);
+        else if (left) range = effect(stepped ? ENERGY_ICON : CHARGE_ICON, BATTERY_FS, 1);
         this._bars = { range, power: required[1] };
         this._levels = {};
         this._lastPowerKw = undefined;
@@ -1263,7 +1437,8 @@ class Dashboard {
                 klass: 'overlay', z: 1, align, maxGlyphs: it.maxGlyphs || 16, color: c, visible: false }, bounds));
         });
         this._required = required.concat(items.map((it) => this._texts[it.key] && this._texts[it.key].ref));
-        this._drawSong(cr, refs.small, { right, centre, fullBand, stepped });
+        this._drawSong(cr, refs, { right, centre, fullBand, stepped });
+        if (stepped) this._drawEnergy(cr, refs);
         this._drawAcc(cr, refs.small);
         cr.connect();
         this._log.info('readouts: drawn on the panel');
@@ -1271,11 +1446,11 @@ class Dashboard {
 
     /* The song's, the driving mode's and the odometer's layers, after
      * every readout's; none (and the readouts as they are) when the TEXT
-     * font fails. smallRef: the SMALL font's asset. */
-    _drawSong(cr, smallRef, { right, centre, fullBand, stepped }) {
+     * font fails. refs: the fonts' assets. */
+    _drawSong(cr, refs, { right, centre, fullBand, stepped }) {
         try {
-            const font = this._makeFont('TEXT');
-            const ref = font.asset(cr, 'panel');
+            const font = this._fonts.text = this._makeFont('TEXT');
+            const ref = refs.text = font.asset(cr, 'panel');
             const m = this._layout.song;
             const text = (y, color, h) => this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 2,
                 align: 'left', maxGlyphs: 64, color: color, visible: false, x: m.titleX, y: y, w: m.room, h: h });
@@ -1302,16 +1477,26 @@ class Dashboard {
                 this._mode = { text: this._makeText(cr, font, ref, Object.assign({ target: 'panel', klass: 'overlay', z: 1, align: 'right',
                     maxGlyphs: 10, color: WHITE, visible: false }, MODE)), shown: false, value: null };
             }
-            if (centre) {
+            if (stepped) {
+                const number = () => this._makeText(cr, this._fonts.small, refs.small, { target: 'panel', klass: 'overlay', z: 1, align: 'left',
+                    maxGlyphs: 16, color: WHITE, visible: false, x: TRIP_X, y: BAND_TEXT_Y, w: 200, h: BAND_TEXT_H });
+                const word = () => this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: 'left',
+                    maxGlyphs: 16, color: LABEL, visible: false, x: TRIP_X, y: ODO_LABEL_Y, w: 90, h: ODO_LABEL_H });
+                this._way = { font: font, key: null, trip: { number: number(), word: word(), shown: false },
+                    total: { number: number(), word: word(), shown: false } };
+                this._way.total.number.color(ODO_COLOR);
+            } else if (centre) {
                 const label = this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: 'left', maxGlyphs: 4,
                     color: LABEL, visible: false, x: ODO_MID - ODO_W / 2, y: ODO_LABEL_Y, w: 60, h: ODO_LABEL_H });
                 label.set(ODO_LABEL);
                 this._odo = { label: label, labelFont: font, numberFont: this._fonts.small,
-                    number: this._makeText(cr, this._fonts.small, smallRef, { target: 'panel', klass: 'overlay', z: 1, align: 'left',
+                    number: this._makeText(cr, this._fonts.small, refs.small, { target: 'panel', klass: 'overlay', z: 1, align: 'left',
                         maxGlyphs: 16, color: ODO_COLOR, visible: false, x: ODO_MID - ODO_W / 2 + 60, y: BAND_TEXT_Y, w: ODO_W, h: BAND_TEXT_H }),
                     value: null, x: null, shown: false };
-                this._nerd = { text: this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: 'center',
-                    maxGlyphs: 32, color: ODO_COLOR, visible: false, x: ODO_MID - NERD_W / 2, y: NERD_Y, w: NERD_W, h: NERD_H }),
+            }
+            if (centre) {
+                this._nerd = { text: this._makeText(cr, font, ref, { target: 'panel', klass: 'overlay', z: 1, align: stepped ? 'left' : 'center',
+                    maxGlyphs: 32, color: ODO_COLOR, visible: false, x: stepped ? TRIP_X : ODO_MID - NERD_W / 2, y: NERD_Y, w: NERD_W, h: NERD_H }),
                     value: null, shown: false };
             }
             const day = fullBand ? WEEKDAY : Object.assign({}, WEEKDAY, { x: RIGHT_STRIP.x });
@@ -1323,9 +1508,32 @@ class Dashboard {
             this._mode = null;
             this._odo = null;
             this._nerd = null;
+            this._way = null;
             this._log.warn(`readouts: no song: ${e && e.message}`);
         }
     }
+    /* The recovered energy's and the tyres' layers; none (and the readouts
+     * as they are) if one fails. refs: the fonts' assets. */
+    _drawEnergy(cr, refs) {
+        try {
+            const over = { target: 'panel', klass: 'overlay', z: 1, visible: false };
+            const small = (r, align, color) => this._makeText(cr, this._fonts.small, refs.small,
+                Object.assign({ align, maxGlyphs: 10, color }, over, r));
+            this._energy = {
+                number: small(RECOVERED, 'right', REGEN),
+                word: this._makeText(cr, this._fonts.text, refs.text,
+                    Object.assign({ align: 'left', maxGlyphs: 16, color: LABEL }, over, RECOVERED_LABEL)),
+                tyres: TYRES.map((r, i) => small(r, i % 2 ? 'left' : 'right', WHITE)),
+                car: cr.effect(Object.assign({ fs: TYRE_CAR_FS }, over, TYRE_CAR)),
+                back: null, said: null, key: null, backOn: false, tyresOn: false
+            };
+            cr.uniform(this._energy.car, 'u_low', [0, 0, 0, 0]);
+        } catch (e) {
+            this._energy = null;
+            this._log.warn(`readouts: no recovered energy or tyres: ${e && e.message}`);
+        }
+    }
+
     /* The cruise control's layers, after every other; none (and the
      * readouts as they are) if one fails. smallRef: the SMALL font's asset. */
     _drawAcc(cr, smallRef) {
@@ -1371,6 +1579,9 @@ class Dashboard {
         this._mode = null;
         this._odo = null;
         this._nerd = null;
+        this._way = null;
+        this._energy = null;
+        this._peaks = null;
         this._acc = null;
         this._colors = {};
         this._labels = {};
@@ -1387,7 +1598,8 @@ class Dashboard {
     }
 }
 
-module.exports = { nerdText, NERD_W, NERD_Y, NERD_H, songVisual, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, MODE, MODE_COLORS, modeText, odometerText, ODO_MID, ODO_GAP, ODO_LABEL, ODO_LABEL_H, ODO_LABEL_Y,
+module.exports = { panelWords, WORDS, amountText, tyreText, TYRES, TYRE_CAR, TYRE_INTRO_MS, RECOVERED, RECOVERED_LABEL, TRIP_X, TRIP_RIGHT, TRIP_WORD_GAP, TRIP_GAP, ENERGY_ICON,
+    PEAK_HOLD_MS, PEAK_FADE_MS, nerdText, NERD_W, NERD_Y, NERD_H, songVisual, accShown, ACC_X, ACC_Y, ACC_ICON_W, ACC_ICON_H, ACC_ICON_FS, ACC_ON, MODE, MODE_COLORS, modeText, odometerText, ODO_MID, ODO_GAP, ODO_LABEL, ODO_LABEL_H, ODO_LABEL_Y,
     SONG_BAR, SONG_RIGHT, songBarFs, songProgressLayout, SONG, SONG_COVER, SONG_COVER_R,
     SONG_TOP_Y, SONG_BOTTOM_Y, SONG_ONE_Y, SONG_TEXT_H, SONG_ARTIST_H, SONG_TITLE_X, SONG_ROOM, songLayout, songWidth,
     Dashboard, TICK_MS, SPEED_FRESH_MS, ITEMS, BEZEL, COVER_TEXT, SIDE_W, BAND, CONS_UNIT, rangeLevel, rangeBarFs,

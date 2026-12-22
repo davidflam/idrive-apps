@@ -267,8 +267,8 @@ async function main() {
         assert(xml.includes('<property id="4" value="70"/>'), `${list.name} needs its own preview reference`);
     }
     assert.deepStrictEqual([widgets.wocHudSize, widgets.wocAaZoom], Array(2).fill('LT_Slider_LeftJustified_Fill_Steps'));
-    assert.deepStrictEqual([components['40'].name, components['40'].rows.map((r) => r.ItemText.value)], ['wocTurnCard', ['Off', 'Below the arrow', 'At the top']]);
-    assert.deepStrictEqual(components['74'].rows.map((r) => r.ItemText.value), ['Off', 'Below the arrow', 'At the top', 'From map app (CarPlay)']);
+    assert.deepStrictEqual([components['40'].name, components['40'].rows.map((r) => r.ItemText.value)], ['wocTurnCard', ['Off', 'Below the arrow', 'At the top', 'In the bottom band']]);
+    assert.deepStrictEqual(components['74'].rows.map((r) => r.ItemText.value), ['Off', 'Below the arrow', 'At the top', 'In the bottom band', 'From map app (CarPlay)']);
     assert(/<component id="74" type="valueList" widget="LT_ValueList_Regular">\s*<property id="2" value="0"\/>/.test(XML));
     assert.deepStrictEqual(components['62'].rows.map((r) => r.ItemText.value), ['Cluster', 'HUD (experimental)', 'Cluster and HUD (experimental)', 'Off']);
     assert(!components['126'] && !/<component id="126"/.test(XML), 'the bottom band is no choice');
@@ -554,7 +554,7 @@ async function main() {
             const phone = byName.wocTurnCardCp;
             const items = (menu) => menu.desc.rows.map((_, r) => menu.cells[`${r}:ItemText`]);
             await until('the turn card at the top, its example enabled', () => card.shown() === 'Turn card: At the top' && card.enabled === true && show.enabled === true);
-            assert.deepStrictEqual(items(card), ['Off', 'Below the arrow', 'At the top']);
+            assert.deepStrictEqual(items(card), ['Off', 'Below the arrow', 'At the top', 'In the bottom band']);
             const size = byName.wocTurnCardSize;
             assert(size.visible && size.enabled);
             assert.strictEqual(size.cells['0:Value'], 5);
@@ -599,11 +599,23 @@ async function main() {
             await sleep(100);
             assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'turn_card').map((m) => m.mode), ['off', 'bottom', 'top'],
                 'the one shown picked again: nothing sent');
+            /* the band: its own size only, so no slider; an example all the same */
+            const before = render.received.slice();
+            await sleep(450);
+            card.pick(3);
+            await until('in the band', () => render.turnCard === 'band' && card.shown() === 'Turn card: In the bottom band' && show.enabled === true && !size.visible);
+            card.emit('focus', { row: 0xffffffff });
+            expectPreview(MAIN.wocTurnCard.choices[3]);
+            await sleep(450);
+            card.pick(2);
+            await until('back at the top, the slider too', () => render.turnCard === 'top' && size.visible);
+            render.received = before;
+            await sleep(450);
             /* a render without the card: a dash in place of Off, greyed, a pick going back */
             render.turnCard = null;
             render.announce(render.state, render.reason);
             await until('none: a dash, greyed', () => card.shown() === 'Turn card: \u2014' && card.enabled === false && show.enabled === false);
-            assert.deepStrictEqual(items(card), ['\u2014', 'Below the arrow', 'At the top']);
+            assert.deepStrictEqual(items(card), ['\u2014', 'Below the arrow', 'At the top', 'In the bottom band']);
             await sleep(450);
             card.pick(1);
             await until('a greyed value list picked: back where it was', () => card.cells.SelectedItem === 0);
@@ -615,32 +627,32 @@ async function main() {
             render.carplayCard = 0;
             render.announce(render.state, render.reason);
             await until('CarPlay offers a fourth choice', () => phone.visible && !card.visible);
-            assert.deepStrictEqual(items(phone), ['Off', 'Below the arrow', 'At the top', 'From map app (CarPlay)']);
+            assert.deepStrictEqual(items(phone), ['Off', 'Below the arrow', 'At the top', 'In the bottom band', 'From map app (CarPlay)']);
             assert.strictEqual(phone.shown(), 'Turn card: At the top');
             phone.emit('focus', { row: 0xffffffff });
             expectPreview(MAIN.wocTurnCardCp.choices[2]);
-            phone.emit('focus', { row: 3 });
-            expectPreview(MAIN.wocTurnCardCp.choices[3]);
+            phone.emit('focus', { row: 4 });
+            expectPreview(MAIN.wocTurnCardCp.choices[4]);
             assert.strictEqual(render.carplayCard, 0, 'browsing leaves the saved choice alone');
-            phone.pick(3);
+            phone.pick(4);
             assert.strictEqual(phone.shown(), 'Turn card: From map app (CarPlay)');
             await until('phone draws the card', () => render.carplayCard === 1 && !show.visible && !show.enabled);
             phone.emit('focus', { row: 0xffffffff });
-            expectPreview(MAIN.wocTurnCardCp.choices[3]);
-            phone.emit('focus', { row: 3 });
+            expectPreview(MAIN.wocTurnCardCp.choices[4]);
+            phone.emit('focus', { row: 4 });
             render.carplayCard = undefined;
             render.announce(render.state, render.reason);
             await until('three overlay choices', () => !phone.visible && card.visible && show.visible && show.enabled);
-            assert.deepStrictEqual(items(card), ['Off', 'Below the arrow', 'At the top']);
+            assert.deepStrictEqual(items(card), ['Off', 'Below the arrow', 'At the top', 'In the bottom band']);
             assert.strictEqual(card.shown(), 'Turn card: At the top');
             expectPreview(MAIN.wocTurnCard.choices[2]);
-            phone.emit('focus', { row: 3 });
+            phone.emit('focus', { row: 4 });
             expectPreview(MAIN.wocTurnCard.choices[2]);
             render.carplayCard = 1;
             render.announce(render.state, render.reason);
             await until('the iPhone returns', () => phone.visible && !card.visible && !show.visible);
             assert.strictEqual(phone.shown(), 'Turn card: From map app (CarPlay)');
-            expectPreview(MAIN.wocTurnCardCp.choices[3]);
+            expectPreview(MAIN.wocTurnCardCp.choices[4]);
             await sleep(450);
             phone.pick(1);
             await until('the overlay takes over', () => render.carplayCard === 0 && render.turnCard === 'bottom' && show.visible && show.enabled);

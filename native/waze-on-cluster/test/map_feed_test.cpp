@@ -2333,7 +2333,24 @@ static void turn_card_full_panel()
     ok("stepped panel: the compact turn card remains above the separator",
        c && c->params.visible && c->params.rect.x == 708 && c->params.rect.y == 560 &&
            c->params.rect.y + c->params.rect.h < 646 && r.feed->card_drawn());
+    r.feed->set_card(&low, kTurnCardLargeW, kTurnCardLargeCompactH, TurnCardSetting::Band);
+    r.pump(300, &f);
+    c = card_layer(&r);
+    ok("stepped panel: the card in the band, inside the app's middle strip and over it",
+       c && c->params.visible && c->params.rect.x >= 680 && c->params.rect.x + c->params.rect.w <= 1196 &&
+           c->params.rect.y >= 658 && c->params.rect.y + c->params.rect.h <= 720 && c->params.klass == crs::Klass::Overlay &&
+           c->params.z == 3 && !c->params.contend && r.feed->card_drawn());
+    r.feed->set_card(&low, kTurnCardLargeW, kTurnCardLargeCompactH, TurnCardSetting::Bottom);
+    r.pump(300, &f);
+    c = card_layer(&r);
+    ok("stepped panel: from the band back below the arrow, among the map's layers",
+       c && c->params.rect.y == 560 && c->params.klass == crs::Klass::Content);
+    r.feed->set_card(&low, kTurnCardLargeW, kTurnCardLargeCompactH, TurnCardSetting::Band);
+    r.pump(300, &f);
     r.feed->set_full_live_rect(MapRect());
+    r.pump(300, &f);
+    c = card_layer(&r);
+    ok("band without the stepped panel: below the arrow", c && c->params.rect.y == 560 && c->params.klass == crs::Klass::Content);
     r.feed->set_card(&large, kTurnCardLargeW, kTurnCardLargeH, TurnCardSetting::Top);
     r.pump(300, &f);
     c = card_layer(&r);

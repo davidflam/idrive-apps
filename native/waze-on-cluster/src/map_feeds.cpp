@@ -294,14 +294,16 @@ void MapFeeds::send_card()
     }
     /* below the arrow the compact card, clear of the phone's street name
      * (turn_card.h) */
-    const bool compact = card_mode_ == TurnCardSetting::Bottom;
+    const bool compact = card_mode_ == TurnCardSetting::Bottom || card_mode_ == TurnCardSetting::Band;
     /* drawn large over the map on the whole panel (it is centred there,
      * MapFeed::sync_card) */
     const bool large = cluster_->whole_panel();
+    /* the band has room for the card at its own size only */
+    const unsigned pct = card_mode_ == TurnCardSetting::Band && large ? 100 : card_size_pct_;
     unsigned w, h;
-    turn_card_size(compact, large, card_size_pct_, &w, &h);
-    render_turn_card(maneuver_, &card_, compact, large, card_size_pct_, card_theme_);
-    cluster_->set_card(&card_, w, h, card_mode_, card_size_pct_);
+    turn_card_size(compact, large, pct, &w, &h);
+    render_turn_card(maneuver_, &card_, compact, large, pct, card_theme_);
+    cluster_->set_card(&card_, w, h, card_mode_, pct);
 }
 
 void MapFeeds::set_guide_hold(bool hold)

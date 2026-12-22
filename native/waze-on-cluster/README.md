@@ -176,7 +176,11 @@ trip data. Both use the large fonts in `turn_card.h`. The Minimalist
 overlay reserves space for arrival information only when available.
 A street name without a distance uses the middle of the upper card.
 The arrow and arrival time retain a shaded background at both ends.
-When the gauges
+**In the bottom band** puts
+that compact card at (686,660), in the app's black strip under the
+map, always at its own size, and leaves the map clear. Without that strip
+(the map in the centre, or an app that fills the whole height) it goes
+where **Below the arrow** does. When the gauges
 return around the scaled map, both cards go back under the hood at the top.
 The app's **Turn
 card** sets where, kept in `turn_card_state_file`. Where the carplay

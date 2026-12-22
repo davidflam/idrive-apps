@@ -13,8 +13,8 @@
  * Smoother map (experimental) checkbox (always_packed, which patchd keeps:
  * the cluster map sent as packed blocks, from the next head-unit start), the Hide
  * BMW's turn box checkbox (the render's setting; a press asks the render to
- * flip it), Turn card (a drop-down of Off, Below the arrow and At the top,
- * the render's setting, greyed while the map is off on the cluster or the
+ * flip it), Turn card (a drop-down of Off, Below the arrow, At the top and, on
+ * iDrive 7, In the bottom band, the render's setting, greyed while the map is off on the cluster or the
  * render has no turn card) with
  * Show an example (greyed while the card is off), Logs. While any driver
  * has own settings, Show on and the HUD's checkbox, slider and position
@@ -723,7 +723,8 @@ class WazeClusterApp extends OnlineApp {
         const c = this._control;
         if (name === SHOW_ON_NAME) return this._shownOnChoices().indexOf(c.shownOn());
         if (name === CP_COLOURS_NAME) return MAP_COLOURS.indexOf(c.mapColours());
-        return TURN_CARD_MODES.indexOf(c.turnCard());
+        /* iDrive 8 keeps its gauges, so its list has no band: there the card is below the arrow */
+        return TURN_CARD_MODES.indexOf(this._id8() && c.turnCard() === 'band' ? 'bottom' : c.turnCard());
     }
 
     // ItemSelectionText is the line below the heading when the list is closed.

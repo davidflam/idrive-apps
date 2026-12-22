@@ -444,6 +444,16 @@
                 "value": "At the top",
                 "type": "Text"
               }
+            },
+            {
+              "ItemText": {
+                "value": "In the bottom band",
+                "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "In the bottom band",
+                "type": "Text"
+              }
             }
           ]
         },
@@ -907,6 +917,16 @@
               },
               "ItemSelectionText": {
                 "value": "At the top",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "In the bottom band",
+                "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "In the bottom band",
                 "type": "Text"
               }
             },

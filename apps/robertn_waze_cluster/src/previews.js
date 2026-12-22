@@ -10,7 +10,8 @@ const TURN_CARD = {
     choices: [
         { label: 'Off', image: 'card-off', text: "Hide the app's turn card. Directions drawn by your phone can still appear." },
         { label: 'Below the arrow', image: 'card-bottom', text: 'Place directions on one line below your position, leaving the route ahead clear.' },
-        { label: 'At the top', image: 'card-top', text: 'Use two lines at the top of the map for the next turn and trip details.' }
+        { label: 'At the top', image: 'card-top', text: 'Use two lines at the top of the map for the next turn and trip details.' },
+        { label: 'In the bottom band', image: 'card-band', text: 'Directions go in the black band under a map on the whole cluster, clear of the map. Otherwise, below the arrow.' }
     ]
 };
 const MAIN = {

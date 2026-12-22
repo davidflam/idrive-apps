@@ -56,6 +56,21 @@
  *                40,9; 2026-12-11), so x 0.01; what the car sends is logged
  *                (noteMs) to compare with its BC. An iX3 driving sends 0
  *                there (its log, 2026-12-11), taken as no value.
+ *   trip         the distance driven since this app started (the head
+ *                unit's start), the speed summed each poll(); what the
+ *                battery got back meanwhile, eDrive's negative power while
+ *                the car moves (TripEnergy)
+ *   tyres        de.bmw.infotainment.vehicle.TPMS statusTyrePressure
+ *                .actualValuePressureTyreFLH, FRH, RLH and RRH, and
+ *                statusTargetTyrePressure.targetPressureTyreFLH ...: 0.1 of
+ *                the car's unit, 65532 and up no value; the unit from
+ *                de.bmw.infotainment.vehicle.Vehicle
+ *                statusNewCurrentUnitsStatusExt
+ *                .unitOfMeasurementAirPressure (1 bar, 2 kPa, 3 psi). As the
+ *                Redline app (idrive7-apps) reads them; not yet seen from
+ *                an iX3, so noted.
+ *                The manifest names the whole interface: the installer refuses
+ *                the app for one field the unit's version lacks.
  *   song         what the HMI shows as playing, from any source:
  *                de.bmw.infotainment.hmi.hmimediastate.HmiMediaState
  *                (instance HMI_CID, the central display's) playerMetadata,
@@ -334,17 +349,28 @@ class TripEnergy {
     constructor() {
         this.kwh = 0;
         this.km = 0;
+        this.driven = 0;        /* km, with or without a power reading */
+        this.back = null;       /* kWh recuperated while moving; null before any power reading */
         this._at = null;
+        this._drivenAt = null;
     }
 
     /* kw, kmh: the readings now, or null; now: ms */
     add(kw, kmh, now) {
-        const ok = isNum(kw) && isNum(kmh) && kmh >= 0 && isNum(now);
-        if (ok && this._at !== null && now > this._at && now - this._at <= TRIP_STEP_MAX_MS) {
-            const h = (now - this._at) / 3600000;
+        const speed = isNum(kmh) && kmh >= 0 && isNum(now);
+        const ok = speed && isNum(kw);
+        const step = (at) => (at !== null && now > at && now - at <= TRIP_STEP_MAX_MS ? (now - at) / 3600000 : 0);
+        if (speed) {
+            this.driven += kmh * step(this._drivenAt);
+        }
+        if (ok) {
+            const h = step(this._at);
             this.kwh += kw * h;
             this.km += kmh * h;
+            /* standing still it charges from a cable, not from the brakes */
+            this.back = (this.back || 0) + (kw < 0 && kmh > 0 ? -kw * h : 0);
         }
+        this._drivenAt = speed ? now : null;
         this._at = ok ? now : null;
     }
 
@@ -754,8 +780,55 @@ function driveModeOf(v) {
     return null;
 }
 
+/* The tyres, front left, front right, rear left, rear right. */
+const WHEELS = ['FL', 'FR', 'RL', 'RR'];
+const TYRE_UNITS = { 1: 'bar', 2: 'kPa', 3: 'psi', BAR: 'bar', KPA: 'kPa', PSI: 'psi' };
+const TYRE_PER_BAR = { bar: 1, kPa: 100, psi: 14.5038 };
+const TYRE_NOTE_MS = 60000;
+const TYRE_STALE_MS = 10 * 60 * 1000;
+const TYRE_LOW = 0.93, TYRE_VERY_LOW = 0.85;
+
+/* TPMS's pressures -> "27/27/28/28", as sent (0.1 of the car's unit), a
+ * tyre without one empty; null with none at all. A string, so that the same
+ * values again are no change. */
+function tyresOf(v, prefix) {
+    const raw = WHEELS.map((w) => v && v[prefix + w + 'H']).map((x) => (isNum(x) && x > 0 && x < 65532 ? x : ''));
+    return raw.some((x) => x !== '') ? raw.join('/') : null;
+}
+
+/* The car's unit for them (statusNewCurrentUnitsStatusExt), or null. */
+function tyreUnitOf(v) {
+    const u = v && v.unitOfMeasurementAirPressure;
+    return Object.prototype.hasOwnProperty.call(TYRE_UNITS, u) ? TYRE_UNITS[u] : null;
+}
+
+/* "27/27/28/28", the targets likewise (or null) and the car's unit (or null:
+ * told from the values, as pressures in bar, psi and kPa do not overlap) ->
+ * { unit, wheels: [{ p, low }] }, p in that unit or null, low 0, 1 (under
+ * TYRE_LOW of its target) or 2 (under TYRE_VERY_LOW). Null with none that a
+ * tyre can have (0.5-6 bar). */
+function tyresShown(pressures, targets, unit) {
+    const list = (t) => (t ? t.split('/') : []).map((x) => (x === '' ? null : Number(x) / 10));
+    const p = list(pressures), want = list(targets);
+    const some = p.find((x) => x !== null);
+    if (some === undefined) {
+        return null;
+    }
+    const u = unit || (some <= 6 ? 'bar' : some < 60 ? 'psi' : 'kPa');
+    const real = (x) => isNum(x) && x / TYRE_PER_BAR[u] >= 0.5 && x / TYRE_PER_BAR[u] <= 6;
+    const wheels = WHEELS.map((w, i) => {
+        if (!real(p[i])) {
+            return { p: null, low: 0 };
+        }
+        const share = real(want[i]) ? p[i] / want[i] : 1;
+        return { p: p[i], low: share < TYRE_VERY_LOW ? 2 : share < TYRE_LOW ? 1 : 0 };
+    });
+    return wheels.some((w) => w.p !== null) ? { unit: u, wheels } : null;
+}
+
 /* Each signal: where it comes from, which reading it gives and how; read:
  * the field may also be read (getValue), not only subscribed to. */
+const TPMS = 'de.bmw.infotainment.vehicle.TPMS';
 const SIGNALS = [
     { iface: 'de.bmw.infotainment.vehicle.Vehicle2', instance: '1', field: 'statusCarSpeed2', reading: 'speed',
         decode: speedOf, read: true, pollMs: SPEED_READ_MS },
@@ -831,6 +904,12 @@ const SIGNALS = [
         decode: odometerSupremeOf, read: true, logFirst: true, noteMs: ODO_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: SECURE_MILEAGE, instance: '1', field: 'mileage', reading: 'odoSecure',
         decode: odometerOf, read: true, logFirst: true, noteMs: ODO_NOTE_MS, noteLen: 600, shape: shapeOf },
+    { iface: TPMS, instance: '1', field: 'statusTyrePressure', reading: 'tyrePressure',
+        decode: (v) => tyresOf(v, 'actualValuePressureTyre'), read: true, logFirst: true, noteMs: TYRE_NOTE_MS, noteLen: 600, shape: shapeOf },
+    { iface: TPMS, instance: '1', field: 'statusTargetTyrePressure', reading: 'tyreTarget',
+        decode: (v) => tyresOf(v, 'targetPressureTyre'), read: true, logFirst: true, noteMs: TYRE_NOTE_MS, noteLen: 600, shape: shapeOf },
+    { iface: 'de.bmw.infotainment.vehicle.Vehicle', instance: '1', field: 'statusNewCurrentUnitsStatusExt', reading: 'tyreUnit',
+        decode: tyreUnitOf, read: true, logFirst: true, noteMs: TYRE_NOTE_MS, noteLen: 600, shape: shapeOf },
     { iface: MEDIA_PLAYER, instance: 'CarPlayMedia', field: 'currentItemMetadata', reading: 'songCarPlay',
         decode: songOf, read: true, logFirst: true, noteMs: SONG_NOTE_MS, noteLen: 1000, shape: shapeOf },
     { iface: MEDIA_PLAYER, instance: 'AndroidAutoProjected', field: 'currentItemMetadata', reading: 'songAndroidAuto',
@@ -868,7 +947,7 @@ class VehicleData extends EventEmitter {
             songHmi: null, songMenu: null, cover: null, songCarPlay: null, songAndroidAuto: null,
             progressHmi: null, progressCarPlay: null, progressAndroidAuto: null,
             modeDisplay: null, modeDynamics: null, modeStrategy: null, modeSwitch: null, modeBehavior: null, modeEco: null, accGuidance: null, assistMode: null, assistSpeed: null,
-            odoSupreme: null, odoSecure: null };
+            odoSupreme: null, odoSecure: null, tyrePressure: null, tyreTarget: null, tyreUnit: null };
         this._logged = {};      /* the readings whose first value was logged (logFirst) */
         this._proxies = {};     /* iface -> Promise<proxy> */
         this._pollers = [];
@@ -939,6 +1018,20 @@ class VehicleData extends EventEmitter {
         if (name === 'consumption') {
             const avg = this._trip.average();
             return avg !== null ? { value: avg, at: this._now() } : this._readings.consumption || null;
+        }
+        if (name === 'tripKm') {
+            return { value: this._trip.driven, at: this._now() };
+        }
+        if (name === 'recovered') {
+            return this._trip.back === null ? null : { value: this._trip.back, at: this._now() };
+        }
+        if (name === 'tyres') {
+            const r = this._readings, p = r.tyrePressure;
+            if (!p || this._now() - p.at > TYRE_STALE_MS) {
+                return null;
+            }
+            const t = tyresShown(p.value, r.tyreTarget && r.tyreTarget.value, r.tyreUnit && r.tyreUnit.value);
+            return t && { value: t, at: p.at };
         }
         if (name === 'powerKw') {
             return (this._edrive && this._edrive.power()) || null;
@@ -1257,7 +1350,7 @@ class VehicleData extends EventEmitter {
 }
 
 module.exports = {
-    VehicleData, SIGNALS, SPEED_READ_MS, SPEED_FRESH_MS, PANEL_PARK_FRESH_MS, READ_STALE_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
+    VehicleData, SIGNALS, WHEELS, tyresOf, tyreUnitOf, tyresShown, TYRE_STALE_MS, SPEED_READ_MS, SPEED_FRESH_MS, PANEL_PARK_FRESH_MS, READ_STALE_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
     driveModeOf, accOf, odometerOf, odometerSupremeOf, MILEAGE_SUPREME, SECURE_MILEAGE, FES, EFFICIENCY, FASUS, XAD_SPEED, TRAFFIC_SIGNS, accShape, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
     speedOf, gearOf, stageOf, gearText, gearboxText, gearboxPark, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, withoutCounters
 };

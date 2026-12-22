@@ -12,10 +12,19 @@ recuperating, and keeps its detail in normal driving. The battery icon
 and percentage turn amber below 20% and red below 10%.
 
 The full-screen iDrive 7 map leaves the cluster's own gear, driving mode
-and belt warning visible at the bottom. Battery charge and range appear
-beside the average consumption. The selected gear appears in colour below
+and belt warning visible at the bottom. Battery charge, range and average
+consumption appear under the gear, with the energy recovered this trip.
+The trip distance and the odometer are at the bottom left. The selected gear appears in colour below
 the power and updates up to ten times a second. The full-height band that
 covered the gear is gone, also for drivers who had it before.
+
+**Turn card** has a new place on iDrive 7, **In the bottom band**: the
+directions go in the black band under the full-screen map and leave the
+map clear.
+
+On the full-screen map, power is in whole kW. The arc has a tick at zero
+and marks the latest peaks for a few seconds. Tyre pressures appear for
+10 seconds when the car first sends them, and while one is low.
 
 On iDrive 7, use **Diagnostics** L to check battery charge and estimated
 range inside the right instrument. M–O bring back the bottom readouts

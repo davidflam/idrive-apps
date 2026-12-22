@@ -45,6 +45,11 @@ const char *const kOddSize = "its size is not a multiple of 4";
 const int kPanelCardTop = 16, kPanelCardMinY = 176;
 /* The compact card ends 16 px above the instrument band at y 624. */
 const int kPanelCardBottomY = 560;
+/* In the band instead (TurnCardSetting::Band), the 504x48 card in the
+ * app's black middle strip, x 680-1196, y 658-720: clear of the belt
+ * warning on its left and the driving mode on its right, both the
+ * cluster's own, and its text on the band's line. */
+const int kPanelCardBandX = 686, kPanelCardBandY = 660;
 const char *const kNotTaken = "the cluster renderer does not take it";
 
 }  // namespace
@@ -453,8 +458,14 @@ void MapFeed::sync_card()
     lo.yield = true;
     lo.w = card_w_;
     lo.h = card_h_;
-    const bool bottom = card_position_ == TurnCardSetting::Bottom;
-    if (on_panel) {
+    const bool bottom = card_position_ == TurnCardSetting::Bottom || card_position_ == TurnCardSetting::Band;
+    if (card_position_ == TurnCardSetting::Band && whole_panel() && lo_.y + (int)lo_.h <= kPanelCardBandY) {
+        /* over the band's strips, the app's own layers above the map */
+        lo.klass = "overlay";
+        lo.z = 3;
+        lo.x = kPanelCardBandX;
+        lo.y = kPanelCardBandY;
+    } else if (on_panel) {
         lo.x = lo_.x + ((int)lo_.w - (int)lo.w) / 2;
         lo.y = bottom && whole_panel() ? kPanelCardBottomY : std::max(lo_.y + kPanelCardTop, kPanelCardMinY);
     } else {
@@ -483,7 +494,8 @@ void MapFeed::sync_card()
         return;
     }
     if (lo.x != card_lo_.x || lo.y != card_lo_.y || lo.w != card_lo_.w || lo.h != card_lo_.h ||
-        lo.sx != card_lo_.sx || lo.sy != card_lo_.sy || lo.px != card_lo_.px || lo.py != card_lo_.py) {
+        lo.sx != card_lo_.sx || lo.sy != card_lo_.sy || lo.px != card_lo_.px || lo.py != card_lo_.py ||
+        lo.klass != card_lo_.klass || lo.z != card_lo_.z) {
         card_lo_ = lo;
         client_.set(card_layer_, lo);
     }

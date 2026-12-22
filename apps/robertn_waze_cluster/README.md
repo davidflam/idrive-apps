@@ -110,14 +110,17 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
 - **Hide BMW's turn box:** ticked (the default), BMW's turn-by-turn box on
   the cluster is hidden while the map shows.
 - **Turn card** puts the next manoeuvre, arrival time and time left **At
-  the top** (the CarPlay default) or **Below the arrow**. The arrival time
+  the top** (the CarPlay default), **Below the arrow** or, on iDrive 7,
+  **In the bottom band**: with the map on the whole cluster the card goes
+  in the black band under it, at one size, and leaves the map clear.
+  Elsewhere that choice puts it below the arrow. The arrival time
   follows iDrive's 12-hour or 24-hour clock. Choose **Off** to hide this
   card. Android Auto draws its own, so ours shows over it only once you
   choose a place.
 - On supported CarPlay setups, **From map app (CarPlay)** gives the phone
   a wider area and lets the app draw its own directions. Each app decides
   what to show. The card can cover more of the map, Waze may omit it and
-  Yandex may put the arrow to the left. Pick any of the other three choices
+  Yandex may put the arrow to the left. Pick any of the other choices
   to return to the centred layout. The Android Auto setting is preserved.
 - **Size** scales our card from 75% to 150%. Without directions, moving
   it shows an example for 10 seconds. It does not resize directions drawn
@@ -163,8 +166,11 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   makes a black box appear over the right instrument. Power appears on
   the right with the current gear below it: P red, R orange, N white,
   D green, B blue.
-  The battery icon, charge percentage, estimated range and trip average
-  share the left end of the bottom band. The map remains visible through
+  Under the gear are the battery icon, charge percentage and estimated
+  range, the average consumption, and the energy recovered while driving
+  since the head unit started (in green, only with eDrive's power). The
+  left end of the bottom band shows the distance driven since then and the
+  odometer. Its middle is empty unless the turn card is there. The map remains visible through
   both fades, with extra shading behind the lower instruments and music.
   A **Continuous** band saved by an older version is ignored. With a map
   service too old to leave the gear visible, the map stays in the centre
@@ -173,7 +179,9 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   Power comes from eDrive when available. Otherwise the app estimates
   it from the eDRIVE needle and the iX3's peak power (210 kW driving,
   134 kW recuperating). The estimate may be off in other vehicles.
-  Negative values appear in green. The arc spans −134 to 210 kW, zero a
+  It appears in whole kW, negative values in green. A white tick marks
+  zero on the arc. A blue and a green mark outside it stay for 8 seconds
+  at the most power used and recuperated, then fade. The arc spans −134 to 210 kW, zero a
   third of the way along. Its scale is logarithmic: small values keep
   their detail and the peaks still fit. While visible,
   the app checks power every 100 ms. The number and arc use a weighted
@@ -195,12 +203,18 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   The [eDrive](https://github.com/cauliflowermossgrape/idrive7-apps)
   app supplies the high-voltage battery charge and estimated range.
   Without that data the panel uses the car's range and displays `-- %`
-  for missing charge. The battery icon in the bottom band
+  for missing charge. The battery icon
   indicates the charge level. Icon and percentage turn amber below 20%
   and red below 10%. Average consumption
-  comes from eDrive or the trip computer. The centre shows the odometer
-  or performance statistics. The weekday, date, time and outside
+  comes from eDrive or the trip computer. The performance statistics, when
+  on, take the place of the distance and the odometer. The weekday, date, time and outside
   temperature appear at the right.
+
+  The four tyre pressures, in the car's unit, take the place of the
+  recovered energy for 10 seconds when the car first sends them, and for as
+  long as one is low: amber under 93% of the pressure the car asks for, red
+  under 85%. This reads the car's tyre monitor as the Redline app does and
+  has not been tried on an iX3 yet: with no pressures, nothing appears.
 
   Below the speed, the cruise control icon turns green while
   it regulates, grey on standby, nothing while it is off (from the driver

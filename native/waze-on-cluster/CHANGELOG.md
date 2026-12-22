@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Add a turn card position in the black band under the map, for the map on
+the whole iDrive 7 cluster. The map stays clear. Elsewhere the card goes
+below the arrow.
+
 Improve the Minimalist turn cards on iDrive 7. Keep the arrow and
 arrival time legible over the map and centre a lone road name in
 the upper card. Both cards keep their previous footprint. The compact

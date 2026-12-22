@@ -12,7 +12,7 @@
  *
  *   Render control socket (RENDER_PATH)
  *     app  -> tool  {"cmd":"guide","hide":0|1}  BMW's turn box hidden while the map shows, or not
- *                   {"cmd":"turn_card","mode":"off"|"bottom"|"top"|"phone"}
+ *                   {"cmd":"turn_card","mode":"off"|"bottom"|"top"|"band"|"phone"}
  *                   {"cmd":"cluster"|"hud","on":"0"|"1"}, {"cmd":"hud","hud_width_pct"|"hud_x","hud_y"|"hud_keep_shown"}
  *                   {"cmd":"dash","live":"0"|"1"[,"cover":"x,y,w,h;..."][,"panel_layout":"stepped"]}
  *                    The readouts on screen, their opaque areas and the ID7 bottom band.
@@ -136,7 +136,7 @@ const RETRY_MS = 1000;
  * patchd: a turn of several steps sends one. */
 const ZOOM_SETTLE_MS = 500;
 /* The last choice is present only while CarPlay can show its full page. */
-const TURN_CARD_MODES = ['off', 'bottom', 'top', 'phone'];
+const TURN_CARD_MODES = ['off', 'bottom', 'top', 'band', 'phone'];
 /* The colours of CarPlay's cluster map (Auto, Light, Dark), the choices in their order on the page. */
 const MAP_COLOURS = ['auto', 'day', 'night'];
 const TURN_CARD_EXAMPLE_MS = 10000;
@@ -1258,7 +1258,8 @@ class WazeClusterControl extends EventEmitter {
     }
 
     canSetTurnCardSize() {
-        return this.canShowTurnCardExample() && this.turnCardSize() !== null;
+        /* the band has room for one size */
+        return this.canShowTurnCardExample() && this.turnCard() !== 'band' && this.turnCardSize() !== null;
     }
 
     turnCardSizeStep() {
@@ -1282,7 +1283,7 @@ class WazeClusterControl extends EventEmitter {
     }
 
     canShowTurnCardExample() {
-        return this.canSetTurnCard() && ['bottom', 'top'].includes(this.turnCard());
+        return this.canSetTurnCard() && ['bottom', 'top', 'band'].includes(this.turnCard());
     }
 
     /* An example manoeuvre on the card for TURN_CARD_EXAMPLE_MS, to see

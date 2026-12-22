@@ -14,10 +14,11 @@ namespace {
 
 const char kKey[] = "turn_card";
 const char kPhone[] = "carplay_card = phone";
+const char kBand[] = "turn_card_place = band";
 
 const char *position(TurnCardSetting::Mode m)
 {
-    return m == TurnCardSetting::Bottom ? "bottom" : m == TurnCardSetting::Top ? "top" : "off";
+    return m == TurnCardSetting::Bottom ? "bottom" : m == TurnCardSetting::Top ? "top" : m == TurnCardSetting::Band ? "band" : "off";
 }
 
 bool known(const std::string &value, TurnCardSetting::Mode *out)
@@ -28,6 +29,8 @@ bool known(const std::string &value, TurnCardSetting::Mode *out)
         *out = TurnCardSetting::Bottom;
     else if (value == "top")
         *out = TurnCardSetting::Top;
+    else if (value == "band")
+        *out = TurnCardSetting::Band;
     else
         return false;
     return true;
@@ -64,7 +67,7 @@ TurnCardSetting::Mode parse(const std::string &value, const std::string &from)
 {
     TurnCardSetting::Mode m = TurnCardSetting::Off;
     if (!known(value, &m))
-        log_warn("%s: %s must be off, bottom or top, not \"%s\": no turn card", from.c_str(), kKey, value.c_str());
+        log_warn("%s: %s must be off, bottom, top or band, not \"%s\": no turn card", from.c_str(), kKey, value.c_str());
     return m;
 }
 
@@ -87,10 +90,13 @@ TurnCardSetting::TurnCardSetting(const std::string &conf, const std::string &sta
         return;
     }
     std::string line, value = "(none)";
+    bool band = false;
     const std::string prefix = std::string(kKey) + " = ";
     while (std::getline(f, line)) {
         if (line == kPhone)
             phone_ = true;
+        if (line == kBand)
+            band = true;
         if (line.compare(0, prefix.size(), prefix) == 0) {
             value = line.substr(prefix.size());
             saved_ = true;
@@ -99,6 +105,8 @@ TurnCardSetting::TurnCardSetting(const std::string &conf, const std::string &sta
     if (!phone_ || saved_) {
         saved_ = true;
         saved_mode_ = parse(value, path_);
+        if (band && saved_mode_ == Bottom)
+            saved_mode_ = Band;
     }
 }
 
@@ -165,7 +173,9 @@ bool TurnCardSetting::set(const std::string &value)
     }
     std::string text;
     if (saved_)
-        text = std::string(kKey) + " = " + position(saved_mode_) + "\n";
+        text = std::string(kKey) + " = " + position(saved_mode_ == Band ? Bottom : saved_mode_) + "\n";
+    if (saved_ && saved_mode_ == Band)
+        text += std::string(kBand) + "\n";
     if (phone_)
         text += std::string(kPhone) + "\n";
     if (!write_whole(path_, text))

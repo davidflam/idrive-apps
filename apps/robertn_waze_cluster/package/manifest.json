@@ -61,6 +61,7 @@
         "setFilterForProvisioningData"
       ]
     },
+    "de.bmw.infotainment.vehicle.TPMS": "*",
     "de.bmw.infotainment.vehicle.Vehicle": "*",
     "de.bmw.infotainment.vehicle.Vehicle2": "*",
     "de.bmw.infrastructure.VehicleInformation": "*",

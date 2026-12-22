@@ -5,7 +5,8 @@
  * takes precedence where its layout is available, preserving that
  * overlay choice (or the defaults) for Android Auto and other builds.
  * Another value in either, or a state file that does not read, counts as
- * off, with a warning. The state file is written whole and renamed into
+ * off, with a warning. "band" is saved as bottom and a line of its own, so
+ * an earlier version reads it as bottom. The state file is written whole and renamed into
  * place; one that cannot be written leaves the choice in effect until the
  * service stops, with a warning. */
 #ifndef WOC_TURN_CARD_SETTING_H
@@ -18,7 +19,9 @@ namespace woc {
 
 class TurnCardSetting {
 public:
-    enum Mode { Off, Bottom, Top };
+    /* Band: the compact card in the instrument band under the map on the
+     * whole panel, clear of the map; where there is no such band, Bottom. */
+    enum Mode { Off, Bottom, Top, Band };
 
     /* conf: turn_card's value; state_path: the app's choice. */
     TurnCardSetting(const std::string &conf, const std::string &state_path);
@@ -29,7 +32,7 @@ public:
     const char *name() const;
     bool offers_phone() const { return !android_auto_ && phone_layout_; }
     bool phone() const { return offers_phone() && phone_; }
-    /* The app's choice, "off", "bottom", "top" or, on CarPlay, "phone". */
+    /* The app's choice, "off", "bottom", "top", "band" or, on CarPlay, "phone". */
     bool set(const std::string &value);
     unsigned size_pct() const { return size_pct_; }
     /* The owner's size, "75".."150" (%) in steps of 5: at once, and saved
