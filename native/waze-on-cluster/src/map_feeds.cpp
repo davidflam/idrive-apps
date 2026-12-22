@@ -279,6 +279,12 @@ void MapFeeds::set_maneuver(const Maneuver &m)
     send_card();
 }
 
+TurnCardSetting::Mode MapFeeds::card_place() const
+{
+    const bool top = card_mode_ != TurnCardSetting::Off && cluster_ && cluster_->card_top_only();
+    return top ? TurnCardSetting::Top : card_mode_;
+}
+
 void MapFeeds::send_card()
 {
     if (!cluster_)
@@ -287,6 +293,12 @@ void MapFeeds::send_card()
         cluster_->set_card(nullptr, 0, 0, TurnCardSetting::Off);
         return;
     }
+    const TurnCardSetting::Mode mode = card_place();
+    /* drawn large over the map on the whole panel (it is centred there,
+     * MapFeed::sync_card), never at a host's place */
+    const bool large = cluster_->whole_panel() && !cluster_->hosted_map();
+    card_sent_mode_ = mode;
+    card_sent_large_ = large;
     /* none to draw, or no map to draw it over: nothing rendered */
     if (card_mode_ == TurnCardSetting::Off || maneuver_.kind == Maneuver::None || !card_has_map()) {
         cluster_->set_card(nullptr, 0, 0, TurnCardSetting::Off);
@@ -294,16 +306,13 @@ void MapFeeds::send_card()
     }
     /* below the arrow the compact card, clear of the phone's street name
      * (turn_card.h) */
-    const bool compact = card_mode_ == TurnCardSetting::Bottom || card_mode_ == TurnCardSetting::Band;
-    /* drawn large over the map on the whole panel (it is centred there,
-     * MapFeed::sync_card) */
-    const bool large = cluster_->whole_panel();
+    const bool compact = mode == TurnCardSetting::Bottom || mode == TurnCardSetting::Band;
     /* the band has room for the card at its own size only */
-    const unsigned pct = card_mode_ == TurnCardSetting::Band && large ? 100 : card_size_pct_;
+    const unsigned pct = mode == TurnCardSetting::Band && large ? 100 : card_size_pct_;
     unsigned w, h;
     turn_card_size(compact, large, pct, &w, &h);
     render_turn_card(maneuver_, &card_, compact, large, pct, card_theme_);
-    cluster_->set_card(&card_, w, h, card_mode_, pct);
+    cluster_->set_card(&card_, w, h, mode, pct);
 }
 
 void MapFeeds::set_guide_hold(bool hold)
@@ -341,6 +350,7 @@ void MapFeeds::poll(int64_t now_ms)
         cluster_->poll(now_ms);
     if (hud_)
         hud_->poll(now_ms);
+    follow_card();
     feed_hud(now_ms);
 }
 
@@ -365,8 +375,16 @@ bool MapFeeds::poll(int64_t now_ms, const std::vector<pollfd> &fds, size_t first
         if ((rev & (POLLIN | POLLHUP | POLLERR)) || f->connected() != was_conn)
             renderer_ev = true;
     }
+    follow_card();
     feed_hud(now_ms);
     return renderer_ev;
+}
+
+void MapFeeds::follow_card()
+{
+    if (cluster_ && panel_probe_.empty() &&
+        (card_sent_mode_ != card_place() || card_sent_large_ != (cluster_->whole_panel() && !cluster_->hosted_map())))
+        send_card();
 }
 
 void MapFeeds::feed_hud(int64_t now_ms)

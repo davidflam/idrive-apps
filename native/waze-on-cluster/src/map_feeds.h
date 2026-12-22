@@ -111,7 +111,8 @@ public:
     /* The cluster map layer's guide_hold. */
     void set_guide_hold(bool hold);
     /* The turn card over the cluster's map (turn_card.h): the manoeuvre it
-     * shows and the selected position, kept for a cluster feed made later. */
+     * shows and the selected position, kept for a cluster feed made later. A host
+     * with a place for it at the top only gets the top one. */
     void set_turn_card(TurnCardSetting::Mode mode);
     void set_turn_card_theme(TurnCardTheme theme);
     /* The card's size, 75-150 (%), around its top or bottom edge. */
@@ -176,6 +177,11 @@ private:
     void feed_hud(int64_t now_ms);
     /* The card the settings and the manoeuvre make, to the cluster's feed. */
     void send_card();
+    /* Where the card goes: the driver's choice, or the top while the host
+     * has a place there alone; made again as a host coming or going changes
+     * that. */
+    TurnCardSetting::Mode card_place() const;
+    void follow_card();
 
     FeedConfig base_;
     unsigned hud_fps_;
@@ -193,6 +199,9 @@ private:
     Picture picture_ = Picture::None;
     TurnCardSetting::Mode card_mode_ = TurnCardSetting::Off;
     TurnCardTheme card_theme_ = TurnCardTheme::Original;
+    /* the place and the size at the last send_card() */
+    TurnCardSetting::Mode card_sent_mode_ = TurnCardSetting::Off;
+    bool card_sent_large_ = false;
     unsigned card_size_pct_ = 100;
     Maneuver maneuver_;
     std::vector<uint8_t> card_;

@@ -76,6 +76,8 @@
  *   theme's layers; back on its own target while
  *   they are hidden, with shown 0 and once the theme is gone; with shown 0
  *   and hide, hidden: no layer, unseen;
+ * - the turn card on a hosted map (hosted_card, hosted_card_setting): only
+ *   where its host gives it a place, inside the host's rect;
  * - the cluster's map hosted (hosted_wake): a frame with the scaling worker
  *   wakes the service's loop to take it, and its part is drawn;
  * - hosted with hosted_vpp_scale (vpp_hosting): the host's part asked of the
@@ -548,7 +550,10 @@ static std::vector<uint8_t> crop_of(const std::vector<uint8_t> &f, uint32_t x, u
  * its frames the host's part of the picture, the map's own slot released;
  * hidden by the host, no layer at all and nothing sent, idle with the
  * reason; shown again, the newest picture's part; the host gone, the map on
- * its own target again. */
+ * its own target again. The turn card in it only at a place the host gives,
+ * and only with the map on screen. */
+static const crs::Layer *card_layer(Rig *r);
+
 static void hosting()
 {
     char tmpl[] = "/tmp/woc-hosting-XXXXXX";
@@ -588,6 +593,26 @@ static void hosting()
            r.svc->slots().status(map_i).state == crs::TargetState::Idle);
     ok("hosted, hosted_vpp_scale off (the default): no part asked of the decoder, the part scaled by the worker",
        !r.feed->part().set() && r.feed->scaled_frames() > 0);
+
+    const std::vector<uint8_t> card((size_t)kTurnCardW * kTurnCardH * 4, 90);
+    r.feed->set_card(&card, kTurnCardW, kTurnCardH, TurnCardSetting::Top);
+    r.pump(300, &f);
+    ok("hosted by a scene that gives the turn card no place: none", !card_layer(&r));
+    cr::Host placed_card = h;
+    placed_card.card_x = 980; placed_card.card_top = 176; placed_card.card_w = 360;
+    design.host(sc, placed_card);
+    r.pump(300, &f);
+    const crs::Layer *c = card_layer(&r);
+    ok("a place for it: the card there, over the map (content, z 1)",
+       c && r.st().state == "showing" && c->target() == 1 && c->params.rect.x == 800 && c->params.rect.y == 176 &&
+           c->params.klass == crs::Klass::Content && c->params.z == 1);
+    r.port.steal(r.sc.targets[1]);
+    r.pump(200, &f);
+    ok("the stock HMI takes the panel: the map waits, no card without it", r.st().hosted && !card_layer(&r));
+    r.port.free_slot(r.sc.targets[1]);
+    r.pump(4000, &f);
+    ok("the panel back: the map and the card there again", r.st().state == "showing" && card_layer(&r));
+    r.feed->set_card(nullptr, 0, 0, TurnCardSetting::Off);
 
     h.shown = false;
     design.host(sc, h);
@@ -2721,6 +2746,271 @@ static void perf_scale()
        r.st().effective_scale == 150 && r.feed->panel_fps() == 20 && r.st().state == "showing" && r.feed->latest(&original) && original == f);
 }
 
+/* The turn card on a hosted map (PROTOCOL.md "The host's turn card"), a
+ * theme hosting it from its layers: none without a place; at the host's top
+ * or bottom place, by the map under the theme's layers, scaled down to the
+ * place's width and held in the host's rect; none for the bottom without a
+ * place there; another place moves it alone; no pixels sent while nothing
+ * changes; never before the map; hidden and shown with it; at the host's
+ * place after a restart of the renderer; at its own again once the host is
+ * gone. */
+static void hosted_card()
+{
+    const std::vector<uint8_t> f = atlas(5);
+    Rig r;
+    r.pump(2000, &f);
+    std::unique_ptr<cr::Client> theme(new cr::Client("theme", r.path));
+    r.other = theme.get();
+    r.pump(100, &f);
+    const cr::EffectOptions fx{"#version 100\nvoid main(){gl_FragColor=vec4(0.0);}", "", 0};
+    cr::LayerOptions bg, frame;
+    bg.target = frame.target = "panel";
+    frame.x = 690; frame.y = 150; frame.w = 580; frame.h = 420;
+    theme->effect(bg, fx);
+    theme->effect(frame, fx);
+    Maneuver m;
+    m.kind = Maneuver::Left;
+    m.distance = "200 m";
+    m.road = "Av. Brasil";
+    std::vector<uint8_t> top, low;
+    render_turn_card(m, &top);
+    render_turn_card(m, &low, true);
+    const auto at_top = [&]() { r.feed->set_card(&top, kTurnCardW, kTurnCardH, TurnCardSetting::Top); };
+    const auto at_bottom = [&]() {
+        r.feed->set_card(&low, kTurnCardW, kTurnCardCompactH, TurnCardSetting::Bottom);
+    };
+    /* where the card is drawn: target, its left and top edge, its size */
+    const auto drawn = [&r]() {
+        const crs::Layer *c = card_layer(&r);
+        if (!c)
+            return std::string("none");
+        const crs::LayerParams &p = c->params;
+        char b[96];
+        std::snprintf(b, sizeof b, "%s %g,%g %gx%g", c->target() == r.svc->slots().index("panel") ? "panel" : "map",
+                      p.rect.x + p.px * (1 - p.sx), p.rect.y + p.py * (1 - p.sy), p.rect.w * p.sx, p.rect.h * p.sy);
+        return std::string(b);
+    };
+    const auto map_id = [&r]() {
+        for (const crs::Layer *l : r.svc->compositor().layers())
+            if (std::string(l->kind()) == "video")
+                return l->id();
+        return 0u;
+    };
+    at_top();
+    r.pump(500, &f);
+    ok("hosted card: not hosted, on the map's own target", drawn() == "map 364,16 360x56");
+
+    cr::Host h;
+    h.into = "panel";
+    h.target = "map";
+    h.x = 700; h.y = 160; h.w = 560; h.h = 400;
+    h.src_x = 264; h.src_y = 40; h.src_w = 560; h.src_h = 400;
+    theme->host(h);
+    r.pump(2500, &f);
+    ok("hosted card: the host gives no place: none", r.st().hosted && r.st().state == "showing" && drawn() == "none");
+    const uint32_t map = map_id();
+    h.card_x = 980; h.card_top = 176; h.card_w = 360;
+    theme->host(h);
+    r.pump(500, &f);
+    const crs::Layer *c = card_layer(&r);
+    crs::FakeGraph *g = r.gpu.graph("panel");
+    const std::vector<int> stack = g ? g->visible() : std::vector<int>();
+    ok("hosted card: at the host's place, over the map and under the theme, asking for and holding nothing",
+       drawn() == "panel 800,176 360x56" && stack.size() == 4 && g->shown.quads.at(stack[0]).r.w == 560 &&
+           g->shown.quads.at(stack[1]).r.w == 360 && g->shown.quads.at(stack[2]).r.w == 1920 &&
+           g->shown.quads.at(stack[3]).r.w == 580 && c && !c->params.contend && c->params.guide_hold && c->params.yield);
+    bool pixels = false;
+    if (g)
+        for (const auto &kv : g->shown.buffers)
+            pixels = pixels || kv.second.px == top;
+    ok("hosted card: its pixels in the panel's scene", pixels);
+    const uint32_t card = c ? c->id() : 0;
+    const std::string writes = c ? c->stats() : "";
+    theme->host(h);
+    at_top();
+    r.pump(1500, &f);
+    c = card_layer(&r);
+    ok("hosted card: the same host and card again: nothing written", c && c->id() == card && c->stats() == writes);
+
+    h.card_w = 270;
+    theme->host(h);
+    r.pump(300, &f);
+    ok("hosted card: a narrower place: scaled down to it", drawn() == "panel 845,176 270x42");
+    h.card_w = 360; h.card_top = 550;
+    theme->host(h);
+    r.pump(300, &f);
+    ok("hosted card: a top place near the rect's lower edge: held in the rect", drawn() == "panel 800,504 360x56");
+    c = card_layer(&r);
+    ok("hosted card: another place moves the card alone: the same layers, no pixels sent",
+       map && map_id() == map && c && c->id() == card && c->stats() == writes);
+
+    h.card_top = 176;
+    theme->host(h);
+    at_bottom();
+    r.pump(300, &f);
+    ok("hosted card: one for the bottom, the host without a place there: none", drawn() == "none");
+    h.card_bottom = 546;
+    theme->host(h);
+    r.pump(300, &f);
+    ok("hosted card: a place at the bottom: the card's lower edge on it", drawn() == "panel 800,512 360x34");
+    h.card_w = 270;
+    theme->host(h);
+    r.pump(300, &f);
+    ok("hosted card: narrower, around that edge", drawn() == "panel 845,520.5 270x25.5");
+    h.card_w = 360; h.card_bottom = 170;
+    theme->host(h);
+    r.pump(300, &f);
+    ok("hosted card: a bottom place near the rect's upper edge: held in the rect", drawn() == "panel 800,160 360x34");
+    ok("hosted card: the map's layer the same throughout", map_id() == map);
+
+    /* an odd width, and one drawn larger by the owner's size, stay within
+     * the place */
+    const std::vector<uint8_t> odd((size_t)301 * kTurnCardH * 4, 99);
+    r.feed->set_card(&odd, 301, kTurnCardH, TurnCardSetting::Top, 150);
+    r.pump(300, &f);
+    c = card_layer(&r);
+    const auto left = [](const crs::LayerParams &p) { return p.rect.x + p.px * (1 - p.sx); };
+    ok("hosted card: an odd width at 150%: within the place",
+       c && left(c->params) >= 800 && left(c->params) + c->params.rect.w * c->params.sx <= 1160 &&
+           c->params.sx > 1.19f && c->params.sx < 1.2f);
+
+    /* a rect lower than the card */
+    at_top();
+    cr::Host flat = h;
+    flat.h = flat.src_h = 42;
+    flat.card_top = 180; flat.card_bottom = 0;
+    theme->host(flat);
+    r.pump(2500, &f);
+    ok("hosted card: a rect lower than the card: scaled down to it", drawn() == "panel 845,160 270x42");
+
+    /* moved, hidden and shown by its host: with the map, never before it */
+    h.x = 720; h.card_x = 1000; h.card_bottom = 0;
+    theme->host(h);
+    bool early = false;
+    for (int i = 0; i < 300; i++) {
+        r.pump(5, &f);
+        early = early || (card_layer(&r) && r.st().state != "showing");
+    }
+    r.pump(1000, &f);
+    ok("hosted card: the host moved: with the map, not before it", !early && drawn() == "panel 820,176 360x56");
+    cr::Host hidden = h;
+    hidden.shown = false;
+    hidden.hide = true;
+    theme->host(hidden);
+    r.pump(500, &f);
+    ok("hosted card: the map hidden by its host: none", drawn() == "none");
+    theme->host(h);
+    r.pump(2500, &f);
+    ok("hosted card: shown again", drawn() == "panel 820,176 360x56");
+
+    r.svc.reset();
+    r.pump(100, &f);
+    r.start();
+    r.pump(4000, &f);
+    ok("hosted card: the renderer restarted: at the host's place again",
+       r.st().hosted && r.st().state == "showing" && drawn() == "panel 820,176 360x56");
+    r.feed->set_card(nullptr, 0, 0, TurnCardSetting::Off);
+    r.pump(300, &f);
+    ok("hosted card: cleared: none, the map still showing", drawn() == "none" && r.st().state == "showing");
+    at_top();
+    r.pump(300, &f);
+    ok("hosted card: the next one there again", drawn() == "panel 820,176 360x56");
+    theme->unhost("map");
+    r.pump(2500, &f);
+    ok("hosted card: the host gone: at its own place over the map again",
+       !r.st().hosted && r.st().state == "showing" && drawn() == "map 364,16 360x56");
+}
+
+/* MapFeeds' card on a hosted map: the driver's setting decides; one for the
+ * bottom is the two-line one at the top while the host has no place at the
+ * bottom, and the compact one below the arrow once the host is gone. */
+static void hosted_card_setting()
+{
+    const std::vector<uint8_t> f = atlas(5);
+    Rig r;
+    r.feed.reset();
+    FeedConfig fc;
+    fc.socket = r.path;
+    fc.video.level_bits = 0;
+    MapFeeds feeds(fc, true, false, 10);
+    feeds.set_stream(true, false, Picture::Shown);
+    cr::Client theme("theme", r.path);
+    std::vector<uint8_t> spare;
+    const auto pump = [&](int64_t ms) {
+        for (int64_t t = 0; t < ms; t += 5) {
+            r.now += 5;
+            if (t % 65 == 0) {
+                spare = f;
+                feeds.offer(&spare, (uint64_t)r.now, r.now);
+            }
+            for (int round = 0, waits = 0; round < 10; round++) {
+                std::vector<pollfd> fds;
+                const size_t first = r.svc->poll_fds(&fds);
+                ::poll(fds.data(), fds.size(), 0);
+                r.port.tick(r.now);
+                r.svc->after_poll(fds, first, r.now);
+                feeds.poll(r.now);
+                theme.poll(r.now);
+                if (scaling(feeds, r.now) && waits++ < 2000) {
+                    usleep(1000);
+                    round--;
+                }
+            }
+        }
+    };
+    /* the card's target, top left corner and height */
+    const auto drawn = [&r]() {
+        const crs::Layer *c = card_layer(&r);
+        return !c ? std::string("none")
+                  : std::to_string(c->target()) + ": " + std::to_string(c->params.rect.x) + "," +
+                        std::to_string(c->params.rect.y) + " " + std::to_string(c->params.rect.h);
+    };
+    Maneuver m;
+    m.kind = Maneuver::Left;
+    m.distance = "200 m";
+    feeds.set_turn_card(TurnCardSetting::Bottom);
+    feeds.set_maneuver(m);
+    pump(1500);
+    ok("hosted card setting: bottom, not hosted: the compact card below the arrow", drawn() == "0: 364,418 34");
+    cr::LayerOptions bg;
+    bg.target = "panel";
+    theme.effect(bg, cr::EffectOptions{"#version 100\nvoid main(){gl_FragColor=vec4(0.0);}", "", 0});
+    cr::Host h;
+    h.into = "panel";
+    h.target = "map";
+    h.x = 700; h.y = 160; h.w = 560; h.h = 400;
+    h.src_x = 264; h.src_y = 40; h.src_w = 560; h.src_h = 400;
+    h.card_x = 980; h.card_top = 176; h.card_w = 360;
+    theme.host(h);
+    pump(2500);
+    ok("hosted card setting: bottom, the host has a top place only: the two-line card there", drawn() == "1: 800,176 56");
+    h.card_bottom = 546;
+    theme.host(h);
+    pump(300);
+    ok("hosted card setting: the host has one at the bottom too: the compact card there", drawn() == "1: 800,512 34");
+    feeds.set_turn_card(TurnCardSetting::Band);
+    pump(300);
+    ok("hosted card setting: in the band: as one below the arrow", drawn() == "1: 800,512 34");
+    feeds.set_turn_card(TurnCardSetting::Top);
+    pump(300);
+    ok("hosted card setting: top: the two-line card at the top", drawn() == "1: 800,176 56");
+    feeds.set_turn_card(TurnCardSetting::Off);
+    pump(300);
+    ok("hosted card setting: off: none", drawn() == "none" && feeds.status("decode").state == "showing");
+    h.card_bottom = 0;
+    theme.host(h);
+    feeds.set_turn_card(TurnCardSetting::Bottom);
+    pump(300);
+    ok("hosted card setting: bottom again, no place there: at the top", drawn() == "1: 800,176 56");
+    feeds.set_maneuver(Maneuver());
+    pump(300);
+    ok("hosted card setting: no guidance: none", drawn() == "none");
+    feeds.set_maneuver(m);
+    theme.unhost("map");
+    pump(2500);
+    ok("hosted card setting: the host gone: the compact card below the arrow again", drawn() == "0: 364,418 34");
+}
+
 int main()
 {
     layout_frames();
@@ -2749,6 +3039,8 @@ int main()
     hud_layout_part();
     unseen_map();
     turn_card();
+    hosted_card();
+    hosted_card_setting();
     Rig r;
     r.pump(100);
     const crs::Layer *l = r.map_layer();

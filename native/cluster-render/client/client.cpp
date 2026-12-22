@@ -173,7 +173,7 @@ void Client::disconnect(int64_t now_ms)
     }
     for (auto &kv : layers_)
         kv.second.sent = false;
-    repeats_ = map_cover_ = always_packed_ = sharpen_ = palette_ = motion_ = upscale_ = preload_ = others_fps_ = render_state_ = samplers_ = host_layers_ = host_hide_ = host_layout_ = fresh_ms_ = canvas_ = curves_ = nodes_ = draw_ = instances_ = cube_ = values_ = shm_frames_ = bin_slot_ = scene_anim_ = over_order_ = text_ = false;
+    repeats_ = map_cover_ = always_packed_ = sharpen_ = palette_ = motion_ = upscale_ = preload_ = others_fps_ = render_state_ = samplers_ = host_layers_ = host_hide_ = host_layout_ = host_card_ = fresh_ms_ = canvas_ = curves_ = nodes_ = draw_ = instances_ = cube_ = values_ = shm_frames_ = bin_slot_ = scene_anim_ = over_order_ = text_ = false;
     shm_.clear();
     shm_due_.clear();
     if (cur_fd_ >= 0)
@@ -275,6 +275,7 @@ void Client::read_events()
             host_layers_ = j["host_layers"] == "1";
             host_hide_ = j["host_hide"] == "1";
             host_layout_ = j["host_layout"] == "1";
+            host_card_ = j["host_card"] == "1";
             fresh_ms_ = j["fresh_ms"] == "1";
             canvas_ = j["canvas"] == "1";
             curves_ = j["curves"] == "1";
@@ -375,13 +376,14 @@ void Client::read_events()
             h.into = j["into"];
             h.shown = j["shown"] == "1";
             h.layout = j["layout"];
-            int *ints[] = {&h.x, &h.y, &h.src_x, &h.src_y};
-            unsigned *sizes[] = {&h.w, &h.h, &h.src_w, &h.src_h};
-            const char *const ik[] = {"x", "y", "src_x", "src_y"}, *const sk[] = {"w", "h", "src_w", "src_h"};
-            for (int i = 0; i < 4; i++) {
+            int *ints[] = {&h.x, &h.y, &h.src_x, &h.src_y, &h.card_x, &h.card_top, &h.card_bottom};
+            unsigned *sizes[] = {&h.w, &h.h, &h.src_w, &h.src_h, &h.card_w};
+            const char *const ik[] = {"x", "y", "src_x", "src_y", "card_x", "card_top", "card_bottom"},
+                       *const sk[] = {"w", "h", "src_w", "src_h", "card_w"};
+            for (int i = 0; i < 7; i++)
                 *ints[i] = (int)std::strtol(j[ik[i]].c_str(), nullptr, 10);
+            for (int i = 0; i < 5; i++)
                 *sizes[i] = (unsigned)std::strtoul(j[sk[i]].c_str(), nullptr, 10);
-            }
             if (h.into.empty())
                 hosts.erase(h.target);
             else
@@ -1046,6 +1048,10 @@ std::string Client::host_json(const std::pair<std::string, std::string> &by, con
         kv.insert(kv.end(), {{"edge_top", num(h.edge_top)}, {"edge_bottom", num(h.edge_bottom)},
                              {"edge_fade", num(h.edge_fade)}, {"edge_dim", num(h.edge_dim)},
                              {"edge_blur", num(h.edge_blur)}});
+    if (h.card_w)
+        kv.insert(kv.end(), {{"card_x", num(h.card_x)}, {"card_top", num(h.card_top)}, {"card_w", num(h.card_w)}});
+    if (h.card_w && h.card_bottom)
+        kv.push_back({"card_bottom", num(h.card_bottom)});
     return json_object(kv);
 }
 

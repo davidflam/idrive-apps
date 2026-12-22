@@ -36,6 +36,8 @@
  *   cr.host('panel', { target: 'map', x: 600, y: 120, w: 720, h: 480, shown: false, hide: true });   // hidden, not on its own slot
  *   cr.on('host', (target, ev) => { ... });   // ev.into: where target is drawn now ('' : its own slot); ev.layout: the host's
  *   cr.host('panel', { target: 'map', x: 0, y: 0, w: 1632, h: 720, layout: 'my_app/wide' });   // the map made as my_app/wide
+ *   cr.host('panel', { target: 'map', x: 600, y: 120, w: 720, h: 480,
+ *       card_x: 960, card_top: 140, card_bottom: 580, card_w: 360 });   // and the map's turn card inside it
  *   cr.on('hosting', (target, ev) => { ... });   // this app's host: ev.state 'live' or 'waiting', ev.reason
  *   cr.close();
  *
@@ -210,6 +212,7 @@ class ClusterRender extends EventEmitter {
         this.hostLayers = false;
         this.hostHide = false;
         this.hostLayout = false;
+        this.hostCard = false;
         this.layerHosts = new Map();   /* hosts from this app's layers: hosted target -> { into, msg } */
         this.cutouts = new Map();   /* this app's cut-outs: target and id -> message */
     }
@@ -339,6 +342,7 @@ class ClusterRender extends EventEmitter {
             this.hostLayers = ev.host_layers === 1;   /* takes a host from layers (host('panel', ...)) */
             this.hostHide = ev.host_hide === 1;   /* takes a host's hide */
             this.hostLayout = ev.host_layout === 1;   /* takes a host's layout, and its host events carry it */
+            this.hostCard = ev.host_card === 1;   /* takes a host's card_*, and its host events carry them */
             this.canvases = ev.canvas === 1;   /* takes canvases and layers drawn in them */
             this.curves = ev.curves === 1;   /* takes interp ease_in, ease_out, ease_in_out, smooth */
             this.nodes = ev.nodes === 1;   /* takes pivot parts and parents */
@@ -714,7 +718,11 @@ class ClusterRender extends EventEmitter {
      * hosted picture; sent, all five, when edge_top or edge_bottom is set);
      * layout (<owner>/<name>, the picture the host wants in the rect: the
      * hosted producer reads it from the host event; a service whose hello
-     * has no host_layout 1 ignores it).
+     * has no host_layout 1 ignores it); card_x, card_top, card_w,
+     * card_bottom (the place for the hosted producer's turn card in the
+     * scene's target: its centre, the upper edge at the top, its largest
+     * width and, optional, the lower edge at the bottom; sent when card_w is
+     * set; a service whose hello has no host_card 1 ignores them).
      * Kept by target and sent again after a reconnect, until the service
      * refuses it or the scene is replaced; false, nothing sent, for a scene
      * without layers or a host of its own target.
@@ -793,6 +801,10 @@ class ClusterRender extends EventEmitter {
         }
         if (opts.edge_top || opts.edge_bottom)
             ['edge_top', 'edge_bottom', 'edge_fade', 'edge_dim', 'edge_blur'].forEach((k) => { m[k] = opts[k] || 0; });
+        if (opts.card_w) {
+            ['card_x', 'card_top', 'card_w'].forEach((k) => { m[k] = opts[k] || 0; });
+            if (opts.card_bottom) m.card_bottom = opts.card_bottom;
+        }
         return m;
     }
 

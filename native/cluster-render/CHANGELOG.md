@@ -234,6 +234,11 @@ A palette map sent smaller than it is shown can ask to be enlarged smoothly
 (`upscale`, optional, off unless asked) instead of by the nearest pixel. If
 the cluster refuses that shader, the map is enlarged by the nearest pixel.
 
+## 0.11.0
+
+An app that hosts the map can name the place for its turn card there, and the
+map's producer is told where.
+
 ## 0.10.0
 
 An app that hosts the map can name the map layout it wants there, and the map's

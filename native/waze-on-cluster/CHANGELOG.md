@@ -225,6 +225,11 @@ render's status gives `always_packed` as it runs. It is the app's
 head-unit start, and is kept like every opt-in setting (a removal, Undo
 update, a reinstall).
 
+## 0.20.0
+
+The turn card also shows on a map inside another app's cluster design,
+where that app gives it a place.
+
 ## 0.19.1
 
 Maps on cluster reuses the checked Android Auto display settings when

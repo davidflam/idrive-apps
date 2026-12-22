@@ -295,6 +295,11 @@ async function main() {
         eo.refused.some((r) => r.indexOf('host: edge_blur must be a number from 0 to 32') === 0), 2000));
     ovl.host(over, { target: 'map', x: 700, y: 160, w: 560, h: 400, src_x: 264, src_w: 560, src_h: 400, src_y: 40 });
     ok('hosted again', await until(() => hosted[hosted.length - 1] === 'map:panel:1:560', 2000));
+    let cardAt = null;
+    waze.on('host', (t, ev) => { cardAt = ev.card_x + ',' + ev.card_top + ',' + ev.card_w; });
+    ovl.host(over, { target: 'map', x: 700, y: 160, w: 560, h: 400, card_x: 980, card_top: 176, card_w: 360 });
+    ok('a scene\'s host with a place for the turn card: the other client told',
+        await until(() => cardAt === '980,176,360', 2000));
     ovl.host(over, { target: 'map', x: 1800, y: 160, w: 560, h: 400 });
     ok('a host refused: the client forgets it, the service ends it', await until(() =>
         !ovl.layers.get(over).hosts.has('map') && hosted[hosted.length - 1] === 'map:-' &&
@@ -406,6 +411,24 @@ async function main() {
         layouts[layouts.length - 1] === 'o'.repeat(64) + '/' + 'n'.repeat(32), 2000));
     thm.host('panel', { target: 'map', x: 700, y: 160, w: 560, h: 400 });
     await until(() => layouts[layouts.length - 1] === '', 2000);
+    /* The host's place for the turn card: carried to every client, replaced with the host, refused outside its rect. */
+    const places = [];
+    waze.on('host', (t, ev) => places.push(ev.into ? [ev.card_x, ev.card_top, ev.card_w, ev.card_bottom].join() : '-'));
+    const hostAt = (card) => thm.host('panel', Object.assign({ target: 'map', x: 700, y: 160, w: 560, h: 400 }, card));
+    const place = (want) => until(() => places[places.length - 1] === want, 2000);
+    hostAt({ card_x: 980, card_top: 176, card_w: 270 });
+    ok('layer host: a place for the turn card: the hello says the service takes it, the other client told, no bottom',
+        thm.hostCard === true && !('card_bottom' in thm.layerHosts.get('map').msg) && await place('980,176,270,'));
+    hostAt({ card_x: 980, card_top: 176, card_w: 270, card_bottom: 550 });
+    ok('layer host: with one at the bottom', await place('980,176,270,550'));
+    hostAt({ card_x: 980, card_top: 176 });
+    ok('layer host: without card_w none is sent, the event has none',
+        !('card_x' in thm.layerHosts.get('map').msg) && await place(',,,'));
+    hostAt({ card_x: 800, card_top: 176, card_w: 270 });
+    ok('layer host: a place outside the rect refused, the host ended', await until(() =>
+        et.refused.some((r) => r.indexOf('host: the turn card\'s place must lie within') === 0), 2000) && await place('-'));
+    hostAt({});
+    await place(',,,');
     /* An older service (its hello without host_layers): kept, nothing sent. */
     const n = sentByThm.length;
     thm._event({ ev: 'hello', proto: 1, backend: 'id7', targets: 'map:1088x480,panel:1920x720' });

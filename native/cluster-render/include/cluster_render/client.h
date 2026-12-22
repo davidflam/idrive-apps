@@ -298,13 +298,22 @@ struct Host {
      * hosted producer reads it; a service whose hello has no host_layout
      * (takes_host_layout()) ignores it and its events never carry it. */
     std::string layout;
+    /* the place for the hosted producer's turn card, in the host's target:
+     * centred on card_x and at most card_w wide, the upper edge of a card at
+     * the top at card_top, the lower edge of one at the bottom at
+     * card_bottom, 0: no place there (sent when card_w is set; the event
+     * carries it, card_w 0 when the host gives none). A service whose hello
+     * has no host_card (takes_host_card()) ignores it. */
+    int card_x = 0, card_top = 0, card_bottom = 0;
+    unsigned card_w = 0;
     bool operator==(const Host &o) const
     {
         return target == o.target && into == o.into && x == o.x && y == o.y && w == o.w && h == o.h &&
                src_x == o.src_x && src_y == o.src_y && src_w == o.src_w && src_h == o.src_h && shown == o.shown &&
                hide == o.hide && layout == o.layout &&
                edge_top == o.edge_top && edge_bottom == o.edge_bottom && edge_fade == o.edge_fade &&
-               edge_dim == o.edge_dim && edge_blur == o.edge_blur;
+               edge_dim == o.edge_dim && edge_blur == o.edge_blur && card_x == o.card_x && card_top == o.card_top &&
+               card_bottom == o.card_bottom && card_w == o.card_w;
     }
     bool operator!=(const Host &o) const { return !(*this == o); }
 };
@@ -564,6 +573,8 @@ public:
     /* The service's hello takes a host's hide (Host::hide). */
     bool takes_host_hide() const { return host_hide_; }
     bool takes_host_layout() const { return host_layout_; }
+    /* The service's hello takes a host's turn card place (Host::card_w). */
+    bool takes_host_card() const { return host_card_; }
     /* The service's hello takes a video layer's fresh_ms. */
     bool takes_fresh_ms() const { return fresh_ms_; }
     /* The service's hello takes canvases (CanvasOptions). */
@@ -722,6 +733,7 @@ private:
     bool host_layers_ = false;      /* and hosts from layers */
     bool host_hide_ = false;        /* and a host's hide */
     bool host_layout_ = false;      /* and a host's layout */
+    bool host_card_ = false;        /* and a host's turn card place */
     bool fresh_ms_ = false;         /* and a video layer's fresh_ms */
     /* Hosts from this client's layers: by hosted target, (into, message). */
     std::map<std::string, std::pair<std::string, std::string>> layer_hosts_;

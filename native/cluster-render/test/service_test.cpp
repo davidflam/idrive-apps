@@ -3582,6 +3582,103 @@ static void hosting_from_layers()
     ok("layer hosts: hosted again with no layout: the event says none",
        b.hosts.count("map") && b.hosts["map"].layout.empty());
 
+    /* A place for the producer's turn card (PROTOCOL.md "The host's turn
+     * card"): in the event only when the host gives one; the producer's
+     * marked image is then by its video, over it, else at its own place. */
+    const Rect R_CARD{800, 170, 360, 56};
+    std::vector<std::pair<std::string, Rect>> cards = names;
+    cards.push_back({"card", R_CARD});
+    cr::LayerOptions card_lo = lo_at(R_CARD, "content", 1);
+    card_lo.hosted = "map";
+    cr::ImageOptions card_io;
+    card_io.w = R_CARD.w;
+    card_io.h = R_CARD.h;
+    const uint32_t card = b.image(card_lo, card_io);
+    const std::vector<uint8_t> card_px((size_t)R_CARD.w * R_CARD.h * 4, 200);
+    b.pixels(card, {}, card_px.data(), card_px.size());
+    r.pump(500);
+    const auto stacked = [&]() { return stack_of(r.gpu.graph("panel"), cards); };
+    const auto host_event = [&r]() {
+        Raw raw(r.path);
+        raw.send("{\"op\":\"hello\",\"app\":\"raw\",\"proto\":1}");
+        r.pump(100);
+        const std::string got = raw.events();
+        const size_t from = got.find("{\"ev\":\"host\",");
+        return from == std::string::npos ? std::string() : got.substr(from, got.find('}', from) + 1 - from);
+    };
+    const std::string plain = "{\"ev\":\"host\",\"target\":\"map\",\"into\":\"panel\",\"shown\":1,\"x\":700,\"y\":160,"
+                              "\"w\":560,\"h\":400,\"src_x\":264,\"src_y\":40,\"src_w\":560,\"src_h\":400,\"layout\":\"\"";
+    ok("layer hosts: no place for a turn card: the event as before, a marked image at its own place",
+       a.takes_host_card() && host_event() == plain + "}" && eb.layer[card] == "shown" &&
+           stacked() == "low mid map bg frame card high");
+    h.card_x = 980; h.card_top = 170; h.card_w = 360;
+    a.host(h);
+    r.pump(200);
+    ok("layer hosts: a place at the top: told, the marked image just over the video, under the theme",
+       b.hosts["map"].card_x == 980 && b.hosts["map"].card_top == 170 && b.hosts["map"].card_w == 360 &&
+           b.hosts["map"].card_bottom == 0 &&
+           host_event() == plain + ",\"card_x\":980,\"card_top\":170,\"card_w\":360}" &&
+           stacked() == "low mid map card bg frame high" &&
+           has(r.svc->server().status_text(r.now), ", turn card 360 wide at 980, top 170; live"));
+    b.drop(video);
+    video = b.video(hl, crop);
+    b.frame(video, f2.data(), f2.size(), 4);
+    r.pump(1000);
+    ok("layer hosts: the video made again after the image: still under it", stacked() == "low mid map card bg frame high");
+    a.set(bg, ex);
+    r.pump(500);
+    ok("layer hosts: an exclusive background: the video just over it, the card over that",
+       stacked() == "bg map card frame high");
+    a.set(bg, bg_lo);
+    h.card_x = 1080; h.card_top = 160; h.card_bottom = 560;
+    a.host(h);
+    r.pump(500);
+    ok("layer hosts: another place, to the rect's edges, with one at the bottom: told",
+       b.hosts["map"].card_x == 1080 && b.hosts["map"].card_top == 160 && b.hosts["map"].card_bottom == 560 &&
+           host_event() == plain + ",\"card_x\":1080,\"card_top\":160,\"card_w\":360,\"card_bottom\":560}" &&
+           stacked() == "low mid map card bg frame high");
+    r.svc.reset();
+    r.pump(100);
+    r.start();
+    r.pump(1500);
+    b.frame(video, f2.data(), f2.size(), 4);
+    r.pump(1000);
+    ok("layer hosts: after a restart the client sends the place again, the card over the video again",
+       b.hosts.count("map") && b.hosts["map"].card_w == 360 && b.hosts["map"].card_bottom == 560 &&
+           stacked() == "low mid map card bg frame high");
+    {
+        Raw raw(r.path);
+        raw.send("{\"op\":\"hello\",\"app\":\"raw\",\"proto\":1}");
+        size_t sent = 0, refused = 0;
+        for (const char *place :
+             {"\"card_x\":980,\"card_top\":170", "\"card_x\":980,\"card_w\":360", "\"card_top\":170,\"card_w\":360",
+              "\"card_bottom\":550", "\"card_x\":879,\"card_top\":170,\"card_w\":360",
+              "\"card_x\":1081,\"card_top\":170,\"card_w\":360", "\"card_x\":980,\"card_top\":159,\"card_w\":360",
+              "\"card_x\":980,\"card_top\":560,\"card_w\":360",
+              "\"card_x\":980,\"card_top\":170,\"card_w\":360,\"card_bottom\":160",
+              "\"card_x\":980,\"card_top\":170,\"card_w\":360,\"card_bottom\":561",
+              "\"card_x\":-1,\"card_top\":170,\"card_w\":360"}) {
+            raw.send(std::string("{\"op\":\"host\",\"into\":\"panel\",\"target\":\"map\",\"x\":700,\"y\":160,\"w\":560,"
+                                 "\"h\":400,") + place + "}");
+            sent++;
+        }
+        r.pump(100);
+        const std::string got = raw.events();
+        for (size_t p = 0; (p = got.find("\"op\":\"host\"", p)) != std::string::npos; p++)
+            refused++;
+        ok("layer hosts: refused: a part of a turn card's place, a place outside the rect on any side",
+           sent == 11 && refused == sent && has(got, "card_x, card_top, card_w go together, card_bottom only with them") &&
+               has(got, "the turn card's place must lie within the host's x, y, w, h") &&
+               has(got, "card_x must be a number from 0 to 65535"));
+    }
+    h.card_x = h.card_top = h.card_bottom = 0;
+    h.card_w = 0;
+    a.host(h);
+    r.pump(200);
+    ok("layer hosts: no place any more: the event as before, the image at its own place",
+       host_event() == plain + "}" && stacked() == "low mid map bg frame card high");
+    b.drop(card);
+
     /* The theme's client gone (it exits). */
     a.unhost("map");
     r.pump(100);
