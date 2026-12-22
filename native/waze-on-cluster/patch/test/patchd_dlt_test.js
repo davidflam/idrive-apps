@@ -8,7 +8,8 @@
  * ends after data (per-run state reset), and a missing binary. The capture's
  * state is asked each second while a client is connected, or a capture opens
  * or is open, also through a failed status, and not otherwise. Runs the real
- * patchd.js on a temporary socket with a short retry delay. Every patchd it
+ * patchd.js on a temporary socket, on a clock this test moves
+ * (patchd_clock.js), so a busy machine changes no delay. Every patchd it
  * starts is stopped when it exits, also on a failure or exception; it checks
  * that by running itself with an injected fault. The logs socket answers
  * logs and kombi-net (one collection at a time, logs answered meanwhile)
@@ -108,11 +109,11 @@ function session(d, on) {
     return { WOC_PROJECTION_PROC: path.join(d, 'proc'), WOC_PROJECTION_SYS: path.join(d, 'sys') };
 }
 var SESSION = session(path.join(dir, 'session'), true);
-/* The capture service every patchd asks unless a case gives its own: it
- * opens the follow. */
-var DEFAULT_CAPTURE_SOCK = path.join(dir, 'capture-default.sock');
 
-function startPatchd(name, dltReceive, extraEnv, clock) {
+/* A patchd with a capture service of its own (fake), on a clock that stands
+ * still until advance(). */
+function startPatchd(name, dltReceive, extraEnv) {
+    var capture = path.join(dir, name + '-capture.sock');
     var sock = path.join(dir, name, 'patch.sock');
     var env = Object.assign({}, process.env, {
         PATH: BIN + path.delimiter + process.env.PATH,
@@ -123,18 +124,36 @@ function startPatchd(name, dltReceive, extraEnv, clock) {
         WOC_DLT_RETRY_MAX_MS: String(RETRY_MS),
         WOC_FOLLOW_MS: '100',
         WOC_SESSION_END_MS: '300',
-        WOC_CAPTURE_SOCK: DEFAULT_CAPTURE_SOCK,
+        WOC_CAPTURE_SOCK: capture,
     }, SESSION, extraEnv || {});
-    var args = clock ? ['--require', require.resolve('./capture_clock.js'), PATCHD] : [PATCHD];
-    var stdio = ['ignore', 'ignore', 'inherit'];
-    if (clock) stdio.push('ipc');
-    var child = cp.spawn(process.execPath, args, { env: env, stdio: stdio });
+    var fake = fakeCapture(capture);
+    var child = cp.spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--require', require.resolve('./patchd_clock.js'), PATCHD],
+        { env: env, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+    child.on('error', function () {});
     if (FAULT) process.stdout.write('patchd pid ' + child.pid + '\n');
-    return { sock: sock, child: child };
+    return { sock: sock, child: child, fake: fake };
 }
 
+/* One message to patchd's clock; resolves to the milliseconds left of a tick
+ * once the capture service has every request patchd made by then. */
+async function clock(p, m) {
+    var r = await new Promise(function (resolve, reject) {
+        function gone() { reject(new Error('patchd ended')); }
+        p.child.once('exit', gone);
+        p.child.once('message', function (r) { p.child.removeListener('exit', gone); resolve(r); });
+        p.child.send(m);
+    });
+    if (!await arrives(function () { return p.fake.taken >= r.asked; })) throw new Error('a request did not reach the capture service');
+    return r.left;
+}
+/* ms pass for patchd. */
+async function advance(p, ms) { while (ms > 0) ms = await clock(p, { tick: ms }); }
+
 /* One {"cmd":"logs"} round trip; resolves to the reply, or null if patchd is
- * not listening yet. A line that is not JSON rejects. */
+ * not listening yet. A line that is not JSON rejects. For it patchd also reads
+ * the patches' state, in processes; rings() is the logs socket's reply,
+ * without them, to look again and again. */
+function rings(p) { return logs({ sock: path.join(path.dirname(p.sock), 'patch-logs.sock') }); }
 function logs(p) {
     return new Promise(function (resolve, reject) {
         var c = net.connect(p.sock);
@@ -175,26 +194,45 @@ function logsSock(sock, line) {
         c.on('data', function (d) { buf += d; });
         c.on('error', function () {});
         c.on('close', function () { resolve(buf.split('\n').filter(Boolean).map(function (l) { return JSON.parse(l); })); });
-        setTimeout(function () { c.destroy(); }, 5000);
+        setTimeout(function () { c.destroy(); }, REAL_MS).unref();
     });
 }
 
-/* Poll the logs reply until pred(reply) holds; resolves to the last reply. */
-async function waitFor(p, what, pred) {
+/* For what other processes do, in real time: only the bound of a failure. */
+var REAL_MS = 30000;
+
+/* fn() holds without any time passing for patchd. */
+async function arrives(fn) {
+    for (var end = Date.now() + REAL_MS; !fn() && Date.now() < end;) await sleep(1);
+    return fn();
+}
+
+/* Time passes for patchd until fn() holds. */
+async function until(p, fn) {
+    for (var end = Date.now() + REAL_MS; !fn() && Date.now() < end;) { await advance(p, 10); await sleep(1); }
+    return fn();
+}
+
+/* The logs reply once patchd listens. */
+async function up(p) {
     var r = null;
-    var until = Date.now() + 15000;
-    while (Date.now() < until) {
-        r = await logs(p);
-        if (r && pred(r)) return r;
-        await sleep(30);
-    }
-    ok('reached: ' + what, false, JSON.stringify(r && r.dlt));
+    for (var end = Date.now() + REAL_MS; !(r = await rings(p)) && Date.now() < end;) await sleep(10);
+    if (!r) throw new Error('patchd does not listen');
     return r;
 }
 
-async function until(fn) {
-    for (var i = 0; i < 300 && !fn(); i++) await sleep(25);
-    return fn();
+/* Time passes for patchd until pred(logs reply) holds; resolves to the last
+ * reply. */
+async function waitFor(p, what, pred) {
+    var r = await up(p);
+    for (var end = Date.now() + REAL_MS; Date.now() < end;) {
+        if (r && pred(r)) return logs(p);
+        await advance(p, 10);
+        await sleep(2);
+        r = await rings(p);
+    }
+    ok('reached: ' + what, false, JSON.stringify(r && r.dlt));
+    return r;
 }
 
 function count(lines, re) { return lines.filter(function (l) { return re.test(l); }).length; }
@@ -233,10 +271,11 @@ function faultRun(fault) {
 }
 
 /* A fake capture service: answers each command with the state set, and
- * counts the status, follow and unfollow requests; with delay, the next status is answered that
- * many ms late with the state it had when asked. */
+ * counts the status, follow and unfollow requests, and all it has taken; with
+ * hold, the next status is answered at release(), with the state it had when
+ * asked. */
 function fakeCapture(sock) {
-    var f = { state: 'closed', follow: 'off', followReply: 'open', sessions: {}, statuses: 0, follows: 0, unfollows: 0, fail: 0, failUnfollow: 0, delay: 0 };
+    var f = { state: 'closed', follow: 'off', followReply: 'open', sessions: {}, statuses: 0, follows: 0, unfollows: 0, fail: 0, failUnfollow: 0, taken: 0 };
     f.server = net.createServer(function (c) {
         var buf = '';
         c.on('error', function () {});
@@ -244,6 +283,7 @@ function fakeCapture(sock) {
             buf += d;
             if (buf.indexOf('\n') < 0) return;
             var cmd = JSON.parse(buf.slice(0, buf.indexOf('\n'))).cmd;
+            f.taken++;
             if (cmd === 'status') f.statuses++;
             if (cmd === 'follow') { f.follows++; f.follow = f.followReply; f.sessions[JSON.parse(buf.slice(0, buf.indexOf('\n'))).session] = true; }
             if (cmd === 'unfollow') {
@@ -258,14 +298,7 @@ function fakeCapture(sock) {
                 follow_error: f.follow === 'refused' ? 'Existing DLT listener active; capture refused' : null }) + '\n';
             if (cmd === 'status' && f.hold) {
                 f.hold = false;
-                f.release = function () { c.end(reply); };
-                return;
-            }
-            if (cmd === 'status' && f.delay) {
-                var ms = f.delay;
-                f.delay = 0;
-                f.held = true;
-                setTimeout(function () { f.held = false; c.end(reply); }, ms);
+                f.release = function () { f.release = null; c.end(reply); };
                 return;
             }
             c.end(reply);
@@ -287,18 +320,10 @@ function client(p) {
 }
 
 async function capturePolls() {
-    var fake = fakeCapture(path.join(dir, 'capture.sock'));
-    var p = startPatchd('e', path.join(dir, 'no-such-dlt-receive'), { WOC_CAPTURE_SOCK: path.join(dir, 'capture.sock') }, true);
-    var done = new Set(), n = 0;
-    p.child.on('message', function (id) { done.add(id); });
-    async function tick() {
-        var id = 'poll' + ++n;
-        p.child.send(id);
-        if (!await until(function () { return done.has(id); })) throw Error('capture did not finish ' + id);
-    }
+    var p = startPatchd('e', path.join(dir, 'no-such-dlt-receive')), fake = p.fake;
+    await up(p);
+    function tick() { return advance(p, 1000); }
     async function twice() { await tick(); await tick(); }
-    ok('capture: one-second poll scheduled', await until(function () { return done.has(1000); }));
-    await until(function () { return fake.follows >= 2; });
     await twice();
     ok('capture: asked for its follow while a session runs', fake.follows >= 2, fake.follows);
     ok('capture: its status asked at most once at start, then not while no client is connected and it is closed',
@@ -306,24 +331,24 @@ async function capturePolls() {
     var c = await client(p);
     fake.statuses = 0;
     await twice();
-    ok('capture: asked each second while a client is connected', fake.statuses >= 2, fake.statuses);
-    await until(function () { return c.events.some(function (e) { return e.ev === 'capture'; }); });
+    ok('capture: asked each second while a client is connected', fake.statuses === 2, fake.statuses);
+    await arrives(function () { return c.events.some(function (e) { return e.ev === 'capture'; }); });
     ok('capture: client told once while state is unchanged', c.events.filter(function (e) { return e.ev === 'capture'; }).length === 1,
         c.events.filter(function (e) { return e.ev === 'capture'; }).length);
     c.c.write('{"cmd":"capture-start"}\n');
-    await until(function () { return c.events.filter(function (e) { return e.ev === 'capture'; }).length >= 2; });
+    await arrives(function () { return c.events.filter(function (e) { return e.ev === 'capture'; }).length >= 2; });
     ok('capture: client told again when state changes', c.events.filter(function (e) { return e.ev === 'capture'; }).length === 2,
         c.events.filter(function (e) { return e.ev === 'capture'; }).length);
     c.c.destroy();
     fake.state = 'open';
     fake.statuses = 0;
     await twice();
-    ok('capture: asked each second while it opens and is open, with no client', fake.statuses >= 2, fake.statuses);
+    ok('capture: asked each second while it opens and is open, with no client', fake.statuses === 2, fake.statuses);
     fake.fail = 1;
     await tick();
     fake.statuses = 0;
     await twice();
-    ok('capture: a status that fails while it is open keeps the asking going', fake.fail === 0 && fake.statuses >= 2, fake.statuses);
+    ok('capture: a status that fails while it is open keeps the asking going', fake.fail === 0 && fake.statuses === 2, fake.statuses);
     fake.state = 'closed';
     await tick();
     fake.statuses = 0;
@@ -331,22 +356,19 @@ async function capturePolls() {
     ok('capture: closed again, no longer asked', fake.statuses === 0, fake.statuses);
     c = await client(p);
     fake.hold = true;
-    var pending = tick();
-    if (!await until(function () { return fake.release; })) throw Error('no pending status');
+    if (!await until(p, function () { return fake.release; })) throw Error('no pending status');
     c.c.write('{"cmd":"capture-start"}\n');
-    ok('capture: start acknowledged before the held status', await until(function () {
+    ok('capture: start acknowledged before the held status', await arrives(function () {
         return c.events.some(function (e) { return e.ev === 'capture-reply' && e.capture.state === 'opening'; });
     }));
     c.c.destroy();
     fake.release();
-    await pending;
     fake.state = 'open';
     fake.statuses = 0;
     await twice();
-    ok('capture: a status asked before a start and answered after it does not stop the asking', fake.statuses >= 2, fake.statuses);
+    ok('capture: a status asked before a start and answered after it does not stop the asking', fake.statuses === 2, fake.statuses);
     fake.state = 'closed';
     p.child.kill('SIGTERM');
-    fake.server.close();
 }
 
 /* dlt-receive and the follow only while a wireless session runs: none,
@@ -355,12 +377,11 @@ async function capturePolls() {
  * follow is refused; a status from before a stop does not reopen the
  * window. */
 async function sessionGates() {
-    var fake = fakeCapture(path.join(dir, 'capture2.sock'));
     var d = path.join(dir, 'gate'), env = session(d, false), dlt = fakeDlt('g');
     dlt.set('hold');
-    var p = startPatchd('g', dlt.path, Object.assign({ WOC_CAPTURE_SOCK: path.join(dir, 'capture2.sock'), WOC_SESSION_END_MS: '800' }, env));
-    var r = await waitFor(p, 'patchd up', function (r) { return r; });
-    await sleep(600);
+    var p = startPatchd('g', dlt.path, Object.assign({ WOC_SESSION_END_MS: '800' }, env)), fake = p.fake;
+    var r = await up(p);
+    await advance(p, 600);
     r = await logs(p);
     ok('no session: no dlt-receive, no follow', r.dlt.runs === 0 && r.dlt.state === 'idle' && fake.follows === 0 && fake.unfollows === 0,
         JSON.stringify(r.dlt) + ' follows ' + fake.follows);
@@ -369,18 +390,17 @@ async function sessionGates() {
     ok('a session: the follow asked for, dlt-receive started, the follow logged with its contexts', fake.follows >= 1 &&
         count(r.patchd, /DLT follow: open; Cinemo contexts at INFO: ACP\/CCLG/) === 1, r.patchd.join('\n'));
     session(d, false);
-    await sleep(300);
+    await advance(p, 300);
     session(d, true);
-    await sleep(700);
+    await advance(p, 700);
     ok('a gap shorter than the session\'s end keeps the follow', fake.unfollows === 0, fake.unfollows);
     fake.failUnfollow = 2;
     session(d, false);
-    await sleep(400);
+    await advance(p, 400);
     dlt.set('quit');
-    await until(function () { return fake.follow === 'off'; });
-    await sleep(300);
-    var runs = (await logs(p)).dlt.runs;
-    await sleep(600);
+    await until(p, function () { return fake.follow === 'off'; });
+    var runs = (await waitFor(p, 'the last run ended', function (r) { return r.dlt.state === 'idle'; })).dlt.runs;
+    await advance(p, 900);
     r = await logs(p);
     ok('the session ends: the unfollow sent again until the follow is off, then no more; dlt-receive not started again',
         fake.unfollows === 3 && r.dlt.runs === runs && r.dlt.state === 'idle' && count(r.patchd, /DLT follow: off/) === 1,
@@ -388,61 +408,56 @@ async function sessionGates() {
     fake.followReply = 'refused';
     dlt.set('hold');
     session(d, true);
-    await until(function () { return fake.follow === 'refused'; });
-    await sleep(600);
+    await until(p, function () { return fake.follow === 'refused'; });
+    await advance(p, 600);
     r = await logs(p);
     ok('a session after one ended is asked for under a key of its own', Object.keys(fake.sessions).length === 2, JSON.stringify(fake.sessions));
     ok('a refused follow: no dlt-receive, its reason logged once', r.dlt.runs === runs && !r.dlt.run &&
         count(r.patchd, /DLT follow: refused \(Existing DLT listener active; capture refused\)/) === 1, r.patchd.join('\n'));
     session(d, false);
-    await until(function () { return fake.follow === 'off'; });
+    await until(p, function () { return fake.follow === 'off'; });
     fake.state = 'open';
-    fake.delay = 800;
+    fake.hold = true;
     var c = await client(p);
-    for (var i = 0; i < 100 && !fake.held; i++) await sleep(20);
+    if (!await until(p, function () { return fake.release; })) throw Error('no pending status');
     c.c.write('{"cmd":"capture-stop"}\n');
-    for (i = 0; i < 100 && fake.held; i++) await sleep(20);
-    await sleep(300);
+    await arrives(function () { return fake.state === 'closed'; });
+    fake.release();
+    await advance(p, 300);
     r = await logs(p);
     ok('a status from before a stop does not start dlt-receive', r.dlt.runs === runs, JSON.stringify(r.dlt));
     c.c.destroy();
     p.child.kill('SIGTERM');
-    fake.server.close();
 }
 
 /* A step back of the wall clock (the head unit sets it at boot) does not keep
  * an ended session's follow; a status from before an unfollow does not bring
  * the follow back. */
 async function followRaces() {
-    var fake = fakeCapture(path.join(dir, 'capture3.sock'));
     var d = path.join(dir, 'race'), env = session(d, true);
-    var STEP = path.join(dir, 'clock-step'), PRE = path.join(dir, 'clock.js');
-    fs.writeFileSync(PRE, "var fs = require('fs'), real = Date.now; Date.now = function () { return real() + (fs.existsSync(" +
-        JSON.stringify(STEP) + ") ? -3600000 : 0); };\n");
     var dlt = fakeDlt('r');
     dlt.set('hold');
-    var p = startPatchd('r', dlt.path, Object.assign({ WOC_CAPTURE_SOCK: path.join(dir, 'capture3.sock'), WOC_SESSION_END_MS: '800',
-        NODE_OPTIONS: '--require ' + PRE }, env));
-    await until(function () { return fake.follow === 'open'; });
-    fs.writeFileSync(STEP, '');
+    var p = startPatchd('r', dlt.path, Object.assign({ WOC_SESSION_END_MS: '800' }, env)), fake = p.fake;
+    await up(p);
+    await until(p, function () { return fake.follow === 'open'; });
+    await clock(p, { step: -3600000 });
     session(d, false);
-    await sleep(2000);
+    await advance(p, 2000);
     ok('a step back of the wall clock: the ended session\'s follow still ends', fake.unfollows === 1, fake.unfollows);
-    fs.unlinkSync(STEP);
+    await clock(p, { step: 0 });
     session(d, true);
-    await until(function () { return fake.follow === 'open'; });
+    await until(p, function () { return fake.follow === 'open'; });
     var c = await client(p);
-    await sleep(300);
-    fake.delay = 1500;
-    for (var i = 0; i < 100 && !fake.held; i++) await sleep(20);
+    await advance(p, 300);
+    fake.hold = true;
+    if (!await until(p, function () { return fake.release; })) throw Error('no pending status');
     session(d, false);
-    await until(function () { return fake.unfollows >= 1; });
-    for (i = 0; i < 200 && fake.held; i++) await sleep(20);
-    await sleep(1200);
+    await until(p, function () { return fake.unfollows >= 2; });
+    fake.release();
+    await advance(p, 1200);
     ok('a status from before the unfollow does not bring the follow back', fake.unfollows === 2, fake.unfollows);
     c.c.destroy();
     p.child.kill('SIGTERM');
-    fake.server.close();
 }
 
 /* One dlt-receive through its states: failing, receiving, ended, failing
@@ -450,8 +465,9 @@ async function followRaces() {
  * stop in here. */
 async function lifecycle() {
     var dlt = fakeDlt('a');
-    /* kombi-net's tools: stand-ins, stroke taking a second */
-    fs.writeFileSync(path.join(BIN, 'slow-stroke'), '#!/bin/sh\nsleep 1\necho "kombi[3]: ESTABLISHED"\n', { mode: 0o755 });
+    /* kombi-net's tools: stand-ins, stroke running until it is let go */
+    var STROKE = path.join(dir, 'stroke');
+    fs.writeFileSync(path.join(BIN, 'slow-stroke'), '#!/bin/sh\n: > "' + STROKE + '-runs"\nwhile [ ! -e "' + STROKE + '-go" ]; do sleep 0.02; done\necho "kombi[3]: ESTABLISHED"\n', { mode: 0o755 });
     var p = startPatchd('a', dlt.path, { WOC_PING: 'true', WOC_NETSTAT: 'true', WOC_STROKE: path.join(BIN, 'slow-stroke'),
         WOC_JOURNALCTL: path.join(BIN, 'journalctl') });
     if (FAULT === 'early') throw new Error('injected early fault');
@@ -503,15 +519,18 @@ async function lifecycle() {
         !('patch' in got[0]) && !('aa' in got[0]), JSON.stringify(got).slice(0, 300));
     /* kombi-net on the logs socket: collected then, one at a time, without
      * holding up the logs answer */
-    var t0 = Date.now();
-    var both = Promise.all([logsSock(ls, '{"cmd":"kombi-net"}\n'), sleep(200).then(function () { return logsSock(ls, '{"cmd":"kombi-net"}\n'); }),
-        sleep(300).then(function () { return logsSock(ls, '{"cmd":"logs"}\n').then(function (g) { return { g: g, ms: Date.now() - t0 }; }); })]);
-    var kn = await both;
+    var ended = false;
+    var first = logsSock(ls, '{"cmd":"kombi-net"}\n').then(function (g) { ended = true; return g; });
+    await arrives(function () { return fs.existsSync(STROKE + '-runs'); });
+    var kn = [null, await logsSock(ls, '{"cmd":"kombi-net"}\n'), await logsSock(ls, '{"cmd":"logs"}\n')], meanwhile = !ended;
+    fs.writeFileSync(STROKE + '-go', '');
+    kn[0] = await first;
     ok('logs socket: kombi-net collected and answered', kn[0].length === 1 && kn[0][0].ev === 'kombi-net' &&
         /-- IPsec associations[^\n]*\nkombi\[3\]: ESTABLISHED/.test(kn[0][0].text) && /-- ping /.test(kn[0][0].text), JSON.stringify(kn[0]).slice(0, 400));
     ok('logs socket: a second kombi-net meanwhile told another is under way', kn[1].length === 1 &&
         kn[1][0].text === '(another collection is under way)\n', JSON.stringify(kn[1]));
-    ok('logs socket: logs answered at once while kombi-net runs', kn[2].g.length === 1 && kn[2].g[0].ev === 'logs' && kn[2].ms < 900, kn[2].ms + ' ms');
+    ok('logs socket: logs answered at once while kombi-net runs', meanwhile && kn[2].length === 1 && kn[2][0].ev === 'logs',
+        JSON.stringify(kn[2]).slice(0, 300));
     got = await logsSock(ls, '{"cmd":"revert"}\n');
     ok('logs socket: another command gets nothing', got.length === 0, JSON.stringify(got));
     got = await logsSock(ls, '{"cmd":"status"}\n');
@@ -587,24 +606,25 @@ async function missing() {
 /* The respawn delay backs off over consecutive failed starts and stays
  * capped, so a DLT daemon that never accepts a local client is not
  * respawned at a fixed short interval forever. The timer starts on
- * exit. Process startup time varies with host load and is not backoff. */
+ * exit. */
 async function backoff() {
     var BK_BASE = 200, BK_CAP = 800, r, dlt = fakeDlt('c');
     dlt.set('refuse');
     var b = startPatchd('c', dlt.path, { WOC_DLT_RETRY_MS: String(BK_BASE), WOC_DLT_RETRY_MAX_MS: String(BK_CAP) });
     var exits = [];
-    var until = Date.now() + 10000;
-    while (exits.length < 6 && Date.now() < until) {
-        r = await logs(b);
+    await up(b);
+    for (var end = Date.now() + REAL_MS; exits.length < 6 && Date.now() < end;) {
+        r = await rings(b);
         var last = r && r.dlt.last_exit;
         if (last && (!exits.length || exits[exits.length - 1].started !== last.started)) exits.push(last);
-        await sleep(15);
+        await advance(b, 10);
+        await sleep(2);
     }
     ok('backoff: enough failed starts observed', exits.length >= 5, exits.length);
     var gaps = [];
     for (var g = 1; g < exits.length; g++) gaps.push(exits[g].started - exits[g - 1].ended);
-    ok('backoff: the delay grows with the streak', gaps.length >= 3 && gaps[1] > gaps[0] + 50 && gaps[2] > gaps[1] + 50, JSON.stringify(gaps));
-    ok('backoff: the delay stays capped', Math.max.apply(null, gaps) <= BK_CAP + 400, JSON.stringify(gaps));
+    ok('backoff: the delay grows with the streak', gaps.slice(0, 3).join() === [BK_BASE, 2 * BK_BASE, 4 * BK_BASE].join(), JSON.stringify(gaps));
+    ok('backoff: the delay stays capped', Math.max.apply(null, gaps) === BK_CAP, JSON.stringify(gaps));
     b.child.kill('SIGTERM');
 }
 
@@ -619,7 +639,6 @@ function policy() {
 }
 
 async function main() {
-    fakeCapture(DEFAULT_CAPTURE_SOCK);
     if (FAULT) return lifecycle();
     policy();
     var faultRuns = ['early', 'late', 'uncaught'].map(faultRun);
