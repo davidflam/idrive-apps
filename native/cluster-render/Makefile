@@ -96,10 +96,25 @@ CPP_RUNS = $(patsubst $(H)/%_test,run-%,$(filter-out $(H)/occlusion_test $(H)/id
 	$(addprefix run-occlusion.,$(OCC_PART_IDS)) $(addprefix run-idle_memory.,$(IDLE_PARTS)) run-text_gl_check \
 	run-block_gl_check
 RUN_JOBS ?= $(JOBS)
+# The longest first, so the pool ends on short tests: Make starts goals in
+# this order. test-js waits on real time, 17 s with hardly any CPU.
+LONG_RUNS = test-js run-compositor $(addprefix run-occlusion.,$(OCC_PART_IDS)) run-video_composite run-refused run-service
+# Alone, after the pool: its worker has 250 ms to answer, which it misses at
+# times next to tests that keep every CPU busy.
+QUIET_RUNS = run-hybrid_pack
+# Under a parallel make its job pool is shared (tools/test_all.sh).
+POOL = $(if $(findstring jobserver,$(MAKEFLAGS)),,-j$(1))
 
-test:
-	$(MAKE) -j$(JOBS) $(KIT_TESTS) $(CPP_TESTS) $(H)/host_service
-	$(MAKE) -j$(RUN_JOBS) --output-sync=target $(KIT_RUNS) $(CPP_RUNS) test-js
+.PHONY: test-pool test-quiet
+test: test-pool
+	$(MAKE) test-quiet
+
+test-pool:
+	$(MAKE) $(call POOL,$(JOBS)) $(KIT_TESTS) $(CPP_TESTS) $(H)/host_service
+	$(MAKE) $(call POOL,$(RUN_JOBS)) --output-sync=target $(LONG_RUNS) $(filter-out $(LONG_RUNS) $(QUIET_RUNS),$(KIT_RUNS) $(CPP_RUNS))
+
+test-quiet:
+	$(MAKE) -j1 $(QUIET_RUNS)
 
 test-cpp: $(CPP_TESTS)
 	$(MAKE) -j$(RUN_JOBS) --output-sync=target $(CPP_RUNS)

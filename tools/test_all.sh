@@ -19,7 +19,9 @@
 # change runs them again. The result, failures included, is kept in
 # native/waze-on-cluster/build/installer-tests.result.
 #
-# The app's tests run alongside the native ones; the installer tests run
+# cluster-render and waze-on-cluster share one pool of as many jobs as CPUs,
+# and the app's tests run alongside. cluster-render's test-quiet, which
+# needs an idle CPU, runs alone after them. The installer tests run
 # longest first, two more at once than the CPUs (most of their time is the
 # timeouts they wait out). Exit 0 only when every test passed, a kept
 # failure included.
@@ -52,22 +54,32 @@ for t in "$APP"/tools/test_*.js; do
     (cd "$APP" && node "tools/$n.js" > "$LOGS/app_$n.log" 2>&1; echo $? > "$LOGS/app_$n.rc") &
     APP_PIDS+=($!)
 done
+(cd "$APP" && WOC_PAGE_HMI=ID8 node tools/test_page.js > "$LOGS/app_test_page_id8.log" 2>&1; echo $? > "$LOGS/app_test_page_id8.rc") &
+APP_PIDS+=($!)
 
-# ---- cluster-render ----
-t=$(date +%s)
-if make -C "$CR" test > "$LOGS/cluster-render.log" 2>&1; then r=ok; else r=FAILED; FAILED+=("cluster-render (make test)"); fi
-echo "cluster-render: $r, $(oks "$LOGS/cluster-render.log") ok, $(since $t)"
-
-# ---- waze-on-cluster: its make test without the installer tests ----
-t=$(date +%s)
+# ---- cluster-render, and waze-on-cluster's make test without the installer
+# tests: at once, one job pool between them ----
 CPP_RUNS=$(var "$WOC" CPP_RUNS)
-if make -C "$WOC" -j"$JOBS" test-bin > "$LOGS/waze-on-cluster.log" 2>&1 &&
-   make -C "$WOC" -k -j"$JOBS" --output-sync=target $CPP_RUNS test-daemon >> "$LOGS/waze-on-cluster.log" 2>&1; then
-    r=ok
-else
-    r=FAILED; FAILED+=("waze-on-cluster (C++ and daemon tests)")
-fi
-echo "waze-on-cluster: $r, $(oks "$LOGS/waze-on-cluster.log") ok, $(since $t)"
+cat > "$LOGS/native.mk" <<EOF
+SHELL := /bin/bash
+.PHONY: native cluster-render waze-on-cluster
+native: cluster-render waze-on-cluster
+cluster-render:
+	+@s=\$\$SECONDS; \$(MAKE) -C "$CR" test-pool > "$LOGS/\$@.log" 2>&1; echo "\$\$? \$\$((SECONDS - s))" > "$LOGS/\$@.end"
+waze-on-cluster:
+	+@s=\$\$SECONDS; { \$(MAKE) -C "$WOC" test-bin && \$(MAKE) -C "$WOC" -k --output-sync=target $CPP_RUNS test-daemon; } > "$LOGS/\$@.log" 2>&1; echo "\$\$? \$\$((SECONDS - s))" > "$LOGS/\$@.end"
+EOF
+make -j"$JOBS" --no-print-directory -f "$LOGS/native.mk" native
+for p in "${APP_PIDS[@]}"; do wait "$p"; done
+q=$(date +%s)
+make -C "$CR" test-quiet > "$LOGS/cluster-render-quiet.log" 2>&1
+echo "$? $(( $(date +%s) - q ))" > "$LOGS/cluster-render-quiet.end"
+for n in cluster-render cluster-render-quiet waze-on-cluster; do
+    rc=; s=?
+    [ -f "$LOGS/$n.end" ] && read -r rc s < "$LOGS/$n.end"
+    if [ "$rc" = 0 ]; then r=ok; else r=FAILED; FAILED+=("$n"); fi
+    echo "$n: $r, $(oks "$LOGS/$n.log") ok, $s s"
+done
 
 # ---- the installer tests ----
 INSTALLER_SKIP='^(apps/|docs/|release/|\.github/|native/cluster-render/|native/waze-on-cluster/(src|test|fonts|abi)/)|\.md$'
