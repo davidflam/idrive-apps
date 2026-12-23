@@ -15,8 +15,14 @@ longer show through them. The gear is smaller and the trip clear of the arc.
 A low tyre shows a warning sign and larger pressures, and a low charge
 colours the range too. The song's artist and times are larger.
 
-The app also records, without showing it, the speed limit the car sends, to
-learn how it is coded.
+Power on the iX3 no longer stays at 0. The car sends no value where the app
+looked for it, so the app now reads the battery's current from the car, about
+once a second and only while driving, and shows `--` when there is no reading.
+The recovered energy counts again. The app never writes to the car for this.
+
+The app also records, without showing them, the speed limit and, for the
+first two minutes of driving, the wheel torque the car sends, to learn how
+they are coded.
 
 **Map performance** now has only the map's frame rate and the statistics.
 The map is always sent in its native resolution: the fixed and adaptive

@@ -213,7 +213,7 @@ test('power: the eDRIVE needle as one share, in kW as the iX3 gives at most, rec
     assert.strictEqual(vd.powerOf(e(0, 18)), -18);
     assert.strictEqual(vd.powerOf(e(0, 0)), 0);
     assert.strictEqual(vd.powerOf(e(5, 18)), null, 'both at once: no reading');
-    assert.strictEqual(vd.powerOf(e(15, 15)), 0, 'the iX3 parked: 15 and 15, no traction');
+    assert.strictEqual(vd.powerOf(e(15, 15)), null, 'the iX3, parked or driven: 15 and 15, no value and never a 0');
     assert.strictEqual(vd.powerOf([e(40, 0)]), 40, 'in a list');
     assert.strictEqual(vd.powerOf({ a: { b: e(7, 0) } }), 7, 'nested');
     assert.strictEqual(vd.powerOf(e(255, 0)), null, '255 no value');
@@ -243,6 +243,8 @@ test('power: the eDRIVE needle as one share, in kW as the iX3 gives at most, rec
     const car = (value) => ({ reading: (n) => (n === 'power' && value !== null ? { value } : null) });
     assert.strictEqual(it.color(car(-18)), REGEN);
     assert.strictEqual(it.color(car(35))[1], 1);
+    assert.strictEqual(it.text(car(null), { kw: null }), ' ');
+    assert.strictEqual(it.text({ reading: (n) => (n === 'battery' ? { value: 80 } : null) }, { kw: null }), '--', 'an electric car\'s not read');
 });
 
 test('consumption: the BC\'s trip average x 0.01 (one decimal), kWh/100 km with the language\'s decimal mark; 65535 and mpg or km/l none', () => {
@@ -452,6 +454,108 @@ test('power: the needle\'s scale learned from the battery\'s energy, the car\'s 
     clock += 31000;
     energy(9950);
     assert.strictEqual(next.n, 1);
+});
+
+test('battery power: only reads of the battery\'s current, one at a time, while driving; the car\'s own draw left out', async () => {
+    const bp = require('../src/battery_power.js');
+    let now = 0, answer = null, links = 0, mute = false;
+    const sent = [], notes = [], timers = [];
+    const b = new bp.BatteryPower({ now: () => now, note: (l) => notes.push(l),
+        setTimeout: (fn, ms) => { const t = { fn, at: now + ms }; timers.push(t); return t; },
+        clearTimeout: (t) => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); },
+        connect: (cb) => { links++; answer = cb; return Promise.resolve({ send: (r) => { sent.push(r); return Promise.resolve({ TasuErrorEnum: 'NO_ERROR' }); } }); } });
+    const frame = (uds, unit) => ({ errorCode: 'NO_ERROR', udsResponse: Buffer.from([0, 0, 0, 0, 0, 0, unit === undefined ? 7 : unit, 0, 0].concat(uds)) });
+    const amps = (a, did) => { const v = Buffer.alloc(4); v.writeInt32BE(Math.round(-a * 100)); return frame([0x62, did >> 8, did & 255].concat(Array.from(v))); };
+    const step = async (ms, a, kmh) => {
+        now += ms;
+        timers.filter((t) => t.at <= now).forEach((t) => { timers.splice(timers.indexOf(t), 1); t.fn(); });
+        const n = sent.length;
+        b.poll(true, true, kmh);
+        await sleep(0);
+        if (sent.length > n && !mute) answer(amps(a, sent[sent.length - 1].udsData.readUInt16BE(0)));
+    };
+    b.poll(false, true, 50);
+    assert.strictEqual(links, 0, 'not wanted: no link');
+    b.poll(true, false, 0);
+    await sleep(1);
+    b.poll(true, false, 0);
+    assert.deepStrictEqual([links, sent.length], [1, 0], 'in P: the link only');
+    b.poll(true, true, 50);
+    assert.strictEqual(sent.length, 0, 'no voltage nor charge: no power, so nothing asked');
+    b.volts(4000);
+    await step(500, 100, 50);
+    assert.strictEqual(sent.length, 1);
+    assert.strictEqual(b.kw(), 40 - bp.DRAW_START, '400 V x 100 A less the draw');
+    await step(500, 100, 50);
+    assert.strictEqual(sent.length, 1, 'once a second');
+    await step(500, -50, 50);
+    assert.strictEqual(b.kw(), -20 - bp.DRAW_START, 'recuperating');
+    /* standing: 0, and the draw learned */
+    for (let i = 0; i < 40; i++) await step(1000, 6, 0);
+    assert.strictEqual(b.kw(), 0);
+    assert.ok(Math.abs(b.draw - 2.4) < 0.01, String(b.draw));
+    await step(1000, 56, 30);
+    assert.ok(Math.abs(b.kw() - 20) < 0.05);
+    now += bp.FRESH_MS + 1;
+    assert.strictEqual(b.kw(), null, 'an old reading: none');
+    /* nothing but the read of a known identifier ever leaves */
+    sent.forEach((r) => assert.ok(r.serviceID === 0x22 && r.targetAddress === 7 && r.udsData.length === 2 && bp.CURRENT.includes(r.udsData.readUInt16BE(0))));
+    /* other units', other identifiers' and rejected answers are not ours */
+    mute = true;
+    await step(1000, 0, 30);
+    const was = b.stats.answered;
+    [frame([0x62, 0xE5, 0x61, 0, 0, 0, 1], 0x12), amps(9, 0xE5CE), { errorCode: 'FAILED' }, null, {}, frame([0x7F, 0x22, 0x78]), frame([0x62, 0xE5, 0x61, 0x7F, 0, 0, 0])].forEach((f) => answer(f));
+    assert.strictEqual(b.stats.answered, was);
+    /* no answers: a pause, said once */
+    const at = sent.length;
+    for (let i = 0; i < 40; i++) await step(1000, 0, 30);
+    assert.ok(sent.length - at <= 2 * bp.MISSES, `${sent.length - at} asked in 40 s`);
+    assert.strictEqual(notes.filter((l) => /no answer/.test(l)).length, 1);
+    /* DD69 where E561 is refused; without the car's voltage, from the charge */
+    const c = new bp.BatteryPower({ now: () => now, connect: (cb) => Promise.resolve({ send: (r) => { const d = r.udsData.readUInt16BE(0);
+        cb(d === 0xDD69 ? amps(100, d) : frame([0x7F, 0x22, 0x31])); return Promise.resolve('NO_ERROR'); } }) });
+    c.charge(100);
+    for (let i = 0; i < 4; i++, now += 1000) { c.poll(true, true, 60); await sleep(1); }
+    assert.strictEqual(c.kw(), 39.5 - bp.DRAW_START);
+    /* the head unit's module missing, as here: said, never thrown */
+    const none = new bp.BatteryPower({ note: (l) => notes.push(l) });
+    none.poll(true, true, 60);
+    await until('no link', () => notes.some((l) => /no link/.test(l)));
+});
+
+test('VehicleData: the battery\'s power where the needle sends no value: asked for only while driving; the torque sampled, then let go', async () => {
+    let clock = 0;
+    const polls = [], notes = [], gone = [];
+    const battery = { kw: () => 12, volts(v) { this.v = v; }, charge() {}, poll: (...a) => polls.push(a) };
+    const v = new vd.VehicleData({ someip: fakeSomeip({}), now: () => clock, batteryPower: battery, note: (l) => notes.push(l) });
+    v._running = true;
+    const sig = (r) => vd.SIGNALS.find((s) => s.reading === r);
+    const needle = (d, r) => v._put(sig('power'), { displayActualValuePowerRelativeDrivingElectric: d, displayActualValuePowerRelativeRecuperation: r });
+    const last = () => polls[polls.length - 1];
+    const go = (stage, kmh) => { clock += 500; v._put(sig('gear'), { statusActualStageDrive: stage }); v._put(sig('speed'), { speedVehicleCentreOfGravity: kmh * 64 }); v.poll(true); };
+    v._put(sig('battery'), { energyDischargeHighVoltageStoragePresentDynamic: 10419, energyDischargeHighVoltageStorageMaximalDynamic: 12464 });
+    v._put(sig('hvStorage'), { actualValueVoltageHighVoltageStorage: 3830 });
+    assert.strictEqual(battery.v, 3830);
+    needle(15, 15);
+    assert.strictEqual(v.reading('power'), null);
+    go('P', 0);
+    assert.deepStrictEqual(last(), [true, false, 0]);
+    assert.strictEqual(v.reading('powerKw').value, 0, 'in P: no traction');
+    assert.strictEqual(v.reading('recovered'), null);
+    go('D', 40);
+    assert.deepStrictEqual(last(), [true, true, 40]);
+    assert.strictEqual(v.reading('powerKw').value, 12);
+    battery.kw = () => null;
+    assert.strictEqual(v.reading('powerKw'), null, 'not read: none, never 0');
+    battery.kw = () => -36;
+    for (let i = 0; i < 200; i++) go('D', 40);
+    assert.ok(Math.abs(v.reading('recovered').value - 1) < 0.05, 'recovered counted');
+    v._subs = ['torque1', 'speed'].map((r) => ({ s: sig(r), id: r, f: { unsubscribe: (id) => gone.push(id) } }));
+    for (let i = 0; i < vd.TORQUE_MS / 500; i++) go('D', 40);
+    assert.deepStrictEqual([gone, v._subs.length], [['torque1'], 1]);
+    needle(20, 0);
+    go('D', 40);
+    assert.strictEqual(last()[0], false, 'a needle with a value: the battery is not asked');
 });
 
 test('trip: the distance needs only the speed; the recovered energy only while moving, none without a power reading', () => {
@@ -961,6 +1065,7 @@ test('VehicleData: readings from the car, none for no value; a missing service t
         [vd.MEDIA_STATE]: { fields: { playerMetadata: {}, mainMenuMetadata: {}, coverArt: {} } },
         [vd.MEDIA_PLAYER]: { fields: { currentItemMetadata: {} } },
         [vd.FES]: { fields: { statusFESDisplay: {}, statusFESDriveDynamics: {}, statusFESDriveStrategy: {}, statusFESVehicleDynamicSwitchHMI: {} } },
+        [vd.POWERTRAIN]: { fields: { WheelMomentDrive1: {}, WheelMomentDrive4: {} } },
         [vd.EFFICIENCY]: { fields: { statusDrivingBehavior: {}, statusECOState1: {} } },
         [vd.FASUS]: { fields: { displayDriverAssistenceSystemLongitudinalGuidance: {}, displayDrivingAssistentSystemsMode: {} } },
         'de.bmw.dass.HMIControlAD': { fields: { desiredDisplayedVelocity: {} } },
@@ -974,7 +1079,7 @@ test('VehicleData: readings from the car, none for no value; a missing service t
     };
     const t = fakeTimers();
     const warns = [];
-    const v = new vd.VehicleData({ someip: fakeSomeip(services), now: () => now, log: { info: (m) => infos.push(m), warn: (m) => warns.push(m) }, note: (l) => notes.push(l), sendAcc: () => {},
+    const v = new vd.VehicleData({ someip: fakeSomeip(services), now: () => now, log: { info: (m) => infos.push(m), warn: (m) => warns.push(m) }, note: (l) => { if (!/ (subscribed|unavailable: .*)$/.test(l)) notes.push(l); }, sendAcc: () => {},
         setTimeout: t.setTimeout, clearTimeout: t.clearTimeout, setInterval: t.setInterval, clearInterval: t.clearInterval });
     let changes = 0;
     v.on('change', () => changes++);
@@ -1077,11 +1182,11 @@ test('VehicleData: what the panel does not use is subscribed only for the ACC tr
         v.stop();
         return seen;
     };
-    const noted = ['statusHighVoltageStorage', 'mainMenuMetadata', 'coverArt', 'statusFESDisplay', 'statusFESDriveDynamics',
+    const noted = ['mainMenuMetadata', 'coverArt', 'statusFESDisplay', 'statusFESDriveDynamics',
         'statusFESDriveStrategy', 'statusDrivingBehavior', 'statusECOState1'];
     const usual = built({}), traced = built({ sendAcc() {} });
     noted.forEach((f) => assert.ok(!usual.includes(f) && traced.includes(f), f));
-    ['statusCarSpeed2', 'highVoltageStorageInfoToExternal', 'statusPowerRelativHybrid', 'playerMetadata', 'statusFESVehicleDynamicSwitchHMI',
+    ['statusCarSpeed2', 'statusHighVoltageStorage', 'highVoltageStorageInfoToExternal', 'statusPowerRelativHybrid', 'playerMetadata', 'statusFESVehicleDynamicSwitchHMI',
         'statusTyrePressure'].forEach((f) => assert.ok(usual.includes(f), f));
 });
 

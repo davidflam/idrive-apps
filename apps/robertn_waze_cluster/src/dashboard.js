@@ -568,7 +568,8 @@ function instruments(stepped) {
         SPEED_ITEM,
         { key: 'speedUnit', font: 'small', rect: rect(220, 353, 120, 38), text: () => 'km/h', color: () => LABEL },
         { key: 'power', font: 'small', rect: stepped ? rect(1475, 188, 290, 82) : rect(1420, 189, 310, 80),
-            text: (v, shown) => powerLabel(shown.kw, false),
+            /* an electric car's not read: "--", never a 0 */
+            text: (v, shown) => (shown.kw === null && v.reading('battery') ? '--' : powerLabel(shown.kw, false)),
             color: (v, shown) => (shown ? Math.round(shown.kw) < 0 : powerRegen(v.reading('power'), v.reading('powerKw'))) ? REGEN : WHITE },
         { key: 'powerUnit', font: 'small', rect: stepped ? rect(1580, 272, 80, 32) : rect(1535, 277, 80, 30),
             text: (v, shown) => shown.kw === null ? ' ' : 'kW', color: () => LABEL },

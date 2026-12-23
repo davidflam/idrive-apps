@@ -177,6 +177,26 @@
         "statusHighVoltageStorage": "s"
       }
     },
+    "de.bmw.powertrain.Powertrain": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "WheelMomentDrive1": "s",
+        "WheelMomentDrive4": "s"
+      }
+    },
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "instances": [
+        "SystemFunctionsInternalTasuInst1"
+      ],
+      "methods": [
+        "sendTasuRequest"
+      ],
+      "broadcasts": [
+        "sendTasuResponse"
+      ]
+    },
     "de.bmw.infotainment.misc.MDrive": {
       "instances": [
         "1"

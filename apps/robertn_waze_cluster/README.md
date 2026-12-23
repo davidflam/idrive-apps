@@ -178,8 +178,14 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   service too old to leave the gear visible, the map stays in the centre
   with the gauges around it.
 
-  Power is the traction's alone, driving or recuperating, from the car's
-  eDRIVE needle: the climate and what else the car draws are left out. The
+  Power is the traction's alone, driving or recuperating. In an electric
+  car whose eDRIVE needle sends no value (the iX3) the app reads the
+  battery's current from its control unit about once a second, over the head
+  unit's own diagnostic link, and multiplies it by the battery's voltage. It
+  only reads, and only while driving with the map on the whole cluster. What
+  the car draws standing in traffic is left out. Without a reading the
+  number is `--`. In other cars the power comes from the
+  needle: the climate and what else the car draws are left out. The
   app learns the needle's scale by itself, from how the energy the car says
   is in the battery changes over each half minute (some ten minutes of
   driving with some recuperation), and keeps it for later drives. Until then it estimates
@@ -329,7 +335,8 @@ want first, then restart once.
 
 The file holds the map's logs and the head unit's recent messages, and,
 while the map fills the whole cluster, what the car sends for the electric
-power (`app: vehicle: statusPowerRelativHybrid ...` lines). Your
+power (`app: vehicle: statusPowerRelativHybrid ...` and `app: battery
+power: ...` lines). Your
 car's VIN, network and device names and addresses are removed from it.
 
 If you are asked for a capture: press **Start capture**, reconnect your
@@ -515,6 +522,7 @@ Enter starts or stops a fake CarPlay stream.
 | `src/profile_sync.js` | the driver profile in use and its own map settings |
 | `src/range_estimate.js` | the range from the battery's charge and what the car used lately |
 | `src/power_fit.js` | the traction's power in kW from the eDRIVE needle, its scale learned from the battery's energy |
+| `src/battery_power.js` | the traction's power in an electric car without the needle: the battery's current, read only |
 | `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption, and the song playing (HmiMediaState, and the phone's MediaPlayer for its title), over SOME/IP; the odometer; this drive's average consumption from eDrive's power |
 | `src/dashboard.js`, `src/dash_font.js`, `src/dash_font_inter.js` | the readouts over the map on the whole cluster, and their fonts: Inter Display (the song's Hebrew letters from Noto Sans Hebrew, written right to left), drawn ahead of time by `tools/make_dash_font.py` (OFL 1.1, `package/LICENSE-OFL-1.1.txt`) |
 | `src/theme_effects.js` | mirrored side fades, power arc and parked diagnostic pattern |

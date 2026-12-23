@@ -29,8 +29,7 @@
  *                of 12469 full and 10753 of 12455 after 105 km (its log,
  *                2026-12-22). None for a car without it. CDS
  *                statusBattery2.conditionBatteryChargingCondition is the
- *                12 V battery's. LSCDataSink statusHighVoltageStorage (the
- *                voltage) is only noted
+ *                12 V battery's
  *   power        de.bmw.infotainment.drivingexcitement.Efficiencytainment2
  *                statusPowerRelativHybrid: the cluster's eDRIVE needle on an
  *                electric car or a plug-in hybrid: the electric drive's and
@@ -39,8 +38,12 @@
  *                displayActualValuePowerRelativeRecuperation), sent by the
  *                car as they change; kept as one signed share (powerOf),
  *                recuperation negative. The first value is logged as sent.
- *                powerKw: the same in kW, the traction alone, with the
- *                scale learned from the battery's energy (power_fit.js); null before
+ *                powerKw: the traction alone, in kW. The needle with the
+ *                scale learned from the battery's energy (power_fit.js),
+ *                null before; in an electric car whose needle has no value
+ *                (an iX3) the battery's current, read about once a second
+ *                while driving, times its voltage (LSCDataSink), less what
+ *                the car draws standing (battery_power.js)
  *   clock        de.bmw.infotainment.KombiIF (instance 1)
  *                statusShowTimeDate: the cluster's display time, as the
  *                HMI's clock shows it (the head unit's time zone and summer
@@ -101,6 +104,7 @@
 const EventEmitter = require('events');
 const { AccTrace } = require('./acc_trace.js');
 const { PowerFit } = require('./power_fit.js');
+const { BatteryPower } = require('./battery_power.js');
 const { RangeEstimate } = require('./range_estimate.js');
 
 const SPEED_READ_MS = 2000;
@@ -280,6 +284,13 @@ function hvChargeOf(v) {
     return e && e.pct;
 }
 
+/* statusHighVoltageStorage -> the battery's voltage as sent (0.1 V), or null */
+function voltsRawOf(v) {
+    const e = findWith(v, 'actualValueVoltageHighVoltageStorage');
+    const x = e && e.actualValueVoltageHighVoltageStorage;
+    return isNum(x) && x >= 1500 && x <= 10000 ? x : null;
+}
+
 /* The object in v (itself, or one nested in a list or struct) that has
  * key, or null. */
 function findWith(v, key, depth) {
@@ -301,8 +312,9 @@ function findWith(v, key, depth) {
 /* statusPowerRelativHybrid -> the eDRIVE needle as one share: the drive's
  * (0 to 254), or minus the recuperation's while it recuperates; null with
  * either missing or not a value (255), and with both above 0, which the
- * needle cannot be, unless they cancel: an iX3 parked, ready, with the air
- * conditioning on sent 15 and 15 (its log, 2026-12-11): no traction, 0. */
+ * needle cannot be: an iX3 sends 15 and 15 all the time, driven or parked
+ * (its log, 2026-12-22), so its power is read from the battery
+ * (battery_power.js). */
 const SHARE_MAX = 254;
 function powerOf(v) {
     const e = findWith(v, 'displayActualValuePowerRelativeDrivingElectric');
@@ -312,7 +324,7 @@ function powerOf(v) {
         return null;
     }
     if (r > 0 && d > 0) {
-        return r === d ? 0 : null;
+        return null;
     }
     return r > 0 ? -r : d;
 }
@@ -690,6 +702,8 @@ const TRAFFIC_SIGNS = 'de.bmw.dass.driverassistanceapplications.TrafficSignDispl
 /* what the driver assistance sends: noted on each change, at most this often */
 const ASSIST_NOTE_MS = 5000;
 const LIMIT_NOTE_MS = 2000;
+const POWERTRAIN = 'de.bmw.powertrain.Powertrain';
+const TORQUE_NOTE_MS = 10000, TORQUE_MS = 120000;
 /* the cruise control's candidates: each change, at most once a second */
 const ACC_NOTE_MS = 1000;
 /* the car's total distance (the odometer), both in the iX3's interfaces
@@ -909,7 +923,7 @@ const SIGNALS = [
         decode: hvChargeOf, read: true, logFirst: true, noteMs: HV_NOTE_MS, noteLen: 1000 },
     { iface: 'de.bmw.infotainment.lsc.LSCDataSink', instance: '1', field: 'statusHighVoltageStorage', reading: 'hvStorage',
         /* the unit has no getter for it, only the notifier: subscribed, never read */
-        decode: () => null, traceOnly: true, logFirst: true, noteMs: HV_NOTE_MS, noteLen: 1000 },
+        decode: voltsRawOf, logFirst: true, noteMs: HV_NOTE_MS, noteLen: 1000 },
     { iface: 'de.bmw.infotainment.drivingexcitement.Efficiencytainment2', instance: '1', field: 'statusPowerRelativHybrid',
         reading: 'power', decode: powerOf, read: true, logFirst: true, noteMs: NOTE_MS },
     { iface: 'de.bmw.infotainment.KombiIF', instance: '1', field: 'statusShowTimeDate', reading: 'clock',
@@ -958,7 +972,14 @@ const SIGNALS = [
      * navigation have it: noted only, to learn how it is coded. Never shown
      * until that is confirmed on the road. */
     { iface: TRAFFIC_SIGNS, instance: '1', field: 'displaySpeedLimitAndNoPassingRestriction', reading: 'speedLimit',
-        decode: () => null, logFirst: true, noteMs: LIMIT_NOTE_MS, noteLen: 1000, shape: accShape },
+        decode: () => null, noteState: true, logFirst: true, noteMs: LIMIT_NOTE_MS, noteLen: 1000, shape: accShape },
+    /* the torque at the wheels, maybe a faster source of the traction's
+     * power: noted only, and only over the first TORQUE_MS of driving, as
+     * it may come very often */
+    { iface: POWERTRAIN, instance: '1', field: 'WheelMomentDrive1', reading: 'torque1',
+        decode: () => null, noteState: true, sample: true, logFirst: true, noteMs: TORQUE_NOTE_MS, noteLen: 600, shape: accShape },
+    { iface: POWERTRAIN, instance: '1', field: 'WheelMomentDrive4', reading: 'torque4',
+        decode: () => null, noteState: true, sample: true, logFirst: true, noteMs: TORQUE_NOTE_MS, noteLen: 600, shape: accShape },
     /* what the cluster shows of the longitudinal assistance (the set speed,
      * maybe): noted only, to find the cruise control's set speed */
     { iface: TRAFFIC_SIGNS, instance: '1', field: 'displayDriverAssistanceLongitudinal', reading: 'assistLongitudinal',
@@ -995,6 +1016,10 @@ class VehicleData extends EventEmitter {
         this._note = typeof o.note === 'function' ? o.note : null;
         this._fit = o.powerFit || new PowerFit();
         this._range = o.rangeEstimate || new RangeEstimate();
+        this._batteryPower = o.batteryPower || null;    /* none: the needle alone */
+        this._drivenMs = 0;     /* the torque's sample: how long driven, since when, values come */
+        this._sampleAt = null;
+        this._samples = {};
         this._trip = new TripEnergy();      /* this drive's distance and energy recovered */
         this._batteryTrip = new BatteryTrip();   /* its average consumption */
         this._fullKwh = null;
@@ -1017,7 +1042,7 @@ class VehicleData extends EventEmitter {
             songHmi: null, songMenu: null, cover: null, songCarPlay: null, songAndroidAuto: null,
             progressHmi: null, progressCarPlay: null, progressAndroidAuto: null,
             modeDisplay: null, modeDynamics: null, modeStrategy: null, modeSwitch: null, modeBehavior: null, modeEco: null, accGuidance: null, assistMode: null, assistSpeed: null,
-            odoSupreme: null, odoSecure: null, tyrePressure: null, tyreTarget: null, tyreUnit: null };
+            odoSupreme: null, odoSecure: null, tyrePressure: null, tyreTarget: null, tyreUnit: null, speedLimit: null, torque1: null, torque4: null };
         this._logged = {};      /* the readings whose first value was logged (logFirst) */
         this._proxies = {};     /* iface -> Promise<proxy> */
         this._pollers = [];
@@ -1045,6 +1070,7 @@ class VehicleData extends EventEmitter {
         this._panelPark = null;
         this._panelParkAt = null;
         this._gearNotes = {};
+        this._drivenMs = 0;
         SIGNALS.forEach((s) => { if (this._accTrace || !s.traceOnly) this._watch(s, this._gen); });
     }
 
@@ -1107,7 +1133,13 @@ class VehicleData extends EventEmitter {
             return t && { value: t, at: p.at };
         }
         if (name === 'powerKw') {
-            const p = this._readings.power, kw = p ? this._fit.kw(p.value) : null;
+            const p = this._readings.power;
+            if (!p && this._batteryPower) {
+                /* in P there is no traction, and nothing is asked */
+                const read = stageOf((this.reading('gear') || {}).value) === 'P' ? 0 : this._batteryPower.kw();
+                return read === null ? null : { value: read, at: this._now() };
+            }
+            const kw = p ? this._fit.kw(p.value) : null;
             return kw === null ? null : { value: kw, at: p.at };
         }
         if (name === 'range') {
@@ -1182,17 +1214,45 @@ class VehicleData extends EventEmitter {
         if (parked) {
             this._fit.parked();
         }
-        const kw = this.reading('powerKw'), sp = this._readings.speed;
+        const sp = this._readings.speed;
         if (this._accTrace && this._running) {
             this._accTrace.flush();
             this._accTrace.record('speed', null, sp, this._speedAt);
         }
         const kmh = this.fresh('speed', SPEED_FRESH_MS) ? sp.value : null, battery = this._readings.battery;
+        this._pollBattery(!!ask, parked, kmh);
+        this._sampleTorque(kmh);
+        const kw = parked && !this._readings.power ? null : this.reading('powerKw');
         this._trip.add(kw ? kw.value : null, kmh, now);
         this._batteryTrip.add(battery ? battery.value : null, this._fullKwh, this._trip.driven, kmh);
         this._range.add(battery ? battery.value : null, this._fullKwh, this._batteryTrip.used, this._batteryTrip.km,
             parked, now);
         this._noteEnergy(ask);
+    }
+
+    /* The battery's own power, where the needle has none: its link as the
+     * map is shown on the whole cluster, asked for only in a driving gear. */
+    _pollBattery(ask, parked, kmh) {
+        if (!this._batteryPower) return;
+        const gear = !!this.reading('gear');
+        this._batteryPower.charge(this._readings.battery ? this._readings.battery.value : null);
+        this._batteryPower.poll(ask && this._running && !this._readings.power && !!this._readings.battery,
+            gear && !parked && kmh !== null, kmh);
+    }
+
+    /* The sampled signals are let go once driven for TORQUE_MS. */
+    _sampleTorque(kmh) {
+        const now = this._elapsed(), was = this._sampleAt;
+        this._sampleAt = now;
+        if (this._drivenMs >= TORQUE_MS || !(kmh > 0) || was === null || !(now >= was)) return;
+        this._drivenMs += Math.min(now - was, 1000);
+        if (this._drivenMs < TORQUE_MS) return;
+        this._subs = this._subs.filter((sub) => {
+            if (!sub.s.sample) return true;
+            this._unsubscribe(sub);
+            if (this._note) this._note(`vehicle: ${sub.s.field} sampled, ${this._samples[sub.s.reading] || 0} values`);
+            return false;
+        });
     }
 
     _noteEnergy(ask) {
@@ -1204,7 +1264,8 @@ class VehicleData extends EventEmitter {
         const f = (r, d) => (r ? r.value.toFixed(d) : '--'), t = this._batteryTrip;
         try {
             this._note(`vehicle: battery ${f(this._readings.battery, 2)} %, used ${t.used.toFixed(2)} % in ` +
-                `${t.km.toFixed(1)} km: ${f(this.reading('consumption'), 1)} kWh/100km; range ${f(this.reading('range'), 0)} km (car ${f(this._readings.range, 0)}); needle ${this._fit}`);
+                `${t.km.toFixed(1)} km: ${f(this.reading('consumption'), 1)} kWh/100km; range ${f(this.reading('range'), 0)} km (car ${f(this._readings.range, 0)}); ` +
+                (this._batteryPower && !this._readings.power ? this._batteryPower : `needle ${this._fit}`));
         } catch (err) {
             /* a note is never worth an error */
         }
@@ -1255,6 +1316,9 @@ class VehicleData extends EventEmitter {
             }
             this._log.info(`vehicle: ${s.field} first sent: ${String(text).slice(0, Math.max(300, s.noteLen || 0))}`);
         }
+        if (s.sample) {
+            this._samples[s.reading] = (this._samples[s.reading] || 0) + 1;
+        }
         if (s.noteMs && this._note) {
             this._noteRaw(s, raw);
         }
@@ -1277,6 +1341,9 @@ class VehicleData extends EventEmitter {
                 this._fullKwh = e.kwh;
                 this._fit.energy(e.now, this._now());
             }
+        }
+        if (s.reading === 'hvStorage' && this._batteryPower && value !== null) {
+            this._batteryPower.volts(value);
         }
         if (s.reading === 'power' && value !== undefined) {
             this._fit.needle(value, this._now());
@@ -1377,7 +1444,7 @@ class VehicleData extends EventEmitter {
                         this._put(s, v);
                     }
                 })).then((id) => {
-                    const sub = { f, id };
+                    const sub = { f, id, s };
                     if (!live()) {
                         this._unsubscribe(sub);   /* stopped meanwhile */
                         return null;
@@ -1392,6 +1459,7 @@ class VehicleData extends EventEmitter {
                 }
                 this._trace(s, null, 'subscribed');
                 this._log.info(`vehicle: ${name} subscribed`);
+                if (s.noteState && this._note) this._note(`vehicle: ${name} subscribed`);
                 if (s.read && typeof f.getValue === 'function') {
                     /* one read at a time (one that never answers is let go
                      * after READ_STALE_MS); its answer dropped if a
@@ -1429,6 +1497,10 @@ class VehicleData extends EventEmitter {
                     return;
                 }
                 this._trace(s, null, err && err.permanent ? 'unavailable' : 'error');
+                if (s.noteState && this._note && !this._logged[name]) {
+                    this._logged[name] = true;
+                    this._note(`vehicle: ${name} unavailable: ${String(err && err.message).slice(0, 150)}`);
+                }
                 if (err && err.permanent) {
                     this._log.warn(`vehicle: ${name} unavailable: ${err.message}`);
                     return;
@@ -1447,6 +1519,6 @@ class VehicleData extends EventEmitter {
 
 module.exports = {
     VehicleData, SIGNALS, WHEELS, tyresOf, tyreUnitOf, tyresShown, TYRE_STALE_MS, SPEED_READ_MS, SPEED_FRESH_MS, PANEL_PARK_FRESH_MS, READ_STALE_MS, RETRY_MS, NOTE_MS, HV_NOTE_MS,
-    driveModeOf, accOf, odometerOf, odometerSupremeOf, MILEAGE_SUPREME, SECURE_MILEAGE, FES, EFFICIENCY, FASUS, XAD_SPEED, TRAFFIC_SIGNS, accShape, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
+    driveModeOf, accOf, odometerOf, odometerSupremeOf, MILEAGE_SUPREME, SECURE_MILEAGE, FES, EFFICIENCY, FASUS, XAD_SPEED, TRAFFIC_SIGNS, POWERTRAIN, TORQUE_MS, accShape, songOf, hmiSongOf, songShown, songWithCover, songArtist, progressOf, shapeOf, MEDIA_STATE, MEDIA_PLAYER,
     speedOf, gearOf, stageOf, gearText, gearboxText, gearboxPark, selectionText, temperatureOf, rangeOf, batteryOf, hvChargeOf, hvEnergyOf, powerOf, clockOffsetOf, consumptionOf, TripEnergy, BatteryTrip, withoutCounters
 };

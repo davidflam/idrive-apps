@@ -16,6 +16,7 @@
     "src/vehicle_data.js",
     "src/acc_trace.js",
     "src/power_fit.js",
+    "src/battery_power.js",
     "src/range_estimate.js",
     "src/dashboard_stats.js",
     "src/theme_effects.js",

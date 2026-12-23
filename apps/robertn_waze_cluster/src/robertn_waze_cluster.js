@@ -90,6 +90,7 @@ const { MAIN, LOGS, HINTS } = require('./previews.js');
 const { ProfileSync, sessionReader } = require('./profile_sync.js');
 const { VehicleData } = require('./vehicle_data.js');
 const { PowerFit } = require('./power_fit.js');
+const { BatteryPower } = require('./battery_power.js');
 const { RangeEstimate } = require('./range_estimate.js');
 const { Dashboard } = require('./dashboard.js');
 const { VERSIONS, FEATURES } = require('./glprobe.js');
@@ -227,6 +228,7 @@ class WazeClusterApp extends OnlineApp {
         this._dashboard = new Dashboard({ control: this._control, log: logger, language: i18n.language,
             vehicle: new VehicleData({ someip: someipBuilders, log: logger, note: (line) => this._control.sendNote(line),
                 sendAcc: ACC_TRACE ? (text) => this._control.sendAcc(text) : null,
+                batteryPower: new BatteryPower({ note: (line) => this._control.sendNote(line) }),
                 powerFit: new PowerFit({ log: logger, file: DATA_DIR && path.join(DATA_DIR, 'power_fit.json') }),
                 rangeEstimate: new RangeEstimate({ log: logger, file: DATA_DIR && path.join(DATA_DIR, 'range.json') }) }) });
         this._dashboardStarted = false;
