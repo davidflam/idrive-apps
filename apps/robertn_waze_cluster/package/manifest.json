@@ -16,6 +16,14 @@
         "currentDisplayLanguage": "rs"
       }
     },
+    "de.bmw.infotainment.hmi.hmicontext2.HMIContext2": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "currentDisplayLanguage": "rs"
+      }
+    },
     "de.bmw.infotainment.telematic.oap.PrivateEntryPoint": {
       "instances": [
         "${userId}"

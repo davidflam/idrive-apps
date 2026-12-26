@@ -40,7 +40,7 @@
  *                  reaches the cluster; the answers come as glprobe events
  *   tool -> owner  {"ev":"status",...,"hide_bmw_guidance":0|1,"guide_disabled":0|1,
  *                   "cluster":0|1,"hud":0|1,"hud_state":"off"|"disabled"|"idle"|"starting"|"showing"|...,
- *                   "hud_width_pct":...,"hud_x":...,"hud_y":...,"hud_keep_shown":0|1,
+ *                   "hud_width_pct":...,"hud_max_pct":...,"hud_x":...,"hud_y":...,"hud_room_x":...,"hud_room_y":...,"hud_keep_shown":0|1,
  *                   "turn_card":"off"|"bottom"|"top"|"band"|"phone","always_packed":0|1,
  *                   "perf_stats":0|1,
  *                   "perf_adaptive":0|1,"perf_profile":0|1|2,"perf_effective_scale":...,
@@ -48,6 +48,8 @@
  *                   the service, gpu_trial.h, until asked for again)
  *                   [,"map_fps":"9.8","map_kb":214][,"carplay_card":0|1]}
  *                  map_fps and map_kb appear with stats; carplay_card appears when the phone's full layout is available
+ *                  hud_max_pct, the widest HUD map size, once the cluster renderer has said which HUD it is;
+ *                  hud_room_x/y, how far the HUD map can move from its centre each way, once it is placed
  *                  {"ev":"log","line":...}
  *                  {"ev":"glprobe","state":"running"|"done"|"failed"[,"ramses":...][,"why":...]} and,
  *                  before "done", {"ev":"glprobe","id":...,"ok":0|1,"why":...} per case

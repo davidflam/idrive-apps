@@ -6,9 +6,8 @@ On the full iDrive 7 panel a near turn stands out on the turn card, from the
 distance the app sets by the speed, or about 300 m with an older app: a dark arrow on a bright tile, the distance in the tile's colour and
 the card outlined. Going straight on does not.
 
-The journal's load line says how busy the cores were and names 12
-processes instead of 5, with the script of each node process, whose app
-`deploy.txt` names.
+The journal's load line keeps the cores' busy and I/O wait percentages
+alongside the 12 busiest processes, their apps or services and their memory use.
 
 CarPlay and Android Auto sessions no longer turn on the car's own log
 stream to record sound problems, which kept a sixth of a core busy.
@@ -239,6 +238,45 @@ render's status gives `always_packed` as it runs. It is the app's
 "Smoother map (experimental)" checkbox; it takes effect at the next
 head-unit start, and is kept like every opt-in setting (a removal, Undo
 update, a reinstall).
+
+## 0.21.1
+
+Android Auto's map shows on the cluster and the HUD again when the phone is
+connected over 2.4 GHz Wi-Fi. The phone takes a 1920x1080 cluster map over
+5 GHz only, and the car offered it nothing else since 0.18.0; it now offers
+1280x720 as well. On 2.4 GHz, map layouts larger than 1280x720 are not
+available. Restart the head unit once after the update.
+
+## 0.21.0
+
+Other tools and apps can read the map's pictures as Maps on cluster decodes
+them, so none has to decode the stream again. Nothing changes for those
+that don't.
+
+## 0.20.4
+
+On iDrive 8, the HUD map fills its area. On M cars a dark strip was left
+around it, and the map was smaller than its size setting.
+
+## 0.20.3
+
+On iDrive 8, the HUD map can fill the whole width of the HUD's map area.
+Its standard size stays 85%.
+
+## 0.20.2
+
+**Save logs** shows what uses the head unit's processor and memory:
+
+- `processes.txt` lists every app and process with its CPU and memory at
+  that moment.
+- The journal's 30-second lines name the app or service of the 12 busiest
+  processes, with their memory.
+
+## 0.20.1
+
+Uses less of the head unit's processor during wireless CarPlay and Android
+Auto: Maps on cluster reads the head unit's diagnostic log only while you
+run **Start capture**.
 
 ## 0.20.0
 

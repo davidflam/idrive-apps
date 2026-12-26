@@ -363,19 +363,24 @@ if (selected('patcher')) (function patcherTests() {
     ok('plan: without Cinemo\'s Android Auto library, no aa-layouts line, record 3, and why', p.sum.record === 3 && !/\naa-layouts /.test(lines) &&
         /libNmeAndroidAuto\.so: ENOENT$/.test(p.sum.layouts), JSON.stringify(p.sum));
     if (fs.existsSync(AA_LIB)) {
-        /* The cluster map's layouts: the line, the wide copy, record 6. */
+        /* The cluster map's layouts: the line, the wide copy, record 7. */
         process.env.WOC_CINEMO_AA = AA_LIB;
         var pl = plan(unit()), ll = fs.readFileSync(pl.plan, 'utf8');
         ok('layouts: the plan has the aa-layouts line: the files, the library, the map in the 1920x1080 stream, the facts', pl.code === 0 &&
             ll === lines.replace('\nend 5\n', '\naa-layouts /var/opt/waze-on-cluster/layouts /run/waze-on-cluster/layouts /run/waze-on-cluster/view.sock ' +
-                '523deb44ffc333af0ee3cdd15f741548cc3bd0eb 780 438 0 0 500 234 150 54 250 1b0 0 0 500 234 6 12 1 f 10 11 1 9011c8 5 9012a0 4 5\nend 5\n'), ll);
-        ok('layouts: record 6, located', pl.sum.record === 6 && pl.sum.layouts === 'located' && pl.sum.planSha256 === sha(pl.plan), JSON.stringify(pl.sum));
+                '523deb44ffc333af0ee3cdd15f741548cc3bd0eb 780 438 0 0 500 234 150 54 250 1b0 0 0 500 234 6 12 1 f 10 11 1 9011c8 5 9012a0 4 5 2 500 2d0\nend 5\n'), ll);
+        ok('layouts: record 7, located', pl.sum.record === 7 && pl.sum.layouts === 'located' && pl.sum.planSha256 === sha(pl.plan), JSON.stringify(pl.sum));
         var wk = JSON.parse(fs.readFileSync(pl.copy, 'utf8')).SCREENS.KOMBI_DISPLAY, wc = wk.CODEC_DEFINITION.HIGH_1080P, ws = wk.DIMENSIONS['12.3'];
         ok('layouts: the copy asks for a 1920x1080 stream with the map\'s UI, safe area and density where the 1280x720 one has them',
             wc.CODEC_WIDTH === 1920 && wc.CODEC_HEIGHT === 1080 && wc.HORIZONTAL_MARGIN_SIZE === 640 && wc.VERTICAL_MARGIN_SIZE === 516 &&
             wc.OFFSET_LEFT_TARGET_VIEWPORT === 0 && wc.OFFSET_TOP_TARGET_VIEWPORT === 0 && wc.WIDTH_TARGET_VIEWPORT === 1280 && wc.HEIGHT_TARGET_VIEWPORT === 564 &&
             wc.REPORTED_SCREEN_DENSITY === 180 && wc.FRAME_RATE === 30 && ws.SA_OFFSET_LEFTPIXELS === 336 && ws.SA_OFFSET_TOPPIXELS === 84 &&
             ws.SA_WIDTHPIXELS === 592 && ws.SA_HEIGHTPIXELS === 432, JSON.stringify(wc));
+        /* The phone takes 1920x1080 over 5 GHz only: the 1280x720 stream second. */
+        var nd = JSON.parse(fs.readFileSync(p.copy, 'utf8')).SCREENS.KOMBI_DISPLAY.CODEC_DEFINITION.HIGH_1080P;
+        ok('layouts: the copy lists the 1280x720 stream after it, with the codec definition a plan without layouts asks for; 10.25"\'s list left stock',
+            wk.CODEC_SUPPORTED['12.3'].join() === 'HIGH_1080P,WOC_720P' && JSON.stringify(wk.CODEC_DEFINITION.WOC_720P) === JSON.stringify(nd) && nd.CODEC_HEIGHT === 720 &&
+            wk.CODEC_SUPPORTED['10.25'].join() === 'MID_1080P' && Object.keys(wk.CODEC_DEFINITION).join() === 'MID_1080P,HIGH_1080P,WOC_720P', JSON.stringify(wk));
         var lo = patcher(t, ['overlay', '--plan', pl.plan, '--conf-copy', pl.copy]).out;
         ok('layouts: the overlay reads the plan patched and the copy as ours, in the wide stream', /^overlay:\s+ok$/m.test(lo) &&
             /^geometry:\s+PATCHED \(180 dpi, card shown, crop 1280x720:0,0,1280,564, 30 fps, in a 1920x1080 stream\)$/m.test(lo), lo);
@@ -440,11 +445,15 @@ if (selected('patcher')) (function patcherTests() {
     every = true;
     conf.DENSITIES.forEach(function (d) {
         conf.CARDS.forEach(function (cd) {
-            var w = conf.transform(origText, d, cd, false, true), e = conf.edited(origText, w);
-            if (!e || e.dpi !== d || e.card !== cd || e.fps !== 30 || e.wide !== true || conf.otherFile(w, origText) || conf.stockOriginal(w) !== origText) every = false;
+            var w = conf.transform(origText, d, cd, false, true), e = conf.edited(origText, w), one = JSON.parse(w).SCREENS.KOMBI_DISPLAY;
+            if (!e || e.dpi !== d || e.card !== cd || e.fps !== 30 || e.wide !== true || !conf.check(w)) every = false;
+            /* the copy releases 0.18.0 to 0.21.0 made: the 1920x1080 stream alone */
+            w = w.replace(', "WOC_720P"', '').replace(/, "WOC_720P": \{[^}]*\}/, '');
+            e = conf.edited(origText, w);
+            if (w.indexOf('WOC_720P') >= 0 || !conf.edited(w, w) || conf.stockOriginal(w) !== origText || !e || e.dpi !== d || e.card !== cd || e.wide !== true || one.CODEC_DEFINITION.WOC_720P.REPORTED_SCREEN_DENSITY !== d) every = false;
         });
     });
-    ok('every density and card in the 1920x1080 stream is recognised as such, the original\'s file, put back from the shipped values', every);
+    ok('every density and card in the 1920x1080 stream is recognised as such, with the 1280x720 one after it and without; neither taken for an original', every);
     /* The frame rate is optional: an aapd.conf whose cluster codec has no
      * FRAME_RATE plans every edit and the geometry, and leaves the rate out. */
     var nu = unit();

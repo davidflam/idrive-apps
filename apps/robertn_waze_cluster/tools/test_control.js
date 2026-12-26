@@ -877,7 +877,7 @@ test('iDrive 8: the patch current with no geometry of ours (the cluster gives it
     c.close();
 });
 
-test('iDrive 8: the HUD map chosen beside the cluster\'s own map, sized and moved; Standard the widest step; the turn box and Keep over pop-ups unavailable', async (render, patch) => {
+test('iDrive 8: the HUD map chosen beside the cluster\'s own map, sized from 45 to 100 % and moved; the turn box and Keep over pop-ups unavailable', async (render, patch) => {
     const c = control();
     c.open();
     await until('connected', () => c.connectedPatch() && c.connectedRender());
@@ -892,10 +892,31 @@ test('iDrive 8: the HUD map chosen beside the cluster\'s own map, sized and move
     await until('the HUD on beside the cluster', () => render.hud === 1 && patch.map.hud === 1 && c.shownOn() === 'both' &&
         c.hudText() === 'HUD map: Showing');
     assert(!render.received.some((m) => m.cmd === 'cluster' && m.on === '0'), 'no cluster off sent');
-    assert.deepStrictEqual([c.hudSizeText(), c.hudSizeStep()], ['Size: Standard', HUD_SIZE_STEPS], 'Standard: 85 %, the widest step');
+    assert.deepStrictEqual([c.hudSizeText(), c.hudSizeStep()], ['Size: Standard', 8], 'Standard at 85 %');
     assert.strictEqual(c.canChangeHudSize(), true);
     c.setHudSizeStep(0);
-    await until('30 %', () => render.hudWidth === 30 && c.hudSizeText() === 'Size: 30 %');
+    await until('45 %', () => render.hudWidth === 45 && c.hudSizeText() === 'Size: 45 %');
+    c.setHudSizeStep(HUD_SIZE_STEPS);
+    await until('100 %', () => render.hudWidth === 100 && c.hudSizeText() === 'Size: 100 %' && c.hudSizeStep() === HUD_SIZE_STEPS);
+    await until('saved', () => patch.map.hud_width_pct === 100);
+    render.hudRoom = [0, 1];
+    render.announce('native', 'Shown by the cluster');
+    await until('no room to move at 100 %', () => ['left', 'right', 'up', 'down'].every((d) => !c.canMoveHud(d)));
+    const sent = render.received.length;
+    c.moveHud('left');
+    assert.strictEqual(render.received.length, sent, 'nothing sent');
+    render.hudRoom = [47, 0];
+    render.announce('native', 'Shown by the cluster');
+    await until('room at the sides only', () => c.canMoveHud('left') && c.canMoveHud('right') && !c.canMoveHud('up') && !c.canMoveHud('down'));
+    render.hudRoom = null;
+    render.hudWidth = 30;
+    render.announce('native', 'Shown by the cluster');
+    await until('a smaller size saved before', () => c.hudSizeText() === 'Size: 30 %' && c.hudSizeStep() === 0);
+    render.hudMax = 0;
+    render.announce('native', 'Shown by the cluster');
+    await until('a tool that does not say its widest', () => c.renderStatus.hud_max_pct === undefined);
+    c.setHudSizeStep(HUD_SIZE_STEPS);
+    await until('85 % there', () => render.hudWidth === 85 && c.hudSizeStep() === HUD_SIZE_STEPS);
     c.moveHud('right');
     await until('moved', () => render.hudX === 10 && c.hudPositionText() === 'Position: 10 px right');
     assert.strictEqual(c.canKeepHud(), false, 'Keep HUD map over BMW\'s pop-ups unavailable');

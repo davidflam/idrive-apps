@@ -40,9 +40,10 @@
 # layouts-catalogue.txt, layouts-carplay.session, layouts-carplay.active,
 # layouts-aa.session, layouts-aa.active: the cluster map layouts patchd
 # compiled and what carplay's and aapd's sessions took,
-# patchd-logs.json: patchd's carplay, marker, AVB and audio lines, its
+# patchd-logs.json: patchd's carplay, marker and AVB lines, its
 # DLT reader's health and its map layouts (with the refused ones and the
-# last runtime registration's outcome), and incidents.txt: the tools' INCIDENT lines with the
+# last runtime registration's outcome), processes.txt: every process with its
+# CPU over 3 s, memory, app or service and command line, and incidents.txt: the tools' INCIDENT lines with the
 # boots and this export, oldest first (logs_extra.js).
 # Everything is gathered in a folder of its own, then scrubbed into the
 # archive's (logs_extra.js scrub: VINs, MAC and IP addresses, network and
@@ -84,6 +85,13 @@ copy() {
         cat "$1" > "$DIR/$2" 2>/dev/null || rm -f "$DIR/$2"
     fi
 }
+
+HERE=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
+NODE=$(command -v node || echo /usr/bin/node)
+# first, so the work below is not in it
+if [ -f "$HERE/logs_extra.js" ]; then
+    "$NODE" "$HERE/logs_extra.js" processes "$DIR" > /dev/null 2>&1
+fi
 
 for tool in cluster-render waze-on-cluster; do
     for f in "$tool.log" "$tool.log.1"; do
@@ -130,8 +138,6 @@ if command -v journalctl >/dev/null 2>&1; then
     journalctl --list-boots --no-pager > "$DIR/boots.txt" 2>/dev/null
 fi
 
-HERE=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
-NODE=$(command -v node || echo /usr/bin/node)
 if [ -f "$HERE/carplay_patch.js" ]; then
     "$NODE" "$HERE/carplay_patch.js" probe > "$DIR/carplay-probe.txt" 2>&1
 fi

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Robert Nisipeanu
 'use strict';
 /* projection — whether a wireless CarPlay or Android Auto session runs, for
- * patchd's DLT follow (dlt_capture.js), which only a session keeps open.
+ * the layouts (patchd's sessionPoll).
  *
  * A session runs while carplay's or aapd's process (found by its name, its
  * uid from /proc/<pid>/status) holds an established TCP connection

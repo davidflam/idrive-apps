@@ -1501,18 +1501,18 @@ async function mainId8() {
             byName.wocHud.cells['0:Text'] === 'HUD map: Showing');
         assert(!render.received.some((m) => m.cmd === 'cluster' && m.on === '0'), 'no cluster off sent');
         console.log('ok   iDrive 8: Show on offers Cluster, and Cluster and HUD; the HUD picked beside the cluster\'s own map, its closed label refreshed');
-        for (const name of ['wocTurnCard', 'wocTurnCardShow', 'wocCpColours', 'wocAaZoom', 'wocAaCard']) {
+        for (const name of ['wocGuide', 'wocHudKeep', 'wocTurnCard', 'wocTurnCardShow', 'wocCpColours', 'wocAaZoom', 'wocAaCard']) {
             assert.strictEqual(byName[name].visible, false, name);
         }
         await until('Size slider enabled at Standard', () => size.enabled === true && size.cells['0:TextDescription'] === 'Size: Standard' &&
-            size.cells['0:Value'] === HUD_SIZE_STEPS);
+            size.cells['0:Value'] === 8);
         size.turn(-1);
         await until('slider step saved', () => patch.received.some((m) => m.cmd === 'hud-size') && render.hudWidth === 80);
         byName.wocHudRight.press();
         await until('moved right', () => render.hudX === 10);
         assert(keep.enabled === false && guide.enabled === false && guide.selected === false,
             'Keep HUD map over BMW\'s pop-ups and Hide BMW\'s turn box unavailable');
-        console.log('ok   iDrive 8: Size from Standard (the widest step) and Position act; Keep over pop-ups and the turn box greyed');
+        console.log('ok   iDrive 8: Size from Standard (85 %) and Position act; Keep over pop-ups and the turn box greyed');
         await sleep(400);
         showOn.pick(0);
         await until('the HUD off again', () => render.hud === 0 && render.cluster === 1 && showOn.shown() === 'Show on: Cluster' &&
@@ -1540,6 +1540,14 @@ async function mainId8() {
         await until('Hmi8 drops the expired QR code', () => byName.wocLogsPreview.cells['0:Graphic'] === 'preview-logs.png' &&
             !rhmi.handles.has(file) && !fs.existsSync(file));
         console.log('ok   iDrive 8: square Logs QR appears in Graphic and clears when the hotspot goes away');
+
+        assert.deepStrictEqual(hmiContexts, ['de.bmw.infotainment.hmi.hmicontext2.HMIContext2 1'], 'HMIContext2 1 followed');
+        const [iface, instance] = hmiContexts[0].split(' ');
+        const access = JSON.parse(fs.readFileSync(path.join(__dirname, '../package/manifest.json'), 'utf8')).proxies[iface];
+        assert(access && access.instances.includes(instance) && access.attributes.currentDisplayLanguage === 'rs', 'manifest.json allows it');
+        displayLanguage('RUSSISCH');
+        await until('Russian', () => byName.wocHeadGeneral.cells['0:Text'] === 'Общее' && byName.wocHudLeft.cells['0:Text'] === 'Сдвинуть влево');
+        console.log('ok   iDrive 8: the display language from its own HMI context');
     } finally {
         await lserver.close();
         await render.close();

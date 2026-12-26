@@ -308,10 +308,10 @@ pub fn inmem_target(name: &str) -> InmemTarget {
     }
 }
 
-/// readRecord: v 1, 2, 3, 4, 5 or 6
+/// readRecord: v 1 to 7
 pub fn inmem_read_record(name: &str) -> Option<Json> {
     let r = Json::parse(&utf8(&read_file(&inmem_target(name).record).ok()?))?;
-    if !r.object_like() || !(r.get("v").num_is(1.0) || r.get("v").num_is(2.0) || r.get("v").num_is(3.0) || r.get("v").num_is(4.0) || r.get("v").num_is(5.0) || r.get("v").num_is(6.0)) {
+    if !r.object_like() || !(r.get("v").num_is(1.0) || r.get("v").num_is(2.0) || r.get("v").num_is(3.0) || r.get("v").num_is(4.0) || r.get("v").num_is(5.0) || r.get("v").num_is(6.0) || r.get("v").num_is(7.0)) {
         return None;
     }
     Some(r)
@@ -652,8 +652,9 @@ fn plan_edits(text: &str) -> Option<Vec<Edit>> {
             // library's build-id and LAYOUTS_NUMS numbers in hex
             ("cp-layouts", 32) if !lay && f[1..4].iter().all(|x| x.starts_with('/')) && f[4..].iter().all(|x| hex(x)) => lay = true,
             // inmem.js parsePlan: one aa-layouts line, its three paths, the
-            // library's build-id and AA_LAYOUTS_NUMS numbers of 1 to 40 hex digits
-            ("aa-layouts", 31) if !aa && f[1..4].iter().all(|x| x.starts_with('/')) && f[4..].iter().all(|x| x.len() <= 40 && hex(x)) => aa = true,
+            // library's build-id and AA_LAYOUTS_NUMS (or AA_LAYOUTS_ONE)
+            // numbers of 1 to 40 hex digits
+            ("aa-layouts", 31 | 34) if !aa && f[1..4].iter().all(|x| x.starts_with('/')) && f[4..].iter().all(|x| x.len() <= 40 && hex(x)) => aa = true,
             ("end", 2) => {
                 if js_number_of(f[1]) != edits.len() as f64 {
                     return None;
@@ -777,10 +778,12 @@ mod tests {
     #[test]
     fn a_plan_with_an_aa_layouts_line_reads_as_its_edits() {
         let head = "wocplan 1\nbuild-id 01\nedit e 10 00 01\n";
-        let nums = ["1f"; 26].join(" ");
+        let nums = ["1f"; 29].join(" ");
         let lay = format!("aa-layouts /var/opt/l /run/l /run/v.sock 523deb44 {}\n", nums);
         let edits = plan_edits(&format!("{}{}end 1\n", head, lay)).expect("a plan with the line");
         assert_eq!(edits.len(), 1);
+        let one = lay.replace(" 1f 1f 1f\n", "\n");
+        assert_eq!(plan_edits(&format!("{}{}end 1\n", head, one)).map(|e| e.len()), Some(1), "one stream (0.18.0 to 0.21.0)");
         for bad in [
             format!("{}{}{}end 1\n", head, lay, lay),
             format!("{}{}end 1\n", head, lay.replace("/run/l ", "run/l ")),

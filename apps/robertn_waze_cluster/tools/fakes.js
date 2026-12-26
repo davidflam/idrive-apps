@@ -151,6 +151,8 @@ class FakeRender extends LineServer {
         /* iDrive 8 (idrive8()): the cluster draws the map itself */
         this.native = false;
         this.hudStandard = 0;
+        this.hudMax = 0;   /* hud_max_pct; 0: a tool before it */
+        this.hudRoom = null;   /* [hud_room_x, hud_room_y]; null: a tool before them */
         this.turnCard = 'top';   /* as shipped; null: a tool without the turn card */
         this.alwaysPacked = undefined;   /* 0 | 1 as the render runs; undefined: a tool that does not say */
         this.carplayCard = undefined;   /* 0 or 1 where the phone can draw the card */
@@ -160,12 +162,13 @@ class FakeRender extends LineServer {
     }
 
     /* iDrive 8's render: state native, the cluster always on, the turn box
-     * not held, the HUD's default 85 %, the HUD map as it is (hudState, else
-     * showing). */
+     * not held, the HUD's default 85 % and widest 100 %, the HUD map as it is
+     * (hudState, else showing). */
     idrive8() {
         this.native = true;
         this.guideDisabled = 1;
         this.hudStandard = 85;
+        this.hudMax = 100;
         this._set('native', null, null, 'Shown by the cluster');
     }
 
@@ -192,6 +195,8 @@ class FakeRender extends LineServer {
             Object.assign(s, { cluster: this.native ? 1 : this.cluster, hud: this.hud, hud_state: this.hud ? hudState : 'off',
                 hud_width_pct: this.hudWidth || 0, hud_x: this.hudX || 0, hud_y: this.hudY || 0 });
             if (this.hudStandard) s.hud_standard_pct = this.hudStandard;
+            if (this.hudMax) s.hud_max_pct = this.hudMax;
+            if (this.hudRoom) Object.assign(s, { hud_room_x: this.hudRoom[0], hud_room_y: this.hudRoom[1] });
             if (this.hudKeep !== null) s.hud_keep_shown = this.hudKeep;
         }
         /* turnCard null: a tool without the turn card */

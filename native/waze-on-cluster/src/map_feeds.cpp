@@ -48,8 +48,6 @@ MapFeeds::MapFeeds(const FeedConfig &base, bool cluster, bool hud, unsigned hud_
 {
     if (base_.target.empty())
         base_.target = "map";   /* the cluster's: map, or panel (cluster_target) */
-    if (base_.hud_width_pct > kHudMaxPct)
-        base_.hud_width_pct = kHudMaxPct;
     follow();
 }
 
@@ -192,8 +190,6 @@ void MapFeeds::set_picture_coming(bool coming)
 
 void MapFeeds::set_hud_width(unsigned pct)
 {
-    if (pct > kHudMaxPct)
-        pct = kHudMaxPct;
     base_.hud_width_pct = pct;
     if (hud_)
         hud_->set_hud_width(pct);
@@ -455,6 +451,17 @@ void MapFeeds::repeat(uint64_t id, int64_t now_ms)
     feed_hud(now_ms);
 }
 
+bool MapFeeds::latest(std::vector<uint8_t> *out, uint32_t *w, uint32_t *h, uint64_t *id) const
+{
+    if (!(cluster_ && cluster_->latest(out)) && !(hud_ && hud_->latest(out)))
+        return false;
+    *w = frame_w_;
+    *h = frame_h_;
+    *id = id_;
+    /* a layer still at the size before has that size's picture */
+    return out->size() == (size_t)frame_w_ * frame_h_ * 3 / 2;
+}
+
 void MapFeeds::set_stream(bool live, bool frozen, Picture picture)
 {
     const bool was = live_ && !frozen_ && picture_ == Picture::Shown;
@@ -501,12 +508,16 @@ FeedStatus MapFeeds::status(const std::string &decode, const std::string &stream
         const FeedStatus h = hud_->status(decode, stream);
         s.hud_state = h.disabled ? "disabled" : h.state;
         s.hud_standard_pct = h.hud_standard_pct;
+        s.hud_max_pct = h.hud_max_pct;
+        s.hud_room_x = h.hud_room_x;
+        s.hud_room_y = h.hud_room_y;
         if (!cluster_) {
             s.upload_cap_kb = h.upload_cap_kb;
             s.upload_reason = h.upload_reason;
         }
     }
-    s.hud_width_pct = base_.hud_width_pct;
+    /* as shown: held to the widest once the renderer says it */
+    s.hud_width_pct = s.hud_max_pct && base_.hud_width_pct > s.hud_max_pct ? s.hud_max_pct : base_.hud_width_pct;
     s.hud_keep_shown = base_.hud_keep_shown;
     s.hud_offset_x = hud_ ? hud_->hud_offset_x() : base_.hud_offset_x;
     s.hud_offset_y = hud_ ? hud_->hud_offset_y() : base_.hud_offset_y;

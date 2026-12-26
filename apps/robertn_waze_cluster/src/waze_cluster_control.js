@@ -19,7 +19,8 @@
  *                    the map's settings (patchd saves them)
  *     tool -> app   {"ev":"status","state":"idle"|"starting"|"showing"|"frozen"|"error"|"unsupported"|"native",
  *                    "target","page","reason","hide_bmw_guidance","guide_disabled","cluster","hud",
- *                    "hud_state","hud_width_pct","hud_standard_pct","hud_x","hud_y","hud_keep_shown"}
+ *                    "hud_state","hud_width_pct","hud_standard_pct","hud_max_pct","hud_x","hud_y","hud_room_x","hud_room_y",
+ *                    "hud_keep_shown"}
  *                   (hud_keep_shown 0|1, absent from a tool before it; hud_standard_pct:
  *                    the default size's width where it is not iDrive 7's, as on iDrive 8)
  *                   {"cmd":"perf","stats":"0"|"1","fixed_fps":"20"|"24"|"25"|"30"}, and
@@ -145,11 +146,10 @@ const RESTART_FAILED = { refused: 'not accepted', stayed: 'the head unit stayed 
 
 /* The native central-map slot's size, which the patch advertises to the phone. */
 const SIZE = '1088x480';
-/* The HUD map's size: HUD_STEP_PCT steps from HUD_MIN_PCT to HUD_MAX_PCT (85 %, the widest the HUD shows
- * whole), HUD_SIZE_STEPS of them. Standard (0) counts as the render's hud_standard_pct, else HUD_STANDARD_PCT,
- * about what iDrive 7's fitted box is. */
-const HUD_MIN_PCT = 30, HUD_MAX_PCT = 85, HUD_STEP_PCT = 5, HUD_STANDARD_PCT = 57;
-const HUD_SIZE_STEPS = (HUD_MAX_PCT - HUD_MIN_PCT) / HUD_STEP_PCT;
+/* The HUD map's size: HUD_SIZE_STEPS steps of HUD_STEP_PCT up to the widest the HUD shows whole, the render's
+ * hud_max_pct (100 % on iDrive 8), else HUD_MAX_PCT. Standard (0) counts as the render's hud_standard_pct,
+ * else HUD_STANDARD_PCT, about what iDrive 7's fitted box is. */
+const HUD_SIZE_STEPS = 11, HUD_STEP_PCT = 5, HUD_MAX_PCT = 85, HUD_STANDARD_PCT = 57;
 const CARD_MIN_PCT = 75, CARD_MAX_PCT = 150, CARD_STEP_PCT = 5;
 /* Where the map can show, the choices in their order on the page. */
 const SHOWN_ON = ['cluster', 'hud', 'both', 'off'];
@@ -812,18 +812,23 @@ class WazeClusterControl extends EventEmitter {
         return this.canChooseShownOn() && this.hudOn() === true && !this.hudDisabled();
     }
 
-    /* The size as a slider position, 0 (HUD_MIN_PCT) to HUD_SIZE_STEPS
-     * (HUD_MAX_PCT); Standard sits at the step at or below its width (the
-     * render's hud_standard_pct: 85 % on iDrive 8, else ~57 %). Null while
-     * the render has not said. */
+    /* The size at slider position 0, %: 30 on iDrive 7, 45 on iDrive 8. */
+    _hudMinPct() {
+        const rs = this.renderStatus, max = rs && typeof rs.hud_max_pct === 'number' ? rs.hud_max_pct : HUD_MAX_PCT;
+        return max - HUD_SIZE_STEPS * HUD_STEP_PCT;
+    }
+
+    /* The size as a slider position, 0 to HUD_SIZE_STEPS (the widest); a
+     * size outside them sits at the nearer end, Standard at the step at or
+     * below its width (the render's hud_standard_pct: 85 % on iDrive 8, else
+     * ~57 %). Null while the render has not said. */
     hudSizeStep() {
         const w = this.hudWidth();
         if (w == null) {
             return null;
         }
         const rs = this.renderStatus, standard = rs && typeof rs.hud_standard_pct === 'number' ? rs.hud_standard_pct : HUD_STANDARD_PCT;
-        const pct = Math.max(HUD_MIN_PCT, Math.min(HUD_MAX_PCT, w || standard));
-        return Math.floor((pct - HUD_MIN_PCT) / HUD_STEP_PCT);
+        return Math.max(0, Math.min(HUD_SIZE_STEPS, Math.floor(((w || standard) - this._hudMinPct()) / HUD_STEP_PCT)));
     }
 
     /* The HUD map at a slider position: the render at once, patchd saves it. */
@@ -831,7 +836,7 @@ class WazeClusterControl extends EventEmitter {
         if (!Number.isInteger(step) || step < 0 || step > HUD_SIZE_STEPS || !this.canChangeHudSize() || step === this.hudSizeStep()) {
             return;
         }
-        const pct = HUD_MIN_PCT + step * HUD_STEP_PCT;
+        const pct = this._hudMinPct() + step * HUD_STEP_PCT;
         this._askedHud = pct;
         clearTimeout(this._askedHudTimer);
         this._askedHudTimer = setTimeout(() => {
@@ -862,11 +867,17 @@ class WazeClusterControl extends EventEmitter {
     moveHud(dir) {
         const d = MOVES[dir];
         const at = this.hudOffset();
-        if (!d || !at || !this.canChangeHudSize()) {
+        if (!d || !at || !this.canMoveHud(dir)) {
             return;
         }
         const clamp = (v) => Math.max(-HUD_MOVE_MAX, Math.min(HUD_MOVE_MAX, v));
         this._setHudPos(clamp(at[0] + d[0] * HUD_MOVE_PX), clamp(at[1] + d[1] * HUD_MOVE_PX));
+    }
+    /* Whether the map has room to move that way: none where it is as wide or
+     * high as the HUD, but for a pixel of rounding. */
+    canMoveHud(dir) {
+        const s = this.renderStatus;
+        return this.canChangeHudSize() && !(s[dir === 'left' || dir === 'right' ? 'hud_room_x' : 'hud_room_y'] <= 1);
     }
     canCentreHud() {
         const at = this.hudOffset();

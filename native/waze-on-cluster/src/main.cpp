@@ -52,6 +52,7 @@
 #include "dash_stats.h"
 #include "glprobe_run.h"
 #include "opt_in.h"
+#include "picture_share.h"
 #include "guide_setting.h"
 #include "cluster_nav_view.h"
 #include "guidance_link.h"
@@ -204,7 +205,10 @@ std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const 
            ",\"hud\":" + (s.hud ? "1" : "0") + ",\"hud_state\":" + json_escape(s.hud_state) +
            ",\"hud_width_pct\":" + std::to_string(s.hud_width_pct) +
            (s.hud_standard_pct ? ",\"hud_standard_pct\":" + std::to_string(s.hud_standard_pct) : std::string()) +
+           (s.hud_max_pct ? ",\"hud_max_pct\":" + std::to_string(s.hud_max_pct) : std::string()) +
            ",\"hud_x\":" + std::to_string(s.hud_offset_x) + ",\"hud_y\":" + std::to_string(s.hud_offset_y) +
+           (s.hud_room_x >= 0 ? ",\"hud_room_x\":" + std::to_string(s.hud_room_x) + ",\"hud_room_y\":" + std::to_string(s.hud_room_y)
+                              : std::string()) +
            ",\"hud_keep_shown\":" + (s.hud_keep_shown ? "1" : "0") +
            (s.state == "native" ? std::string() : ",\"turn_card\":" + json_escape(card.name()) +
             ",\"turn_card_size_pct\":" + std::to_string(card.size_pct())) +
@@ -782,9 +786,8 @@ int serve(Config cfg)
     vc.udp_port = (uint16_t)cfg.num("udp_port");
     vc.avb_stream = cfg.str("avb_stream");
     vc.drm_device = cfg.str("drm_device");
-    /* iDrive 8: the HUD's part of the cluster display's picture (id8_hud.h) */
     const bool id8 = head_unit_generation() == 8;
-    const std::string tex_key = id8 ? "id8_tex_size" : "tex_size", crop_key = id8 ? "id8_src_crop" : "src_crop";
+    const std::string tex_key = id8 ? "id8_tex_size" : "tex_size";
     if (!cfg.size(tex_key.c_str(), &vc.tex_width, &vc.tex_height)) {
         log_error("%s must be WxH", tex_key.c_str());
         return 1;
@@ -799,21 +802,19 @@ int serve(Config cfg)
     }
     const bool full_panel = !id8 && cluster_target == "panel";
     if (const char *e = texture_size_error(vc.tex_width, vc.tex_height, full_panel)) {
-        log_error("tex_size %ux%u: %s", vc.tex_width, vc.tex_height, e);
+        log_error("%s %ux%u: %s", tex_key.c_str(), vc.tex_width, vc.tex_height, e);
         return 1;
     }
-    if (const char *why = parse_source_crop(cfg.str(crop_key.c_str()), &vc.src_crop))
-        log_warn("%s = %s is ignored: %s; the whole picture is the map", crop_key.c_str(), cfg.str(crop_key.c_str()).c_str(),
-                 why);
+    if (id8)
+        log_info("iDrive 8: the cluster draws CarPlay's map itself; the HUD map from %s, its pictures scaled to %ux%u",
+                 vc.avb_stream.c_str(), vc.tex_width, vc.tex_height);
+    else if (const char *why = parse_source_crop(cfg.str("src_crop"), &vc.src_crop))
+        log_warn("src_crop = %s is ignored: %s; the whole picture is the map", cfg.str("src_crop").c_str(), why);
     if (full_panel && fit_crop_shape(&vc.src_crop, vc.tex_width, vc.tex_height))
         log_info("cluster_target panel: src_crop cut to %u,%u,%u,%u of %ux%u, the panel's shape", vc.src_crop.x,
                  vc.src_crop.y, vc.src_crop.w, vc.src_crop.h, vc.src_crop.seq_w, vc.src_crop.seq_h);
     if (full_panel)
         log_info("cluster_target panel: the map on the whole cluster, %ux%u (experimental)", vc.tex_width, vc.tex_height);
-    if (id8)
-        log_info("iDrive 8: the cluster draws CarPlay's map itself; the HUD map from %s, its %s scaled to %ux%u",
-                 vc.avb_stream.c_str(), cfg.str(crop_key.c_str()).empty() ? "whole picture" : cfg.str(crop_key.c_str()).c_str(),
-                 vc.tex_width, vc.tex_height);
     struct Range { const char *key; long lo, hi; } ranges[] = {
         {"dirty_threshold", 0, 64}, {"dirty_settle_ms", 0, 3600000}, {"tex_level_bits", 0, 3},
         {"target_fps", 0, 60},      {"picture_fps", 0, 60},          {"pan_blocks", 0, 1},
@@ -916,7 +917,7 @@ int serve(Config cfg)
     if (id8) {
         LayoutServe mid;
         mid.id = "ic_box_mid";
-        mid.crop = mid_hud(vc.tex_width, vc.tex_height);
+        mid.crop = mid_hud();
         producer.set_layout(mid);
     }
     MapFeeds feed(fc, !id8 && cfg.num("cluster") == 1, cfg.num("hud") == 1, (unsigned)cfg.num("hud_fps"));
@@ -972,6 +973,10 @@ int serve(Config cfg)
     if (guidance_tried)
         log_info("guidance: off; the turn card shows the app's example only, and the map stays over BMW's route");
 
+    PictureShare share("/run/waze-on-cluster/pictures", "tm_oap_app");
+    if (!share.listen(&err))
+        log_warn("pictures: not shared: %s", err.c_str());
+
     std::vector<uint8_t> frame;
     StatusLog status_log;
     int64_t last_status_write = -1;
@@ -982,6 +987,7 @@ int serve(Config cfg)
     const AltScreen alt((uint16_t)cfg.num("alt_screen_port"), (uint32_t)cfg.num("alt_screen_uid"));
     StreamLiveness liveness(vc.stall_ms);
     NativeSession native;
+    HighArea high_area;
     Layouts layouts(vc.tex_width, vc.tex_height, vc.carplay_group, vc.src_crop, id8);
     KeyframeAsk keyframe_ask;
     uint64_t keyframe_seq = 0;
@@ -1022,6 +1028,8 @@ int serve(Config cfg)
             p.push_back(pollfd{guidance.fd(), POLLIN, 0});   /* a new manoeuvre */
         if (guided && guidance.hook_fd() >= 0)
             p.push_back(pollfd{guidance.hook_fd(), POLLIN, 0});   /* the phone's own guidance */
+        const size_t share_at = p.size();
+        share.poll_fds(&p);
         const size_t view_at = p.size();
         if (layouts.fd() >= 0)
             p.push_back(pollfd{layouts.fd(), POLLIN, 0});   /* carplay's and aapd's view notices */
@@ -1049,6 +1057,7 @@ int serve(Config cfg)
         }
         if (view_at < p.size() && (p[view_at].revents & POLLIN))
             layouts.read_notices();
+        share.poll(p, share_at);
         Maneuver next;
         if (guided && guidance.take(&next))   /* each pass: it also subscribes once due */
             server.set_guided(next);
@@ -1072,9 +1081,11 @@ int serve(Config cfg)
         if (producer.take(&frame, &id, &same, &part, &frame_w, &frame_h, &hud_part)) {
             if (gpu_due < 0 && !gpu_exe.empty())
                 gpu_due = now + 10000;
-            if (same)
+            if (!same && share.wanted())
+                share.put(frame, frame_w, frame_h, part, id, now);
+            if (same) {
                 feed.repeat(id, now);
-            else if (part.set()) {
+            } else if (part.set()) {
                 gpu_pictured = part == feed.part();
                 if (gpu_pictured && gpu_due >= 0 && gpu_step == 0)
                     gpu_samples.observe(frame, id, part, vc.tex_width, vc.tex_height, now);
@@ -1082,6 +1093,8 @@ int serve(Config cfg)
             } else {
                 if (gpu_due >= 0 && gpu_step == 0)
                     gpu_samples.observe(frame, id, part, vc.tex_width, vc.tex_height, now);
+                if (id8 && frame_w == vc.tex_width && frame_h == vc.tex_height)   /* the high display's */
+                    hud_part = high_area.part(frame.data(), frame_w, frame_h);
                 feed.set_frame_size(frame_w, frame_h, hud_part);   /* a layout's, or the texture's */
                 feed.offer(&frame, id, now);
             }
@@ -1147,6 +1160,14 @@ int serve(Config cfg)
         const VideoProducer::StreamState st = producer.update_live(live, now);
         producer.set_pictures(feed.wants_frames());
         feed.set_stream(live, st.frozen, st.picture);
+        if (share.wanted()) {
+            const bool shown = live && !st.frozen && st.picture == Picture::Shown && feed.wants_frames();
+            std::vector<uint8_t> newest;
+            /* a map standing still has no new picture for the first reader */
+            if (shown && share.empty() && feed.latest(&newest, &frame_w, &frame_h, &id))
+                share.put(newest, frame_w, frame_h, OutputPart(), id, now);
+            share.set_shown(shown);
+        }
         feed.set_picture_coming(producer.picture_pending());
         const bool renderer_ev = feed.poll(now, p, feed_fds_from);
         if (feed.fps_cap() != fps_cap) {

@@ -38,8 +38,8 @@
  * vtables of its bases (offset-to-top below 0):
  *
  *   video       the one holding thunks (`sub rdi,n` or `add rdi,-n`, n its
- *               offset, then `jmp`) to OnVideoReady and to
- *               OnVideoUiConfigChange: its address, and their slots;
+ *               offset, then `jmp`) to OnVideoReady, OnVideoUiConfigChange
+ *               and OnVideoConfig: its address, and their slots;
  *   core        the one holding a thunk to OnEndSession: its address and
  *               that slot;
  *   display     the cluster display's index: the constant
@@ -72,6 +72,7 @@ var EVENTS = {
     uiconfig: 'OnVideoUiConfigChange(uint32, int, const CinemoAndroidAutoInsets&, int, const CinemoAndroidAutoInsets&, int, ' +
         'const CinemoAndroidAutoInsets&, int, CINEMO_ANDROIDAUTO_UI_THEME)',
     end: 'OnEndSession(CINEMO_ANDROIDAUTO_SESSION_END_REASON)',
+    config: 'OnVideoConfig(uint32, uint32)',
 };
 var INIT_DISPLAYS = 'void aapd::app::Application::initAlternateDisplays()';
 /* The index is set within NEAR_INDEX bytes before GetDisplay's call. */
@@ -81,7 +82,7 @@ var SLOTS_MAX = 256;
 /* The facts, in the plan line's order (PATCH.md "Android Auto's cluster map
  * layouts"). */
 var LIB_FACTS = ['callbacks', 'getdisplay', 'release', 'margins', 'content', 'stable'];
-var AAPD_FACTS = ['display', 'core', 'end', 'video', 'ready', 'uiconfig'];
+var AAPD_FACTS = ['display', 'core', 'end', 'video', 'ready', 'uiconfig', 'config'];
 
 var CHECKS = ['reloc', 'aa-class', 'aa-iface', 'aa-vtable', 'getdisplay-slot', 'callbacks-slot', 'callbacks-forward', 'callbacks-keeps',
     'display-class', 'display-iface', 'display-vtable', 'setter-slots', 'setter-order', 'setter-forward', 'setter-lock', 'setter-refuse',
@@ -360,7 +361,7 @@ function aapdFind(im, getdisplaySlot) {
     if (tis.length !== 1 && (on('events-class') || !tis.length)) return fail('CinemoAndroidAutoEvents: its typeinfo ' + (tis.length ? 'found ' + tis.length + ' times' : 'not found'));
     var bases = vtablesOf(im, rl, tis[0]).filter(function (v) { return v.top < 0; });
     if (!bases.length) return fail('CinemoAndroidAutoEvents: no vtable of a base');
-    /* the three functions, each by the one function loading its name */
+    /* the functions, each by the one function loading its name */
     var fns = {};
     var keys = Object.keys(EVENTS);
     for (var i = 0; i < keys.length; i++) {
@@ -388,8 +389,8 @@ function aapdFind(im, getdisplaySlot) {
         if (h.length !== 1) return fail('CinemoAndroidAutoEvents::' + keys[i] + ': ' + (h.length ? h.length + ' thunks to it' : 'no base\'s vtable has a thunk to it'));
         hit[keys[i]] = h[0];
     }
-    if (on('events-same') && (hit.ready.vt !== hit.uiconfig.vt || hit.end.vt === hit.ready.vt))
-        return fail('CinemoAndroidAutoEvents: OnVideoReady and OnVideoUiConfigChange are not in one base, OnEndSession in another');
+    if (on('events-same') && (hit.ready.vt !== hit.uiconfig.vt || hit.ready.vt !== hit.config.vt || hit.end.vt === hit.ready.vt))
+        return fail('CinemoAndroidAutoEvents: OnVideoReady, OnVideoUiConfigChange and OnVideoConfig are not in one base, OnEndSession in another');
     /* the cluster display's index: initAlternateDisplays() loads GetDisplay
      * from the vtable (mov r,[rax+slot*8]) and calls it with edx set */
     var init = loadsOf(im, INIT_DISPLAYS), g = init.length ? im.func(init[0]) : null;
@@ -432,7 +433,8 @@ function aapdFind(im, getdisplaySlot) {
     });
     if (idx.length !== 1 && (on('display-index') || !idx.length)) return fail('Application::initAlternateDisplays(): ' + (idx.length ? idx.length + ' calls of GetDisplay' : 'no call of GetDisplay with a constant index'));
     if (idx[0] < 1 || idx[0] > 7) return fail('Application::initAlternateDisplays(): GetDisplay\'s index ' + idx[0] + ' is not a second display\'s');
-    return { display: idx[0], core: hit.end.vt, end: hit.end.slot, video: hit.ready.vt, ready: hit.ready.slot, uiconfig: hit.uiconfig.slot };
+    return { display: idx[0], core: hit.end.vt, end: hit.end.slot, video: hit.ready.vt, ready: hit.ready.slot, uiconfig: hit.uiconfig.slot,
+        config: hit.config.slot };
 }
 
 /* ---- entry points ------------------------------------------------------------ */

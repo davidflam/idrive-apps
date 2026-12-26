@@ -456,6 +456,15 @@ int main()
         expect(st.request(20, &req) && req == "select 20 1\n", "its panel asked for");
         expect(st.notice(notice(1920, 720, 30)) == nullptr && st.serve().crop.crop.seq_h == 1080 && st.serve().crop.out_w == 1920,
                "its panel's notice: the panel's rect of the 1920x1080 picture");
+        /* the phone on 2.4 GHz Wi-Fi: the 1280x720 stream, no panel */
+        LayoutState low(1088, 480);
+        low.set_session(session("woclayoutsession 1\npid 1\nstream 1280 720\ngen builtin\narea 0 1280 564 0 0 592 432 336 84 woc/map\nend\n"), 10);
+        const LayoutCrop &l = low.serve().crop;
+        expect(low.serve().id == "woc/map" && l.crop.seq_w == 1280 && l.crop.seq_h == 720 && l.crop.w == 1280 && l.crop.h == 564 &&
+                   l.crop.x == 0 && l.crop.y == 0 && l.out_w == 1088 && l.out_h == 480,
+               "woc/map in the 1280x720 stream: the same rect, at the map's size");
+        low.set_desired("woc/panel");
+        expect(low.request(20, &req) && req == "select 20 0\n" && low.serve().id == "woc/map", "a panel it lacks wanted: the map asked for and served");
         /* a notice that came after the next session's table was written,
          * before the table was read: that session's */
         LayoutState rc(1088, 480);

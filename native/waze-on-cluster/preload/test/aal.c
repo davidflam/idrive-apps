@@ -17,10 +17,11 @@
  *       $WOC_TEST_RUN/aa.request written whole (renamed into place),
  *       `phone=<t b l r t b l r>` the phone taking those margins and
  *       insets on its own. Steps joined by `;` run in that order at one
- *       time.
+ *       time. The phone takes the stream $WOC_TEST_CONFIG names (its place
+ *       in the list, 0 without it) right after `ready` (OnVideoConfig).
  *
  * It prints the Cinemo stand-in's log (each setter's call), then
- * "notice <text>" for each view notice, "listener end <n> ready <n> ui <n>"
+ * "notice <text>" for each view notice, "listener end <n> ready <n> config <n> ui <n>"
  * (aapd's own handlers' calls, which must all still run), "inside <n>"
  * (setters called from inside a listener) and "releases <n>". The margins
  * and insets the session starts at are WOC_TEST_REG ("t b l r t b l r"). */
@@ -46,7 +47,7 @@ const char *test_aal_log(int *in, int *rel);
 unsigned g_timeout_add(unsigned ms, int (*func)(void *), void *data);
 void test_loop_run(long ms);
 
-static int ends, readies, uis;
+static int ends, readies, configs, uis;
 
 /* aapd's CinemoAndroidAutoEvents: its own vtable at +0, the core listener
  * at +16, the video listener at +48 (its bases' vtables, offset-to-top -16
@@ -57,6 +58,7 @@ struct events { void *vt0; void *pad; void *core_vt; void *pad2[3]; void *video_
 static long none(void) { return 0; }
 static int on_end(void *self, int reason) { (void)self; (void)reason; __atomic_fetch_add(&ends, 1, __ATOMIC_ACQ_REL); return 0; }
 static int on_ready(void *self, uint32_t d) { (void)self; (void)d; __atomic_fetch_add(&readies, 1, __ATOMIC_ACQ_REL); return 0; }
+static int on_config(void *self, uint32_t d, uint32_t c) { (void)self; (void)d; (void)c; __atomic_fetch_add(&configs, 1, __ATOMIC_ACQ_REL); return 0; }
 static int on_ui(void *self, uint32_t d, int hm, const void *m, int hc, const void *c, int hs, const void *s, int ht, int theme) {
     (void)self; (void)d; (void)hm; (void)m; (void)hc; (void)c; (void)hs; (void)s; (void)ht; (void)theme;
     __atomic_fetch_add(&uis, 1, __ATOMIC_ACQ_REL);
@@ -65,7 +67,7 @@ static int on_ui(void *self, uint32_t d, int hm, const void *m, int hc, const vo
 
 static void *const core_vt[2 + 8] = { (void *)-16, (void *)&events_ti, (void *)none, (void *)none, (void *)none, (void *)none, (void *)none,
                                       (void *)on_end, (void *)none, (void *)none };
-static void *const video_vt[2 + 6] = { (void *)-48, (void *)&events_ti, (void *)none, (void *)none, (void *)none, (void *)none,
+static void *const video_vt[2 + 6] = { (void *)-48, (void *)&events_ti, (void *)none, (void *)none, (void *)on_config, (void *)none,
                                        (void *)on_ready, (void *)on_ui };
 static void *const own_vt[2 + 2] = { (void *)0, (void *)&events_ti, (void *)none, (void *)none };
 
@@ -153,6 +155,6 @@ int main(int argc, char **argv) {
         if (sp) *sp = 0;   /* the time, which varies */
         printf("notice %s\n", b);
     }
-    printf("listener end %d ready %d ui %d\ninside %d\nreleases %d\n", ends, readies, uis, in, rel);
+    printf("listener end %d ready %d config %d ui %d\ninside %d\nreleases %d\n", ends, readies, configs, uis, in, rel);
     return 0;
 }

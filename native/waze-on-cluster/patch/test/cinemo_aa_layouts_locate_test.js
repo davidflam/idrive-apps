@@ -33,7 +33,7 @@ var L = require('../cinemo_aa_layouts_locate.js');
 
 var LIB_SHA = '83fedb53a06fbe1e', AAPD_SHA = '6880f54c3abba40c1368f2bf254c77bd4a169323c0d4cab8f9662a7c912dcf89';
 var LIB_FACTS = { callbacks: 6, getdisplay: 18, release: 1, margins: 15, content: 16, stable: 17 };
-var AAPD_FACTS = { display: 1, core: 0x9011c8, end: 5, video: 0x9012a0, ready: 4, uiconfig: 5 };
+var AAPD_FACTS = { display: 1, core: 0x9011c8, end: 5, video: 0x9012a0, ready: 4, uiconfig: 5, config: 2 };
 /* Other builds, by SHA-256 prefix: their outcome. */
 var KNOWN_LIBS = {
     /* iDrive 8's (aapd 23.16.5's Cinemo): its setters take no lock this way */
@@ -49,7 +49,7 @@ function sha(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
 function json(x) { return JSON.stringify(x); }
 
 ok('a file that is not an ELF is refused', !L.lib(Buffer.from('not an elf')).ok && !L.aapd(Buffer.from('not an elf'), 18).ok);
-ok('the facts are the plan line\'s 6 and 6', L.LIB_FACTS.length === 6 && L.AAPD_FACTS.length === 6);
+ok('the facts are the plan line\'s 6 and 7', L.LIB_FACTS.length === 6 && L.AAPD_FACTS.length === 7);
 
 function list(v) { return (v || '').split(':').filter(Boolean); }
 var libs = [process.env.CINEMO_AA_LIB || ''].concat(list(process.env.CINEMO_AA_LIBS)).filter(function (p, i, a) { return p && a.indexOf(p) === i; });
@@ -136,6 +136,8 @@ var CASES = [
         swap(b, [0x4c, 0x89, 0xab, 0xa0, 0, 0, 0], [0x4c, 0x8b, 0xab, 0xa0, 0, 0, 0]); }],
     ['aapd: OnVideoUiConfigChange with another argument list', 'aapd', function (b) {
         swap(b, Buffer.from('OnVideoUiConfigChange(uint32, int,', 'latin1'), Buffer.from('OnVideoUiConfigChange(uint64, int,', 'latin1')); }],
+    ['aapd: OnVideoConfig with another argument list', 'aapd', function (b) {
+        swap(b, Buffer.from('CinemoAndroidAutoEvents::OnVideoConfig(uint32, uint32)', 'latin1'), Buffer.from('CinemoAndroidAutoEvents::OnVideoConfig(uint32, uint64)', 'latin1')); }],
     ['aapd: OnEndSession\'s name another', 'aapd', function (b) {
         swap(b, Buffer.from('::OnEndSession(CINEMO', 'latin1'), Buffer.from('::OnEndSessiom(CINEMO', 'latin1')); }],
     ['aapd: CinemoAndroidAutoEvents another class', 'aapd', function (b) { str(b, 'N4aapd5utils6cinemo23CinemoAndroidAutoEventsE', 'N4aapd5utils6cinemo23CinemoAndroidAutoEventsX'); }],

@@ -18,10 +18,9 @@
  * It applies no patch on its own. Each status read of a patcher also
  * leaves its build's patch report on tmpfs for the Store's usage
  * statistics (patch_report.js), and REPORT_AFTER_MS after its start it
- * reads both at the lowest priority, so every start reports. Capture
- * commands go to the DLT capture service on its own socket, and so does the
- * follow that keeps DLT tracing ON for dlt-receive while a wireless CarPlay
- * or Android Auto session runs, when AUDIO_FOLLOW is on (followSync); reading logs changes nothing. Started with --dlt-capture (its unit),
+ * reads both at the lowest priority, so every start reports. Explicit
+ * capture commands go to the DLT capture service on its own socket; reading
+ * logs does not change tracing mode. Started with --dlt-capture (its unit),
  * the daemon runs that service too (dlt_capture.js host, captureCheck): a
  * failure of it restarts the service, never the daemon, and its lines are
  * kept apart from the daemon's own log. It also reads which Wi-Fi band wireless CarPlay
@@ -61,7 +60,7 @@
  *                                   or Android Auto's, is pending; never
  *                                   stops/restarts carplay or aapd.
  *                                   reboot-reply carries ok/reason.
- *                  {"cmd":"logs"}   carplay + marker + avb + audio log lines, dlt-receive health, patchd log,
+ *                  {"cmd":"logs"}   carplay + marker + avb log lines, dlt-receive health, patchd log,
  *                                   the capture service's log ("capture")
  *                                   (to the asker, read-only). LOGS_SOCK
  *                                   (root:systemd-journal, 0660: Save logs)
@@ -75,7 +74,7 @@
  *                                   or patchd stopping kills it
  *                  {"cmd":"cluster","on":0|1}
  *                  {"cmd":"hud","on":0|1}
- *                  {"cmd":"hud-size","hud_width_pct":0|20..100}   (over 85 saved as 85)
+ *                  {"cmd":"hud-size","hud_width_pct":0|20..100}
  *                  {"cmd":"hud-pos","hud_x":-800..800,"hud_y":-800..800}
  *                  {"cmd":"hud-keep-shown","on":0|1}
  *                                   the map on the cluster on or off, on the HUD on
@@ -265,7 +264,6 @@ var FIFO = process.env.WOC_FIFO || '/run/waze-on-cluster/alt.h264';
 /* The local UDP sink for udp mode. Must match the render's udp_port
  * (waze-on-cluster.conf); the render listens on 127.0.0.1:UDP_PORT. */
 var UDP_PORT = process.env.WOC_UDP_PORT || '20557';
-var HUD_MAX_PCT = 85;   /* the widest HUD map size: wider is cut off at the HUD's edges */
 var SOCK = process.env.WOC_PATCH_SOCK || '/dev/shm/waze-on-cluster/patch.sock';
 var SOCK_GROUP = process.env.WOC_PATCH_GROUP || 'tm_oap_app';
 var LOGS_SOCK = process.env.WOC_PATCH_LOGS_SOCK || path.join(path.dirname(SOCK), 'patch-logs.sock');
@@ -1755,32 +1753,7 @@ function isDltAvbMarker(line) {
 var dltErrorLogged = false;
 function own(s) { return Buffer.from(s, 'utf8').toString('utf8'); }
 
-/* Audio diagnostics on DLT, from CarPlay's and Android Auto's apps (whose
- * Cinemo contexts the follow raises): Cinemo's CarPlay receiver (its
- * glitch minutes, session summaries, lost, late, concealed and
- * retransmitted packets, jitter buffer underruns) and its ALSA output, which
- * Android Auto's player shares (underruns, XRUN recoveries). Each kept line
- * is dlt-receive's, with the daemon's time and the message's timestamp, in
- * audioLines (AUDIO_RING, the newest kept); audio counts every line that
- * matched, since patchd started. */
-var AUDIO = /glitch|underrun|underflow|xrun|snd_pcm_recover|retransmit|lost packets|burst packet loss|unrecovered|late packet|late units|concealed|jitter buffer|buffer full|unacknowledged|AirPlay session ended|Idle timeout/i;
-var AUDIO_RING = 600;
-var AUDIO_LINE_MAX = 600;
-var audioLines = [];
-var audio = { lines: 0, since: Date.now() };
-/* dlt-receive -a: "<date> <time> <timestamp> <counter> <ECU> <app> <context> ..." */
 var dltPolicy = require('./dlt_policy.js');
-var AUDIO_APPS = Object.keys(dltPolicy.apps).map(function (k) { return dltPolicy.apps[k].apid; });
-var DLT_APP = /^\S+ \S+\s+[\d.-]+ [\d-]+ \S+ (\S+) /;
-function isAudioLine(line) {
-    var m = DLT_APP.exec(line);
-    return !!m && AUDIO_APPS.indexOf(m[1]) >= 0 && AUDIO.test(line);
-}
-function pushAudio(t, line) {
-    audio.lines++;
-    audioLines.push({ t: t, msg: own(line.slice(0, AUDIO_LINE_MAX)) });
-    if (audioLines.length > AUDIO_RING) audioLines.shift();
-}
 
 /* dlt-receive's health, so an empty DLT capture can be told apart from no
  * CarPlay activity. Each start of dlt-receive is a run: its DLT lines, when the
@@ -1877,7 +1850,6 @@ function followDlt() {
                 dltMessage(run, (end < line.length ? line.slice(0, end) : line) + '\n');
             } else {
                 run.lines++;
-                if (isAudioLine(line)) pushAudio(now, end < line.length ? line.slice(0, end) : line);
             }
             if (isMarker(line)) {
                 var trimmed = end < line.length ? line.slice(0, end) : line;
@@ -1915,13 +1887,11 @@ var CAPTURE_SOCK = process.env.WOC_CAPTURE_SOCK || '/run/woc-dlt-capture/control
  * so, and after a failed one, until a status says otherwise. A reply to a
  * request sent before the last start or stop does not change it. */
 var captureMayBeOpen = true;
-var captureSent = 0, captureChanged = 0, followChanged = 0;
+var captureSent = 0, captureChanged = 0;
+var captureWindow = false;   /* a capture window is open */
 function captureCommand(command, cb) {
-    var msg = typeof command === 'string' ? { cmd: command } : command;
-    command = msg.cmd;
     var socket = net.connect(CAPTURE_SOCK), buf = '', done = false, sent = ++captureSent;
     if (command === 'start' || command === 'stop') captureChanged = sent;
-    if (command === 'follow' || command === 'unfollow') followChanged = sent;
     var timer = setTimeout(function () { finish(new Error('capture service timed out')); }, 3000);
     function finish(err, result) {
         if (done) return;
@@ -1934,11 +1904,10 @@ function captureCommand(command, cb) {
             captureMayBeOpen = window.poll;
             captureWindow = window.open;
         }
-        if (!err && state.follow && sent >= followChanged) followSeen(state);
         if (dltWanted()) dltRetryNow();
         cb(state);
     }
-    socket.on('connect', function () { socket.write(JSON.stringify(msg) + '\n'); });
+    socket.on('connect', function () { socket.write(JSON.stringify({ cmd: command }) + '\n'); });
     socket.on('error', function (err) { finish(err); });
     socket.on('end', function () { finish(new Error('capture service closed without a reply')); });
     socket.on('data', function (data) {
@@ -1950,59 +1919,28 @@ function captureCommand(command, cb) {
     });
 }
 /* dlt-receive started now when it is neither running nor waiting for its
- * next start (whose backoff stands): the DLT daemon has a listener while a
- * capture window or the follow is open. */
+ * next start (whose backoff stands): the DLT daemon has a listener only
+ * while a capture window is open. */
+function dltWanted() { return !quitting && captureWindow; }
 function dltRetryNow() {
     if (quitting || dltProc || dltRetryTimer) return;
     followDlt();
 }
 
-/* The DLT follow, when AUDIO_FOLLOW is on: tracing ON, with the Cinemo contexts of the app in session
- * at INFO (dlt_capture.js), only while a wireless CarPlay or Android Auto
- * session runs (projection.js), so the daemon has a listener for
- * dlt-receive then; the default log level and every other context stay as
- * they are. Every FOLLOW_MS the session is read again and the capture
- * service asked for the follow of that app and session; once no session has
- * run for SESSION_END_MS (a brief reconnect keeps the follow), it is asked
- * to end it, again each time until it says the follow is off. dlt-receive
- * runs only while a capture window or the follow is open (dltWanted), never
- * while one opens or is refused. Each change of the follow, with its
- * contexts or the reason it is refused, goes to the log once. */
-var FOLLOW_MS = parseInt(process.env.WOC_FOLLOW_MS, 10) || 5000;
-var SESSION_END_MS = parseInt(process.env.WOC_SESSION_END_MS, 10) || 25000;
-/* The follow serves only the audio lines in Save logs, and with tracing on
- * the daemon sends every program's lines (about 1500 a second in a drive,
- * a sixth of a core to read), so it is off; WOC_AUDIO_FOLLOW=1 in the unit's
- * environment turns it on, to look into a sound problem. */
-var AUDIO_FOLLOW = process.env.WOC_AUDIO_FOLLOW === '1';
+/* The wireless CarPlay or Android Auto session (projection.js), read every
+ * SESSION_POLL_MS for the layouts; one that ended less than SESSION_END_MS
+ * ago counts as running (a brief reconnect). */
+var SESSION_POLL_MS = parseInt(process.env.WOC_SESSION_POLL_MS, 10) || 5000;
+var SESSION_END_MS = 25000;
 var projection = null;
-var captureWindow = false;   /* a capture window is open */
-var followState = 'off';     /* the follow as the capture service last said */
-var followLogged = 'DLT follow: off';
-var followApp = null;        /* the session followed: { name, pid, since } */
-var sessionSeen = 0;         /* when a session last ran */
-function dltWanted() { return !quitting && (captureWindow || followState === 'open'); }
-function followSeen(st) {
-    followState = st.follow;
-    var line = 'DLT follow: ' + st.follow + (st.follow === 'open' && st.contexts ? '; Cinemo contexts ' + st.contexts : '') +
-        (st.follow_error && st.follow !== 'open' && st.follow !== 'off' ? ' (' + st.follow_error + ')' : '');
-    if (line !== followLogged) log(line);
-    followLogged = line;
-}
-function followSync() {
+var sessionApp = null;       /* the app of the last session */
+var sessionSeen = 0;         /* when it last ran */
+function sessionPoll() {
     if (quitting) return;
-    var now = monoMs(), session = AUDIO_FOLLOW ? projection.poll(now) : null;
-    if (session) {
-        /* a session begins when none ran, or another app's or process's does */
-        if (!followApp || followApp.name !== session.name || followApp.pid !== session.pid) followApp = { name: session.name, pid: session.pid, since: now };
-        sessionSeen = now;
-    }
-    if (followApp && now - sessionSeen < SESSION_END_MS) {
-        captureCommand({ cmd: 'follow', app: followApp.name, session: followApp.name + '-' + followApp.pid + '-' + followApp.since }, function () {});
-    } else if (followState !== 'off') {
-        followApp = null;
-        captureCommand('unfollow', function (st) { if (st.state === 'unavailable') log('DLT follow: not ended yet (' + st.error + ')'); });
-    } else followApp = null;
+    var now = monoMs(), session = projection.poll(now);
+    if (!session) return;
+    sessionApp = session.name;
+    sessionSeen = now;
 }
 
 /* The capture service (dlt_capture.js) runs in this daemon when its unit
@@ -3212,7 +3150,6 @@ function operate(target, label, fn) {
  * against. */
 function logsRings() {
     return { ev: 'logs', now: Date.now(), carplay: carplayLines.slice(), markers: markerLines.slice(), avb: avbLines.slice(),
-             audio: Object.assign({ ring: AUDIO_RING }, audio, { kept: audioLines.slice() }),
              dlt: Object.assign({}, dlt, { window: undefined }), patchd: logLines.slice(),
              capture: captureLines.slice(),
              layouts: layouts ? Object.assign(layoutsList(), { claim: claims && claims.last }) : null };
@@ -3279,7 +3216,7 @@ function acceptLogs(sock) {
  * daemon. */
 var layouts = null, claims = null, layoutsPendingNow = false;
 var CLAIMS_GROUP = process.env.WOC_CLAIMS_GROUP || SOCK_GROUP;
-function sessionUp(name) { return !!followApp && followApp.name === name && monoMs() - sessionSeen < SESSION_END_MS; }
+function sessionUp(name) { return sessionApp === name && monoMs() - sessionSeen < SESSION_END_MS; }
 function layoutsList() { return layouts.list(sessionUp('carplay'), sessionUp('aapd')); }
 /* a status to every client when the app's "applies at next phone
  * connection" line comes or goes */
@@ -3395,7 +3332,7 @@ function handle(line, sock) {
             reply(sock, { ev: 'hud-size-reply', ok: false, reason: 'HUD width must be 0 or 20-100 %' });
             return;
         }
-        saveMapSettings(sock, 'hud-size-reply', { hud_width_pct: Math.min(pct, HUD_MAX_PCT) }, 'the HUD map size');
+        saveMapSettings(sock, 'hud-size-reply', { hud_width_pct: pct }, 'the HUD map size');
         return;
     }
     if (msg.cmd === 'hud-pos') {
@@ -3496,7 +3433,7 @@ function handle(line, sock) {
 
 var lastCaptureKey = null;
 var lastCaptureState = null;
-/* What the app's capture row shows: the window alone, never the follow. */
+/* What the app's capture row shows. */
 function captureWindowOf(state) {
     return { state: state.state, closes_at: state.closes_at || null, error: state.error || null };
 }
@@ -3764,8 +3701,8 @@ function main() {
         followCarplayJournal();
         projection = new (require('./projection.js').Watch)({ proc: process.env.WOC_PROJECTION_PROC || '/proc',
             sys: process.env.WOC_PROJECTION_SYS || '/sys' });
-        followSync();
-        setInterval(function () { followSync(); layoutsFollow(); }, FOLLOW_MS);
+        sessionPoll();
+        setInterval(function () { sessionPoll(); layoutsFollow(); }, SESSION_POLL_MS);
         startLayouts();
         wifi = wifiBand.start(log, function () { if (clients.length) status(); }, dir);
         setTimeout(function () { readState(function () { readAaState(function () {}, false, true); }, false, true); }, REPORT_AFTER_MS);

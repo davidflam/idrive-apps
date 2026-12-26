@@ -27,7 +27,8 @@
  *                                           OnVideoUiConfigChange(1, ...)
  *
  * every other slot returning -1. test_aal_ready() and test_aal_end() play
- * the phone setting up the cluster display (OnVideoReady(1)) and the
+ * the phone setting up the cluster display (OnVideoReady(1)) and starting
+ * the stream it took ($WOC_TEST_CONFIG: OnVideoConfig(1, <n>)), and the
  * session ending (OnEndSession), each on a thread of its own, holding the
  * display's lock as Cinemo does while it calls a listener. The registered
  * config (test_aal_registered) is the session's start. WOC_TEST_AAL picks a
@@ -177,7 +178,11 @@ static void *do_ready(void *arg) {
     (void)arg;
     take();
     ready = 1;
-    if (video) ((int (*)(void *, uint32_t))(*(void ***)video)[4])(video, 1);
+    const char *config = getenv("WOC_TEST_CONFIG");
+    if (video) {
+        ((int (*)(void *, uint32_t))(*(void ***)video)[4])(video, 1);
+        ((int (*)(void *, uint32_t, uint32_t))(*(void ***)video)[2])(video, 1, config ? (uint32_t)atoi(config) : 0);
+    }
     give();
     return NULL;
 }

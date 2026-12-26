@@ -178,7 +178,9 @@ const ACC_TRACE = false;
 /* an app's own folder on the head unit, its working directory
  * (oap_<user id>/data); none anywhere else */
 const DATA_DIR = /\/oap_\d+\/data$/.test(process.cwd()) ? process.cwd() : null;
+/* The HMI's context, by the instance of the CID. */
 const HMI_CONTEXT = ['de.bmw.infotainment.hmi.hmicontext.HMIContext', 'HMI_CID'];
+const HMI_CONTEXT_ID8 = ['de.bmw.infotainment.hmi.hmicontext2.HMIContext2', '1'];
 const { t } = i18n;
 const QR_DIR = path.join(fs.existsSync('/dev/shm') ? '/dev/shm' : os.tmpdir(),
     `robertn_waze_cluster_qr_${typeof process.getuid === 'function' ? process.getuid() : 'x'}`);
@@ -508,7 +510,7 @@ class WazeClusterApp extends OnlineApp {
      * start. */
     _setupLanguage() {
         logger.info(`languages: en ${i18n.codes().join(' ')}`);
-        const [iface, instance] = HMI_CONTEXT;
+        const [iface, instance] = this._id8() ? HMI_CONTEXT_ID8 : HMI_CONTEXT;
         let proxy;
         return Promise.resolve()
             .then(() => someipBuilders.buildTypedProxy(iface, instance))
@@ -909,7 +911,7 @@ class WazeClusterApp extends OnlineApp {
         this._write(GUIDE_NAME, t("Hide BMW's turn box"));
         this._setSelected(GUIDE_NAME, !!hide && !unavailable);
         if (this._id8()) {
-            [TURN_CARD_NAME, CP_COLOURS_NAME, CP_SAME_VIEW_NAME, AA_ENABLE_NAME, AA_DISABLE_NAME, AA_ZOOM_NAME, AA_CARD_NAME]
+            [GUIDE_NAME, HUD_KEEP_NAME, TURN_CARD_NAME, CP_COLOURS_NAME, CP_SAME_VIEW_NAME, AA_ENABLE_NAME, AA_DISABLE_NAME, AA_ZOOM_NAME, AA_CARD_NAME]
                 .forEach((name) => this._setVisibleComp(name, false));
         } else {
             this._writeTurnCard();
@@ -938,7 +940,7 @@ class WazeClusterApp extends OnlineApp {
         }
         this._setEnabled(HUD_SIZE_NAME, adjust);
         this._write(HUD_POS_NAME, c.hudPositionText());
-        Object.values(HUD_MOVE_NAMES).forEach((n) => this._setEnabled(n, adjust));
+        Object.keys(HUD_MOVE_NAMES).forEach((dir) => this._setEnabled(HUD_MOVE_NAMES[dir], c.canMoveHud(dir)));
         this._setEnabled(HUD_CENTRE_NAME, c.canCentreHud());
         if (!this._id8()) {
             this._renderDiag();

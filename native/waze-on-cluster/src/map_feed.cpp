@@ -35,6 +35,12 @@ bool target_size(const std::string &targets, const std::string &name, uint32_t *
     return false;
 }
 
+/* The HUD map's widest size on the renderer's backend. */
+unsigned hud_max_pct(const std::string &backend)
+{
+    return backend == "id8" ? kId8HudMaxPct : kHudMaxPct;
+}
+
 /* Why always_packed does not apply to a layer (MapFeed::unpacked_why_). */
 const char *const kOddSize = "its size is not a multiple of 4";
 /* The turn card over a map scaled on the panel (cluster_target = panel, the
@@ -674,16 +680,17 @@ crk::QuadRect MapFeed::quad(uint32_t tw, uint32_t th) const
     /* the shape of what the HUD shows: the frame, or a layout's part of it */
     const MapRect src = shown_part();
     crk::QuadRect q;
-    /* iDrive 8's HUD scene is the HUD's map box itself: the default is the
-     * widest size, not the kit's fitted box */
+    /* iDrive 8's HUD scene is the HUD's map box itself: a default of its
+     * own, not the kit's fitted box */
     const bool f_series = tw == kFSeriesHudWidth && th == kFSeriesHudHeight;
+    const unsigned max = hud_max_pct(client_.backend);
     const unsigned pct = cfg_.hud_width_pct ? cfg_.hud_width_pct
-                         : client_.backend == "id8" ? kHudMaxPct
+                         : client_.backend == "id8" ? kId8HudStandardPct
                          : f_series ? kHudStandardPct : 0;
     if (!pct) {
         q = crk::map_quad(tw, th, src.w, src.h);
     } else {
-        uint64_t w = (uint64_t)tw * (pct > kHudMaxPct ? kHudMaxPct : pct) / 100;
+        uint64_t w = (uint64_t)tw * (pct > max ? max : pct) / 100;
         uint64_t h = (w * src.h + src.w / 2) / src.w;
         if (h > th) {
             h = th;
@@ -698,6 +705,8 @@ crk::QuadRect MapFeed::quad(uint32_t tw, uint32_t th) const
     q.y = (uint32_t)(y < 0 ? 0 : y > ymax ? ymax : y);
     placed_x_ = (int)q.x - (int)cx;
     placed_y_ = (int)q.y - (int)cy;
+    room_x_ = (int)cx;
+    room_y_ = (int)cy;
     return q;
 }
 
@@ -1376,6 +1385,8 @@ FeedStatus MapFeed::status(const std::string &decode, const std::string &stream)
     s.hosted = hosted();
     s.hud_width_pct = cfg_.hud_width_pct;
     s.hud_offset_x = placed_x_;
+    s.hud_room_x = room_x_;
+    s.hud_room_y = room_y_;
     s.hud_keep_shown = cfg_.hud_keep_shown;
     s.hud_offset_y = placed_y_;
     s.upload_cap_kb = cap_kb_;
@@ -1384,7 +1395,8 @@ FeedStatus MapFeed::status(const std::string &decode, const std::string &stream)
     s.guide_hold = cfg_.guide_hold;
     auto g = client_.guide_disabled.find(cfg_.target);
     s.guide_disabled = client_.connected() && g != client_.guide_disabled.end() && g->second;
-    s.hud_standard_pct = client_.connected() && client_.backend == "id8" ? kHudMaxPct : 0;
+    s.hud_max_pct = client_.connected() ? hud_max_pct(client_.backend) : 0;
+    s.hud_standard_pct = client_.connected() && client_.backend == "id8" ? kId8HudStandardPct : 0;
     s.disabled = disabled();
     if (layer_ && cfg_.perf.stats && client_.connected()) {
         s.map_fps = map_fps_;

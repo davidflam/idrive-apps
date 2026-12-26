@@ -40,7 +40,11 @@
  * the margins as the codec size less the viewport and its offset, and the
  * content insets from the viewport (WIDTH/HEIGHT_TARGET_VIEWPORT), so the
  * phone draws the same UI as in the 1280x720 stream; the layouts move the
- * margins and insets in the session from there.
+ * margins and insets in the session from there. The phone takes 1920x1080
+ * over 5 GHz Wi-Fi only, and leaves out a cluster display none of whose
+ * codecs it takes; so, as the main display's list does, 12.3's
+ * CODEC_SUPPORTED then names a second one, NARROW: the 1280x720 stream, in
+ * a definition of its own (addNarrow). The phone takes the first it can.
  *
  * Node 8 on the unit, no dependencies. */
 'use strict';
@@ -64,6 +68,8 @@ var GEOMETRY = {
 };
 var SLOT = { w: 1088, h: 480 };
 var WIDE = { w: 1920, h: 1080 };
+/* The second codec's name in a wide copy. */
+var NARROW = 'WOC_720P';
 
 /* The geometry for a card, in the wide stream or not. */
 function geometry(card, wide) {
@@ -99,8 +105,9 @@ function srcCrop(card, dpi) {
 
 /* Every number in a JSON text, by its key path ("A/B/C"), with its span;
  * throws on text that is not JSON, and with `unique` on a key held twice in
- * one object. */
-function numberSpans(text, unique) {
+ * one object. With `boxes`, the span of every object, array and string is
+ * put in it by its key path. */
+function numberSpans(text, unique, boxes) {
     var spans = {}, keys = {};
     var i = 0;
     var space = /\s+/y;
@@ -112,6 +119,11 @@ function numberSpans(text, unique) {
     }
     function value(p) {
         ws();
+        var start = i;
+        read(p);
+        if (boxes && !spans[p]) boxes[p] = [start, i];
+    }
+    function read(p) {
         var c = text[i];
         if (c === '{') {
             i++; ws();
@@ -197,14 +209,16 @@ function layout(text) {
 }
 
 /* The number spans, the 12.3 codec definition's key path and its name of
- * a text: { spans, codec, name } or { err }. */
+ * a text, and whether it lists NARROW after it: { spans, codec, name,
+ * narrow } or { err }. */
 function parseLayout(text) {
     var spans, k;
     try { spans = numberSpans(text, true); k = (JSON.parse(text).SCREENS || {}).KOMBI_DISPLAY; } catch (e) { return { err: 'not JSON (' + e.message + ')' }; }
     var sup = k && k.CODEC_SUPPORTED && k.CODEC_SUPPORTED[SIZE];
-    if (!Array.isArray(sup) || sup.length !== 1 || typeof sup[0] !== 'string') return { err: 'no single codec for the ' + SIZE + ' screen in KOMBI_DISPLAY' };
+    var narrow = Array.isArray(sup) && sup.length === 2 && sup[1] === NARROW;
+    if (!Array.isArray(sup) || (sup.length !== 1 && !narrow) || typeof sup[0] !== 'string') return { err: 'no single codec for the ' + SIZE + ' screen in KOMBI_DISPLAY' };
     var codec = BLOCK + 'CODEC_DEFINITION/' + sup[0] + '/', missing = Object.keys(wanted(codec, DEFAULT_DPI, DEFAULT_CARD)).filter(function (p) { return !spans[p]; });
-    return missing.length ? { err: 'no number ' + missing[0] } : { spans: spans, codec: codec, name: sup[0] };
+    return missing.length ? { err: 'no number ' + missing[0] } : { spans: spans, codec: codec, name: sup[0], narrow: narrow };
 }
 
 /* The cluster frame rate the edit sets in a text laid out as `l`: { fps:
@@ -225,17 +239,41 @@ function unset(text) {
 }
 
 /* Why the text cannot be edited, or null. */
-function check(text) { return layout(text).err || null; }
+function check(text) {
+    var l = layout(text);
+    return l.err || (l.narrow ? 'it lists ' + NARROW + ', a codec of our copy' : null);
+}
 
 /* The original's text edited for dpi and card (wide: in the 1920x1080
- * stream), at CLUSTER_FPS where its codec definition has a FRAME_RATE (and
- * `stockFps` is not set: the edit earlier releases wrote, which left it as
- * it was), or throws why it cannot be. */
+ * stream, the 1280x720 one after it), at CLUSTER_FPS where its codec
+ * definition has a FRAME_RATE (and `stockFps` is not set: the edit earlier
+ * releases wrote, which left it as it was), or throws why it cannot be. */
 function transform(text, dpi, card, stockFps, wide) {
+    var out = editNumbers(text, dpi, card, stockFps, wide);
+    return wide ? addNarrow(out, editNumbers(text, dpi, card, stockFps, false)) : out;
+}
+
+/* A wide copy's text with NARROW, the codec definition of `narrow` (the
+ * same edit in the 1280x720 stream), named and defined right after its own. */
+function addNarrow(text, narrow) {
+    var boxes = {}, from = {}, l = layout(text), def = l.codec.slice(0, -1), listed = BLOCK + 'CODEC_SUPPORTED/' + SIZE + '/0';
+    numberSpans(text, true, boxes);
+    numberSpans(narrow, true, from);
+    if (boxes[BLOCK + 'CODEC_DEFINITION/' + NARROW]) throw new Error('a codec definition ' + NARROW + ' already');
+    var out = text;
+    [[boxes[listed][1], ', "' + NARROW + '"'], [boxes[def][1], ', "' + NARROW + '": ' + narrow.slice(from[def][0], from[def][1])]]
+        .sort(function (a, b) { return b[0] - a[0]; })
+        .forEach(function (x) { out = out.slice(0, x[0]) + x[1] + out.slice(x[0]); });
+    if (!layout(out).narrow) throw new Error(NARROW + ' did not take');
+    return out;
+}
+
+/* The original's text with the edit's numbers alone. */
+function editNumbers(text, dpi, card, stockFps, wide) {
     if (DENSITIES.indexOf(dpi) < 0) throw new Error('density ' + dpi + ' is not ' + DENSITY_MIN + '-' + DENSITY_MAX + ' in steps of ' + DENSITY_STEP);
     if (CARDS.indexOf(card) < 0) throw new Error('card ' + card + ' is not one of ' + CARDS.join(', '));
-    var l = layout(text);
-    if (l.err) throw new Error(l.err);
+    var why = check(text), l = layout(text);
+    if (why) throw new Error(why);
     return setNumbers(text, l.spans, wanted(l.codec, dpi, card, stockFps ? 0 : frameRate(l).fps, !!wide));
 }
 
@@ -294,7 +332,8 @@ function setNumbers(text, spans, w) {
 /* {dpi, card, fps, wide} of `cur` when it is the edit of `orig` at one of
  * DENSITIES and CARDS, else null: fps CLUSTER_FPS, or null for the edit
  * earlier releases wrote or a file without a FRAME_RATE, which keep the
- * original's frame rate; wide for the 1920x1080 stream. */
+ * original's frame rate; wide for the 1920x1080 stream (releases 0.18.0 to
+ * 0.21.0 listed no NARROW after it). */
 function edited(orig, cur) {
     var lc = layout(cur);
     if (lc.err) return null;
@@ -306,7 +345,8 @@ function edited(orig, cur) {
     var wide = lc.spans[lc.codec + 'CODEC_HEIGHT'][2] === WIDE.h;
     try {
         if (transform(orig, dpi, card, false, wide) === cur) return { dpi: dpi, card: card, fps: frameRate(lc).fps || null, wide: wide };
-        return !wide && transform(orig, dpi, card, true) === cur ? { dpi: dpi, card: card, fps: null, wide: false } : null;
+        if (wide) return editNumbers(orig, dpi, card, false, true) === cur ? { dpi: dpi, card: card, fps: frameRate(lc).fps || null, wide: true } : null;
+        return transform(orig, dpi, card, true) === cur ? { dpi: dpi, card: card, fps: null, wide: false } : null;
     } catch (e) { return null; }
 }
 
@@ -326,5 +366,5 @@ module.exports = {
     GEOMETRY: GEOMETRY, DENSITIES: DENSITIES, DEFAULT_DPI: DEFAULT_DPI, CLUSTER_FPS: CLUSTER_FPS,
     DENSITY_MIN: DENSITY_MIN, DENSITY_MAX: DENSITY_MAX, DENSITY_STEP: DENSITY_STEP, CARDS: CARDS, DEFAULT_CARD: DEFAULT_CARD,
     SHIPPED: SHIPPED, check: check, transform: transform, edited: edited, unset: unset, stockOriginal: stockOriginal, otherFile: otherFile, srcCrop: srcCrop,
-    WIDE: WIDE, mapLayout: mapLayout,
+    WIDE: WIDE, STREAM: STREAM, mapLayout: mapLayout,
 };

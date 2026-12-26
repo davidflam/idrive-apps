@@ -36,7 +36,8 @@ fs.writeFileSync(path.join(bin, 'dmesg'), '#!/bin/sh\ncat ' + DMESG + ' 2>/dev/n
 /* the network tools (kombi-net.txt) answer at once, never reaching the host's
  * network; the kombi-net case below sets its own */
 var ENV = Object.assign({}, process.env, { PATH: bin + ':' + process.env.PATH, WOC_PROC_NET_DEV: DEV, WOC_WIFI_FILE: BAND,
-    WOC_PATCH_LOGS_SOCK: path.join(dir, 'none.sock'), WOC_PING: 'true', WOC_STROKE: 'true', WOC_NETSTAT: 'true', WOC_JOURNALCTL: 'true' });
+    WOC_PATCH_LOGS_SOCK: path.join(dir, 'none.sock'), WOC_PING: 'true', WOC_STROKE: 'true', WOC_NETSTAT: 'true', WOC_JOURNALCTL: 'true',
+    WOC_PROCESSES_MS: '50' });
 
 // The filter tables exercise the real collector, scrubber and archive.
 // Only the full exports need unrelated probes and network diagnostics.
@@ -546,13 +547,24 @@ function wholeExport() {
     var codingImage = Buffer.alloc(0x1030);
     codingImage.write('WBS3R9C51LCD67890', 0x100);
     put('dev/shm/rawcodingdata', codingImage);
+    put('proc/loadavg', '10.00 11.00 12.00 3/900 5000\n');
+    put('proc/meminfo', 'MemTotal:        7900000 kB\nMemAvailable:     831488 kB\nBuffers:  1 kB\nSwapFree:   5 kB\n');
+    put('var/opt/mgu-deploy/state.json', JSON.stringify({ apps: { my_app: { uid: 12210, version: '1.0.0' } } }));
+    function proc(pid, name, uid, unit, cmd, rss) {
+        put('proc/' + pid + '/stat', pid + ' (' + name + ') S 1 1 1 0 -1 0 0 0 0 0 100 0 0 0 20 0 7 0 100 1000 ' + rss + ' 1 1\n');
+        put('proc/' + pid + '/status', 'Uid:\t' + uid + '\t0\t0\t0\nVmSwap:\t    2048 kB\n');
+        put('proc/' + pid + '/cgroup', '1:name=systemd:' + unit + '\n');
+        put('proc/' + pid + '/cmdline', cmd);
+    }
+    proc(300, 'node', 12210, '/oap.slice/oapcontroller.service', '/usr/bin/node\0app.js\0--token=ghp_FAKEtoken0123456789abcdefghijklmnop\0', 25600);
+    proc(301, 'natp', 0, '/standard.slice/natp.service', '/usr/bin/natp\0', 51200);
+    proc(302, 'kworker/0:1', 0, '/', '', 0);
     put('var/opt/cluster-render/log/cluster-render.log.1', '2026-11-14 20:00:00.000 I upload reportCD67890.bin done\n');
     IDS.push('CD67890');
     var sock = path.join(dir, 'p.sock'), server = path.join(dir, 'fake-patchd.js');
     fs.writeFileSync(server, "var net = require('net'), mode = process.argv[3];\n" +
         "net.createServer(function (c) { c.on('data', function () { if (mode === 'hang') return; c.end(JSON.stringify({ ev: 'logs', now: 1, " +
         "carplay: [{ t: 1, msg: 'DLT CarPlay session with Alex\\'s iPhone (4e:56:8d:d6:ba:f4)', marker: true }], markers: [], avb: [], " +
-        "audio: { lines: 1, kept: [{ t: 2, msg: '2026/11/14 21:00:02.000000 9 000 MGHS ACP CCLG log warn V 1 [### Lost packets 5-9 (+5, 5 total) from 203.0.113.77]' }] }, " +
         "dlt: { state: 'receiving' }, patchd: ['[t] vin WBA5R1C50KAB12345'] }) + '\\n'); }); }).listen(process.argv[2]);\n");
     function serve(mode) {
         try { fs.unlinkSync(sock); } catch (e) { /* none */ }
@@ -584,7 +596,7 @@ function wholeExport() {
     JSON.parse(f['run-waze-on-cluster-acc.jsonl']);
     JSON.parse(f['run-waze-on-cluster-acc.jsonl.1']);
     ['cluster-render.log', 'waze-on-cluster.log', 'kept-journal.log', 'kept-journal.log.1', 'kept-journal-20261114T195000Z-shutdown.log',
-        'samples.log', 'samples.log.1',
+        'samples.log', 'samples.log.1', 'processes.txt',
         'waze-on-cluster.local.conf', 'patchd-logs.json', 'incidents.txt', 'wifi.txt', 'time.txt'].forEach(function (n) {
         assert(f[n] !== undefined, n + ' in the archive: ' + Object.keys(f));
     });
@@ -595,8 +607,12 @@ function wholeExport() {
     });
     assert(/ cpu=carplay\/812:142\.0\/0\.8\[815:31\.0\/0\.2\] aapd\/-\n$/.test(f['samples.log']), f['samples.log']);
     assert(/# session carplay: p2p-wfd0-0 \(3 sockets\)/.test(f['samples.log.1']), f['samples.log.1']);
+    var pr = f['processes.txt'].split('\n');
+    assert(pr[0] === 'load 10.00 11.00 12.00 3/900 5000' && pr.indexOf('SwapFree:   5 kB') > 0 && !/Buffers|kworker/.test(f['processes.txt']) &&
+        /^CPU over 0\.\d s, 100% is one CPU$/m.test(f['processes.txt']), f['processes.txt']);
+    assert(/^ +0\.0 +200\.0 +2\.0 +7 S +0 +301 natp: \/usr\/bin\/natp$/.test(pr[pr.length - 3]) &&
+        /^ +0\.0 +100\.0 +2\.0 +7 S +12210 +300 my_app: \/usr\/bin\/node app\.js --token=<\w+>$/.test(pr[pr.length - 2]), f['processes.txt']);
     var pl = JSON.parse(f['patchd-logs.json']);
-    assert(/Lost packets 5-9 \(\+5, 5 total\) from <IP-[0-9a-f]{6}>/.test(pl.audio.kept[0].msg), f['patchd-logs.json']);
     assert(pl.ev === 'logs' && pl.dlt.state === 'receiving' && /CarPlay session with <DEVICE> \(<MAC-[0-9a-f]{6}>\)/.test(pl.carplay[0].msg), f['patchd-logs.json']);
     assert(/^2026-11-14 19:40:00\.000 -- boot 5e5e5e5e\n2026-11-14 20:59:00\.500 -- boot 99ffee00\n2026-11-14 21:04:59\.900 waze-on-cluster: W INCIDENT peer <MAC-[0-9a-f]{6}> gone\n2026-11-14 21:05:00\.100 cluster-render: W INCIDENT map lost for <VIN>\n\S+ \S+ -- this export\n$/m
         .test(f['incidents.txt'].split('\n').slice(1).join('\n')), f['incidents.txt']);

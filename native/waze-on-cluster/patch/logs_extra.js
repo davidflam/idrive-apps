@@ -45,6 +45,11 @@
  *                          SOMEIP_ALL_CAP: where the cluster's own song may
  *                          come from, and any later readout
  *
+ *   node logs_extra.js processes <dir>
+ *       processes.txt: the unit's load and memory, and every process with its
+ *       CPU over PROCESSES_MS, memory, app or service and command line, the
+ *       busiest first (processes.js)
+ *
  *   node logs_extra.js snapshot [dir]
  *       as root (waze-on-cluster-logs-fw.service before the logs service
  *       starts, or collect-logs.sh run by root): BMW's records under
@@ -143,6 +148,7 @@ var INCIDENTS = 2000;
 var SCRUB_MS = Number(process.env.WOC_SCRUB_MS) || 60000;
 var SCRUB_FILE_MAX = 8 * 1024 * 1024;
 var CODING = '/dev/shm/rawcodingdata';
+var PROCESSES_MS = Number(process.env.WOC_PROCESSES_MS) || 3000;
 var KOMBI = require('./coding.js').KOMBI_DIR;
 var CONTEXTS = 3;
 var CONTEXT_MAX = 4 * 1024 * 1024;
@@ -359,6 +365,13 @@ function someipListText(db) {
     var all = Object.keys(db.interfaces).sort();
     return '-- ' + SOMEIP_DB + ': ' + all.length + ' interfaces\n\n' +
         all.map(function (id) { return describeInterface(db, id); }).join('\n\n') + '\n';
+}
+
+/* ---- processes ------------------------------------------------------------- */
+
+function processesFile(dir) {
+    require('./processes.js').table({ proc: r('/proc'), state: r('/var/opt/mgu-deploy/state.json'), ms: PROCESSES_MS },
+        function (text) { put(dir, 'processes.txt', text); });
 }
 
 /* ---- snapshot -------------------------------------------------------------- */
@@ -856,6 +869,7 @@ function scrubDir(from, to, budgetMs) {
 if (require.main === module) {
     var cmd = process.argv[2], dir = process.argv[3];
     if (cmd === 'report' && dir) report(dir);
+    else if (cmd === 'processes' && dir) processesFile(dir);
     else if (cmd === 'snapshot' && dir) snapshot(dir);
     else if (cmd === 'snapshot') snapshotInPlace();
     else if (cmd === 'kombi-net' && dir) kombiNetFile(dir, PATCHD_SOCK, KOMBI_MS, function () {});
@@ -863,7 +877,7 @@ if (require.main === module) {
     else if (cmd === 'incidents' && dir) fs.writeFileSync(path.join(dir, 'incidents.txt'), incidentsText(dir, Date.now()), { mode: 0o640 });
     else if (cmd === 'scrub' && dir && process.argv[4]) scrubDir(dir, process.argv[4], SCRUB_MS);
     else {
-        process.stderr.write('usage: logs_extra.js report <dir> | snapshot [dir] | kombi-net <dir> | patchd <dir> | incidents <dir> | scrub <from> <to>\n');
+        process.stderr.write('usage: logs_extra.js report <dir> | processes <dir> | snapshot [dir] | kombi-net <dir> | patchd <dir> | incidents <dir> | scrub <from> <to>\n');
         process.exit(2);
     }
 }

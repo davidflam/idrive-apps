@@ -161,10 +161,11 @@ struct layouts_plan {
  * catalogue, the run folder, the render's view notice socket, the build-id
  * of Cinemo's Android Auto library, and AAL_NUMS numbers (AG_ the map's
  * geometry, AF_ the facts located in the library and in aapd). */
-#define AAL_NUMS 26
+#define AAL_NUMS 29
+#define AAL_ONE 26   /* releases 0.18.0 to 0.21.0: one stream, no OnVideoConfig */
 enum { AG_SW, AG_SH, AG_UX, AG_UY, AG_UW, AG_UH, AG_FX, AG_FY, AG_FW, AG_FH, AG_CX, AG_CY, AG_CW, AG_CH,
        AF_CALLBACKS, AF_GETDISPLAY, AF_RELEASE, AF_MARGINS, AF_CONTENT, AF_STABLE,
-       AF_DISPLAY, AF_CORE, AF_END, AF_VIDEO, AF_READY, AF_UICONFIG };
+       AF_DISPLAY, AF_CORE, AF_END, AF_VIDEO, AF_READY, AF_UICONFIG, AF_CONFIG, AG_SW2, AG_SH2 };
 struct aal_plan {
     char catalogue[PATH_MAX_], run[PATH_MAX_], view[PATH_MAX_];
     unsigned char id[ID_MAX];
@@ -321,6 +322,7 @@ static int parse_aal(struct aal_plan *v, const char *p, const char *nl) {
         size_t k;
         const char *x = field(&p, nl, &k);
         uint32_t val = 0;
+        if (!x && i == AAL_ONE) break;   /* the rest stays 0 */
         if (!x || k > 8) return -1;
         for (size_t j = 0; j < k; j++) {
             int h = hexval((unsigned char)x[j]);
@@ -338,7 +340,9 @@ static int parse_aal(struct aal_plan *v, const char *p, const char *nl) {
     }
     if (g[AG_FW] < 8 || g[AG_FH] < 16 || g[AG_FX] < g[AG_UX] || g[AG_FY] < g[AG_UY] || g[AG_FX] + g[AG_FW] > g[AG_UX] + g[AG_UW] ||
         g[AG_FY] + g[AG_FH] > g[AG_UY] + g[AG_UH]) return -1;
-    static const int slots[] = { AF_CALLBACKS, AF_GETDISPLAY, AF_RELEASE, AF_MARGINS, AF_CONTENT, AF_STABLE, AF_END, AF_READY, AF_UICONFIG };
+    if (g[AF_CONFIG] && (g[AG_SW2] > g[AG_SW] || g[AG_SH2] > g[AG_SH] || (g[AG_SW2] | g[AG_SH2]) & 1 || g[AG_UX] + g[AG_UW] > g[AG_SW2] ||
+        g[AG_UY] + g[AG_UH] > g[AG_SH2])) return -1;
+    static const int slots[] = { AF_CALLBACKS, AF_GETDISPLAY, AF_RELEASE, AF_MARGINS, AF_CONTENT, AF_STABLE, AF_END, AF_READY, AF_UICONFIG, AF_CONFIG };
     for (size_t i = 0; i < sizeof slots / sizeof slots[0]; i++) if (g[slots[i]] >= 256) return -1;
     if (g[AF_DISPLAY] < 1 || g[AF_DISPLAY] > 7 || !g[AF_CORE] || !g[AF_VIDEO] || (g[AF_CORE] | g[AF_VIDEO]) & 7 || g[AF_CORE] == g[AF_VIDEO]) return -1;
     return 0;
@@ -3034,12 +3038,13 @@ static void kf_init(void) {
 /* ---- Android Auto's cluster map layouts ---------------------------------- *
  *
  * (PATCH.md "Android Auto's cluster map layouts".) An aapd plan with an
- * aa-layouts line has the copy of aapd.conf ask the phone for a 1920x1080
+ * aa-layouts line has the copy of aapd.conf offer the phone a 1920x1080
  * cluster stream whose margins and insets give the map (woc/map) exactly
- * its 1280x720 geometry, and switches the cluster map's layouts live, each
- * a set of margins and insets inside that stream. What it relies on in
- * Cinemo's Android Auto library (libNmeAndroidAuto) and in aapd comes from
- * the line (the patcher's cinemo_aa_layouts_locate.js); none of the
+ * its 1280x720 geometry, then that 1280x720 stream, which the phone takes
+ * on 2.4 GHz Wi-Fi, and switches the cluster map's layouts live, each a
+ * set of margins and insets inside the stream the phone took. What it
+ * relies on in Cinemo's Android Auto library (libNmeAndroidAuto) and in
+ * aapd comes from the line (the patcher's cinemo_aa_layouts_locate.js); none of the
  * library's facts is used unless the library loaded is the build the line
  * names (GNU build-id), and none of aapd's unless aapd's listeners are the
  * vtables the line names.
@@ -3051,16 +3056,19 @@ static void kf_init(void) {
  *   - SetCallbacks(a, b, c), which aapd's CinemoAndroidAutoEvents calls with
  *     three of its bases: the two whose vtables are aapd's core and video
  *     listeners' (in whichever place) each get a copy whose
- *     slots OnEndSession (core), OnVideoReady and OnVideoUiConfigChange
- *     (video) are ours: each writes one byte to a pipe the main loop reads,
- *     then calls aapd's; OnVideoUiConfigChange of the cluster display also
+ *     slots OnEndSession (core), OnVideoReady, OnVideoConfig and
+ *     OnVideoUiConfigChange (video) are ours: each writes one byte to a
+ *     pipe the main loop reads, then calls aapd's; OnVideoUiConfigChange of the cluster display also
  *     sends the render "view <w> <h> <x> <y> <monotonic ms>" (non-blocking,
  *     dropped on failure) when the phone's margins and content insets
  *     become another area's. Nothing else runs on Cinemo's threads, and
  *     nothing of Cinemo's is called there;
  *   - from glib's default main context, on aapd's main thread (the first
- *     callback checks it): at the first OnVideoReady of the cluster display
- *     in a session, the areas (woc/map, woc/panel, then the catalogue's)
+ *     callback checks it): at the first OnVideoConfig of the cluster display
+ *     in a session (after its OnVideoReady; it names the stream the phone
+ *     took by its place in aapd.conf's list; a plan with one stream has no
+ *     OnVideoConfig, and starts at OnVideoReady), the areas that fit that
+ *     stream (woc/map, woc/panel, then the catalogue's)
  *     are written to <run>/aa.session (whole, by rename) and the phone is
  *     taken to be at woc/map's margins and insets, the ones aapd registered;
  *     each "select <seq> <index>" written to <run>/aa.request takes that
@@ -3083,13 +3091,14 @@ static void kf_init(void) {
  *     refused sessions the layouts are off for the rest of aapd's run, and
  *     aa.session says so ("off <why>"). Nothing is retried in a loop;
  *   - aa.session says off from the constructor on until a session's areas
- *     (aal_init), and again whenever the hook turns off. The run folder is
- *     there before aapd starts (the boot step makes it): one aapd cannot
- *     watch is said once, and aapd keeps the plan's stream at woc/map.
+ *     (aal_init), between sessions (aal_ended), and whenever the hook turns
+ *     off. The run folder is there before aapd starts (the boot step makes
+ *     it): one aapd cannot watch is said once, and aapd keeps the plan's stream at woc/map.
  *
  * Areas: woc/map's (index 0) is the line's UI, safe area and crop (the
- * render's rect); woc/panel's (1) the stream's top 1920x720, all of it
- * safe; a catalogue layout's its size at (0,0) with its safe area. Margins:
+ * render's rect); woc/panel's (1), in the 1920x1080 stream only, its top
+ * 1920x720, all of it safe; a catalogue layout's its size at (0,0) with its
+ * safe area. Margins:
  * the stream less the area; content and stable insets: the area less its
  * safe area. Layouts of one set of margins and insets share an area; one
  * whose margins and insets are woc/map's but whose rect is not woc/map's
@@ -3116,6 +3125,7 @@ typedef int (*aal_set_fn)(void *, const struct aal_cins *);
 typedef long (*aal_rel_fn)(void *);
 typedef int (*aal_end_fn)(void *, int);
 typedef int (*aal_ready_fn)(void *, uint32_t);
+typedef int (*aal_config_fn)(void *, uint32_t, uint32_t);
 typedef int (*aal_ui_fn)(void *, uint32_t, int, const struct aal_cins *, int, const struct aal_cins *, int, const struct aal_cins *, int, int);
 
 static struct aal_plan aal;              /* set once by the constructor */
@@ -3146,6 +3156,7 @@ static unsigned long aal_answers;
 /* aapd's main thread only: */
 static int aal_ino = -1, aal_wd = -1, aal_main, aal_main_bad, aal_watching;
 static int aal_session, aal_sess_off, aal_fails;
+static uint32_t aal_sw, aal_sh;          /* the session's stream */
 static unsigned long aal_seq, aal_seq_done, aal_seq_floor, aal_seq_waits;
 static unsigned aal_want;
 static int aal_flight;                   /* answers still awaited */
@@ -3211,8 +3222,8 @@ static void aal_session_write(const char *text, size_t len) {
     unlock(&aal_file_lock);
 }
 
-/* aa.session saying off and why (from aapd's start until a session's areas
- * are written, and whenever the hook is off). */
+/* aa.session saying off and why (while no session's areas are written, and
+ * whenever the hook is off). */
 static void aal_session_said_off(const char *why) {
     char t[340];
     int l = snprintf(t, sizeof t, "woclayoutsession 1\npid %ld\nstream %u %u\noff %s\nend\n", (long)getpid(), aal.n[AG_SW], aal.n[AG_SH], why);
@@ -3241,8 +3252,7 @@ static void aal_free(struct aal_area *t, int n) {
 
 /* An area of w x h at (0,0) of the stream with its safe area. */
 static struct aal_area aal_area_of(uint32_t w, uint32_t h, uint32_t sw, uint32_t sh, uint32_t sx, uint32_t sy) {
-    const uint32_t *g = aal.n;
-    struct aal_area a = { { 0, g[AG_SH] - h, 0, g[AG_SW] - w }, { sy, h - sy - sh, sx, w - sx - sw }, 0, 0, w, h, sw, sh, sx, sy, NULL };
+    struct aal_area a = { { 0, aal_sh - h, 0, aal_sw - w }, { sy, h - sy - sh, sx, w - sx - sw }, 0, 0, w, h, sw, sh, sx, sy, NULL };
     return a;
 }
 
@@ -3268,7 +3278,7 @@ static struct aal_area *aal_build(int *n, char *gen, size_t gcap) {
     struct aal_area *t = calloc((size_t)ne + 2, sizeof *t);
     if (!t) { free(e); return NULL; }
     /* woc/map: the registered UI and safe area; the render's crop */
-    struct aal_area m = { { g[AG_UY], g[AG_SH] - g[AG_UY] - g[AG_UH], g[AG_UX], g[AG_SW] - g[AG_UX] - g[AG_UW] },
+    struct aal_area m = { { g[AG_UY], aal_sh - g[AG_UY] - g[AG_UH], g[AG_UX], aal_sw - g[AG_UX] - g[AG_UW] },
                           { g[AG_FY] - g[AG_UY], g[AG_UY] + g[AG_UH] - g[AG_FY] - g[AG_FH], g[AG_FX] - g[AG_UX], g[AG_UX] + g[AG_UW] - g[AG_FX] - g[AG_FW] },
                           g[AG_CX], g[AG_CY], g[AG_CW], g[AG_CH], 0, 0, 0, 0, strdup("woc/map") };
     /* its safe area in the crop's pixels, cut to it */
@@ -3278,14 +3288,14 @@ static struct aal_area *aal_build(int *n, char *gen, size_t gcap) {
     if (x1 > x0 && y1 > y0) { m.sx = x0 - g[AG_CX]; m.sy = y0 - g[AG_CY]; m.sw = x1 - x0; m.sh = y1 - y0; }
     t[0] = m;
     int k = 1, dropped = 0, oom = !t[0].ids;
-    if (g[AG_SW] >= AAL_PANEL_W && g[AG_SH] >= AAL_PANEL_H) {
+    if (aal_sw >= AAL_PANEL_W && aal_sh >= AAL_PANEL_H) {
         t[1] = aal_area_of(AAL_PANEL_W, AAL_PANEL_H, AAL_PANEL_W, AAL_PANEL_H, 0, 0);
         t[1].ids = strdup("woc/panel");
         k = 2;
         oom = oom || !t[1].ids;
     }
     for (int i = 0; !oom && i < ne; i++) {
-        if (e[i].w > g[AG_SW] || e[i].h > g[AG_SH]) { dropped++; continue; }
+        if (e[i].w > aal_sw || e[i].h > aal_sh) { dropped++; continue; }
         struct aal_area a = aal_area_of(e[i].w, e[i].h, e[i].sw, e[i].sh, e[i].sx, e[i].sy);
         int j = 0;
         for (; j < k; j++) if (ins_eq(&t[j].m, &a.m) && ins_eq(&t[j].c, &a.c)) break;
@@ -3318,7 +3328,7 @@ static void aal_session_file(const struct aal_area *t, int n, const char *gen) {
     for (int i = 0; i < n; i++) cap += 96 + strlen(t[i].ids);
     char *s = malloc(cap);
     if (!s) return;
-    len = appendf(s, cap, len, "woclayoutsession 1\npid %ld\nstream %u %u\ngen %s\n", (long)getpid(), aal.n[AG_SW], aal.n[AG_SH], gen);
+    len = appendf(s, cap, len, "woclayoutsession 1\npid %ld\nstream %u %u\ngen %s\n", (long)getpid(), aal_sw, aal_sh, gen);
     for (int i = 0; i < n; i++) {
         const struct aal_area *a = &t[i];
         len = appendf(s, cap, len, "area %d %u %u %u %u %u %u %u %u %s\n", i, a->w, a->h, a->x, a->y, a->sw, a->sh, a->sx, a->sy, a->ids);
@@ -3371,8 +3381,13 @@ static int aal_end_call(void *self, int reason) {
 }
 
 static int aal_ready_call(void *self, uint32_t display) {
-    if (display == aal.n[AF_DISPLAY] && __atomic_load_n(&aal_on, __ATOMIC_ACQUIRE)) aal_event('R');
+    if (!aal.n[AF_CONFIG] && display == aal.n[AF_DISPLAY] && __atomic_load_n(&aal_on, __ATOMIC_ACQUIRE)) aal_event('1');
     return ((aal_ready_fn)orig_of(*(void ***)self)[aal.n[AF_READY]])(self, display);
+}
+
+static int aal_config_call(void *self, uint32_t display, uint32_t config) {
+    if (display == aal.n[AF_DISPLAY] && __atomic_load_n(&aal_on, __ATOMIC_ACQUIRE)) aal_event(config ? '2' : '1');
+    return ((aal_config_fn)orig_of(*(void ***)self)[aal.n[AF_CONFIG]])(self, display, config);
 }
 
 static int aal_ui_call(void *self, uint32_t display, int hm, const struct aal_cins *m, int hc, const struct aal_cins *c, int hs,
@@ -3505,8 +3520,9 @@ static int aal_timeout(void *data) {
     return 0;
 }
 
-/* The session over: nothing in flight, the next one starts at OnVideoReady
- * (an 'R' read before the 'E' in this drain set aal_live again). */
+/* The session over: nothing in flight, the session file says so (the next
+ * one may have the other stream), the next one starts at its OnVideoConfig
+ * (a '1' or '2' read before the 'E' in this drain set aal_live again). */
 static void aal_ended(void) {
     lock(&aal_lock);
     aal_live = 0;
@@ -3514,6 +3530,7 @@ static void aal_ended(void) {
     aal_session = 0;
     aal_flight = 0;
     aal_back = 0;
+    if (__atomic_load_n(&aal_on, __ATOMIC_ACQUIRE)) aal_session_said_off("the phone's session ended");
 }
 
 /* The area wanted, when the session's cluster display is ready and no
@@ -3545,7 +3562,7 @@ static void aal_apply(void) {
         aal_active(aal_seq, aal_want, r);
         aal_seq_done = aal_seq;
     }
-    if (r == 0xd) aal_session = 0;   /* no session: the next one starts at OnVideoReady */
+    if (r == 0xd) aal_session = 0;   /* no session: the next one starts at its OnVideoConfig */
 }
 
 /* The request on file, when it is newer than the floor. */
@@ -3569,12 +3586,15 @@ static void aal_request(void) {
     aal_apply();
 }
 
-/* A session's cluster display ready: its areas, the phone at woc/map's
+/* A session's cluster stream chosen, the first the copy of aapd.conf lists
+ * or its second: its areas, the phone at woc/map's
  * (aapd's registered margins and insets), and the render told so; the
  * render asks for the area it wants once it has read the session's file
  * (a request written before is another session's). */
-static void aal_ready(void) {
+static void aal_start(int second) {
     if (aal_session) return;
+    aal_sw = aal.n[second ? AG_SW2 : AG_SW];
+    aal_sh = aal.n[second ? AG_SH2 : AG_SH];
     int n = 0;
     char gen[48] = "";
     if (aal_fails >= AAL_FAILS) { aal_session_off("the phone refused a layout in two sessions"); return; }
@@ -3601,7 +3621,7 @@ static void aal_ready(void) {
     aal_want = 0;
     aal_settled = 0;
     aal_seq_floor = aal_seq;
-    aal_say("session: %d areas (catalogue %s)", n, gen);
+    aal_say("session: %d areas (catalogue %s) in a %ux%u stream", n, gen, aal_sw, aal_sh);
 }
 
 static void aal_events(void) {
@@ -3609,7 +3629,7 @@ static void aal_events(void) {
     ssize_t n;
     while ((n = read(aal_ev[0], b, sizeof b)) > 0) {
         for (ssize_t i = 0; i < n; i++) {
-            if (b[i] == 'R') aal_ready();
+            if (b[i] == '1' || b[i] == '2') aal_start(b[i] == '2');
             else if (b[i] == 'E') aal_ended();
             else if (b[i] == 'U') aal_answered();
         }
@@ -3771,13 +3791,13 @@ static int aal_hook(void *obj, uintptr_t want, const int *slots, void *const *fn
  * whichever place aapd hands them) hooked. */
 static int aal_cb_call(void *self, void *a, void *b, void *c) {
     if (__atomic_load_n(&aal_on, __ATOMIC_ACQUIRE)) {
-        const int es[] = { (int)aal.n[AF_END] }, vs[] = { (int)aal.n[AF_READY], (int)aal.n[AF_UICONFIG] };
-        void *const ef[] = { (void *)aal_end_call }, *const vf[] = { (void *)aal_ready_call, (void *)aal_ui_call };
+        const int es[] = { (int)aal.n[AF_END] }, vs[] = { (int)aal.n[AF_READY], (int)aal.n[AF_UICONFIG], (int)aal.n[AF_CONFIG] };
+        void *const ef[] = { (void *)aal_end_call }, *const vf[] = { (void *)aal_ready_call, (void *)aal_ui_call, (void *)aal_config_call };
         void *const l[] = { a, b, c };
         int core = 0, video = 0;
         for (int i = 0; i < 3; i++) {
             if (!core && aal_hook(l[i], aal_base + aal.n[AF_CORE], es, ef, 1) == 0) core = 1;
-            else if (!video && aal_hook(l[i], aal_base + aal.n[AF_VIDEO], vs, vf, 2) == 0) video = 1;
+            else if (!video && aal_hook(l[i], aal_base + aal.n[AF_VIDEO], vs, vf, aal.n[AF_CONFIG] ? 3 : 2) == 0) video = 1;
         }
         if (!core || !video) {
             if (!__atomic_exchange_n(&said_aal_cb, 1, __ATOMIC_ACQ_REL)) aal_session_off("aapd's listeners are not the vtables the plan names");

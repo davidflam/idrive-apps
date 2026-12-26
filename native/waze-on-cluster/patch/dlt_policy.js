@@ -2,10 +2,6 @@
 // Copyright (C) 2026 Robert Nisipeanu
 'use strict';
 
-// Check descriptions before changing a context. The patch daemon also
-// needs the IDs when the capture service runs in another process.
-var apps = { carplay: { apid: 'ACP', desc: /carplay/i }, aapd: { apid: 'AAPD', desc: /android auto/i } };
-
 function retryDelay(failures, base, cap) {
     return Math.min(cap, base * Math.pow(2, Math.min(20, Math.max(0, failures - 1))));
 }
@@ -16,4 +12,4 @@ function windowState(sent, changed, failed, state) {
     return { open: !failed && state === 'open', poll: failed || state === 'opening' || state === 'open' };
 }
 
-module.exports = { apps: apps, retryDelay: retryDelay, windowState: windowState };
+module.exports = { retryDelay: retryDelay, windowState: windowState };

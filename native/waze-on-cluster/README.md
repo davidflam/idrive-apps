@@ -343,7 +343,7 @@ end does not come while its page is in the background.
 **Where the map shows.** The app's **Show on** sets the cluster, the HUD,
 both or neither (**Off**), at once. On the HUD the frames are scaled on the
 head unit to the size shown (**Size**, 30 % to 85 % of the HUD's width, or
-Standard, about 57 %), moved by **Position**, the corners rounded and a
+Standard, about 57 %; 45 % to 100 % and 85 % on iDrive 8), moved by **Position**, the corners rounded and a
 night map's background made black, which the HUD shows as nothing. With
 both, the HUD gets up to half the upload budget, only what it uses. The
 HUD map steps aside while BMW's HUD lists and pop-ups show (never for route guidance),
@@ -362,12 +362,22 @@ is required even with a connected alternate screen. The app shows
 **Waiting for the phone** without a stream. **Shown by the cluster**
 means BMW is responsible for a live stream, without confirming visible pixels.
 
-**Cluster and HUD** mirrors the stream on the HUD at 612×352. The high
-display crop covers the standard, M road and sport safe areas (1376×790
-at 48,58 in 1920×900). It stays fixed through Check Control layout
-changes, so the map may be off centre. The mid display uses 800×460 at
-560,150 in 1920×720. Other sizes and Android Auto guidance are excluded.
-**Size** defaults to 85% of the HUD width. **Position** moves the map.
+**Cluster and HUD** mirrors the stream on the HUD. On an M car
+(`/etc/carplay_bmw_m.conf`) the phone draws in a part of the 1920×900 high
+display picture, one for the road layout (1544×644 at 328,148) and one for
+the sport layout (672×526 at 34,204), and leaves the rest black; on other
+cars in all of it. The tool takes an M area when all of the picture
+outside it is black and shows the part around the area's safe area, so no black strip comes on the HUD. The
+mid display uses 800×460 at 560,150 in 1920×720. Other sizes and Android
+Auto guidance are excluded.
+**Size** defaults to 85% of the HUD width and goes up to all of it.
+**Position** moves the map. The scene is 353×203, the HUD's map box on the
+HUD High 3.5. Other HUDs have other boxes (cluster firmware,
+`InputContentResolutionsSystem`): High 4 353×243, C HUD 2 374×240, Mid 1.6
+253×132, Rolls-Royce 353×173. On cars with a flag set in the cluster's
+vehicle data, High 3.5 has 353×173 and High 4 353×199. The cluster copies
+the scene 1:1 and cuts off what is outside the box. While a Check Control
+message shows on the HUD, it hides the bottom 75 rows on High 3.5 and High 4.
 BMW retains control of the turn box and pop-ups. Check their visibility
 and the actual HUD framing in the car before relying on this feature.
 
@@ -622,12 +632,16 @@ map (`src/layout_state.h`):
 
 On Android Auto (aapd's plan with an `aa-layouts` line, PATCH.md
 "Android Auto's cluster map layouts") the phone's cluster stream is one
-1920x1080 picture, each layout a set of margins and insets in it:
+1920x1080 picture, each layout a set of margins and insets in it. On
+2.4 GHz Wi-Fi the phone takes no 1920x1080 stream but the 1280x720 one the
+car offers after it: the same map, and only the layouts that fit 1280x720
+(without `woc/panel`; the map stays at `woc/map` for a host that asks for
+another):
 
 - `/run/waze-on-cluster/layouts/aa.session` (aapd writes it at each
   session's start) has the same lines (aapd's process id among them, the
   file taken only while that process runs as aapd) and `stream 1920
-  1080`. `woc/map`'s
+  1080` or `stream 1280 720`. `woc/map`'s
   rect is the part of the phone's 1280x564 (or, with the turn card hidden,
   1280x720) UI the map is cut from, made at 1088x480 as from the 1280x720
   stream; the panel is the stream's top 1920x720.
@@ -639,15 +653,14 @@ On Android Auto (aapd's plan with an `aa-layouts` line, PATCH.md
   (aapd starts each session at `woc/map` and tells the render so) and on
   each change. A notice that comes after a session's file was written but
   before the render read it counts for that session.
-- While `aa.session` says `off` (aapd's hook off, or before its first
-  session) the 1920x1080 stream is served as `woc/map`, at `src_crop`'s
+- While `aa.session` says `off` (aapd's hook off, or no session) the 1920x1080 stream is served as `woc/map`, at `src_crop`'s
   rect. Without the file (a stock aapd's 1920x1080 stream, BMW's own
   geometry) no layout is taken.
 
 CarPlay's and Android Auto's layouts are kept apart: each picture takes the
-layout of the projection whose stream is its sequence's size (1920x720 or
-1920x1080); a stream of another size (1088x480, 1280x720) is decoded as it
-always was.
+layout of the projection whose session's stream is its sequence's size
+(1920x720; 1920x1080 or 1280x720); a stream of another size (1088x480) is
+decoded as it always was.
 
 The control socket's `{"cmd":"layout","id":"woc/panel"}` asks for a layout
 over the host's until the next `layout` command (an empty `id` gives it
@@ -669,6 +682,54 @@ outcome.
 **Example.** `examples/cluster-layouts-demo/` is a tool that declares two
 layouts, registers a third at runtime and hosts the map in each in turn
 (its `demo.js`).
+
+### The map's pictures
+
+A tool or app can read each picture of the map as this tool decodes it,
+beside the map on the cluster and the HUD: to show a part of it elsewhere,
+say, without a second decoder. Each picture is copied once, however many
+read it, and not at all while none does.
+
+- **Native tools:** `include/waze_on_cluster/map_pictures.h`, one C++11
+  header to copy. The pixels are read where they are, without a copy.
+- **Node tools and apps:** `cluster_map_pictures.js` (shipped in this tool's
+  folder; copy it into yours).
+
+Both are MPL-2.0 and show their use at the top. Reading needs the group
+`tm_oap_app`, as cluster-render's socket does: every OAP app has it, and a
+tool's unit that does not run as root asks for it with
+`SupplementaryGroups=tm_oap_app`. A tool or app that reads them requires a
+`waze-on-cluster` release that has these files.
+
+**What comes.** The pictures made for the map, and no others: none while the
+map is on neither the cluster nor the HUD, about one a second while it is on
+one that shows something else, none while the picture stays the same. Their
+size is the map layout's and changes with it ("Map layouts"). With
+`hosted_vpp_scale` a picture can be a part of the map.
+
+**The protocol**, for a client of its own: connect to
+`/run/waze-on-cluster/pictures.sock` and read lines of JSON; ignore an `ev`
+or a field you do not know. Nothing is sent to it.
+
+- `{"ev":"hello","version":1,"path":...,"slots":4,"slot_bytes":...,"pixels_at":64}`:
+  first. `path` is a file in RAM of `slots` slots; open it read-only and keep
+  it open. It is made again for each run of the tool and once all readers
+  have left.
+- `{"ev":"map","shown":0|1}`: whether there is a map to show. After 0, the
+  last picture is no longer the map.
+- `{"ev":"picture","seq":...,"slot":...,"id":...,"time_ms":...,"format":"yuv420","w":...,"h":...,"stride":...,"bytes":...}`:
+  a new picture, its pixels at `slot * slot_bytes + pixels_at`, `bytes`
+  long: `y`, then rows of `stride` bytes with `u` in the first half and `v`
+  in the second (`cluster-render`'s `kit/yuv_atlas.h`), full-range BT.601.
+  `time_ms` is CLOCK_MONOTONIC. `part_x`, `part_y`, `part_w`, `part_h`, when
+  there: the part of the map it is, scaled to `w` x `h`.
+
+A slot starts with its picture's `seq` (64 bits, little-endian), 0 while one
+is written. No reader is waited for, so read `seq` there after using or
+copying the pixels: when it is not the picture's, they were overwritten and
+the result is to be dropped. When several `picture` lines wait, take the
+last. A client that does not read its socket until it is full is
+disconnected; connect again after any end of the connection.
 
 ### Experimental: hosted_vpp_scale and always_packed
 
@@ -964,10 +1025,11 @@ and reporting a problem"), or run as root on the unit
 `sh /var/opt/waze-on-cluster/current/collect-logs.sh [-o <folder>]`: it
 writes `woc-logs-<UTC date and time>.tar.gz` into the folder (`/tmp` by
 default) and prints its path. The archive holds both tools' logs, the kept
-journal, the samples of each second (`samples.log`), patchd's CarPlay, DLT
-and audio lines and the DLT capture's own log (`patchd-logs.json`), the
-status files, the patchers' state and the head unit's restart records. The
-app's notes (`{"cmd":"note"}`, `control.h`) are in waze-on-cluster's log as
+journal, the samples of each second (`samples.log`), patchd's CarPlay and
+DLT lines and the DLT capture's own log (`patchd-logs.json`), every
+process with its CPU over 3 s, memory, app or service and command line
+(`processes.txt`), the status files, the patchers' state and the head unit's restart records.
+The app's notes (`{"cmd":"note"}`, `control.h`) are in waze-on-cluster's log as
 `app:` lines, at most 30 a minute: what the car sends for the readouts on
 the whole cluster, such as the eDRIVE needle's raw shares.
 `kombi-net.txt` shows the head unit's link to the cluster (KOMBI), whose
@@ -1007,8 +1069,8 @@ sources are left out.
   lines that explain nothing (the firewall's blocked packets, Wi-Fi scans,
   audit records) and with a short summary of each boot's kernel log. Every
   30 s it adds a load line: the load averages, MemAvailable, the processes
-  in D state, how busy the cores were, and the 12 processes that used the
-  most CPU, a node process with the end of its script's path.
+  in D state, how busy the cores were and the 12 processes that used the most CPU, each with the app
+  or systemd service it belongs to, its CPU and its memory.
 - It writes the newest of those lines to `/var/opt/waze-on-cluster/journal/`
   only when they are worth keeping across a restart: shortly after a
   failure (an `INCIDENT` line, a crash or failure of carplay, aapd or one
@@ -1041,30 +1103,6 @@ sources are left out.
   Android Auto's connections use, the CarPlay Wi-Fi band and frequency
   patchd reads, the map's state, host and HUD, and each source that cannot
   be read, with why. Processes are looked for every 10 s.
-- Off by default, as it costs about a sixth of a core during a drive; with
-  `WOC_AUDIO_FOLLOW=1` in `waze-on-cluster-patchd.service`'s environment:
-  while a wireless CarPlay or Android Auto session runs, patchd keeps the DLT daemon's tracing on, which the daemon needs to take a reader, and
-  raises to INFO only the Cinemo contexts of the app in session (CarPlay's
-  `ACP` or Android Auto's `AAPD`, checked by the app's description, the
-  contexts by theirs); the default log level and every other context stay
-  as they are. A session runs while carplay or aapd holds an established
-  connection to another device whose address is on a P2P interface that is
-  up, or on the bridge the P2P groups are in while one of its P2P ports is
-  up and receives 128 B/s or more (as the Wi-Fi band keeps a session). A
-  restart of carplay or aapd is a new session: its contexts are raised
-  again. 25 s after the session ends, or when patchd stops, the
-  contexts and then the tracing mode go back as they were; one the daemon
-  will not take back is tried again, and the mode goes back regardless.
-  The follow is refused, with its reason in patchd's log, while another
-  DLT reader is open or the daemon's record of this lifecycle holds 400
-  lines, keeping room for **Start capture**; it is tried again at the next
-  session. Of the DLT lines of those two apps, Cinemo's CarPlay receiver's
-  and its audio output's lines about glitches, underruns, lost, late and
-  concealed packets and retransmissions, which Android Auto's player
-  shares, are kept in RAM (the newest 600) and go to Save logs as `audio`
-  in `patchd-logs.json`, with the daemon's time and the message's
-  timestamp. Tracing on writes nothing to the eMMC: the head unit's
-  `dlt.conf` sets no offline trace or log storage.
 - **Save logs** keeps at most 5 archives in `/var/opt/waze-on-cluster/saved`.
   The Logs page serves them to a phone on the car's Wi-Fi hotspot, at the
   address it shows, while the page is open and for 15 minutes after a save.
@@ -1229,7 +1267,8 @@ extracted root file system of the unit.
 
 ### License
 
-GPL-3.0-or-later (`LICENSE`); `js/cluster_map_layouts.js` and
+GPL-3.0-or-later (`LICENSE`); `js/cluster_map_layouts.js`,
+`js/cluster_map_pictures.js`, `include/waze_on_cluster/` and
 `examples/cluster-layouts-demo/` are MPL-2.0 (`LICENSES/MPL-2.0.txt`), so
 apps may copy them. `abi/include/mfx/` is a subset of the Intel
 Media SDK headers under the MIT license (`abi/include/mfx/LICENSE`).
