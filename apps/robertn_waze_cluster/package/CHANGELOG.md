@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The panel saves the range estimate, power calibration, auxiliary draw and
+trip together, less often. After a brief app restart outside P, the trip
+can continue from its last save. The first save imports older estimates.
+
 The full-screen iDrive 7 map is easier to read at a glance. Its small words
 are lighter, the trip's distance and consumption larger, and the charge
 expected on arrival nearly as large as the charge now. The filled part of the power

@@ -166,7 +166,7 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   makes a black box appear over the right instrument. Power appears on
   the right with the current gear below it: P red, R orange, N white,
   D green, B blue.
-  Under the gear is this trip, since the head unit started: the distance
+  Under the gear is this trip's distance
   driven (whole from 100 km), the average consumption and, in P, the energy recovered while
   driving (in green, once the power's scale is learned). The left end of the bottom band
   shows the battery icon, charge percentage, estimated range and, in P,
@@ -203,7 +203,7 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   average of the last three display samples (1:2:1). When power changes
   direction the display passes through zero. The renderer interpolates
   the arc over 100 ms. A missing reading clears the indicator immediately.
-  The trip average uses the unfiltered readings.
+  The trip average uses the change in battery charge over the distance driven.
   The speed, gear and cruise control displays check the latest
   notifications every 100 ms without extra requests to the car. The fast
   ticks send speed and gear updates before polling power. To avoid flicker, the display steps
@@ -231,6 +231,24 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   once a minute. The performance statistics, when
   on, appear under the song. The weekday, date, time and outside
   temperature appear at the right.
+
+  **Saved energy and trip data.** The app keeps a versioned `drive_state.json`
+  in its own `oap_<uid>/data` folder. It loads the file once on startup.
+  On upgrade it reads the old `range.json` and `power_fit.json` if needed and
+  leaves them in place for a downgrade. A newer, unknown format is left alone.
+  The range history, the needle's scale when learned, the auxiliary draw
+  learned at stops and the trip totals share one asynchronous write followed
+  by a rename. Only new distance triggers a save, normally every ten minutes.
+  Two seconds in P at zero speed can bring it forward, with at least five
+  minutes since startup or the last attempt. No extra write on shutdown.
+  Short trips can end before the first save.
+
+  A restart can resume a trip saved within the last 15 minutes when both
+  the save and restart are outside P and fresh speed and gear are available
+  within five seconds. The app keeps the recorded distance, recovered energy
+  and average consumption totals. It skips time and energy between the save
+  and the first new measurements. A new trip still keeps the learned estimates.
+  Save logs takes the last file on disk when the logs page opens.
 
   The four tyre pressures, in the car's unit, appear under
   the trip, in any gear, for 10 seconds when the car first sends them, and for as
@@ -521,10 +539,11 @@ Enter starts or stops a fake CarPlay stream.
 | `src/waze_cluster_control.js` | the render and patch socket clients and the status logic |
 | `src/logs_control.js` | the logs socket client |
 | `src/profile_sync.js` | the driver profile in use and its own map settings |
+| `src/drive_state.js` | shared save schedule, migration and recovery of recent trips |
 | `src/range_estimate.js` | the range from the battery's charge and what the car used lately |
 | `src/power_fit.js` | the traction's power in kW from the eDRIVE needle, its scale learned from the battery's energy |
 | `src/battery_power.js` | the traction's power in an electric car without the needle: the battery's current, read only |
-| `src/vehicle_data.js` | the car's speed, gear, outside temperature, range, battery charge, eDRIVE power share, clock and the board computer's average consumption, and the song playing (HmiMediaState, and the phone's MediaPlayer for its title), over SOME/IP; the odometer; this drive's average consumption from eDrive's power |
+| `src/vehicle_data.js` | vehicle and media signals over SOME/IP, distance, recovered energy and average consumption from the change in battery charge |
 | `src/dashboard.js`, `src/dash_font.js`, `src/dash_font_inter.js` | the readouts over the map on the whole cluster, and their fonts: Inter Display (the song's Hebrew letters from Noto Sans Hebrew, written right to left), drawn ahead of time by `tools/make_dash_font.py` (OFL 1.1, `package/LICENSE-OFL-1.1.txt`) |
 | `src/theme_effects.js` | mirrored side fades, power arc and parked diagnostic pattern |
 | `src/dashboard_stats.js` | dashboard timer, heartbeat and instrument timing summaries |

@@ -62,8 +62,8 @@
  *                40,9; 2026-12-11), so x 0.01; what the car sends is logged
  *                (noteMs) to compare with its BC. An iX3 driving sends 0
  *                there (its log, 2026-12-11), taken as no value.
- *   trip         the distance driven since this app started (the head
- *                unit's start), the speed summed each poll(); what the
+ *   trip         the distance driven, including a resumed trip, from
+ *                the speed summed each poll(); what the
  *                battery got back meanwhile, powerKw while negative and
  *                the car moves (TripEnergy)
  *   tyres        de.bmw.infotainment.vehicle.TPMS statusTyrePressure
@@ -104,7 +104,7 @@
 const EventEmitter = require('events');
 const { AccTrace } = require('./acc_trace.js');
 const { PowerFit } = require('./power_fit.js');
-const { BatteryPower } = require('./battery_power.js');
+const { DriveState, VERSION } = require('./drive_state.js');
 const { RangeEstimate } = require('./range_estimate.js');
 
 const SPEED_READ_MS = 2000;
@@ -428,7 +428,9 @@ class BatteryTrip {
             return;
         }
         if (this._last === null) {
-            this._from = km;
+            /* A resumed trip already has a measured distance. Count no
+             * energy or distance during the gap before this first sample. */
+            this._from = km - this.km;
         } else {
             this.used += this._last - pct;
         }
@@ -1014,9 +1016,12 @@ class VehicleData extends EventEmitter {
         this._someip = o.someip;
         this._log = o.log || { info() {}, warn() {} };
         this._note = typeof o.note === 'function' ? o.note : null;
-        this._fit = o.powerFit || new PowerFit();
-        this._range = o.rangeEstimate || new RangeEstimate();
+        this._state = o.dataDir ? new DriveState(o.dataDir, this._log, o.fs) : null;
+        const saved = this._state ? this._state.saved : {};
+        this._fit = o.powerFit || new PowerFit(saved.fit);
+        this._range = o.rangeEstimate || new RangeEstimate(saved.range);
         this._batteryPower = o.batteryPower || null;    /* none: the needle alone */
+        if (this._batteryPower && this._state) this._batteryPower.restoreDraw(saved.draw);
         this._drivenMs = 0;     /* the torque's sample: how long driven, since when, values come */
         this._sampleAt = null;
         this._samples = {};
@@ -1210,7 +1215,8 @@ class VehicleData extends EventEmitter {
     /* Each dashboard tick; ask: the map is on the whole cluster. */
     poll(ask) {
         const now = this._now();
-        const parked = stageOf((this.reading('gear') || {}).value) === 'P';
+        const gear = stageOf((this.reading('gear') || {}).value);
+        const parked = gear === 'P';
         if (parked) {
             this._fit.parked();
         }
@@ -1222,12 +1228,35 @@ class VehicleData extends EventEmitter {
         const kmh = this.fresh('speed', SPEED_FRESH_MS) ? sp.value : null, battery = this._readings.battery;
         this._pollBattery(!!ask, parked, kmh);
         this._sampleTorque(kmh);
+        if (this._state && this._state.pending) {
+            const t = this._state.resume(now, this._elapsed(), gear, kmh);
+            if (this._state.pending) return;  /* first signals may arrive in either order */
+            if (t) {
+                this._trip.driven = t.km;
+                this._trip.back = t.back;
+                this._batteryTrip.used = t.used;
+                this._batteryTrip.km = t.batteryKm;
+            }
+        }
         const kw = parked && !this._readings.power ? null : this.reading('powerKw');
         this._trip.add(kw ? kw.value : null, kmh, now);
         this._batteryTrip.add(battery ? battery.value : null, this._fullKwh, this._trip.driven, kmh);
         this._range.add(battery ? battery.value : null, this._fullKwh, this._batteryTrip.used, this._batteryTrip.km,
             parked, now);
+        if (this._state) this._keepDrive(now, parked, kmh);
         this._noteEnergy(ask);
+    }
+
+    _keepDrive(now, parked, kmh) {
+        const elapsed = this._elapsed(), trip = this._trip, battery = this._batteryTrip;
+        if (!this._state.due(elapsed, parked && kmh === 0, trip.driven)) return;
+        this._state.save(elapsed, {
+            version: VERSION, at: now, parked,
+            range: this._range.snapshot(), fit: this._fit.snapshot(),
+            draw: this._batteryPower ? this._batteryPower.savedDraw() : null,
+            trip: { km: +trip.driven.toFixed(4), back: trip.back === null ? null : +trip.back.toFixed(5),
+                used: +battery.used.toFixed(5), batteryKm: +battery.km.toFixed(4) }
+        });
     }
 
     /* The battery's own power, where the needle has none: its link as the

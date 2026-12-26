@@ -42,6 +42,10 @@ function test(name, fn) {
 }
 
 /* ---- decoding ---- */
+test('drive state survives restarts and limits persistent writes', () => {
+    require('./test_drive_state.js');
+});
+
 test('charge level accepts only percentages from zero through one hundred', () => {
     assert.strictEqual(rangeLevel({ value: 87 }), 0.87);
     assert.strictEqual(rangeLevel({ value: 0 }), 0);
@@ -333,12 +337,8 @@ test('consumption: what the battery lost since the start over the distance; a ca
 });
 
 test('range: the charge over what the car used lately, kept for the next start; the car\'s own without a charge', () => {
-    const { RangeEstimate, SHOW_MS, SAVE_MS } = require('../src/range_estimate.js');
-    const files = {};
-    const io = { readFileSync(f) { if (!(f in files)) throw new Error('ENOENT'); return files[f]; },
-        writeFileSync(f, t) { files[f] = t; }, renameSync(a, b) { files[b] = files[a]; delete files[a]; } };
-    const make = () => new RangeEstimate({ fs: io, file: 'range' });
-    const e = make();
+    const { RangeEstimate, SHOW_MS } = require('../src/range_estimate.js');
+    const e = new RangeEstimate();
     assert.strictEqual(e.reading(), null);
     let now = 1000, used = 0, km = 0;
     e.add(null, null, 0, 0, false, now);
@@ -363,12 +363,10 @@ test('range: the charge over what the car used lately, kept for the next start; 
     const shown = e.reading().value;
     e.add(24.5, 74, used + 0.5, km, false, now + SHOW_MS - 7000);
     assert.strictEqual(e.reading().value, shown);
-    assert.ok(now > SAVE_MS && files.range);
-    const next = make();
+    const next = new RangeEstimate(e.snapshot());
     next.add(25, 74, 0, 0, true, 0);
     assert.ok(Math.abs(next.reading().value - shown) <= 6, `${next.reading().value} ${shown}`);
-    files.range = '{"used":5,"km":-1}';
-    const bad = make();
+    const bad = new RangeEstimate({ used: 5, km: -1 });
     bad.add(100, 74, 0, 0, true, 0);
     assert.strictEqual(bad.reading().value, 411, 'not plausible: from the start again');
     /* downhill all the way: bounded */
@@ -389,9 +387,6 @@ test('range: the charge over what the car used lately, kept for the next start; 
 
 test('power: the needle\'s scale learned from the battery\'s energy, the car\'s own draw left out, kept for the next start', () => {
     const { PowerFit } = require('../src/power_fit.js');
-    const files = {};
-    const io = { readFileSync(f) { if (!(f in files)) throw new Error('ENOENT'); return files[f]; },
-        writeFileSync(f, t) { files[f] = t; }, renameSync(a, b) { files[b] = files[a]; delete files[a]; } };
     const UNIT = 74 / 12470;
     /* a drive: the needle twice a second, wandering; the energy in whole
      * units as it changes; 1.6 kW a unit driving, 1.0 recuperating, and
@@ -408,7 +403,7 @@ test('power: the needle\'s scale learned from the battery\'s energy, the car\'s 
             if (u !== sent) f.energy((sent = u) * UNIT, now + 500);
         }
     };
-    const f = new PowerFit({ fs: io, file: 'fit' });
+    const f = new PowerFit();
     assert.strictEqual(f.kw(40), null, 'nothing learned: none');
     drive(f, 3);
     assert.strictEqual(f.kw(40), null, 'three minutes: not yet');
@@ -429,16 +424,13 @@ test('power: the needle\'s scale learned from the battery\'s energy, the car\'s 
     f.needle(10, now -= 500000); f.energy(e -= 0.01, now + 40000);
     assert.strictEqual(f.n, n);
     /* the next start: from the file at once */
-    const next = new PowerFit({ fs: io, file: 'fit' });
+    const next = new PowerFit(f.snapshot());
     assert.ok(Math.abs(next.kw(50) - 80) < 5, String(next));
     /* only ever driving: b not known, not used */
     const up = new PowerFit();
     drive(up, 20, true);
     assert.strictEqual(up.kw(40), null);
-    files.fit = '{"a":900,"b":1}';
-    assert.strictEqual(new PowerFit({ fs: io, file: 'fit' }).kw(50), null, 'not plausible: not used');
-    files.fit = '{';
-    assert.strictEqual(new PowerFit({ fs: io, file: 'fit' }).kw(50), null);
+    assert.strictEqual(new PowerFit({ a: 900, b: 1 }).kw(50), null, 'not plausible: not used');
     /* VehicleData: powerKw from the needle at once, timed as the needle; the
      * energy reaches the fit */
     let clock = 5000;
@@ -494,6 +486,7 @@ test('battery power: only reads of the battery\'s current, one at a time, while 
     for (let i = 0; i < 40; i++) await step(1000, 6, 0);
     assert.strictEqual(b.kw(), 0);
     assert.ok(Math.abs(b.draw - 2.4) < 0.01, String(b.draw));
+    assert.ok(Math.abs(b.savedDraw() - 2.4) < 0.01);
     await step(1000, 56, 30);
     assert.ok(Math.abs(b.kw() - 20) < 0.05);
     now += bp.FRESH_MS + 1;

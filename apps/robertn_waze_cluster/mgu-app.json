@@ -15,6 +15,7 @@
     "src/profile_sync.js",
     "src/vehicle_data.js",
     "src/acc_trace.js",
+    "src/drive_state.js",
     "src/power_fit.js",
     "src/battery_power.js",
     "src/range_estimate.js",

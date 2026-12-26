@@ -110,6 +110,7 @@ class BatteryPower {
         this._still = null;     /* since when the car stands */
         this._total = null;     /* { kw, at } the battery's */
         this.draw = DRAW_START;
+        this._learnedDraw = false;
         this.stats = { asked: 0, answered: 0, ms: 0, why: '' };
     }
 
@@ -243,11 +244,24 @@ class BatteryPower {
             if (volts === null || Math.abs(kw) > KW_MAX) return;
             this._total = { kw, at: now };
             if (this._still !== null && now - this._still >= SETTLE_MS && kw >= 0) {
+                this._learnedDraw = true;
                 this.draw += DRAW_K * (Math.min(kw, DRAW_MAX) - this.draw);
             }
         } catch (e) {
             /* the next answer */
         }
+    }
+
+    /* A starting estimate only. Leave the current, timing and link behind. */
+    restoreDraw(kw) {
+        if (isNum(kw) && kw >= 0 && kw <= DRAW_MAX) {
+            this.draw = kw;
+            this._learnedDraw = true;
+        }
+    }
+
+    savedDraw() {
+        return this._learnedDraw ? +this.draw.toFixed(3) : null;
     }
 
     /* The traction's kW: + driving, - recuperating, 0 standing; null

@@ -18,7 +18,7 @@
  *
  * A window begins and ends as the energy changes, so that its steps do not
  * matter, and none spans P, where a cable may charge. a and b are kept in
- * options.file across starts. Nothing here throws.
+ * drive_state.json across starts. Nothing here throws.
  */
 'use strict';
 
@@ -33,19 +33,13 @@ const NOISE_KW = 2, FORGET = 0.995, SPREAD_MAX = 3;
  * the needle in the mean */
 const DRIVE_SHARE = 3, REGEN_SHARE = 1, MIN_DRIVE = 10, MIN_REGEN = 5;
 const A_MIN = 0.3, A_MAX = 6, KW_MAX = 400;
-const SAVE_MS = 300000;
 
 const isNum = (x) => typeof x === 'number' && isFinite(x);
 const plausible = (a, b) => isNum(a) && isNum(b) && a >= A_MIN && a <= A_MAX && b >= A_MIN && b <= A_MAX;
 const diagonal = (s) => s.map((v, i) => s.map((_, j) => (i === j ? v * v : 0)));
 
 class PowerFit {
-    /* options: file (where a and b are kept; none: not kept), fs, log */
-    constructor(options) {
-        const o = options || {};
-        this._fs = o.fs || require('fs');
-        this._file = o.file || null;
-        this._log = o.log || { info() {}, warn() {} };
+    constructor(saved) {
         this._theta = START.slice();
         this._p = diagonal(SPREAD);
         this.n = 0;
@@ -57,8 +51,11 @@ class PowerFit {
         this._at = null;
         this._from = null;      /* the window: { kwh, t, d, r }, the needle's sums (share x ms) */
         this._kwh = null;
-        this._savedAt = null;
-        this._load();
+        if (saved && plausible(saved.a, saved.b)) {
+            this._kept = { a: saved.a, b: saved.b };
+            this._theta = [saved.a, saved.b, START[2]];
+            this._p = diagonal(SPREAD_KEPT);
+        }
     }
 
     /* The window's sums up to t. */
@@ -98,8 +95,6 @@ class PowerFit {
         const ms = t - w.t, kw = (w.kwh - kwh) * 3600000 / ms;
         if (Math.abs(kw) > KW_MAX) return;
         this._learn(w.d / ms, w.r / ms, kw);
-        if (this._savedAt === null || t < this._savedAt) this._savedAt = t;
-        if (this.learned && t - this._savedAt >= SAVE_MS) this._save(t);
     }
 
     _learn(d, r, kw) {
@@ -138,32 +133,10 @@ class PowerFit {
             `${this.n} windows` + (this.err === null ? '' : `, off by ${this.err.toFixed(1)} kW`);
     }
 
-    _load() {
-        if (!this._file) return;
-        try {
-            const k = JSON.parse(this._fs.readFileSync(this._file, 'utf8'));
-            if (k && plausible(k.a, k.b)) {
-                this._kept = { a: k.a, b: k.b };
-                this._theta = [k.a, k.b, START[2]];
-                this._p = diagonal(SPREAD_KEPT);
-            }
-        } catch (e) {
-            /* none yet */
-        }
-    }
-
-    _save(now) {
-        this._savedAt = now;
-        if (!this._file) return;
-        try {
-            const tmp = this._file + '.tmp';
-            this._fs.writeFileSync(tmp, JSON.stringify({ a: +this._theta[0].toFixed(3), b: +this._theta[1].toFixed(3) }));
-            this._fs.renameSync(tmp, this._file);
-        } catch (e) {
-            if (!this._warned) this._log.warn(`power: the needle's scale not kept: ${e && e.message}`);
-            this._warned = true;
-        }
+    snapshot() {
+        const s = this.scale;
+        return s && { a: +s.a.toFixed(3), b: +s.b.toFixed(3) };
     }
 }
 
-module.exports = { PowerFit, WINDOW_MS, WINDOW_MAX_MS, MIN_DRIVE, MIN_REGEN, SAVE_MS };
+module.exports = { PowerFit, WINDOW_MS, WINDOW_MAX_MS, MIN_DRIVE, MIN_REGEN };
