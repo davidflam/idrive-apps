@@ -108,16 +108,25 @@ vec3 rgb565(float lo, float hi) {
     float g = g_hi * 8.0 + g_lo;
     return vec3(r * (1.0 / 31.0), g * (1.0 / 63.0), b * (1.0 / 31.0));
 }
-)") + (indexed ? crk::kMapLookup : "vec2 map_block(vec2 b) { return b; }") + R"(
+)") + (indexed ? crk::kMapLookup : R"(
+vec4 map_texels(vec2 blk) {
+    vec2 endpoint = vec2(2.0 * blk.x, blk.y);
+    return vec4(endpoint, endpoint + vec2(1.0, 0.0));
+}
+)") + R"(
 vec3 rgb_at(float px, float inv_tx, float by, float qy, float xmax) {
     float x = clamp(floor(px), 0.0, xmax);
     float blkx = floor(x * 0.25);
     float qx = x - blkx * 4.0;
-    vec2 block = map_block(vec2(blkx, by));
-    blkx = block.x;
-    float ty = (block.y + 0.5) * 4.0 / u_size.y;
-    vec4 e = texture2D(u_image, vec2((blkx * 2.0 + 0.5) * inv_tx, ty));
-    vec4 s = texture2D(u_image, vec2((blkx * 2.0 + 1.5) * inv_tx, ty));
+    // Preserve the fake renderer's edge-shader rejection marker:
+    // vec2 block = map_block
+    vec2 logical = vec2(blkx, by);
+    vec4 texels = map_texels(logical);
+    vec2 endpoint = texels.xy;
+    vec2 selector = texels.zw;
+    vec2 inv_tex = vec2(inv_tx, 4.0 / u_size.y);
+    vec4 e = texture2D(u_image, (endpoint + 0.5) * inv_tex);
+    vec4 s = texture2D(u_image, (selector + 0.5) * inv_tex);
     vec3 c0 = rgb565(byte_of(e.r), byte_of(e.g));
     vec3 c1 = rgb565(byte_of(e.b), byte_of(e.a));
     float row = byte_of(qy < 1.0 ? s.r : qy < 2.0 ? s.g : qy < 3.0 ? s.b : s.a);
@@ -988,6 +997,12 @@ Stage VideoLayer::stage_write(int64_t now_ms, bool paced)
             const auto *src = v.slot_ ? v.shared_frame_ : v.front_.data();
             MapRD::prepare(src, v.shown_.data(), v.block_src_.data(), v.block_mask_.data(),
                            v.rd_cost_, first, end);
+            // The Y and both chroma strips for these rows are complete.
+            // Fit them in the same job before claiming another strip.
+            // Keep the full fit when entering RD or recovering the bank.
+            if (CR_MAP_FUSE_ROWS && v.rd_packed_)
+                crk::pack_motion_rows(v.block_src_.data(), v.block_mask_.data(),
+                                      v.packed_.data(), first, end);
         };
         if (!rd_scan_.share()) {
             run.caller_rows = MapRD::height / 4;
@@ -1136,7 +1151,7 @@ bool VideoLayer::patch_map(MapUpload &plane, int buffer, const std::vector<Pixel
     timing_.single_pass += single;
     const StageTimes::Mark map_mark = step_start();
     const auto plan = plane.patch(source, blocks, roll, dictionary_, mask, single, p_.stats,
-                                  load_.conserve_workers());
+                                  load_.conserve_workers(), rd_ready_);
     step_end(Step::Map, map_mark);
     if (p_.native_detail) {
         timing_.index += steady_us_now() - start;
@@ -1446,9 +1461,10 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
         }
     };
     const bool indexed = compact && cache_ && dictionary_ && map_.indexed(0);
+    const bool fitted = CR_MAP_FUSE_ROWS && rd_ready_ && rd_packed_ && fused;
     rd_packed_ = rd_ready_;
     if (rd_packed_) {
-        if (marked >= 8192 && rd_fit_.share()) {
+        if (!fitted && marked >= 8192 && rd_fit_.share()) {
             struct Fit { const uint8_t *src, *mask; uint8_t *out; } fit{src, block_mask_.data(), packed_.data()};
             crk::PackRun run;
             crk::run_map_rows([](void *context, unsigned first, unsigned end) {
@@ -1465,7 +1481,7 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
             timing_.dual_caller_rows += run.caller_rows;
             timing_.helper_rows += run.helper_rows;
             timing_.late_helpers += run.threads > 1 && !run.helper_rows;
-        } else {
+        } else if (!fitted) {
             crk::pack_map_motion(src, block_mask_.data(), packed_.data(), true);
         }
         if (stats)
@@ -2227,7 +2243,8 @@ std::string VideoLayer::stats() const
     }
     if (p_.map_updates) {
         s += ", map: ";
-        s += !cache_ ? "direct" : map_.layout(block_bank_) == 3 ? "squares" :
+        s += !cache_ ? "direct" : map_.layout(block_bank_) == 4 ? "temporal" :
+             map_.layout(block_bank_) == 3 ? "squares" :
              map_.paired(block_bank_) ? "paired" : map_.indexed(block_bank_) ? "indexed" : "sparse";
         if (p_.fovea && cache_)
             s += sides_.indexed(0) ? ", sides indexed" : ", sides sparse";

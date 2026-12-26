@@ -303,10 +303,8 @@ var CLUSTER_SIZES = ['center', 'full'];
  * moves. (1280x480, 1.5x, was faster and softer.) The phone
  * still renders 1920x720; the decoder's VPP scales it down on the GPU. */
 var CLUSTER_FULL_ARGS = 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1536x576\n';
-/* With the smoother map on (packed(): every update as 4x4 blocks, 691,200 B
- * a whole 1920x720 picture, about half the exact 1536x576's), the map on the
- * whole cluster goes at the panel's own 1920x720, drawn 1:1 and sharpened
- * by the render instead of scaled up 1.25x. */
+/* With packed updates the renderer sends a 1920x720 map texture.
+ * The panel scales it to the active map quad. */
 var CLUSTER_FULL_PACKED_ARGS = 'WOC_CLUSTER_SIZE=-s cluster_target=panel -s tex_size=1920x720\n';
 /* The targets the HIGH F reset is done with (highfReset): { carplay, aa },
  * each "applied", "left" or "user". */

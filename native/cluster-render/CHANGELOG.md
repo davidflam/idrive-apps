@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Use compact map indices with a temporal dictionary for packed RD maps.
+Reuse endpoint colours and selector patterns independently and rebuild
+references after a refused write. Keep the 5,500 KiB/s cap.
+
 Rebuild the dense iDrive 7 square dictionary in raster order using
 two linear selector rows. Prefetch independent block lookups for sparse
 masks under contention. The field simulator now replays the 20 December

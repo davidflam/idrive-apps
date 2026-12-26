@@ -370,14 +370,15 @@ void MapFeed::make_layer()
     char sent_at[64] = "";
     if (panel_scale_)
         std::snprintf(sent_at, sizeof sent_at, ", sent at %ux%u (scale %u%%)", vo.w, vo.h, scale);
-    log_info("render: map layer on %s (%ux%u), quad %ux%u at %d,%d%s%s%s", lo_.target.c_str(), tw, th, q.w,
+    log_info("render: map layer on %s (%ux%u), quad %ux%u at %d,%d%s%s%s, source %ux%u, texture %ux%u, sharpen requested %d",
+             lo_.target.c_str(), tw, th, q.w,
              q.h, lo_.x, lo_.y,
              part_.set()    ? ", the part made to it by VPP on the GPU"
              : panel_scale_ ? sent_at
              : scaling_     ? ", the frame scaled to it on the head unit"
                             : "",
              vo.always_packed ? ", every update packed (always_packed)" : "",
-             vo.stats ? ", with stats" : "");
+             vo.stats ? ", with stats" : "", cfg_.video.w, cfg_.video.h, vo.w, vo.h, int(vo.sharpen));
     frame_w_ = vo.w;
     frame_h_ = vo.h;
     update_cover();

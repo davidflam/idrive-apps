@@ -655,7 +655,7 @@ uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp
     // The native filter holds a fourth atlas alongside front, shown and
     // prefetch. Reserve it only with the optional map cache that uses it.
     const size_t filtered = vp.can_filter() ? size_t(vp.w) * crk::atlas_height(vp.h) : 0;
-    const size_t pairs = vp.pair_ids() ? MapUpload::kPairBytes : 0;
+    const size_t pairs = vp.pair_ids() ? MapUpload::kPairBytes + (vp.rd ? MapUpload::kDenseExtra : 0) : 0;
     const size_t extra = map ? 3 * plane + filtered + pairs +
                                (vp.fovea ? 2 : 1) * MapUpload::kLookupBytes : 0;
     const int64_t delta = (int64_t)composites - (int64_t)now_composites;

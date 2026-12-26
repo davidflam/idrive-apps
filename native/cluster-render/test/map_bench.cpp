@@ -6,6 +6,8 @@
 #include "map_replay.h"
 #include "map_perception.h"
 #include "yuv_atlas.h"
+#include "map_optics.h"
+#include "temporal_decode.h"
 
 #include <algorithm>
 #include <chrono>
@@ -213,7 +215,7 @@ struct RGBExport {
 
 bool matches(const FakeGraph &g, const Bytes &src, const uint8_t *shown, Quality *motion,
              bool rd = false, MapPerception *perception = nullptr, RGBExport *exporter = nullptr,
-             unsigned tick = 0)
+             unsigned tick = 0, PackedTrace *trace = nullptr)
 {
     if (motion && motion->marker) {
         for (int y = H/2; y < H/2 + 16; ++y)
@@ -248,10 +250,19 @@ bool matches(const FakeGraph &g, const Bytes &src, const uint8_t *shown, Quality
                     return false;
                 pos = 23*3840 + 4*pair + 2*(i%2);
             }
-            const size_t off = indexed ? W*H/8 + 8*(buf[pos] + 256*buf[pos+1]) : 8*i;
-            if (off+8 > buf.size())
-                return false;
-            if (std::memcmp(&buf[off], &ref[i*8], 8)) {
+            uint8_t temporal[8];
+            const uint8_t *decoded;
+            if (layout == 4) {
+                if (!decode_temporal(buf, i, temporal))
+                    return false;
+                decoded = temporal;
+            } else {
+                const size_t off = indexed ? W*H/8 + 8*(buf[pos] + 256*buf[pos+1]) : 8*i;
+                if (off+8 > buf.size())
+                    return false;
+                decoded = &buf[off];
+            }
+            if (std::memcmp(decoded, &ref[i*8], 8)) {
                 std::fprintf(stderr, "mismatched block %zu (%s)\n", i, indexed ? "indexed" : "direct");
                 return false;
             }
@@ -262,22 +273,22 @@ bool matches(const FakeGraph &g, const Bytes &src, const uint8_t *shown, Quality
                 uint8_t original[8];
                 crk::pack_block_rect(src.data(), W, H, x, y, x+1, y+1, original);
                 if (capture)
-                    exporter->add(i, &buf[off], original);
+                    exporter->add(i, decoded, original);
                 if (sample) {
-                    motion->compare(&buf[off], original);
+                    motion->compare(decoded, original);
                     if (perception)
-                        perception->sample(i, &buf[off], original);
+                        perception->sample(i, decoded, original);
                 }
             }
         }
-        return !exporter || exporter->finish();
+        return (!exporter || exporter->finish()) && (!trace || trace->write(tick, ref));
     }
     return false;
 }
 
 // dashboard.js COVER after panel_cover's native inset. The 39 separate
 // spans in the producer coalesce to these 11 rectangles (387344 pixels).
-const crk::PixelRect cover[] = {
+std::vector<crk::PixelRect> cover = {
     {0,0,88,112}, {104,0,112,52}, {232,0,124,20}, {784,0,28,64}, {828,0,288,92},
     {1612,0,140,28}, {1768,0,76,72}, {1860,0,60,124}, {208,140,308,364},
     {1404,140,308,364}, {0,668,1920,52}
@@ -438,6 +449,9 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
         trace << "tick,source_ms,changed,fresh,bytes,blocks,rgb,plan_ms,pack_ms,index_ms,work_ms,psnr,ssim,"
                  "edge_recall,gradient_rel_error,temporal_luma_mae,opponent_mae\n";
     }
+    PackedTrace packed;
+    if (!packed.open())
+        return false;
     RGBExport rgb_export;
     if (!rgb_export.configure(video != nullptr, frames))
         return false;
@@ -464,7 +478,7 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
     VideoLayer::Timing start;
     uint64_t bytes = 0;
     double offer_ms = 0;
-    int presented = 0, layouts[4] = {};
+    int presented = 0, layouts[5] = {};
     VideoLayer::Timing last;
     uint64_t holds = 0;
     Quality quality;
@@ -577,14 +591,14 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
                 }
                 if (profile) {
                     const auto layout = graph.shown.quads.begin()->second.uniforms.at("u_indexed")[0];
-                    if (!(layout >= 0 && layout <= 3) || layout != int(layout))
+                    if (!(layout >= 0 && layout <= 4) || layout != int(layout))
                         return false;
                     ++layouts[int(layout)];
                 }
                 if (!matches(graph, atlas, layer.taken(), &quality, layer.motion_fit(),
                              trace.is_open() ? &perception : nullptr,
                              fresh_write && rgb_export.wants(t-warm) ? &rgb_export : nullptr,
-                             t-warm)) {
+                             t-warm, &packed)) {
                     std::fprintf(stderr, "%s frame %d failed\n", s.name, t);
                     valid = false;
                 }
@@ -623,7 +637,7 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
         if (!trace)
             return false;
     }
-    if (!rgb_export.complete())
+    if (!rgb_export.complete() || !packed.finish())
         return false;
     const bool settled = matches(graph, atlas, atlas.data(), nullptr);
     const auto &a = last.blocks, &b = start.blocks;
@@ -648,7 +662,7 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
                   "pair_prepare_parallel,pair_prepare_us,pair_prepare_caller_groups,"
                   "pair_prepare_helper_groups,pair_prepare_helper_cpu_us,pair_prepare_helper_wait_us,"
                   "pair_prepare_join_us,ssim,fit_hits,fit_probes,compute_plans,"
-                  "rd_plans,replaced,model_p95_ms,model_p99_ms,link_p95_ms,link_p99_ms");
+                  "rd_plans,replaced,model_p95_ms,model_p99_ms,link_p95_ms,link_p99_ms,temporal");
         std::printf("%d,%d,%d,%llu,%d,%llu,%.2f,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%d,"
                     "%.2f,%.4f,%.4f,%.4f,%.4f,%.4f,%.2f,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu",
                     fps, frames, changed, (unsigned long long)fresh, presented, (unsigned long long)holds,
@@ -698,8 +712,8 @@ bool run(const Scene &s, int noise = 0, int frames = 120, int fps = 25,
         delta(last.fit_probes, start.fit_probes);
         delta(last.compute_plans, start.compute_plans);
         delta(last.rd_plans, start.rd_plans);
-        std::printf(",%u,%.3f,%.3f,%.3f,%.3f\n", replay.replaced, replay.stage(95), replay.stage(99),
-                    replay.latency(95), replay.latency(99));
+        std::printf(",%u,%.3f,%.3f,%.3f,%.3f,%d\n", replay.replaced, replay.stage(95), replay.stage(99),
+                    replay.latency(95), replay.latency(99), layouts[4]);
         return valid && settled && fresh && quality.samples && quality.psnr() >= 32;
     }
     if (profile) {
@@ -747,6 +761,11 @@ int main(int argc, char **argv)
                           argc == 5 && !std::strcmp(argv[4], "--contended") ? 550 : 0;
     if ((argc == 4 || wait) && !std::strcmp(argv[1], "--nv12") &&
         (!std::strcmp(argv[2], "20") || !std::strcmp(argv[2], "24") || !std::strcmp(argv[2], "25"))) {
+        if (const char *height = std::getenv("MAP_PANEL_HEIGHT")) {
+            if (std::strcmp(height, "720") && std::strcmp(height, "646"))
+                return 2;
+            cover = bezel(std::atoi(height));
+        }
         const int fps = std::atoi(argv[2]);
         std::ifstream input(argv[3], std::ios::binary | std::ios::ate);
         const std::streamoff size = input.tellg(), stride = W*H*3/2;

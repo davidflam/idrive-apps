@@ -152,15 +152,19 @@ def sequences(rows):
     return sorted(runs, key=mean)
 
 
-def write_curve(path, model, schedule, scale, dispatch=0):
+def write_curve(path, model, schedule, scale, dispatch=0, stretch=None):
     if len(schedule) != 487:
         raise ValueError('need one pressure sample per source tick')
     if not model.byte_io:
         raise ValueError('field replay requires byte-based upload costs')
     with path.open('w') as out:
         print('QUEUE2', file=out)
-        for q in schedule:
-            print(*model.costs(q, scale), dispatch, model.io_cost(q), file=out)
+        if stretch is None:
+            stretch = [1.] * len(schedule)
+        if len(stretch) != len(schedule) or not all(v > 0 for v in stretch):
+            raise ValueError('expected one positive stretch per tick')
+        for q, factor in zip(schedule, stretch):
+            print(*(v*factor for v in model.costs(q, scale)), dispatch, model.io_cost(q)*factor, file=out)
 
 
 def read(path):
@@ -230,15 +234,21 @@ def burst_factors(rows, cpu, byte_io=False):
     return best[1][0]['sequence'], factors
 
 
-def bursts(archive, out, clip, builds):
-    info = json.loads((out/'calibration.json').read_text())
-    if info['archive_sha256'] != lab.digest(archive) or lab.digest(clip) != lab.GOOGLE24:
-        raise ValueError('inputs do not match calibration')
+def archive_bursts(archive, info):
     with tarfile.open(archive) as data:
         member, = [m for m in data if m.name.endswith('/run-cluster-render-map-frames.csv')]
         with io.TextIOWrapper(data.extractfile(member)) as f:
             rows = [{k: int(v) for k, v in r.items()} for r in csv.DictReader(f)]
-    start, factors = burst_factors(rows, info['model']['cpu'], info['model'].get('byte_io', False))
+    if 'burst_layer' in info and {r['layer'] for r in rows} != {info['burst_layer']}:
+        raise ValueError('unexpected layer in burst sensitivity trace')
+    return burst_factors(rows, info['model']['cpu'], info['model'].get('byte_io', False))
+
+
+def bursts(archive, out, clip, builds):
+    info = json.loads((out/'calibration.json').read_text())
+    if info['archive_sha256'] != lab.digest(archive) or lab.digest(clip) != lab.GOOGLE24:
+        raise ValueError('inputs do not match calibration')
+    start, factors = archive_bursts(archive, info)
     print('Within-window sensitivity from sequence', start)
     for name, binary in builds.items():
         if info['bins'][name] != lab.digest(binary):

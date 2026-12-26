@@ -1,6 +1,14 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Robert Nisipeanu */
 #include "block_pack.h"
+
+#ifndef CR_MAP_DETAIL
+#define CR_MAP_DETAIL 0
+#endif
+
+#if CR_MAP_DETAIL < 0 || CR_MAP_DETAIL > 3
+#error "CR_MAP_DETAIL must be 0, 1, 2 or 3"
+#endif
 #include "thread_name.h"
 #include "helper_timing.h"
 
@@ -28,12 +36,52 @@
 
 namespace crk {
 
+#if CR_MAP_TEMPORAL
+#define CR_MAP_TEMPORAL_GLSL "#define CR_MAP_TEMPORAL 1\n"
+#else
+#define CR_MAP_TEMPORAL_GLSL "#define CR_MAP_TEMPORAL 0\n"
+#endif
+
 /* Pixel p = floor(v_uv * u_size), as the atlas shader places it (row 0 at
  * the top). Four rows of blocks share one row of two indices per texel.
  * Divide at the centre of an index so an approximate reciprocal cannot
  * round an exact row boundary down to the previous row. */
-const char *const kMapLookup = R"(
+const char *const kMapLookup = CR_MAP_TEMPORAL_GLSL R"(
 uniform float u_indexed;
+#if CR_MAP_TEMPORAL
+vec4 map_bytes(float at) {
+    float texel = floor(at * 0.25);
+    float y = floor((texel + 0.5) / 960.0);
+    return texture2D(u_image, (vec2(texel - y * 960.0, y) + 0.5) / vec2(960.0, 180.0));
+}
+float map_byte(float at) {
+    vec4 value = map_bytes(at);
+    float texel = floor(at * 0.25);
+    float lane = at - texel * 4.0;
+    return byte_of(lane < 0.5 ? value.r : lane < 1.5 ? value.g : lane < 2.5 ? value.b : value.a);
+}
+float map_u16(float at) {
+    vec4 value = map_bytes(at);
+    return mod(at, 4.0) < 1.0 ? byte_of(value.r) + 256.0 * byte_of(value.g)
+                              : byte_of(value.b) + 256.0 * byte_of(value.a);
+}
+float temporal_record(vec2 blk) {
+    float n = blk.y * 480.0 + blk.x;
+    float code = map_byte(11520.0 + n);
+    if (code < 192.0)
+        return map_u16(10800.0 + 2.0 * code);
+    vec4 base = map_bytes(4.0 * floor(n / 32.0));
+    float first = byte_of(base.r) + 256.0 * byte_of(base.g);
+    if (code < 224.0)
+        return first + code - 192.0;
+    float tail = byte_of(base.b) + 256.0 * byte_of(base.a);
+    return map_u16(97920.0 + 2.0 * (tail + code - 224.0));
+}
+vec2 temporal_texel(float id, float row) {
+    float y = floor((id + 0.5) / 960.0);
+    return vec2(id - y * 960.0, row + y);
+}
+#endif
 vec2 map_block(vec2 blk) {
     if (u_indexed < 0.5) return blk;
     float cols = u_size.x * 0.25;
@@ -65,6 +113,20 @@ vec2 map_block(vec2 blk) {
     float row = floor((ix + 0.5) / cols);
     return vec2(ix - row * cols, ceil(u_size.y / 16.0) + row);
 }
+vec4 map_texels(vec2 blk) {
+#if CR_MAP_TEMPORAL
+    if (u_indexed > 3.5) {
+        float record = temporal_record(blk);
+        vec4 ids = map_bytes((58.0 * 960.0 + record) * 4.0);
+        float endpoint = byte_of(ids.r) + 256.0 * byte_of(ids.g);
+        float pattern = byte_of(ids.b) + 256.0 * byte_of(ids.a);
+        return vec4(temporal_texel(endpoint, 110.0), temporal_texel(pattern, 128.0));
+    }
+#endif
+    vec2 mapped = map_block(blk);
+    vec2 endpoint = vec2(2.0 * mapped.x, mapped.y);
+    return vec4(endpoint, endpoint + vec2(1.0, 0.0));
+}
 )";
 
 static const char *const kBlockHeader = R"(#version 100
@@ -89,9 +151,17 @@ static const char *const kBlockCoords = R"(void main() {
     vec2 q = p - blk * 4.0;
     vec2 inv_tex = vec2(2.0, 4.0) / u_size;
 )";
-static const char *const kBlockColor = R"(    float ty = (blk.y + 0.5) * inv_tex.y;
-    vec4 e = texture2D(u_image, vec2((blk.x * 2.0 + 0.5) * inv_tex.x, ty));
-    vec4 s = texture2D(u_image, vec2((blk.x * 2.0 + 1.5) * inv_tex.x, ty));
+static const char *const kDirectLookup = R"(
+vec4 map_texels(vec2 blk) {
+    vec2 endpoint = vec2(2.0 * blk.x, blk.y);
+    return vec4(endpoint, endpoint + vec2(1.0, 0.0));
+}
+)";
+static const char *const kBlockColor = R"(    vec4 texels = map_texels(blk);
+    vec2 endpoint = texels.xy;
+    vec2 selector = texels.zw;
+    vec4 e = texture2D(u_image, (endpoint + 0.5) * inv_tex);
+    vec4 s = texture2D(u_image, (selector + 0.5) * inv_tex);
     vec3 c0 = rgb565(byte_of(e.r), byte_of(e.g));
     vec3 c1 = rgb565(byte_of(e.b), byte_of(e.a));
     float row = byte_of(q.y < 1.0 ? s.r : q.y < 2.0 ? s.g : q.y < 3.0 ? s.b : s.a);
@@ -116,12 +186,11 @@ struct Block {
 };
 Block readBlock(vec2 blk) {
     vec2 inv_tex = vec2(2.0, 4.0) / u_size;
-#ifdef MAP_INDEX
-    blk = map_block(blk);
-#endif
-    float ty = (blk.y + 0.5) * inv_tex.y;
-    vec4 e = texture2D(u_image, vec2((blk.x * 2.0 + 0.5) * inv_tex.x, ty));
-    vec4 selectors = texture2D(u_image, vec2((blk.x * 2.0 + 1.5) * inv_tex.x, ty));
+    vec4 texels = map_texels(blk);
+    vec2 endpoint = texels.xy;
+    vec2 selector = texels.zw;
+    vec4 e = texture2D(u_image, (endpoint + 0.5) * inv_tex);
+    vec4 selectors = texture2D(u_image, (selector + 0.5) * inv_tex);
     vec3 c0 = rgb565(byte_of(e.r), byte_of(e.g));
     vec3 c1 = rgb565(byte_of(e.b), byte_of(e.a));
     return Block(c0, c1, selectors);
@@ -156,17 +225,17 @@ void main() {
     vec3 w = amp * (-1.0 / 6.2);
     gl_FragColor = vec4(clamp((w * (a + b + d + f) + c) / (1.0 + 4.0 * w), 0.0, 1.0), u_opacity);
 })";
-static const std::string direct = std::string(kBlockHeader) + kBlockCoords + kBlockColor;
+static const std::string direct = std::string(kBlockHeader) + kDirectLookup + kBlockCoords + kBlockColor;
 const char *const kBlockFragmentShader = direct.c_str();
 
-static const std::string sharp = std::string(kBlockHeader) + kSharpBody;
+static const std::string sharp = std::string(kBlockHeader) + kDirectLookup + kSharpBody;
 const char *const kBlockSharpFragmentShader = sharp.c_str();
 
 std::string map_block_shader(bool sharpen)
 {
     if (sharpen)
-        return std::string(kBlockHeader) + kMapLookup + "#define MAP_INDEX\n" + kSharpBody;
-    return std::string(kBlockHeader) + kMapLookup + kBlockCoords + "    blk = map_block(blk);\n" + kBlockColor;
+        return std::string(kBlockHeader) + kMapLookup + kSharpBody;
+    return std::string(kBlockHeader) + kMapLookup + kBlockCoords + kBlockColor;
 }
 
 const char *const kMapVertex300 = R"(#version 300 es
@@ -181,7 +250,7 @@ void main() {
 // RAMSES supplies normalized RGBA8. Keep the same layout on ES 2 and ES 3.
 std::string map_block_shader300(bool sharpen)
 {
-    const char *decode = R"(#version 300 es
+    const std::string decode = std::string("#version 300 es\n") + CR_MAP_TEMPORAL_GLSL + R"(
 precision highp float;
 precision highp int;
 uniform highp sampler2D u_image;
@@ -202,6 +271,43 @@ vec3 rgb565(uint v) {
     return vec3(v >> 11u, (v >> 5u) & 63u, v & 31u) * vec3(1.0/31.0, 1.0/63.0, 1.0/31.0);
 }
 Block readBlock(ivec2 b, bool flatShortcut) {
+#if CR_MAP_TEMPORAL
+    if (u_indexed > 3.5) {
+        int n = b.y * 480 + b.x;
+        int code_at = 11520 + n;
+        uvec4 code_texel = bytesAt(ivec2((code_at >> 2) % 960, (code_at >> 2) / 960));
+        int code = int(code_texel[code_at & 3]);
+        int pointer_at;
+        if (code < 192) {
+            pointer_at = 10800 + 2 * code;
+        } else {
+            int base_texel_index = n >> 5;
+            uvec4 base = bytesAt(ivec2(base_texel_index % 960, base_texel_index / 960));
+            int first = int(base.x | (base.y << 8u));
+            if (code < 224)
+                pointer_at = -1 - (first + code - 192);
+            else {
+                int tail = int(base.z | (base.w << 8u));
+                pointer_at = 97920 + 2 * (tail + code - 224);
+            }
+        }
+        int record;
+        if (pointer_at < 0) {
+            record = -1 - pointer_at;
+        } else {
+            uvec4 pointer_texel = bytesAt(ivec2((pointer_at >> 2) % 960, (pointer_at >> 2) / 960));
+            int lane = pointer_at & 3;
+            record = int(pointer_texel[lane] | (pointer_texel[lane + 1] << 8u));
+        }
+        uvec4 ids = bytesAt(ivec2(record % 960, 58 + record / 960));
+        int endpoint = int(ids.x | (ids.y << 8u));
+        int pattern = int(ids.z | (ids.w << 8u));
+        uvec4 e = bytesAt(ivec2(endpoint % 960, 110 + endpoint / 960));
+        uvec4 s = bytesAt(ivec2(pattern % 960, 128 + pattern / 960));
+        return Block(rgb565(e.x | (e.y << 8u)), rgb565(e.z | (e.w << 8u)),
+                     s.x | (s.y << 8u) | (s.z << 16u) | (s.w << 24u));
+    }
+#endif
     if (u_indexed > 1.5) {
         // Native 1920x720 paired layout. See kMapLookup's ES 2 twin.
         int n = b.y * 480 + b.x;
@@ -249,9 +355,9 @@ void main() {
     vec3 c = pixel(centre, p);
 )";
     if (!sharpen)
-        return std::string(decode) + "const bool allowFlat = true;\n" + start + "    colour = vec4(c, u_opacity);\n}";
+        return decode + "const bool allowFlat = true;\n" + start + "    colour = vec4(c, u_opacity);\n}";
     // Fetch neighbours only when crossing a block boundary.
-    return std::string(decode) + R"(
+    return decode + R"(
 // Keep the original interpolation rounding for sharpening.
 const bool allowFlat = false;
 vec3 neighbour(Block centre, ivec2 p, ivec2 delta) {
@@ -425,7 +531,9 @@ struct Tables {
             // On the four-level input grid, steps of 6 and 8 lose at
             // most 2 and 4 levels respectively.
             strong_chroma[v] = select(2 + 6 * ((v + 1 - (v > 128)) / 6), 2);
-            weak_chroma[v] = select((v + 4 - (v > 128)) & ~7, 4);
+            // Trial 3 preserves the finer chroma grid on weak contours.
+            weak_chroma[v] = CR_MAP_DETAIL == 3 ? select((v + 2 - (v > 128)) & ~3, 2)
+                                                : select((v + 4 - (v > 128)) & ~7, 4);
             const int component = (v - 128) * 8;
             red_bias[v] = (11485 * component + 32768) >> 16;
             green_u_bias[v] = -2819 * component;
@@ -950,7 +1058,7 @@ void pack_map_motion_impl(const uint8_t *atlas, const uint8_t *mask, uint8_t *ou
             unsigned lo = 255, hi = 0, selectors = 0;
 #if defined(__SSE4_1__)
             if (simd) {
-                auto row = [p](unsigned y) {
+                auto row = [p, w](unsigned y) {
                     int value;
                     std::memcpy(&value, p + (size_t)y * w, 4);
                     return _mm_cvtsi32_si128(value);
@@ -1010,7 +1118,9 @@ void pack_map_motion_impl(const uint8_t *atlas, const uint8_t *mask, uint8_t *ou
             }
             const auto *palette = span > 24 ? kT.strong_chroma : kT.weak_chroma;
             chroma_bias(palette[cb], palette[cr], bias);
-            if (span <= 36) {
+            // The experimental four-tone fit preserves weak-edge selectors
+            // and endpoints, at the cost of more dictionary entries.
+            if (span <= 36 && (CR_MAP_DETAIL == 0 || CR_MAP_DETAIL == 2)) {
                 // For weak edges keep the side of the midpoint at every
                 // pixel. Codes 0/2 select the bright side and 1/3 the dark.
                 // Quantizing the contrast lets similar edges share an ID.
@@ -1020,8 +1130,11 @@ void pack_map_motion_impl(const uint8_t *atlas, const uint8_t *mask, uint8_t *ou
                 const unsigned delta = span <= 16 ? 5 : span <= 24 ? 8 : 12;
                 lo = mid >= delta ? mid - delta : 0;
                 hi = std::min(255u, mid + delta);
-                selectors &= 0x55555555u;
-            } else {
+                // Mode 2 shares the existing palette but retains both
+                // interpolated levels for antialiased strokes.
+                if (CR_MAP_DETAIL != 2)
+                    selectors &= 0x55555555u;
+            } else if (span > 36) {
                 lo = (lo + 4) & ~7u;
                 hi = (hi + 3) & ~7u;
             }

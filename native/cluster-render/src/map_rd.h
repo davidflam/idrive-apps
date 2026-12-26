@@ -13,6 +13,18 @@
 #include <cstring>
 #include <vector>
 
+// Offline experiments for the stepped map. All production builds use the
+// original uniform policy. Only enable the side policy for the matching theme.
+#ifndef CR_MAP_FOCUS
+#define CR_MAP_FOCUS 0
+#endif
+#ifndef CR_MAP_LUMA_ONLY
+#define CR_MAP_LUMA_ONLY 0
+#endif
+#ifndef CR_MAP_EDGE
+#define CR_MAP_EDGE 64
+#endif
+
 namespace crs {
 
 // Native YUV420 atlas only. Decisions are made on 4x4 samples of one plane.
@@ -224,6 +236,94 @@ struct MapRD {
 #endif
     }
 
+#if CR_MAP_FOCUS
+    static_assert(CR_MAP_EDGE > 0 && CR_MAP_EDGE < 255, "invalid edge contrast");
+    static_assert(CR_MAP_FOCUS % 64 == 0 && CR_MAP_FOCUS <= 512 && CR_MAP_FOCUS > 0,
+                  "side bands must align to chroma groups and stop before the clear corridor");
+
+    // Do not average away an edge or a narrow glyph in a darkened band.
+    // Vertical and horizontal extrema are evaluated before quantization.
+    static bool has_edge(const uint8_t *src)
+    {
+#if defined(__SSE2__)
+        const auto *first = reinterpret_cast<const __m128i *>(src);
+        auto lo = _mm_loadu_si128(first), hi = lo;
+        for (unsigned y = 1; y < 4; ++y) {
+            const auto row = _mm_loadu_si128(first+y*(width/16));
+            lo = _mm_min_epu8(lo, row);
+            hi = _mm_max_epu8(hi, row);
+        }
+        const auto a = _mm_min_epu8(lo, _mm_srli_si128(lo, 1));
+        const auto b = _mm_max_epu8(hi, _mm_srli_si128(hi, 1));
+        const auto excess = _mm_subs_epu8(_mm_sub_epi8(b, a), _mm_set1_epi8(CR_MAP_EDGE));
+        return (_mm_movemask_epi8(_mm_cmpeq_epi8(excess, _mm_setzero_si128())) & 32767) != 32767;
+#else
+        for (unsigned x = 0; x < 15; ++x) {
+            unsigned lo = 255, hi = 0;
+            for (unsigned y = 0; y < 4; ++y)
+                for (unsigned k = 0; k < 2; ++k) {
+                    const unsigned v = src[y*width+x+k];
+                    lo = std::min(lo, v);
+                    hi = std::max(hi, v);
+                }
+            if (hi-lo > CR_MAP_EDGE)
+                return true;
+        }
+        return false;
+#endif
+    }
+
+    // Two horizontal cells share one read. Rows never cross worker bands.
+    // Use a constant YUV colour per cell only under the instrument fades.
+    template<unsigned Rows>
+    static unsigned faded(const uint8_t *src, const uint8_t *old, uint8_t *dst)
+    {
+        static_assert(Rows == 2 || Rows == 4, "unexpected atlas plane");
+        // The luma-only trial uses a finer grid and original chroma.
+        constexpr unsigned shift = CR_MAP_LUMA_ONLY ? 3 : 4;
+        constexpr unsigned half = 4*Rows*(1u << shift);
+        unsigned bits = 0;
+#if defined(__SSE4_1__)
+        const auto zero = _mm_setzero_si128();
+        auto sum = zero;
+        for (unsigned j = 0; j < Rows; ++j)
+            sum = _mm_add_epi64(sum, _mm_sad_epu8(_mm_loadu_si128(
+                reinterpret_cast<const __m128i *>(src+j*width)), zero));
+        const auto rounded = _mm_add_epi64(sum, _mm_set1_epi64x(half));
+        const auto value = _mm_slli_epi64(_mm_min_epu16(
+            _mm_srli_epi64(rounded, (Rows == 4 ? 5 : 4)+shift), _mm_set1_epi16(255 >> shift)), shift);
+        const auto q = _mm_shuffle_epi8(value, _mm_set_epi64x(0x0808080808080808LL, 0));
+        auto diff = zero;
+        for (unsigned j = 0; j < Rows; ++j) {
+            diff = _mm_or_si128(diff, _mm_xor_si128(q,
+                _mm_loadu_si128(reinterpret_cast<const __m128i *>(old+j*width))));
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(dst+j*width), q);
+        }
+        if (Rows == 4)
+            bits = _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(diff, zero))) ^ 15;
+        else {
+            const auto eq = _mm_cmpeq_epi16(diff, zero);
+            bits = _mm_movemask_epi8(_mm_packs_epi16(eq, eq)) ^ 65535;
+        }
+#else
+        for (unsigned c = 0; c < 16; c += 8) {
+            unsigned sum = 0;
+            for (unsigned j = 0; j < Rows; ++j)
+                for (unsigned x = c; x < c+8; ++x)
+                    sum += src[j*width+x];
+            const auto q = std::min(255u >> shift, ((sum+half)/(8*Rows)) >> shift) << shift;
+            for (unsigned j = 0; j < Rows; ++j)
+                for (unsigned x = c; x < c+8; ++x) {
+                    dst[j*width+x] = q;
+                    if (q != old[j*width+x])
+                        bits |= 1u << (x/Rows);
+                }
+        }
+#endif
+        return bits & (Rows == 4 ? 15u : 255u);
+    }
+#endif
+
     static void prepare(const uint8_t *src, const uint8_t *shown, uint8_t *dst,
                         uint8_t *mask, const RateDistortion &cost, unsigned first, unsigned end)
     {
@@ -231,7 +331,14 @@ struct MapRD {
         for (unsigned y = first*4; y < end*4; y += 4) {
             for (unsigned x = 0; x < width; x += 16) {
                 const unsigned at = y*width + x;
-                const unsigned bits = group(src+at, shown+at, dst+at, p);
+                unsigned bits;
+#if CR_MAP_FOCUS
+                const unsigned edge = std::min(x, width - 16 - x);
+                if (edge < CR_MAP_FOCUS && !has_edge(src+at)) {
+                    bits = faded<4>(src+at, shown+at, dst+at);
+                } else
+#endif
+                    bits = group(src+at, shown+at, dst+at, p);
                 // Expand four activity bits to bytes in block order.
                 auto *out = mask + (y/4)*cols + x/4;
 #if defined(__SSE2__)
@@ -247,7 +354,19 @@ struct MapRD {
             auto *row = mask + (y-height)/2*cols;
             for (unsigned x = 0; x < width; x += 32) {
                 const unsigned at = y*width + x;
-                chroma(src+at, shown+at, dst+at, row + (x % (width/2))/2, true);
+                auto *out = row + (x % (width/2))/2;
+#if CR_MAP_FOCUS && !CR_MAP_LUMA_ONLY
+                const unsigned cx = x % (width/2);
+                if (std::min(cx, width/2-32-cx) < CR_MAP_FOCUS/2) {
+                    for (unsigned c = 0; c < 32; c += 16) {
+                        const auto bits = faded<2>(src+at+c, shown+at+c, dst+at+c);
+                        for (unsigned k = 0; k < 8; ++k)
+                            out[c/2+k] |= (bits >> k) & 1;
+                    }
+                    continue;
+                }
+#endif
+                chroma(src+at, shown+at, dst+at, out, true);
             }
         }
     }

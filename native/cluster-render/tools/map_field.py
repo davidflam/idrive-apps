@@ -17,11 +17,22 @@ import map_trace
 # The renderer ring lost the beginning of this drive. Recover that part
 # from the matching journal only, and check alignment against the ring.
 DRIVE = '4f790cf5aa02df1bb9e591b732a8152e8395552e0c6968c1dcf14203aae7e80e'
+MINIMAL_DRIVE = '8ab3a8eae33292b2041bafefb82d408f6b55ba1a70cbb41f781ee33806c40d78'
 DASHBOARD_DRIVE = '8669c38adc3f525ecd2a9cd19fc04f9608c37bc8f6efa2c84bb9b4e14c258d0d'
 
 
-def calibrate(path):
+def calibrate(path, *, stepped=False):
     digest = lab.digest(path)
+    if stepped and digest == MINIMAL_DRIVE:
+        # Layer 584 ran at 24 Hz. The later layer 596 runs at 20 Hz and
+        # must not contribute cadence, CPU costs or pressure samples.
+        version, cap, rows, _ = map_trace.read_archive(path, 24)
+        active = [r for r in rows if mq.active(r)]
+        if ((version, cap, len(rows), len(active)) != ('0.11.1', 5500, 22, 17)
+                or {r.layer for r in rows} != {584}):
+            raise ValueError('inconsistent minimalist capture')
+        return profile(version, rows, active, baseline=dict.fromkeys(mq.FIELDS, 1.),
+                       layer=584, burst_layer=596, burst_source_fps=20)
     if digest == DASHBOARD_DRIVE:
         version, cap, rows, _ = map_trace.read_archive(path, 24)
         active = [r for r in rows if mq.active(r)]

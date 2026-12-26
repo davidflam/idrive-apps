@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 Robert Nisipeanu */
 #include "map_upload.h"
+
 #include "helper_timing.h"
 #include "thread_name.h"
 
@@ -341,10 +342,70 @@ size_t MapUpload::encode(const Bytes &blocks, size_t limit, bool reuse, const ui
     uint8_t *ids = pair_ids_ ? selectors_.data() : dictionary_.data();
     if (!reuse) {
         count_ = 0;
-        lookup_.assign(kTable, 0);
+        lookup_.assign(CR_MAP_INDEX_TRIAL && rebuild_squares_ ? 2 * kTable : kTable, 0);
         std::fill_n(ids, start, 0);
     }
     const size_t capacity = (limit - start) / row * cols_;
+#if CR_MAP_INDEX_TRIAL
+    if (rebuild_squares_) {
+        // Only the 1920x720 RGBA block bank has this layout. Visit marked
+        // keys directly, retaining first-occurrence order and 16-bit IDs.
+        constexpr unsigned table = 2 * kTable;
+        static_assert(kTable == (1u << 16), "dense bucket and tag widths");
+        static_assert(480 * (180 - 45) < 65535, "reserve ID zero for empty buckets");
+        auto *lut = lookup_.data();
+        auto *dict = dictionary_.data() + start;
+        size_t used = count_;
+        auto index = [&](unsigned i) __attribute__((always_inline)) {
+            uint64_t key;
+            std::memcpy(&key, blocks.data() + 8*i, 8);
+            const auto hash = block_hash(key);
+            unsigned pos = hash >> 15;
+            unsigned id;
+            for (unsigned probes = 0;; ++probes) {
+                const auto entry = lut[pos];
+                if (!entry) {
+                    if (used >= capacity)
+                        return false;
+                    id = used++;
+                    lut[pos] = (hash << 16) | (id+1);
+                    std::memcpy(dict + 8*id, &key, 8);
+                    break;
+                }
+                id = uint16_t(entry)-1;
+                if ((entry >> 16) == uint16_t(hash) && !std::memcmp(dict + 8*id, &key, 8))
+                    break;
+                if (probes >= 31)
+                    return false;
+                pos = (pos+probes+1) & (table-1);
+            }
+            ids[2*i] = uint8_t(id);
+            ids[2*i+1] = uint8_t(id >> 8);
+            return true;
+        };
+        constexpr unsigned total = 480 * 180;
+#if defined(__SSE2__)
+        if (mask) {
+            for (unsigned i = 0; i < total; i += 16) {
+                const auto vec = _mm_loadu_si128(reinterpret_cast<const __m128i *>(mask + i));
+                unsigned hits = 0xffffu ^ _mm_movemask_epi8(_mm_cmpeq_epi8(vec, _mm_setzero_si128()));
+                while (hits) {
+                    if (!index(i + __builtin_ctz(hits)))
+                        return 0;
+                    hits &= hits-1;
+                }
+            }
+        } else
+#endif
+        {
+            for (unsigned i = 0; i < total; ++i)
+                if ((!mask || mask[i]) && !index(i))
+                    return 0;
+        }
+        count_ = used;
+        return start + (used+cols_-1)/cols_*row;
+    }
+#endif
     // Entries already present in a persistent dictionary are immutable.
     // Resolve dense old-entry lookups in parallel, then add genuine misses
     // below in row-major order so stable IDs and encoded bytes stay exact.
@@ -798,7 +859,8 @@ bool MapUpload::encode_pairs(bool reuse, const uint8_t *mask, const Bank &dst, b
         // producing a small, repetitive set of adjacent 2x2 groups. Rebuild
         // that dense group dictionary directly instead of maintaining the
         // persistent reference-count graph one changed selector at a time.
-        pair_lookup_.assign(kPairTable, 0);
+        constexpr unsigned slots = CR_MAP_INDEX_TRIAL ? 2 * kPairTable : kPairTable;
+        pair_lookup_.assign(slots, 0);
         size_t total = 0;
         // Two adjacent 16-bit selectors from each of two rows form a
         // square. Keep both reads linear and independent of the preceding
@@ -812,9 +874,10 @@ bool MapUpload::encode_pairs(bool reuse, const uint8_t *mask, const Bank &dst, b
                 std::memcpy(&top, row + 4*x, 4);
                 std::memcpy(&bottom, row + row_bytes + 4*x, 4);
                 const uint64_t word = top | (uint64_t(bottom) << 32);
-                unsigned slot = pair_hash(word), id = 0;
+                unsigned slot = CR_MAP_INDEX_TRIAL ? block_hash(word) >> 16 : pair_hash(word);
+                unsigned id = 0;
                 bool resolved = false;
-                for (unsigned probe = 0; probe < kPairTable; ++probe) {
+                for (unsigned probe = 0; probe < slots; ++probe) {
                     const uint16_t entry = pair_lookup_[slot];
                     if (!entry) {
                         if (total == capacity)
@@ -830,7 +893,7 @@ bool MapUpload::encode_pairs(bool reuse, const uint8_t *mask, const Bank &dst, b
                         resolved = true;
                         break;
                     }
-                    slot = (slot + probe + 1) & (kPairTable - 1);
+                    slot = (slot + probe + 1) & (slots - 1);
                 }
                 if (!resolved)
                     return false;
@@ -1167,8 +1230,37 @@ UploadPlan MapUpload::plan(const Bytes &blocks, unsigned bank, bool index)
 }
 
 UploadPlan MapUpload::patch(const Bytes &src, const std::vector<PixelRect> &blocks, uint32_t roll, bool index,
-                            const uint8_t *mask, bool single_pass, bool cache_diagnostics, bool conserve_workers)
+                            const uint8_t *mask, bool single_pass, bool cache_diagnostics, bool conserve_workers, bool temporal)
 {
+#if CR_MAP_TEMPORAL
+    auto &bank = banks_[0];
+    const bool rolling = bank.group_rows == 3;
+    const bool eligible = temporal && index && rebuild_squares_ && !roll;
+    if (eligible) {
+        if (!temporal_)
+            temporal_.reset(new TemporalMap);
+        UploadPlan delta;
+        if (temporal_->encode(src, mask, rolling, bank.bytes, delta)) {
+            bank.indexed = true;
+            bank.group_rows = 3;
+            raw_.clear();
+            ++index_stats_.decisions;
+            ++index_stats_.indexed;
+            index_stats_.direct_bytes += src.size();
+            index_stats_.indexed_bytes += delta.bytes;
+            return delta;
+        }
+    }
+    if (rolling || eligible) {
+        // The physical addresses differ. Replace the whole plane even
+        // if the caller supplied only the changed blocks.
+        commit(0, false);
+        raw_.clear();
+        return patch(src, {{0, 0, cols_, rows_}}, roll, index);
+    }
+#else
+    (void)temporal;
+#endif
     if (mask && index && banks_[0].indexed && bpp_ == 4 && !roll) {
         // The native unrolled plane is complete. If the table overflows,
         // rebuild or replace the whole index texture with direct pixels.

@@ -660,6 +660,32 @@ static void test_map_motion()
        fast == expected && run.caller_rows + run.helper_rows == h / 4);
 
     using crs::MapRD;
+#if CR_MAP_FOCUS
+    {
+        std::vector<uint8_t> src(w*4), old(w*4), dst(w*4, 42);
+        src[3*w+15] = CR_MAP_EDGE;
+        const bool quiet = !MapRD::has_edge(src.data());
+        ++src[3*w+15];
+        ok("guard checks even the final pixel and preserves thin strokes",
+           quiet && MapRD::has_edge(src.data()));
+        constexpr unsigned low = CR_MAP_LUMA_ONLY ? 24 : 32;
+        constexpr unsigned high = CR_MAP_LUMA_ONLY ? 248 : 240;
+        for (unsigned y = 0; y < 4; ++y) {
+            std::fill_n(src.data()+y*w, 8, 24);
+            std::fill_n(src.data()+y*w+8, 8, 255);
+            std::fill_n(old.data()+y*w, 8, low);
+            std::fill_n(old.data()+y*w+8, 8, high);
+        }
+        old[1] = old[w+14] = old[3*w+6] = 0;
+        const auto cbits = MapRD::faded<2>(src.data(), old.data(), dst.data());
+        ok("chroma mask uses pairs, respects boundaries and saturates",
+           cbits == 129 && dst[1] == low && dst[w+15] == high &&
+           dst[16] == 42 && dst[w*2] == 42);
+        const auto ybits = MapRD::faded<4>(src.data(), old.data(), dst.data());
+        ok("luma mask uses four-sample blocks and both horizontal cells",
+           ybits == 11 && dst[3*w+1] == low && dst[3*w+15] == high && dst[3*w+16] == 42);
+    }
+#endif
     auto shown = atlas;
     for (size_t i = 0; i < shown.size(); i += 73)
         shown[i] ^= 127;
@@ -674,6 +700,23 @@ static void test_map_motion()
        serial == shared && activity == mask && run.caller_rows + run.helper_rows == h / 4 &&
        MapRD::count(activity) == unsigned(std::count(mask.begin(), mask.end(), uint8_t(1))));
 
+    // A strip can be fitted as soon as its two chroma rows and luma
+    // mask are ready. Poison all other rows to catch a neighbour read.
+    expected = fast = before;
+    pack_map_motion(serial.data(), mask.data(), expected.data(), false);
+    std::fill(shared.begin(), shared.end(), 0xa5);
+    std::fill(activity.begin(), activity.end(), 0xff);
+    struct Fused { Job plan; uint8_t *packed; } fused{plan, fast.data()};
+    run_map_rows([](void *p, unsigned first, unsigned end) {
+        const auto &job = *static_cast<Fused *>(p);
+        const auto &j = job.plan;
+        MapRD::prepare(j.src, j.previous, j.dst, j.mask, {}, first, end);
+        pack_motion_rows(j.dst, j.mask, job.packed, first, end);
+    }, &fused, run);
+    ok("fused scan and fit match independent scalar packing on all three planes",
+       serial == shared && activity == mask && fast == expected &&
+       run.caller_rows + run.helper_rows == h / 4);
+
     // Exercise the weak-edge mode explicitly. Uniform random pixels almost
     // always select the high-contrast path. Include both ends of the range.
     std::fill(atlas.begin(), atlas.end(), 128);
@@ -683,8 +726,13 @@ static void test_map_motion()
         std::memcpy(atlas.data() + y*w, rows, sizeof(rows));
     pack_map_motion(atlas.data(), nullptr, scalar.data(), false);
     pack_map_motion(atlas.data(), nullptr, fast.data(), true);
+#if defined(CR_MAP_DETAIL) && CR_MAP_DETAIL
+    ok("detail motion retains four luma levels through the binary span limit",
+       fast == scalar && fast[4] == 0x2d && fast[12] == 0x2d && fast[28] == 0x2d);
+#else
     ok("native motion preserves edge polarity through the binary span limit",
        fast == scalar && fast[4] == 0x05 && fast[12] == 0x05 && fast[28] == 0x05);
+#endif
     ok("higher contrast retains both intermediate shades", fast[20] == 0x2d);
     uint8_t dark[3], light[3];
     block_rgb(fast.data(), w, 12, 0, dark);
@@ -702,8 +750,13 @@ static void test_map_motion()
         for (unsigned x = 0; x < 12; ++x)
             atlas[y*w+x] = x >= 10 ? 160 : x >= 8 ? 156 : x % 4 < 2 ? 128 : 132;
     pack_map_motion(atlas.data(), nullptr, fast.data());
+#if defined(CR_MAP_DETAIL) && CR_MAP_DETAIL == 3
+    ok("fine chroma retains the weak tint as well as the strong tint",
+       std::memcmp(fast.data(), fast.data()+8, 8) && std::memcmp(fast.data()+16, fast.data()+24, 8));
+#else
     ok("weak chroma ties share an ID and strong edges keep their tint",
        !std::memcmp(fast.data(), fast.data()+8, 8) && std::memcmp(fast.data()+16, fast.data()+24, 8));
+#endif
     ok("saturated chroma retains distinct endpoints", std::memcmp(fast.data()+32, fast.data()+40, 8));
 }
 

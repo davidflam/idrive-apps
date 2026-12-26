@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Log source, texture and quad dimensions with the sharpening request to
+compare native map detail on iDrive 7.
+
 On the full iDrive 7 panel a near turn stands out on the turn card, from the
 distance the app sets by the speed, or about 300 m with an older app: a dark arrow on a bright tile, the distance in the tile's colour and
 the card outlined. Going straight on does not.

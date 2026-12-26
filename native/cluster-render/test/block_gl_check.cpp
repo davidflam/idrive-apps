@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -215,6 +216,78 @@ template <typename Twin> int worst(const std::vector<uint8_t> &drawn, int w, int
     return d;
 }
 
+#if CR_MAP_TEMPORAL
+std::vector<uint8_t> temporal_texture(const std::vector<uint8_t> &direct)
+{
+    constexpr size_t blocks = 480 * 180;
+    std::vector<uint8_t> coded(direct.size());
+    std::map<uint32_t, uint16_t> endpoints, patterns;
+    std::map<uint64_t, uint16_t> records;
+    std::vector<uint16_t> block_record(blocks);
+    auto id = [](auto &table, auto key) {
+        const auto found = table.find(key);
+        if (found != table.end())
+            return found->second;
+        const uint16_t next = (uint16_t)table.size();
+        table.emplace(key, next);
+        return next;
+    };
+    auto put16 = [&coded](size_t at, uint16_t value) {
+        coded[at] = uint8_t(value);
+        coded[at + 1] = uint8_t(value >> 8);
+    };
+    for (size_t n = 0; n < blocks; ++n) {
+        uint32_t endpoint, pattern;
+        std::memcpy(&endpoint, direct.data() + 8*n, 4);
+        std::memcpy(&pattern, direct.data() + 8*n + 4, 4);
+        const uint16_t e = id(endpoints, endpoint), s = id(patterns, pattern);
+        block_record[n] = id(records, uint64_t(e) | uint64_t(s) << 32);
+    }
+    for (const auto &entry : endpoints)
+        std::memcpy(coded.data() + (110 * 960 + entry.second) * 4, &entry.first, 4);
+    for (const auto &entry : patterns)
+        std::memcpy(coded.data() + (128 * 960 + entry.second) * 4, &entry.first, 4);
+    for (const auto &entry : records) {
+        const size_t at = (58 * 960 + entry.second) * 4;
+        put16(at, uint16_t(entry.first));
+        put16(at + 2, uint16_t(entry.first >> 32));
+    }
+    for (uint16_t record = 0; record < std::min<size_t>(192, records.size()); ++record)
+        put16(10800 + 2*record, record);
+    size_t local = 0;
+    for (size_t first = 0; first < blocks; first += 32) {
+        uint16_t first_id = 0;
+        for (size_t n = first; n < first + 32; ++n)
+            if (block_record[n] >= 192) {
+                first_id = block_record[n];
+                break;
+            }
+        put16(4 * (first / 32), first_id);
+        put16(4 * (first / 32) + 2, uint16_t(local));
+        std::map<uint16_t, uint8_t> codes;
+        for (size_t n = first; n < first + 32; ++n) {
+            const uint16_t record = block_record[n];
+            if (record < 192) {
+                coded[11520 + n] = uint8_t(record);
+                continue;
+            }
+            if (record >= first_id && record < first_id + 32) {
+                coded[11520 + n] = uint8_t(192 + record - first_id);
+                continue;
+            }
+            auto found = codes.find(record);
+            if (found == codes.end()) {
+                const uint8_t code = uint8_t(224 + codes.size());
+                found = codes.emplace(record, code).first;
+                put16(97920 + 2*local++, record);
+            }
+            coded[11520 + n] = found->second;
+        }
+    }
+    return coded;
+}
+#endif
+
 }  // namespace
 
 int main()
@@ -380,6 +453,38 @@ int main()
     const bool es3 = version && std::strstr(version, "OpenGL ES 3.");
     if (!es3)
         std::printf("skip integer decoder: no ES 3 context\n");
+#if CR_MAP_TEMPORAL
+    {
+        constexpr unsigned w = 1920, h = 720, blocks = 480 * 180;
+        std::vector<uint8_t> raw((size_t)blocks * 8);
+        auto put = [&raw](unsigned n, unsigned record) {
+            const uint32_t endpoint = 0x1020u + record * 0x10001u;
+            const uint32_t selectors = 0x1b1b1b1bu * (record % 10);
+            std::memcpy(raw.data() + 8*n, &endpoint, 4);
+            std::memcpy(raw.data() + 8*n + 4, &selectors, 4);
+        };
+        for (unsigned n = 0; n < 260; ++n)
+            put(n, n);
+        for (unsigned n = 260; n < blocks; ++n)
+            put(n, n % 8 ? n % 192 : (n & 16 ? 192 : 259));
+        const auto coded = temporal_texture(raw);
+        for (bool sharpen : {false, true}) {
+            const auto direct = draw(sharpen ? crk::kBlockSharpFragmentShader : crk::kBlockFragmentShader,
+                                     raw, w, h);
+            const auto es2 = draw(crk::map_block_shader(sharpen).c_str(), coded, w, h,
+                                  nullptr, nullptr, 0, 0, 4);
+            char name[128];
+            std::snprintf(name, sizeof name, "ES 2 temporal layout sharp %d matches direct", sharpen);
+            ok(name, !direct.empty() && direct == es2);
+            if (es3) {
+                const auto es300 = draw(crk::map_block_shader300(sharpen).c_str(), coded, w, h,
+                                        nullptr, nullptr, 0, 0, 4);
+                std::snprintf(name, sizeof name, "ES 3 temporal layout sharp %d matches direct", sharpen);
+                ok(name, direct == es300);
+            }
+        }
+    }
+#endif
     // Exercise the production encoder and compare the two shaders on
     // identical physical textures, including odd half-plane widths.
     for (auto dim : {std::pair<unsigned, unsigned>{1920, 720}, {1744, 648}, {1536, 576}, {1280, 480},

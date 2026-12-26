@@ -5,6 +5,10 @@
 #include <array>
 #include <cstdint>
 
+#ifndef CR_MAP_FUSE_ROWS
+#define CR_MAP_FUSE_ROWS 0
+#endif
+
 namespace crs {
 
 // One independent controller per RD phase. The caller can drain an

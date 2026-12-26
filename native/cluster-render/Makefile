@@ -347,7 +347,7 @@ STUBS = $(T)/stub/$(RAMSES_SONAME) $(T)/stub/libvsomeip3.so.3
 # Shared sources compile once into $(T)/shared; per-binary sources compile in
 # their own folders with their header dependencies (-MD: -isystem RAMSES and
 # vsomeip headers too).
-TARGET_CXXFLAGS = $(filter-out -g,$(CXXFLAGS)) -g0 -msse4.2 -mpopcnt -mtune=intel -ffunction-sections -fdata-sections
+TARGET_CXXFLAGS = -DCR_MAP_INDEX_TRIAL=1 -DCR_MAP_FUSE_ROWS=1 -DCR_MAP_TEMPORAL=1 $(filter-out -g,$(CXXFLAGS)) -g0 -msse4.2 -mpopcnt -mtune=intel -ffunction-sections -fdata-sections
 TARGET_BIN_FLAGS = $(TARGET_CXXFLAGS) -fvisibility=hidden -flto
 SHARED_FLAGS  = $(TARGET_BIN_FLAGS) $(HOSTINC) -pthread
 LAUNCH_FLAGS  = $(TARGET_BIN_FLAGS) $(HOSTINC) -pthread
@@ -502,3 +502,8 @@ $(T)/libcluster_render_client.a: $(CLIENT_SRC) include/cluster_render/client.h i
 
 clean:
 	rm -rf $(BUILD)
+
+# Optional offline panel projection. No Python dependency in the renderer.
+$(H)/map_project.so: test/map_project.cpp kit/block_pack.cpp kit/yuv_atlas.cpp kit/block_pack.h kit/yuv_atlas.h
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -Ikit -fPIC -shared -o $@ $(filter %.cpp,$^)

@@ -31,6 +31,14 @@
 #include <vector>
 #include <string>
 
+#ifndef CR_MAP_TEMPORAL
+#define CR_MAP_TEMPORAL 0
+#endif
+
+#if CR_MAP_TEMPORAL != 0 && CR_MAP_TEMPORAL != 1
+#error "CR_MAP_TEMPORAL must be 0 or 1"
+#endif
+
 namespace crk {
 
 /* GLSL ES 1.00 fragment shader drawing the packed buffer: u_image the

@@ -4,11 +4,24 @@
 #define CRS_MAP_UPLOAD_H
 
 #include "dirty_tiles.h"
+#ifndef CR_MAP_TEMPORAL
+#define CR_MAP_TEMPORAL 0
+#endif
+#if CR_MAP_TEMPORAL
+#include "map_temporal.h"
+#include <memory>
+#endif
 
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+
+// Host trials use separate build directories. Additional space is charged
+// only to a native RD plane, the only user of the dense square dictionary.
+#ifndef CR_MAP_INDEX_TRIAL
+#define CR_MAP_INDEX_TRIAL 0
+#endif
 
 namespace crs {
 
@@ -22,6 +35,12 @@ public:
     static constexpr size_t kTable = 65536;
     static constexpr size_t kPairTable = 32768;
     static constexpr size_t kLookupBytes = kTable * sizeof(uint16_t) * 2;
+    static constexpr size_t kDenseExtra =
+#if CR_MAP_TEMPORAL
+        sizeof(TemporalMap) +
+#endif
+        (CR_MAP_INDEX_TRIAL
+        ? kLookupBytes + kPairTable * sizeof(uint16_t) : 0);
     static constexpr size_t kPairBytes = 1920 * 720 / 8 + kPairTable * sizeof(uint16_t) +
                                          3 * 21120 * sizeof(uint16_t) + 43200 * sizeof(uint32_t);
     MapUpload(uint32_t w, uint32_t h, bool palette = false, bool pair_ids = false,
@@ -52,12 +71,12 @@ public:
     crk::UploadPlan plan(const Bytes &blocks, unsigned bank, bool index);
     crk::UploadPlan patch(const Bytes &src, const std::vector<crk::PixelRect> &blocks,
                           uint32_t roll, bool index, const uint8_t *mask = nullptr, bool single_pass = false,
-                          bool cache_diagnostics = false, bool conserve_workers = false);
+                          bool cache_diagnostics = false, bool conserve_workers = false, bool temporal = false);
     uint32_t width() const { return stride_ / bpp_; }
     uint32_t bpp() const { return bpp_; }
     void commit(unsigned bank, bool ok);
     bool indexed(unsigned bank) const { return banks_[bank].indexed; }
-    bool paired(unsigned bank) const { return banks_[bank].group_rows != 0; }
+    bool paired(unsigned bank) const { return layout(bank) == 2 || layout(bank) == 3; }
     float layout(unsigned bank) const { return indexed(bank) ? 1.f + banks_[bank].group_rows : 0.f; }
     void reset();
     const Bytes &pixels(unsigned bank) const { return banks_[bank].bytes; }
@@ -67,9 +86,12 @@ private:
     struct Bank {
         Bytes bytes;
         bool indexed = false;
-        unsigned group_rows = 0;  // 0 individual, 1 horizontal pair, 2 square
+        unsigned group_rows = 0;  // 0 individual, 1 horizontal pair, 2 square, 3 temporal
     };
     Bank banks_[2];
+#if CR_MAP_TEMPORAL
+    std::unique_ptr<TemporalMap> temporal_;
+#endif
     uint32_t cols_, rows_, stride_, bpp_, prefix_;
     size_t count_ = 0;
     Bytes raw_, dictionary_;

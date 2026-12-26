@@ -24,6 +24,7 @@
 #include "../src/map_upload.h"
 #include "../src/map_rd.h"
 #include "../src/map_schedule.h"
+#include "temporal_decode.h"
 
 using namespace crk;
 using crs::MapUpload;
@@ -808,6 +809,82 @@ static void test_single_pass_dictionary_index()
        fast.bytes == exact.bytes && same_rects && batched.pixels(0) == reference.pixels(0));
 }
 
+#if CR_MAP_TEMPORAL
+static void test_temporal_dictionary()
+{
+    constexpr unsigned n = 480*180;
+    MapUpload plane(1920, 720, false, true, true);
+    MapUpload::Bytes raw(n*8), gpu(n*8, 0xa5), mask(n);
+    auto put = [&](unsigned i, uint32_t colour, uint32_t pattern) {
+        std::memcpy(&raw[i*8], &colour, 4);
+        std::memcpy(&raw[i*8+4], &pattern, 4);
+    };
+    auto stage = [&]() {
+        return plane.patch(raw, {{0, 0, 480, 180}}, 0, true, mask.data(), false, false, false, true);
+    };
+    auto check = [&](const UploadPlan &plan) {
+        size_t bytes = 0;
+        for (const auto &r : plan.rects) {
+            if (!r.w || !r.h || r.x+r.w > 960 || r.y+r.h > 180)
+                return false;
+            bytes += 4*r.w*r.h;
+        }
+        copy_rects(gpu.data(), plane.pixels(0).data(), 960, 4, plan.rects);
+        plane.commit(0, true);
+        if (plane.layout(0) != 4 || plane.paired(0) || bytes != plan.bytes)
+            return false;
+        uint8_t word[8];
+        for (unsigned i = 0; i < n; ++i)
+            if (!decode_temporal(gpu, i, word) || std::memcmp(word, &raw[8*i], 8))
+                return false;
+        return true;
+    };
+    // A frequent word, new IDs and non-local references in the same group.
+    for (unsigned i = 0; i < n; ++i)
+        put(i, i%3 ? 0 : i%83, i%3 ? 0 : i%211);
+    const auto cold = stage();
+    ok("temporal: cold start ignores a sparse mask and reconstructs the whole plane", check(cold));
+    const auto previous = gpu;
+    const auto idle = stage();
+    ok("temporal: a clean mask preserves every ID without uploading a prefix",
+       !idle.bytes && idle.rects.empty() && check(idle));
+    for (unsigned i : {0u, 31u, 32u, 63u, 64u, n-1}) {
+        mask[i] = 255;
+        put(i, 1000, 2000+i%2);
+    }
+    const auto delta = stage();
+    size_t appended = 0;
+    for (const auto &r : delta.rects)
+        if (r.y >= 58)
+            appended += r.w*r.h;
+    ok("temporal: overlapping halves append two words, one colour and two patterns",
+       check(delta) && appended == 5 && delta.bytes < cold.bytes &&
+       !std::memcmp(&previous[58*3840], &gpu[58*3840], 4*1000));
+    put(31, 1001, 1);
+    stage();
+    plane.commit(0, false);
+    std::fill(gpu.begin(), gpu.end(), 0xcc);
+    std::fill(mask.begin(), mask.end(), 0);
+    ok("temporal: a refused write invalidates all references", check(stage()));
+    plane.reset();
+    std::fill(gpu.begin(), gpu.end(), 0xee);
+    ok("temporal: reset forces a full dictionary upload", check(stage()));
+    const auto direct = plane.patch(raw, {{0, 0, 1, 1}}, 0, false);
+    copy_rects(gpu.data(), plane.pixels(0).data(), 960, 4, direct.rects);
+    ok("temporal: leaving the layout replaces even unmarked pixels", !plane.indexed(0) && gpu == raw);
+    for (unsigned i = 0; i < n; ++i)
+        put(i, i, i);
+    const auto overflow = stage();
+    copy_rects(gpu.data(), plane.pixels(0).data(), 960, 4, overflow.rects);
+    ok("temporal: too many unique words fall back to direct pixels", !plane.indexed(0) && gpu == raw);
+    std::fill(raw.begin(), raw.end(), 0);
+    ok("temporal: a later frame can restart from direct pixels", check(stage()));
+    gpu[11520] = gpu[2] = gpu[3] = 255;
+    uint8_t word[8];
+    ok("temporal: decoder rejects a spill outside the prefix", !decode_temporal(gpu, 0, word));
+}
+#endif
+
 static void test_paired_dictionary(bool rebuild)
 {
     constexpr unsigned cols = 480, rows = 180, n = cols*rows, stride = 8*cols;
@@ -854,6 +931,29 @@ static void test_paired_dictionary(bool rebuild)
     ok("squares: sparse changes preserve unmarked members and groups", apply(3, true));
     ok("paired: an unchanged patch sends nothing",
        plane.patch(raw, {all}, 0, true, mask.data()).bytes == 0);
+    if (rebuild) {
+        // Two different keys with the same folded hash. Both the initial
+        // lookup and a mixed mask across vector boundaries must compare
+        // the whole key, even when the tag and bucket match.
+        constexpr uint64_t collision = 0xf1de83e07a8a74fdull;
+        for (unsigned i = 0; i < n; ++i)
+            put(i, i & 1 ? collision : 0);
+        std::fill(mask.begin(), mask.end(), 1);
+        ok("dense squares: equal hashes retain different colours", apply(3, true));
+        std::fill(mask.begin(), mask.end(), 0);
+        for (unsigned i : {15u, 16u, n-1}) {
+            mask[i] = 2;
+            put(i, i & 1 ? 0 : collision);
+        }
+        ok("dense squares: all nonzero mask bytes update across lanes", apply(3, true));
+        for (unsigned i = 0; i < n; ++i)
+            put(i, i);
+        std::fill(mask.begin(), mask.end(), 1);
+        ok("dense squares: colour overflow falls back to raw pixels", apply(0, true));
+        for (unsigned i = 0; i < n; ++i)
+            put(i, i % 128);
+        ok("dense squares: recover the indexed bank after overflow", apply(3, false));
+    }
     // Make the top pair depend on the column and the bottom pair on
     // the row. Many different squares, but few horizontal pairs.
     auto squares = [&](unsigned count, unsigned offset) {
@@ -1366,6 +1466,9 @@ int main()
     test_single_pass_dictionary_index();
     test_paired_dictionary(false);
     test_paired_dictionary(true);
+#if CR_MAP_TEMPORAL
+    test_temporal_dictionary();
+#endif
     test_pacer();
     test_share_pacer();
     if (failures) {
