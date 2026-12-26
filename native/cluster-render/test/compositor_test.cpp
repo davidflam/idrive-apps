@@ -1626,7 +1626,7 @@ static void compact_updates()
 
 static void map_stream()
 {
-    for (const char *failure : {"", "u_indexed", "vec2 block = map_block"}) {
+    for (const char *failure : {"", "u_indexed", "map_texels(vec2(blkx, by))"}) {
         Rig r(2000 * 1024);
         const bool reject = *failure != 0;
         r.gpu.reject = failure;

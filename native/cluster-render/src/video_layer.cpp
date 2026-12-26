@@ -108,26 +108,21 @@ vec3 rgb565(float lo, float hi) {
     float g = g_hi * 8.0 + g_lo;
     return vec3(r * (1.0 / 31.0), g * (1.0 / 63.0), b * (1.0 / 31.0));
 }
-)") + (indexed ? crk::kMapLookup : R"(
-vec4 map_texels(vec2 blk) {
-    vec2 endpoint = vec2(2.0 * blk.x, blk.y);
-    return vec4(endpoint, endpoint + vec2(1.0, 0.0));
-}
-)") + R"(
+)") + (indexed ? crk::kMapLookup : "vec2 map_block(vec2 b) { return b; }") + R"(
 vec3 rgb_at(float px, float inv_tx, float by, float qy, float xmax) {
     float x = clamp(floor(px), 0.0, xmax);
     float blkx = floor(x * 0.25);
     float qx = x - blkx * 4.0;
-    // Preserve the fake renderer's edge-shader rejection marker:
-    // vec2 block = map_block
-    vec2 logical = vec2(blkx, by);
-    vec4 texels = map_texels(logical);
-    vec2 endpoint = texels.xy;
-    vec2 selector = texels.zw;
+)" + (indexed ? R"(    vec4 texels = map_texels(vec2(blkx, by));
     vec2 inv_tex = vec2(inv_tx, 4.0 / u_size.y);
-    vec4 e = texture2D(u_image, (endpoint + 0.5) * inv_tex);
-    vec4 s = texture2D(u_image, (selector + 0.5) * inv_tex);
-    vec3 c0 = rgb565(byte_of(e.r), byte_of(e.g));
+    vec4 e = texture2D(u_image, (texels.xy + 0.5) * inv_tex);
+    vec4 s = texture2D(u_image, (texels.zw + 0.5) * inv_tex);
+)" : R"(    vec2 block = map_block(vec2(blkx, by));
+    blkx = block.x;
+    float ty = (block.y + 0.5) * 4.0 / u_size.y;
+    vec4 e = texture2D(u_image, vec2((blkx * 2.0 + 0.5) * inv_tx, ty));
+    vec4 s = texture2D(u_image, vec2((blkx * 2.0 + 1.5) * inv_tx, ty));
+)") + R"(    vec3 c0 = rgb565(byte_of(e.r), byte_of(e.g));
     vec3 c1 = rgb565(byte_of(e.b), byte_of(e.a));
     float row = byte_of(qy < 1.0 ? s.r : qy < 2.0 ? s.g : qy < 3.0 ? s.b : s.a);
     float mul = qx < 1.0 ? 1.0 : qx < 2.0 ? 0.25 : qx < 3.0 ? 0.0625 : 0.015625;

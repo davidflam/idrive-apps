@@ -151,18 +151,17 @@ static const char *const kBlockCoords = R"(void main() {
     vec2 q = p - blk * 4.0;
     vec2 inv_tex = vec2(2.0, 4.0) / u_size;
 )";
-static const char *const kDirectLookup = R"(
-vec4 map_texels(vec2 blk) {
-    vec2 endpoint = vec2(2.0 * blk.x, blk.y);
-    return vec4(endpoint, endpoint + vec2(1.0, 0.0));
-}
+// Direct video keeps its original adjacent fetches. Only indexed maps
+// can place the endpoints and the selector pattern in separate tables.
+static const char *const kDirectRead = R"(    float ty = (blk.y + 0.5) * inv_tex.y;
+    vec4 e = texture2D(u_image, vec2((blk.x * 2.0 + 0.5) * inv_tex.x, ty));
+    vec4 s = texture2D(u_image, vec2((blk.x * 2.0 + 1.5) * inv_tex.x, ty));
 )";
-static const char *const kBlockColor = R"(    vec4 texels = map_texels(blk);
-    vec2 endpoint = texels.xy;
-    vec2 selector = texels.zw;
-    vec4 e = texture2D(u_image, (endpoint + 0.5) * inv_tex);
-    vec4 s = texture2D(u_image, (selector + 0.5) * inv_tex);
-    vec3 c0 = rgb565(byte_of(e.r), byte_of(e.g));
+static const char *const kMapRead = R"(    vec4 texels = map_texels(blk);
+    vec4 e = texture2D(u_image, (texels.xy + 0.5) * inv_tex);
+    vec4 s = texture2D(u_image, (texels.zw + 0.5) * inv_tex);
+)";
+static const char *const kBlockColor = R"(    vec3 c0 = rgb565(byte_of(e.r), byte_of(e.g));
     vec3 c1 = rgb565(byte_of(e.b), byte_of(e.a));
     float row = byte_of(q.y < 1.0 ? s.r : q.y < 2.0 ? s.g : q.y < 3.0 ? s.b : s.a);
     float mul = q.x < 1.0 ? 1.0 : q.x < 2.0 ? 0.25 : q.x < 3.0 ? 0.0625 : 0.015625;
@@ -178,7 +177,7 @@ static const char *const kBlockColor = R"(    vec4 texels = map_texels(blk);
  * neighbour, amp = sqrt(min(mn, 1 - mx) / mx) over the five, so flat areas
  * and hard edges that already span the range are left nearly alone. Read
  * the centre block once and fetch another only across a 4x4 boundary. */
-static const char *const kSharpBody = R"(
+static const char *const kSharpStart = R"(
 struct Block {
     vec3 a;
     vec3 b;
@@ -186,12 +185,15 @@ struct Block {
 };
 Block readBlock(vec2 blk) {
     vec2 inv_tex = vec2(2.0, 4.0) / u_size;
-    vec4 texels = map_texels(blk);
-    vec2 endpoint = texels.xy;
-    vec2 selector = texels.zw;
-    vec4 e = texture2D(u_image, (endpoint + 0.5) * inv_tex);
-    vec4 selectors = texture2D(u_image, (selector + 0.5) * inv_tex);
-    vec3 c0 = rgb565(byte_of(e.r), byte_of(e.g));
+)";
+static const char *const kSharpDirectRead = R"(#ifdef MAP_INDEX
+    blk = map_block(blk);
+#endif
+    float ty = (blk.y + 0.5) * inv_tex.y;
+    vec4 e = texture2D(u_image, vec2((blk.x * 2.0 + 0.5) * inv_tex.x, ty));
+    vec4 selectors = texture2D(u_image, vec2((blk.x * 2.0 + 1.5) * inv_tex.x, ty));
+)";
+static const char *const kSharpBody = R"(    vec3 c0 = rgb565(byte_of(e.r), byte_of(e.g));
     vec3 c1 = rgb565(byte_of(e.b), byte_of(e.a));
     return Block(c0, c1, selectors);
 }
@@ -225,17 +227,18 @@ void main() {
     vec3 w = amp * (-1.0 / 6.2);
     gl_FragColor = vec4(clamp((w * (a + b + d + f) + c) / (1.0 + 4.0 * w), 0.0, 1.0), u_opacity);
 })";
-static const std::string direct = std::string(kBlockHeader) + kDirectLookup + kBlockCoords + kBlockColor;
+static const std::string direct = std::string(kBlockHeader) + kBlockCoords + kDirectRead + kBlockColor;
 const char *const kBlockFragmentShader = direct.c_str();
 
-static const std::string sharp = std::string(kBlockHeader) + kDirectLookup + kSharpBody;
+static const std::string sharp = std::string(kBlockHeader) + kSharpStart + kSharpDirectRead + kSharpBody;
 const char *const kBlockSharpFragmentShader = sharp.c_str();
 
 std::string map_block_shader(bool sharpen)
 {
     if (sharpen)
-        return std::string(kBlockHeader) + kMapLookup + kSharpBody;
-    return std::string(kBlockHeader) + kMapLookup + kBlockCoords + kBlockColor;
+        return std::string(kBlockHeader) + kMapLookup + kSharpStart + kMapRead +
+               "    vec4 selectors = s;\n" + kSharpBody;
+    return std::string(kBlockHeader) + kMapLookup + kBlockCoords + kMapRead + kBlockColor;
 }
 
 const char *const kMapVertex300 = R"(#version 300 es
