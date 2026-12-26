@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Save logs includes the panel's last saved trip and learned energy estimates
+when available, so a problem can be replayed with the same starting values.
+
 Log source, texture and quad dimensions with the sharpening request to
 compare native map detail on iDrive 7.
 

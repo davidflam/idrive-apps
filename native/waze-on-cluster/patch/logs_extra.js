@@ -78,6 +78,11 @@
  *                          CONTEXTS crashes, where it crashed: signal,
  *                          kernel stack, executable mappings, crash ids and
  *                          summary (aapdCrashesText)
+ *       drive_state.json   Maps on cluster's bounded driving and learned
+ *                          range/power state, when its versioned state exists
+ *       range.json, power_fit.json
+ *                          its older learned state, only before drive_state.json
+ *                          exists
  *
  *   node logs_extra.js kombi-net <dir>
  *       kombi-net.txt, when Save logs makes the archive: the head unit's link
@@ -152,6 +157,8 @@ var PROCESSES_MS = Number(process.env.WOC_PROCESSES_MS) || 3000;
 var KOMBI = require('./coding.js').KOMBI_DIR;
 var CONTEXTS = 3;
 var CONTEXT_MAX = 4 * 1024 * 1024;
+var DRIVE_APP = 'robertn_waze_cluster';
+var DRIVE_STATE_MAX = 2 * 1024;
 /* The cluster on the car's internal network, and the tools of the head
  * unit's firmware (BusyBox ping and netstat; strongSwan's stroke, which
  * its ipsec script runs for statusall). */
@@ -218,6 +225,87 @@ function writeParts(dir, parts) {
 }
 
 function fileText(file) { return function () { return readSource(file, CAP); }; }
+
+function regularDir(file) {
+    try { return fs.lstatSync(file).isDirectory(); } catch (e) { return false; }
+}
+
+function finite(v, lo, hi) {
+    return typeof v === 'number' && isFinite(v) && v >= lo && v <= hi ? v : null;
+}
+
+/* The installed Maps on cluster app's private data folder. The registry's
+ * generated uid is accepted only when the installed package under it names
+ * the same app. Every path component is a real directory, never a link. */
+function driveDataDir() {
+    var pub = r('/var/opt/public/oap');
+    var entry;
+    try { entry = readJson(path.join(pub, 'oap_12201/data/apps', DRIVE_APP + '.json')); } catch (e) { return null; }
+    var raw = entry && entry.userId;
+    if ((typeof raw !== 'number' && typeof raw !== 'string') || !/^\d{5}$/.test(String(raw))) return null;
+    var uid = Number(raw);
+    if (uid < 10000 || uid > 99999) return null;
+    var home = path.join(pub, 'oap_' + uid), source = path.join(home, 'source'), data = path.join(home, 'data');
+    if (!regularDir(home) || !regularDir(source) || !regularDir(data)) return null;
+    var pkg;
+    try { pkg = readJson(path.join(source, 'package.json')); } catch (e) { return null; }
+    return pkg && pkg.name === DRIVE_APP ? data : null;
+}
+
+function jsonSource(file) {
+    var src;
+    try { src = readSource(file, DRIVE_STATE_MAX); } catch (e) { return null; }
+    if (!src || src.more) return null;
+    try { return JSON.parse(src.text); } catch (e) { return null; }
+}
+
+function pair(v, a, b, lo, hi) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    var x = finite(v[a], lo, hi), y = finite(v[b], lo, hi);
+    if (x === null || y === null) return null;
+    var out = {};
+    out[a] = x;
+    out[b] = y;
+    return out;
+}
+
+/* Whitelist and reserialize the learning state. A malformed field leaves the
+ * state out; no string, unknown field or identifier reaches the archive. */
+function driveState(v) {
+    if (!v || v.version !== 1 || finite(v.at, 0, 1e15) === null || typeof v.parked !== 'boolean') return null;
+    var range = v.range === null ? null : pair(v.range, 'used', 'km', -100, 120);
+    var fit = v.fit === null ? null : pair(v.fit, 'a', 'b', 0.3, 6);
+    var draw = v.draw === null ? null : finite(v.draw, 0, 8);
+    var t = v.trip, trip = t && typeof t === 'object' && !Array.isArray(t) ? {
+        km: finite(t.km, 0, 100000), back: t.back === null ? null : finite(t.back, 0, 10000),
+        used: finite(t.used, -10000, 10000), batteryKm: finite(t.batteryKm, 0, 100000)
+    } : null;
+    if ((v.range !== null && (!range || range.km <= 0)) || (v.fit !== null && !fit) || (v.draw !== null && draw === null) ||
+            !trip || trip.km === null || trip.back === null && t.back !== null || trip.used === null || trip.batteryKm === null ||
+            trip.batteryKm > trip.km) return null;
+    return { version: 1, at: v.at, parked: v.parked, range: range, fit: fit, draw: draw, trip: trip };
+}
+
+function driveLearningParts() {
+    var data = driveDataDir();
+    if (!data) return [];
+    var current = path.join(data, 'drive_state.json'), st;
+    try { st = fs.lstatSync(current); } catch (e) {
+        if (e.code !== 'ENOENT') return [];
+        return [['range.json', function () {
+            var v = jsonSource(path.join(data, 'range.json')), out = v && pair(v, 'used', 'km', -100, 120);
+            return out && out.km > 0 ? JSON.stringify(out) + '\n' : null;
+        }], ['power_fit.json', function () {
+            var v = jsonSource(path.join(data, 'power_fit.json')), out = v && pair(v, 'a', 'b', 0.3, 6);
+            return out ? JSON.stringify(out) + '\n' : null;
+        }]];
+    }
+    if (!st.isFile()) return []; /* includes a link: never fall back through it */
+    return [['drive_state.json', function () {
+        var out = driveState(jsonSource(current));
+        return out ? JSON.stringify(out, null, 1) + '\n' : null;
+    }]];
+}
 
 function readJson(file) {
     var src = readSource(file, CAP);
@@ -564,7 +652,7 @@ function snapshot(dir) {
         ['recmgr-crashes.txt', crashesText],
         ['core-dumps.txt', dumpsText],
         ['aapd-crashes.txt', aapdCrashesText],
-    ]);
+    ].concat(driveLearningParts()));
 }
 
 /* The snapshot into SNAPSHOT.new, then renamed into place whole: a copy
@@ -884,4 +972,5 @@ if (require.main === module) {
 
 module.exports = { someipMediaText: someipMediaText, someipListText: someipListText, SOMEIP_DB: SOMEIP_DB, scrub: scrub, readSource: readSource, redact: redact, report: report, snapshot: snapshot, CAP: CAP, ROWS: ROWS, ENTRIES: ENTRIES, SQLITE_MS: SQLITE_MS,
     Scrubber: Scrubber, scrubDir: scrubDir, scrubOrder: scrubOrder, incidentsText: incidentsText, patchdLogs: patchdLogs, PATCHD_MS: PATCHD_MS,
+    driveState: driveState, driveLearningParts: driveLearningParts, DRIVE_STATE_MAX: DRIVE_STATE_MAX,
     kombiNet: kombiNet };

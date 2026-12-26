@@ -236,6 +236,13 @@ fs.symlinkSync('versions/0.8.9', path.join(U, 'var/opt/mgu-deploy/current'));
     fs.symlinkSync('versions/' + v, path.join(U, 'var/opt', id, 'current'));
 });
 mk('var/opt/public/oap/oap_12201/data/apps/robertn_store.json', '{"userId":"12001"}');
+mk('var/opt/public/oap/oap_12201/data/apps/robertn_waze_cluster.json', '{"appId":"robertn_waze_cluster","userId":"12241"}');
+mk('var/opt/public/oap/oap_12241/source/package.json', '{"name":"robertn_waze_cluster"}');
+mk('var/opt/public/oap/oap_12241/data/drive_state.json', JSON.stringify({ version: 1, at: 1794170800000, parked: false,
+    range: { used: 18.4, km: 99.2 }, fit: { a: 1.603, b: 0.973 }, draw: 1.2,
+    trip: { km: 24.6, back: 1.8, used: 5.1, batteryKm: 23.9 }, secret: 'must not leave the app' }));
+mk('var/opt/public/oap/oap_12241/data/range.json', '{"used":999,"km":1}');
+mk('var/opt/public/oap/oap_12241/data/power_fit.json', '{"a":999,"b":999}');
 mk('var/opt/mgu-deploy/state.json', JSON.stringify({
     tools: { 'waze-on-cluster': { version: '0.9.7', firmware: 'S18A-23-07-550', token: 'ghp_FAKEtoken0123456789abcdefghijklmnop' } },
     apps: { robertn_store: { uid: 12001, version: '1.4.0', passphrase: 'hunter2-wifi-passphrase' } },
@@ -328,6 +335,10 @@ assert.strictEqual(get('someip-interfaces.txt'), '-- /etc/oap/someip/someip-inte
     '  fields     volume(w), playerMetadata(rs), coverArt(r)\n  broadcasts trackChanged\n  methods    next\n\n' +
     'de.bmw.x.Base\n  instances  -\n  fields     volume(w)\n  broadcasts -\n  methods    -\n\n' +
     'de.bmw.x.Resources\n  instances  -\n  fields     -\n  broadcasts -\n  methods    getCoverImage\n');
+assert.deepStrictEqual(JSON.parse(get('drive_state.json')), { version: 1, at: 1794170800000, parked: false,
+    range: { used: 18.4, km: 99.2 }, fit: { a: 1.603, b: 0.973 }, draw: 1.2,
+    trip: { km: 24.6, back: 1.8, used: 5.1, batteryKm: 23.9 } });
+assert(!fs.existsSync(path.join(A, 'range.json')) && !fs.existsSync(path.join(A, 'power_fit.json')), 'a current state excludes legacy files');
 assert.strictEqual(get('restartInfo-recmgr.xml'), '<RestartInfo><name>carplay</name><crashID><VIN>-carplay</crashID>' +
     '<vin7><VIN></vin7><resets>3</resets></RestartInfo>\n');
 var big = fs.statSync(path.join(A, 'restartInfo-crashhandler.xml')).size;
@@ -423,13 +434,73 @@ cp.execFileSync('rm', ['-rf', path.join(U, 'var/opt/public/sin/recmgr'), path.jo
 var snap3 = path.join(dir, 'snap3');
 fs.mkdirSync(snap3);
 cp.execFileSync(process.execPath, [path.join(CUR, 'logs_extra.js'), 'snapshot', snap3], { env: XENV });
-assert.deepStrictEqual(fs.readdirSync(snap3).sort(), ['aapd-crashes.txt', 'coding.txt', 'core-dumps.txt', 'restartInfo-crashhandler.xml']);
+assert.deepStrictEqual(fs.readdirSync(snap3).sort(), ['aapd-crashes.txt', 'coding.txt', 'core-dumps.txt', 'drive_state.json', 'restartInfo-crashhandler.xml']);
 assert(fs.readFileSync(path.join(snap3, 'core-dumps.txt'), 'utf8').indexOf('kerneldump') < 0);
 console.log('ok   a hung sqlite3 is killed at 2 s; what is absent is left out');
+
+/* Maps on cluster's state: exact app and uid, regular directories and files,
+ * bounded JSON, a strict numeric allowlist. Legacy files are used only when
+ * drive_state.json does not exist. */
+(function () {
+    var data = path.join(U, 'var/opt/public/oap/oap_12241/data');
+    var registry = path.join(U, 'var/opt/public/oap/oap_12201/data/apps/robertn_waze_cluster.json');
+    fs.writeFileSync(registry, '{"appId":"robertn_waze_cluster","userId":12241}');
+    fs.unlinkSync(path.join(data, 'drive_state.json'));
+    fs.writeFileSync(path.join(data, 'range.json'), '{"used":12.5,"km":88,"token":"secret"}');
+    fs.writeFileSync(path.join(data, 'power_fit.json'), '{"a":1.7,"b":1.1,"other":99}');
+    var legacy = path.join(dir, 'learning-legacy');
+    fs.mkdirSync(legacy);
+    cp.execFileSync(process.execPath, [path.join(CUR, 'logs_extra.js'), 'snapshot', legacy], { env: XENV });
+    assert.strictEqual(fs.readFileSync(path.join(legacy, 'range.json'), 'utf8'), '{"used":12.5,"km":88}\n');
+    assert.strictEqual(fs.readFileSync(path.join(legacy, 'power_fit.json'), 'utf8'), '{"a":1.7,"b":1.1}\n');
+
+    var outside = mk('var/opt/public/oap/not-app.json', '{"version":1,"at":1,"parked":true,"range":null,"fit":null,"draw":null,' +
+        '"trip":{"km":0,"back":null,"used":0,"batteryKm":0}}');
+    fs.symlinkSync(outside, path.join(data, 'drive_state.json'));
+    var linked = path.join(dir, 'learning-linked');
+    fs.mkdirSync(linked);
+    cp.execFileSync(process.execPath, [path.join(CUR, 'logs_extra.js'), 'snapshot', linked], { env: XENV });
+    assert(!fs.existsSync(path.join(linked, 'drive_state.json')) && !fs.existsSync(path.join(linked, 'range.json')),
+        'a linked current state is refused and cannot enable legacy fallback');
+    fs.unlinkSync(path.join(data, 'drive_state.json'));
+
+    fs.writeFileSync(path.join(data, 'drive_state.json'), '{"version":1,"at":1,"parked":true,"range":null,"fit":null,"draw":null,' +
+        '"trip":{"km":0,"back":null,"used":0,"batteryKm":0},"padding":"' + 'x'.repeat(2048) + '"}');
+    var large = path.join(dir, 'learning-large');
+    fs.mkdirSync(large);
+    cp.execFileSync(process.execPath, [path.join(CUR, 'logs_extra.js'), 'snapshot', large], { env: XENV });
+    assert(!fs.existsSync(path.join(large, 'drive_state.json')) && !fs.existsSync(path.join(large, 'range.json')), 'over 2 KiB refused');
+
+    fs.unlinkSync(path.join(data, 'drive_state.json'));
+    fs.writeFileSync(path.join(U, 'var/opt/public/oap/oap_12241/source/package.json'), '{"name":"another_app"}');
+    var wrong = path.join(dir, 'learning-wrong-app');
+    fs.mkdirSync(wrong);
+    cp.execFileSync(process.execPath, [path.join(CUR, 'logs_extra.js'), 'snapshot', wrong], { env: XENV });
+    assert(!fs.existsSync(path.join(wrong, 'range.json')), 'the uid must still hold the registered app');
+    fs.writeFileSync(registry, '{bad');
+    var badRegistry = path.join(dir, 'learning-bad-registry');
+    fs.mkdirSync(badRegistry);
+    cp.execFileSync(process.execPath, [path.join(CUR, 'logs_extra.js'), 'snapshot', badRegistry], { env: XENV });
+    assert(!fs.existsSync(path.join(badRegistry, 'range.json')), 'a bad registry is harmless');
+    console.log('ok   driving state: only the installed app, regular files, 2 KiB and numeric fields; current before legacy');
+})();
 
 
 /* ---- scrubbing, from identifiers shaped as the car logs them -------------- */
 var lx = require(path.join(CUR, 'logs_extra.js'));
+(function () {
+    var base = { version: 1, at: 1, parked: true, range: { used: -100, km: 120 }, fit: { a: 0.3, b: 6 }, draw: 8,
+        trip: { km: 100000, back: 10000, used: -10000, batteryKm: 100000 } };
+    assert(lx.driveState(base), 'bounds included');
+    ['range', 'fit', 'draw', 'trip'].forEach(function (key) {
+        var v = JSON.parse(JSON.stringify(base));
+        if (key === 'range') v.range.km = 0;
+        else if (key === 'fit') v.fit.a = 0.29;
+        else if (key === 'draw') v.draw = 8.01;
+        else v.trip.batteryKm = v.trip.km + 1;
+        assert.strictEqual(lx.driveState(v), null, key + ' outside bounds');
+    });
+})();
 (function () {
     var sc = new lx.Scrubber(Buffer.from('test-key'));
     var VIN = 'WBA5R1C50KAB12345';

@@ -1029,6 +1029,11 @@ journal, the samples of each second (`samples.log`), patchd's CarPlay and
 DLT lines and the DLT capture's own log (`patchd-logs.json`), every
 process with its CPU over 3 s, memory, app or service and command line
 (`processes.txt`), the status files, the patchers' state and the head unit's restart records.
+When Maps on cluster is installed, it also includes its whitelisted numeric
+`drive_state.json` (at most 2 KiB), or the older `range.json` and
+`power_fit.json` when that state does not exist. The files are read only while
+Save logs starts; symbolic links and an app uid whose installed package does
+not match are refused.
 The app's notes (`{"cmd":"note"}`, `control.h`) are in waze-on-cluster's log as
 `app:` lines, at most 30 a minute: what the car sends for the readouts on
 the whole cluster, such as the eDRIVE needle's raw shares.

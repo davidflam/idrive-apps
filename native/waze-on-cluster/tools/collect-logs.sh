@@ -31,7 +31,9 @@
 # the patch records, the aapd boot recovery's state, the restart records the
 # boot step kept, the deploy tool's versions and state, and the cluster the
 # car is coded with, BMW's restart records, recmgr's crash table and the
-# list of kept core dumps (root's to read: the logs service gets them from
+# list of kept core dumps and Maps on cluster's bounded learned driving state
+# (drive_state.json, or the two older learning files; all numeric and at most
+# 2 KiB at the source; root's to read: the logs service gets them from
 # the snapshot its firewall unit takes as root, in SNAPSHOT; run by root, it
 # takes them itself), kombi-net.txt, the head unit's link to the cluster as
 # it is now: its IPsec associations and counters, the sockets to it,
